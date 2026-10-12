@@ -48,9 +48,14 @@ class _FakeCore:
     """In-memory Core holding a hand-made rig, the AC/DC rig and the sandbox."""
 
     def __init__(self) -> None:
+        from fretwise.web.device_routes import _load_headrush_catalog
+
+        catalog = _load_headrush_catalog()
         self.props: dict[str, dict[str, Any]] = {
             "/Evil/Gui": {"AppVersion": "5.1.0.2a63755", "DeviceName": "HeadRush Core_3570"},
+            "/Evil/API/Blocks": {"ModuleTypes": list(catalog.module_types)},
             "/Evil/API/Rigs": {
+                "product": catalog.product,
                 "AllRigIds": ["id-hand", ACDC_GUID, "id-scratch"],
                 "AllRigNames": [
                     "Lorenzo solo 1", "#FW - AC/DC - Highway To Hell", "#FW - SCRATCH",
@@ -218,6 +223,7 @@ def test_writes_are_off_until_enabled(client: TestClient):
 def test_device_view_marks_the_rigs_fretwise_made(client: TestClient, core: _FakeCore):
     payload = client.get("/api/devices/headrush/device").json()
     assert payload["reachable"] is True
+    assert payload["catalogCompatible"] is True
     by_id = {r["id"]: r for r in payload["rigs"]}
     assert by_id["id-hand"]["loaded"] is True and by_id["id-hand"]["song"] is None
     acdc = by_id[ACDC_GUID]

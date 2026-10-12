@@ -95,9 +95,10 @@ async function refreshStatus() {
     }
     if (data.reachable) {
       pill.textContent = `● ${data.deviceName} · ${data.loadedRig}`;
-      pill.classList.add(data.firmwareMatches ? 'ok' : 'warn');
+      pill.classList.add(data.catalogCompatible ? 'ok' : 'warn');
       pill.title = `${data.host} · firmware ${data.appVersion}` +
-        (data.firmwareMatches ? '' : ' (différent du catalogue)') +
+        (data.catalogCompatible ? ' · modules compatibles' :
+          ` · ${(data.compatibilityErrors || []).join(' · ')}`) +
         ` · écriture ${data.writeEnabled ? 'autorisée' : 'désactivée'}`;
     } else {
       pill.textContent = `○ Core injoignable (${data.host})`;
@@ -456,8 +457,10 @@ $('st-test').addEventListener('click', async () => {
   }
   if (data.reachable) {
     setStatus(status, `✓ ${data.deviceName} — firmware ${data.appVersion}` +
-      `${data.firmwareMatches ? '' : ' (différent du catalogue !)'} — ${data.rigCount} rigs — ` +
-      `« ${data.sandbox} » ${data.sandboxPresent ? 'présent' : 'ABSENT'}`, data.sandboxPresent ? 'ok' : 'error');
+      `${data.catalogCompatible ? ' · modules compatibles' : ' · catalogue incompatible'} — ` +
+      `${data.rigCount} rigs — « ${data.sandbox} » ` +
+      `${data.sandboxPresent ? 'présent' : 'ABSENT'}`,
+      data.catalogCompatible && data.sandboxPresent ? 'ok' : 'error');
   } else {
     setStatus(status, `✗ Injoignable à ${data.host} : ${data.detail}`, 'error');
   }

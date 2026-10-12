@@ -984,6 +984,20 @@ qui insère un module décale tous les identifiants.
 les index entiers. Un index périmé écrit silencieusement le mauvais bloc ; un nom
 périmé lève une exception.
 
+**FAIT — Compatibilité après mise à jour du firmware (12 octobre 2026).**
+La version du catalogue reste une provenance, pas un motif de refus à elle seule.
+L'aperçu d'envoi vérifie par GET le produit, les identifiants de tous les modules
+existants (des ajouts en fin de tableau sont acceptés), puis le contrat des
+paramètres que le plan écrit : type, bornes, options ordonnées, normalisation,
+grille, unité et lecture seule. Les valeurs courantes, défauts et libellés UI
+ne participent pas à cette comparaison. Ce contrôle est refait avant tout
+chargement de rig dans `provision_rig`, puis avant écriture dans `apply_plan`.
+Une différence réelle ou des métadonnées indisponibles bloquent l'envoi avec
+une raison précise ; un firmware compatible conserve le catalogue existant.
+Le statut général contrôle produit et modules ; l'aperçu vérifie en plus les
+paramètres du rig concerné. `firmwareMatches` reste informatif,
+`catalogCompatible` détermine la compatibilité contrôlée.
+
 **FAIT — Envoi depuis l'interface web** (`POST /api/devices/headrush/push`,
 bouton « ⇪ Créer / Mettre à jour sur le HeadRush » du panneau Rig). Même séquence
 que `scripts/device_provision.py`, factorisée dans `devices/headrush_core/provision.py` :

@@ -230,8 +230,9 @@ function renderPushBox(box, payload, p, onChanged) {
     blockers.push(`Appareil injoignable à ${p.host} — ${dev.detail || ''} ` +
       `Vérifiez qu’il est allumé et son adresse dans ${settingsLabel}.`);
   } else {
-    if (!dev.firmwareMatches) {
-      blockers.push(`Firmware ${dev.appVersion} différent du catalogue : régénérer le catalogue.`);
+    if (!dev.catalogCompatible) {
+      blockers.push(...(dev.compatibilityErrors?.length ? dev.compatibilityErrors :
+        ['Compatibilité du catalogue non vérifiée : relancer l’aperçu.']));
     }
     if (dev.saveDialogOpen) {
       blockers.push('Un dialogue de sauvegarde est ouvert sur l’appareil : Save ou Discard d’abord.');
@@ -246,6 +247,10 @@ function renderPushBox(box, payload, p, onChanged) {
     blockers.push(`Écriture désactivée : cochez « Autoriser l’écriture » dans ${settingsLabel}.`);
   }
   const notes = [];
+  if (dev.reachable && dev.catalogCompatible && !dev.firmwareMatches) {
+    notes.push(`Firmware ${dev.appVersion} : modules et paramètres utilisés compatibles. ` +
+      'Catalogue existant conservé.');
+  }
   if (dev.reachable && dev.loadedDirty) {
     notes.push(`Le rig chargé (« ${dev.loadedRig} ») a des modifications non sauvegardées : ` +
       'le chargement risque d’être bloqué par le dialogue de sauvegarde.');
