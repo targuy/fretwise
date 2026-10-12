@@ -32,6 +32,7 @@ from typing import Any
 from fretwise.devices.headrush_core.bindings import BindingStore, RigBinding, binding_hash
 from fretwise.devices.headrush_core.catalog import Catalog
 from fretwise.devices.headrush_core.client import DeviceWriteTransport
+from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan, build_plan
 from fretwise.devices.headrush_core.pusher import (
     ApplyReport,
@@ -209,6 +210,12 @@ def provision_rig(
             "un dialogue de sauvegarde est ouvert sur l'appareil : Save ou Discard, puis relancer"
         )
 
+    # Check before loadRigConfirm, including the Program Change-only path.
+    compatibility_errors = catalog_compatibility_errors(transport, catalog, plan)
+    if compatibility_errors:
+        raise WriteRefused(" · ".join(compatibility_errors))
+    app_version = str(transport.properties("/Evil/Gui").get("AppVersion") or "")
+
     digest = binding_hash(document)
     mode = provision_mode(document, known, program_change)
 
@@ -219,7 +226,7 @@ def provision_rig(
             store.record(
                 artist, title,
                 rig_id=known.rig_id, rig_name=known.rig_name, binding_hash=digest,
-                app_version=catalog.app_version, program_change=program_change,
+                app_version=app_version, program_change=program_change,
             )
             store.save()
         return ProvisionResult(
@@ -277,7 +284,7 @@ def provision_rig(
         rig_id=rig_id,
         rig_name=plan.rig_name,
         binding_hash=digest,
-        app_version=catalog.app_version,
+        app_version=app_version,
         program_change=program_change,
     )
     store.save()

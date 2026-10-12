@@ -8,6 +8,7 @@ ones actually observed on firmware 5.1.0.2a63755 (see ``docs/headrush_core.md``)
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -48,7 +49,8 @@ from fretwise.devices.headrush_core.chain import (
     placement_calls,
     validate_order,
 )
-from fretwise.devices.headrush_core.client import DEFAULT_HOST, HOST_ENV_VAR
+from fretwise.devices.headrush_core.client import DEFAULT_HOST, HOST_ENV_VAR, DeviceError
+from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.params import (
     ALGO_NAMES,
     ALGOS_IN_USE,
@@ -924,13 +926,130 @@ def test_write_refused_while_the_save_dialog_is_open(monkeypatch):
         apply_plan(plan, catalog, transport, dry_run=False, confirm=True)
 
 
-def test_write_refused_on_a_firmware_mismatch(monkeypatch):
+def test_apply_accepts_a_new_firmware_with_the_same_write_contract(monkeypatch):
     monkeypatch.setenv(WRITE_ENV_VAR, "1")
     transport = FakeWriteTransport()
     plan, catalog = _plan_and_catalog(transport)
-    transport._properties["/Evil/Gui"]["AppVersion"] = "9.9.9"
-    with pytest.raises(WriteRefused, match="positionnels"):
-        apply_plan(plan, catalog, transport, dry_run=False, confirm=True)
+    transport._properties["/Evil/Gui"]["AppVersion"] = "5.2.0.2a405ee"
+    report = apply_plan(
+        plan, catalog, transport, dry_run=False, confirm=True, settle_s=0.0
+    )
+    assert report.ok and report.verified
+    assert transport.writes and transport.invocations
+
+
+def test_compatibility_accepts_appended_module_types_without_regenerating_catalog():
+    transport = FakeWriteTransport()
+    plan, catalog = _plan_and_catalog(transport)
+    transport._properties["/Evil/Gui"]["AppVersion"] = "5.2.0.2a405ee"
+    transport._properties["/Evil/API/Blocks"]["ModuleTypes"] = [
+        *_MODULE_TYPES, "Neural Amp Modeler 3",
+    ]
+    assert catalog_compatibility_errors(transport, catalog, plan) == []
+    assert transport.writes == [] and transport.invocations == []
+
+
+@pytest.mark.parametrize("firmware", ["5.1.0.2a63755", "5.2.0.2a405ee"])
+def test_apply_refuses_shifted_module_ids_even_when_firmware_matches(monkeypatch, firmware):
+    monkeypatch.setenv(WRITE_ENV_VAR, "1")
+    transport = FakeWriteTransport()
+    plan, catalog = _plan_and_catalog(transport)
+    transport._properties["/Evil/Gui"]["AppVersion"] = firmware
+    transport._properties["/Evil/API/Blocks"]["ModuleTypes"] = [
+        "Empty Slot", "Inserted Block", *_MODULE_TYPES[1:],
+    ]
+    with pytest.raises(WriteRefused):
+        apply_plan(plan, catalog, transport, dry_run=False, confirm=True, settle_s=0.0)
+    assert transport.writes == [] and transport.invocations == []
+
+
+@pytest.mark.parametrize(
+    ("parameter", "change"),
+    [
+        ("GainA", {"type": "integer"}),
+        ("GainA", {"minimum": 1.0}),
+        ("GainA", {"maximum": 120.0}),
+        ("GainA", {"readOnly": True}),
+        ("GainA", {"x-options": {"normalizeAlgo": 2, "grid": 1.0}}),
+        ("GainA", {"x-options": {"grid": 0.5}}),
+        ("GainA", {"x-options": {"format": "%.0f dB", "grid": 1.0}}),
+        ("Type", {"x-options": {"strings": ["82 Lead 800", "64 Black Lux Vib"]}}),
+    ],
+)
+def test_apply_refuses_changed_parameter_contract(monkeypatch, parameter, change):
+    monkeypatch.setenv(WRITE_ENV_VAR, "1")
+    transport = FakeWriteTransport()
+    plan, catalog = _plan_and_catalog(transport)
+    original_meta = transport.meta
+
+    def changed_meta(path: str) -> dict[str, Any]:
+        meta = deepcopy(original_meta(path))
+        if path.endswith("/Amp"):
+            for key, value in change.items():
+                if key == "x-options":
+                    meta["properties"][parameter][key].update(value)
+                else:
+                    meta["properties"][parameter][key] = value
+        return meta
+
+    monkeypatch.setattr(transport, "meta", changed_meta)
+    with pytest.raises(WriteRefused, match=parameter):
+        apply_plan(plan, catalog, transport, dry_run=False, confirm=True, settle_s=0.0)
+    assert transport.writes == [] and transport.invocations == []
+
+
+def test_compatibility_ignores_defaults_and_ui_labels(monkeypatch):
+    transport = FakeWriteTransport()
+    plan, catalog = _plan_and_catalog(transport)
+    transport._properties["/Evil/Gui"]["AppVersion"] = "5.2.0.2a405ee"
+    original_meta = transport.meta
+
+    def changed_meta(path: str) -> dict[str, Any]:
+        meta = deepcopy(original_meta(path))
+        if path.endswith("/Amp"):
+            meta["properties"]["GainA"]["x-options"].update(
+                {"default": 0.75, "label": "New label"}
+            )
+            meta["properties"]["labels"] = {"type": "array", "description": "New labels"}
+        return meta
+
+    monkeypatch.setattr(transport, "meta", changed_meta)
+    assert catalog_compatibility_errors(transport, catalog, plan) == []
+    assert transport.writes == [] and transport.invocations == []
+
+
+@pytest.mark.parametrize("missing", ["parameter", "metadata", "unreachable"])
+def test_apply_refuses_unverifiable_parameter_contract(monkeypatch, missing):
+    monkeypatch.setenv(WRITE_ENV_VAR, "1")
+    transport = FakeWriteTransport()
+    plan, catalog = _plan_and_catalog(transport)
+    original_meta = transport.meta
+
+    def missing_meta(path: str) -> dict[str, Any]:
+        meta = deepcopy(original_meta(path))
+        if path.endswith("/Amp"):
+            if missing == "unreachable":
+                raise DeviceError("metadata unavailable")
+            if missing == "metadata":
+                return {}
+            del meta["properties"]["GainA"]
+        return meta
+
+    monkeypatch.setattr(transport, "meta", missing_meta)
+    with pytest.raises(WriteRefused):
+        apply_plan(plan, catalog, transport, dry_run=False, confirm=True, settle_s=0.0)
+    assert transport.writes == [] and transport.invocations == []
+
+
+@pytest.mark.parametrize("product", ["OTHER", ""])
+def test_apply_refuses_changed_or_missing_device_product(monkeypatch, product):
+    monkeypatch.setenv(WRITE_ENV_VAR, "1")
+    transport = FakeWriteTransport()
+    plan, catalog = _plan_and_catalog(transport)
+    transport._properties["/Evil/API/Rigs"]["product"] = product
+    with pytest.raises(WriteRefused):
+        apply_plan(plan, catalog, transport, dry_run=False, confirm=True, settle_s=0.0)
+    assert transport.writes == [] and transport.invocations == []
 
 
 def test_apply_writes_chain_then_parameters_and_verifies(monkeypatch):
@@ -1103,6 +1222,70 @@ def test_provision_refuses_a_stale_token_before_loading_anything(tmp_path):
     with pytest.raises(WriteRefused, match="3/3"):
         _provision(transport, BindingStore(path=tmp_path / "b.json"), confirm_token="dead")
     assert transport.invocations == []
+
+
+def test_provision_creates_with_older_compatible_catalog(tmp_path):
+    transport = FakeProvisionTransport()
+    transport._properties["/Evil/Gui"]["AppVersion"] = "5.2.0.2a405ee"
+    store = BindingStore(path=tmp_path / "bindings.json")
+    result = provision_rig(
+        _song_binding(), _catalog_for_plan(), transport, store, known=None,
+        confirm=True, write_enabled=True, settle_s=0.0, load_wait_s=0.0,
+    )
+    assert result.ok and result.mode == "create"
+    assert any(method == "saveRigAs" for _, method, _ in transport.invocations)
+    entry = store.get("AC/DC", "Highway To Hell")
+    assert entry is not None and entry.app_version == "5.2.0.2a405ee"
+
+
+@pytest.mark.parametrize("drift", ["module", "product", "parameter"])
+def test_provision_refuses_contract_drift_before_loading_anything(monkeypatch, tmp_path, drift):
+    transport = FakeProvisionTransport()
+    catalog = _catalog_for_plan()
+    if drift == "module":
+        transport._properties["/Evil/API/Blocks"]["ModuleTypes"] = ["Empty Slot", "New Amp"]
+    elif drift == "product":
+        transport._properties["/Evil/API/Rigs"]["product"] = "OTHER"
+    else:
+        original_meta = transport.meta
+
+        def changed_meta(path: str) -> dict[str, Any]:
+            meta = deepcopy(original_meta(path))
+            if path.endswith("/Amp"):
+                meta["properties"]["GainA"]["maximum"] = 120.0
+            return meta
+
+        monkeypatch.setattr(transport, "meta", changed_meta)
+    with pytest.raises(WriteRefused):
+        provision_rig(
+            _song_binding(), catalog, transport, BindingStore(path=tmp_path / "b.json"),
+            known=None, confirm=True, write_enabled=True, settle_s=0.0, load_wait_s=0.0,
+        )
+    assert transport.invocations == [] and transport.writes == []
+    assert transport._properties["/Evil/API/Rigs"]["loadedName"] == "Lorenzo solo 1"
+    assert not (tmp_path / "b.json").exists()
+
+
+def test_provision_rechecks_contract_after_loading_before_writing_parameters(monkeypatch, tmp_path):
+    transport = FakeProvisionTransport()
+    catalog = _catalog_for_plan()
+    original_invoke = transport.invoke
+
+    def change_contract_on_load(path: str, method: str, arguments: list[Any]) -> Any:
+        result = original_invoke(path, method, arguments)
+        if method == "loadRigConfirm":
+            transport._properties["/Evil/API/Blocks"]["ModuleTypes"] = ["Empty Slot", "New Amp"]
+        return result
+
+    monkeypatch.setattr(transport, "invoke", change_contract_on_load)
+    with pytest.raises(WriteRefused):
+        provision_rig(
+            _song_binding(), catalog, transport, BindingStore(path=tmp_path / "b.json"),
+            known=None, confirm=True, write_enabled=True, settle_s=0.0, load_wait_s=0.0,
+        )
+    assert [method for _, method, _ in transport.invocations] == ["loadRigConfirm"]
+    assert transport.writes == []
+    assert not (tmp_path / "b.json").exists()
 
 
 def test_provision_refuses_without_a_sandbox_rig(tmp_path):

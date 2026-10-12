@@ -38,8 +38,9 @@ from fretwise.devices.headrush_core.client import (
     DeviceError,
     DeviceWriteTransport,
 )
+from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.images import ImageCache, image_relpath, image_variant
-from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, build_plan
+from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan, build_plan
 from fretwise.devices.headrush_core.prompt import (
     PromptError,
     build_rig_prompt,
@@ -325,7 +326,7 @@ def _binding_stores() -> list[BindingStore]:
     return stores
 
 
-def _read_device(host: str, catalog: Catalog) -> dict[str, Any]:
+def _read_device(host: str, catalog: Catalog, plan: Plan | None = None) -> dict[str, Any]:
     """Read what a push depends on from the device. Never raises."""
     try:
         client = make_read_client(host)
@@ -336,12 +337,15 @@ def _read_device(host: str, catalog: Catalog) -> dict[str, Any]:
         return {"reachable": False, "detail": str(exc)}
     names = [str(n) for n in (rigs.get("AllRigNames") or [])]
     app_version = str(gui.get("AppVersion", ""))
+    compatibility_errors = catalog_compatibility_errors(client, catalog, plan)
     available = rigs.get("availableProgMIDICC") or []
     return {
         "reachable": True,
         "appVersion": app_version,
         "deviceName": str(gui.get("DeviceName", "")),
         "firmwareMatches": app_version == catalog.app_version,
+        "catalogCompatible": not compatibility_errors,
+        "compatibilityErrors": compatibility_errors,
         "loadedRig": str(rigs.get("loadedName", "")),
         "loadedDirty": bool(rigs.get("dirty")),
         "saveDialogOpen": bool(dialog.get("displayDialog")),
@@ -586,7 +590,7 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
         enabled = _write_enabled()
 
         if not body.get("apply"):
-            device = await run_in_threadpool(_read_device, host, catalog)
+            device = await run_in_threadpool(_read_device, host, catalog, plan)
             assigned: set[int] = set()
             for store in stores:
                 assigned |= store.assigned_program_changes()

@@ -310,9 +310,14 @@ class _FakeCore:
     """In-memory Core; module ids come from the plan, so it fits the real catalog."""
 
     def __init__(self) -> None:
+        from fretwise.web.device_routes import _load_headrush_catalog
+
+        self.catalog = _load_headrush_catalog()
         self.props: dict[str, dict[str, Any]] = {
             "/Evil/Gui": {"AppVersion": "5.1.0.2a63755", "DeviceName": "HeadRush Core_3570"},
+            "/Evil/API/Blocks": {"ModuleTypes": list(self.catalog.module_types)},
             "/Evil/API/Rigs": {
+                "product": self.catalog.product,
                 "AllRigIds": ["id-hand", "id-scratch"],
                 "AllRigNames": ["Lorenzo solo 1", "#FW - SCRATCH"],
                 "loadedID": "id-hand",
@@ -334,7 +339,26 @@ class _FakeCore:
         return {}
 
     def meta(self, path: str) -> dict[str, Any]:
-        return {}
+        block = self.catalog.block(path.rsplit("/", 1)[-1])
+        if block is None:
+            return {}
+        return {
+            "properties": {
+                param.name: {
+                    "type": param.type,
+                    "minimum": param.minimum,
+                    "maximum": param.maximum,
+                    "readOnly": param.read_only,
+                    "x-options": {
+                        "strings": list(param.options),
+                        "format": param.unit_format,
+                        "grid": param.grid,
+                        "normalizeAlgo": param.normalize_algo,
+                    },
+                }
+                for param in block.params
+            }
+        }
 
     def query(self, path: str, method: str, arguments: list[Any]) -> Any:
         return None
@@ -363,11 +387,25 @@ class _FakeCore:
 
 
 @pytest.fixture
-def core(monkeypatch: pytest.MonkeyPatch) -> _FakeCore:
+def core(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _FakeCore:
     import time
 
+    from fretwise.devices.headrush_core.bindings import BindingStore
     from fretwise.web import device_routes
 
+    # Push tests must not treat a user's local Muse binding as their own rig.
+    # Keep a fixed shipped reservation while still reading newly persisted results.
+    shipped = BindingStore(tmp_path / "fixture-shipped-bindings.json")
+    shipped.record(
+        "AC/DC", "Highway To Hell",
+        rig_id="id-acdc", rig_name="#FW - AC/DC - Highway To Hell",
+        binding_hash="fixture", app_version="5.1.0.2a63755", program_change=32,
+    )
+    monkeypatch.setattr(
+        device_routes,
+        "_binding_stores",
+        lambda: [BindingStore.load(device_routes._store_dir() / "bindings.json"), shipped],
+    )
     fake = _FakeCore()
     monkeypatch.setattr(device_routes, "make_read_client", lambda host: fake)
     monkeypatch.setattr(device_routes, "make_write_client", lambda host: fake)

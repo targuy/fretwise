@@ -39,6 +39,7 @@ from typing import Any
 
 from fretwise.devices.headrush_core.catalog import Catalog
 from fretwise.devices.headrush_core.client import DeviceError, DeviceWriteTransport
+from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.params import round_trip_error, to_display, within_grid
 from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan
 
@@ -155,12 +156,9 @@ def _check_gates(
             f"jeton de confirmation périmé (attendu {expected[:12]}…) — verrou 3/3"
         )
 
-    identity = transport.properties("/Evil/Gui")
-    if str(identity.get("AppVersion")) != catalog.app_version:
-        raise WriteRefused(
-            f"l'appareil est en {identity.get('AppVersion')}, le catalogue en "
-            f"{catalog.app_version} : identifiants de module positionnels, régénérer"
-        )
+    compatibility_errors = catalog_compatibility_errors(transport, catalog, plan)
+    if compatibility_errors:
+        raise WriteRefused(" · ".join(compatibility_errors))
 
     dialog = transport.properties("/Evil/API/RigSaveDialog")
     if dialog.get("displayDialog"):
