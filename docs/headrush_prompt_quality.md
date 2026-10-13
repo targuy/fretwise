@@ -64,8 +64,17 @@ liste non vide `blocks`, modules textuels, paramètres scalaires finis, listes
 textuelles de sources/intention, confiance autorisée et Program Change entier
 0–127. Les identifiants de schéma/appareil/firmware fournis doivent correspondre.
 Les champs facultatifs absents conservent leurs réparations historiques.
-Les erreurs deviennent `PromptError`, au lieu d'une erreur Python inattendue.
-`build_plan` et ses autres usages ne sont pas modifiés.
+Le contrat partagé refuse aussi les champs inconnus à chaque niveau : scènes,
+assignations, passages, presets ou slots imposés ne sont pas pris en charge par
+`fretwise.device.binding.v1`. Le refus indique le chemin concerné ; il ne retire
+pas la demande pour produire artificiellement un rig valide. Les métadonnées
+documentaires historiques (`sources`, `confidence`, `tone`, `why`) restent conservées.
+Les erreurs d'import deviennent `PromptError`. Le chargement CLI et `build_plan`
+appliquent également le contrat, avant de construire des opérations matérielles.
+Un import refusé ne remplace pas le rig déjà enregistré.
+
+Le [suivi de réalisation](headrush_implementation_status.md) distingue ce premier
+incrément des futurs contrats musicaux, scènes, inventaires et essais matériels.
 
 Les [tests dédiés](../tests/test_headrush_prompt_quality.py) confrontent les
 listes et bornes imprimées au catalogue et au convertisseur réels, importent

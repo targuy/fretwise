@@ -159,6 +159,25 @@ au runtime (priorité API) comme au nettoyage (`gears_supersede`).
 
 ---
 
+### Concevoir un rig HeadRush Core
+
+```powershell
+rtk pixi run headrush-studio
+```
+
+Dans **Conception**, copier le prompt puis importer la réponse JSON, ou employer
+le fournisseur IA explicitement configuré. La validation enregistre uniquement
+un binding de chaîne/paramètres compatible ; l'envoi au HeadRush reste une action
+séparée avec aperçu et confirmation.
+
+Si une réponse contient une fonction non compilée (par exemple `scenes`,
+`hardwareAssign`, un preset ou un slot imposé), l'import indique le champ refusé
+et conserve le rig enregistré. Corriger la proposition avant de réessayer :
+retirer une demande de scène ne crée pas les commandes correspondantes.
+Les scènes, groupes et commandes au pied suivent le
+[chantier de réalisation](headrush_implementation_status.md). Leur qualification
+matérielle et sonore reste distincte de la validation JSON.
+
 ## 5. Entraînement des modèles de doigtés
 
 Trois familles de modèles XGBoost→ONNX, consommées par `fretwise.ml` :

@@ -30,6 +30,11 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from fretwise.devices.headrush_core.binding_contract import (
+    BindingContractError,
+    decode_binding_json,
+    validate_binding_document,
+)
 from fretwise.devices.headrush_core.bindings import BindingStore
 from fretwise.devices.headrush_core.catalog import Catalog, load_catalog
 from fretwise.devices.headrush_core.client import (
@@ -132,16 +137,44 @@ def _rig_file(artist: str, title: str) -> Path:
 
 
 def _read_rig(artist: str, title: str) -> tuple[dict[str, Any] | None, str]:
-    """Return ``(binding, source)`` for a song: the store first, then the image."""
+    """Read a stored binding, refusing invalid files instead of falling back.
+
+    A present but invalid user file must not silently select a bundled rig with
+    another intention. Leave that file intact and expose its validation errors.
+    """
     key = gears_key(artist, title)
     for source, base in (("store", _store_dir()), ("image", _BUNDLED_DIR)):
         path = base / "rigs" / f"{key}.json"
         if not path.is_file():
             continue
         try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
+            document = decode_binding_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise HTTPException(
+                422,
+                {
+                    "code": "stored_rig_invalid",
+                    "detail": f"Rig enregistré illisible ou ambigu : {path.name}. "
+                    "Fichier conservé ; aucun rig de remplacement chargé.",
+                    "source": source,
+                    "errors": [
+                        str(exc) if isinstance(exc, BindingContractError)
+                        else "lecture JSON impossible"
+                    ],
+                },
+            ) from exc
+        errors = validate_binding_document(document)
+        if errors:
+            raise HTTPException(
+                422,
+                {
+                    "code": "stored_rig_invalid",
+                    "detail": f"Rig enregistré non conforme : {path.name}. "
+                    "Fichier conservé ; aucun rig de remplacement chargé.",
+                    "source": source,
+                    "errors": errors,
+                },
+            )
         if isinstance(document, dict):
             return document, source
     return None, ""
@@ -821,7 +854,14 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
         the instrument here.
         """
         try:
-            body = await request.json()
+            # Decode before Starlette can discard duplicate keys in an object
+            # response. Text-pasted bindings receive the same check in the parser.
+            body = decode_binding_json((await request.body()).decode("utf-8-sig"))
+        except BindingContractError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"code": "rig_refused", "detail": str(exc)},
+            )
         except Exception:
             raise HTTPException(400, "Invalid JSON body") from None
         if not isinstance(body, dict):

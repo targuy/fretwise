@@ -266,6 +266,7 @@ entre FretWise web et HeadRush Studio. Le binding reste `fretwise.device.binding
 | [`rig_ai/providers.py`](../src/fretwise/rig_ai/providers.py) | Appels bornés OpenAI Responses / Claude Messages et provenance des sources |
 | [`web/rig_ai_routes.py`](../src/fretwise/web/rig_ai_routes.py) | Autorisation, génération explicite, validation puis sauvegarde atomique sans commande instrument |
 | [`headrush_core/prompt.py`](../src/fretwise/devices/headrush_core/prompt.py) | Prompt commun texte/API et validation des réponses contre le catalogue |
+| [`headrush_core/binding_contract.py`](../src/fretwise/devices/headrush_core/binding_contract.py) | Contrat strict partagé par import, chargement et plan ; refus localisé des champs non compilés |
 | [`headrush_core/prompt_catalog.py`](../src/fretwise/devices/headrush_core/prompt_catalog.py) | Paramètres réellement importables, enums complètes et limites du catalogue |
 
 Configuration et frontière entre conformité JSON et qualification sonore :

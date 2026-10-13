@@ -91,6 +91,17 @@ def _generate_and_save(artist: str, title: str, guidance: str) -> dict[str, obje
                 )
                 break
             except PromptError as exc:
+                if not exc.repair_allowed:
+                    # Removing an unsupported scene/assignment is a change of
+                    # intention, not a technical repair of a model or parameter.
+                    raise HTTPException(
+                        422,
+                        {
+                            "code": "rig_refused",
+                            "detail": f"Réponse IA refusée : {exc}. "
+                            "Aucune correction supplémentaire ; aucun rig enregistré.",
+                        },
+                    ) from None
                 if attempt == 1:
                     # Neither rejected candidate is persisted or reflected to the UI.
                     raise HTTPException(

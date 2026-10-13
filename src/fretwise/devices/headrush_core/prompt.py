@@ -23,12 +23,18 @@ a document that writes into an amplifier cannot.
 from __future__ import annotations
 
 import json
-import math
+from copy import deepcopy
 
 # Existing binding documents contain heterogeneous JSON values. Runtime shape
 # checks below preserve that public API while rejecting malformed provider input.
 from typing import Any
 
+from fretwise.devices.headrush_core.binding_contract import (
+    BindingContractError,
+    decode_binding_json,
+    unsupported_binding_fields,
+    validate_binding_document,
+)
 from fretwise.devices.headrush_core.catalog import Catalog
 from fretwise.devices.headrush_core.chain import FREE_SLOTS, FROZEN_HEAD, REVERB_SLOT
 from fretwise.devices.headrush_core.plan import BINDING_SCHEMA_VERSION, GENERATED_PREFIX, build_plan
@@ -39,11 +45,14 @@ from fretwise.devices.headrush_core.prompt_catalog import (
     offered_modules,
 )
 
-_CONFIDENCE = frozenset({"high", "medium/high", "medium", "low", "unknown"})
-
 
 class PromptError(ValueError):
     """The pasted response is not a usable rig document."""
+
+    def __init__(self, message: str, *, repair_allowed: bool = True) -> None:
+        """Classify failures whose correction would risk discarding user intent."""
+        super().__init__(message)
+        self.repair_allowed = repair_allowed
 
 
 def _layout_rules() -> str:
@@ -138,7 +147,9 @@ def build_rig_prompt(
         "pour 300 ms, `-3` pour −3 dB. FretWise convertit.",
         "3. Respecte le profil de placement ci-dessous et les limites de l'importeur. "
         "La disponibilité de fichiers, les scènes et le routage parallèle ne sont "
-        "pas décrits par ce binding.",
+        "pas décrits par ce binding. Scènes, passages, groupes, footswitches, presets, "
+        "assets, routage et slots explicites ne sont pas compilés : n'ajoute aucun "
+        "champ pour les demander. Tout champ inconnu, même vide, fait refuser le document.",
         "4. Garde uniquement les blocs utiles, sans minimum. Vise au plus 9 blocs "
         "par sobriété, pas comme limite matérielle. Le CPU doit être mesuré sur le "
         "rig réel : le nombre de blocs ne permet pas de le prédire.",
@@ -228,6 +239,9 @@ def parse_rig_response(
     """
     document = _decode(raw)
     _validate_binding(document, catalog)
+    # Defaults must not mutate an existing caller-owned binding, including when
+    # catalog/placement validation rejects the proposed replacement below.
+    document = deepcopy(document)
 
     document.setdefault("schemaVersion", BINDING_SCHEMA_VERSION)
     device = document.setdefault("device", {})
@@ -249,63 +263,17 @@ def parse_rig_response(
     return document, list(plan.warnings)
 
 
-def _text_list(value: object, label: str) -> None:
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise PromptError(f"{label} doit être une liste de chaînes de texte")
-
-
 def _validate_binding(document: dict[str, Any], catalog: Catalog) -> None:
     """Check JSON shapes before the planner touches untrusted response fields."""
-    if "schemaVersion" in document and document["schemaVersion"] != BINDING_SCHEMA_VERSION:
-        raise PromptError(f"schemaVersion doit être {BINDING_SCHEMA_VERSION!r}")
-    for section in ("device", "rig", "song", "tone"):
-        if section in document and not isinstance(document[section], dict):
-            raise PromptError(f"{section} doit être un objet JSON")
+    unsupported = unsupported_binding_fields(document)
+    if unsupported:
+        raise PromptError("\n  - ".join(unsupported), repair_allowed=False)
+    errors = validate_binding_document(document, require_blocks=True)
+    if errors:
+        raise PromptError("\n  - ".join(errors))
     device = document.get("device", {})
-    for name, expected in (("deviceId", "headrush-core"), ("appVersion", catalog.app_version)):
-        if name in device and device[name] != expected:
-            raise PromptError(f"device.{name} doit être {expected!r}")
-    for section, names in (("rig", ("name",)), ("song", ("artist", "title")),
-                           ("tone", ("summary",))):
-        values = document.get(section, {})
-        for name in names:
-            if name in values and not isinstance(values[name], str):
-                raise PromptError(f"{section}.{name} doit être une chaîne de texte")
-    program_change = document.get("rig", {}).get("programChange")
-    if program_change is not None and (
-        isinstance(program_change, bool) or not isinstance(program_change, int)
-        or not 0 <= program_change <= 127
-    ):
-        raise PromptError("rig.programChange doit être null ou un entier entre 0 et 127")
-    if "confidence" in document and (
-        not isinstance(document["confidence"], str) or document["confidence"] not in _CONFIDENCE
-    ):
-        raise PromptError("confidence doit être high, medium/high, medium, low ou unknown")
-    if "sources" in document:
-        _text_list(document["sources"], "sources")
-    tone = document.get("tone", {})
-    for name in ("mustHave", "avoid"):
-        if name in tone:
-            _text_list(tone[name], f"tone.{name}")
-    blocks = document.get("blocks")
-    if not isinstance(blocks, list) or not blocks:
-        raise PromptError("blocks doit être une liste non vide d'objets JSON")
-    for index, block in enumerate(blocks):
-        label = f"blocks[{index}]"
-        if not isinstance(block, dict):
-            raise PromptError(f"{label} doit être un objet JSON")
-        if not isinstance(block.get("module"), str) or not block["module"].strip():
-            raise PromptError(f"{label}.module doit être un nom de module non vide")
-        if "why" in block and not isinstance(block["why"], str):
-            raise PromptError(f"{label}.why doit être une chaîne de texte")
-        params = block.get("params", {})
-        if not isinstance(params, dict):
-            raise PromptError(f"{label}.params doit être un objet JSON")
-        for name, value in params.items():
-            if not isinstance(name, str) or not isinstance(value, (str, int, float, bool)):
-                raise PromptError(f"{label}.params contient un nom ou une valeur non scalaire")
-            if isinstance(value, float) and not math.isfinite(value):
-                raise PromptError(f"{label}.params.{name} doit être un nombre fini")
+    if "appVersion" in device and device["appVersion"] != catalog.app_version:
+        raise PromptError(f"device.appVersion doit être {catalog.app_version!r}")
 
 
 def _decode(raw: str | dict[str, Any]) -> dict[str, Any]:
@@ -319,14 +287,18 @@ def _decode(raw: str | dict[str, Any]) -> dict[str, Any]:
         lines = [ln for ln in text.splitlines() if not ln.startswith("```")]
         text = "\n".join(lines).strip()
     try:
-        decoded = json.loads(text)
+        decoded = decode_binding_json(text)
+    except BindingContractError as exc:
+        raise PromptError(str(exc), repair_allowed=False) from exc
     except json.JSONDecodeError:
         # Preserve the existing manual paste workflow, including surrounding prose.
         start, end = text.find("{"), text.rfind("}")
         if start < 0 or end <= start:
             raise PromptError("aucun objet JSON trouvé dans la réponse collée") from None
         try:
-            decoded = json.loads(text[start : end + 1])
+            decoded = decode_binding_json(text[start : end + 1])
+        except BindingContractError as exc:
+            raise PromptError(f"JSON invalide : {exc}", repair_allowed=False) from exc
         except json.JSONDecodeError as exc:
             raise PromptError(f"JSON invalide : {exc}") from exc
     if not isinstance(decoded, dict):

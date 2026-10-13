@@ -129,8 +129,12 @@ appelle le fournisseur, valide les formes JSON puis les modules, paramètres et
 placements avec `parse_rig_response` / `build_plan`. Artiste et titre restent ceux
 de la demande. Un premier rejet par ce validateur peut déclencher **une seule correction
 technique automatique**, chez le même fournisseur et avec le même modèle, sans nouvelle
-recherche web. Un clic entraîne donc au maximum deux appels fournisseur, potentiellement
-facturés. Si la correction reste incompatible, réponse `422 rig_refused`, sans sauvegarde.
+recherche web. Cette correction vise les modules, paramètres et valeurs. Un champ
+inconnu ou non compilé (scène, assignation, preset, slot imposé…) ou une clé JSON
+dupliquée entraîne un refus immédiat `422 rig_refused`, sans second appel : retirer
+une intention ne constitue pas une correction technique. Un clic entraîne donc au
+maximum deux appels fournisseur, potentiellement facturés. Si la correction reste
+incompatible, réponse `422 rig_refused`, sans sauvegarde.
 Un changement concurrent du rig entraîne `409 rig_changed`, sans écrasement.
 Les écritures du binding sont atomiques ; la génération est sérialisée dans chaque
 processus serveur. Les erreurs fournisseur sont reformulées sans réponse brute.

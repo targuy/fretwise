@@ -23,6 +23,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from fretwise.devices.headrush_core.binding_contract import (
+    BINDING_SCHEMA_VERSION as BINDING_SCHEMA_VERSION,
+)
+from fretwise.devices.headrush_core.binding_contract import (
+    BindingContractError,
+    decode_binding_json,
+    validate_binding_document,
+)
 from fretwise.devices.headrush_core.catalog import BlockSchema, Catalog
 from fretwise.devices.headrush_core.chain import (
     Placement,
@@ -32,9 +40,6 @@ from fretwise.devices.headrush_core.chain import (
     validate_order,
 )
 from fretwise.devices.headrush_core.params import ParamError, device_value, format_display
-
-#: Schema id of the input document.
-BINDING_SCHEMA_VERSION = "fretwise.device.binding.v1"
 
 #: Reserved prefix. The applier refuses any rig whose name lacks it, so the blast
 #: radius on hand-made rigs is zero.
@@ -109,7 +114,10 @@ def load_binding(path: Path) -> dict[str, Any]:
     Raises:
         PlanError: The file is not a binding of the expected schema version.
     """
-    payload: Any = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        payload = decode_binding_json(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, BindingContractError) as exc:
+        raise PlanError(f"{path} : JSON invalide : {exc}") from exc
     if not isinstance(payload, dict):
         raise PlanError(f"{path} does not contain a JSON object")
     if payload.get("schemaVersion") != BINDING_SCHEMA_VERSION:
@@ -117,6 +125,9 @@ def load_binding(path: Path) -> dict[str, Any]:
             f"{path} is not a {BINDING_SCHEMA_VERSION} document "
             f"(found {payload.get('schemaVersion')!r})"
         )
+    errors = validate_binding_document(payload)
+    if errors:
+        raise PlanError("\n  - ".join([f"{path} : binding invalide", *errors]))
     result: dict[str, Any] = payload
     return result
 
@@ -140,6 +151,11 @@ def build_plan(binding: dict[str, Any], catalog: Catalog) -> Plan:
     Returns:
         A :class:`Plan`; inspect ``errors`` before applying it.
     """
+    errors = validate_binding_document(binding)
+    if errors:
+        return Plan(
+            rig_name="", program_change=None, app_version=catalog.app_version, errors=errors,
+        )
     rig = binding.get("rig") or {}
     name = str(rig.get("name", ""))
     declared = str((binding.get("device") or {}).get("appVersion", ""))
@@ -157,7 +173,8 @@ def build_plan(binding: dict[str, Any], catalog: Catalog) -> Plan:
     if declared and declared != catalog.app_version:
         plan.errors.append(
             f"le binding vise le firmware {declared}, le catalogue est {catalog.app_version} : "
-            "les identifiants de module sont positionnels, régénérer le catalogue"
+            "vérifier la correspondance du binding avec ce catalogue avant compilation ; "
+            "une différence de firmware ne suffit pas à imposer sa régénération"
         )
 
     entries = binding.get("blocks") or []

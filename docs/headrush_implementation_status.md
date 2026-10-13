@@ -1,0 +1,212 @@
+# HeadRush — suivi de réalisation et preuves
+
+> État initial audité le 13 octobre 2026, checkout `9bef4c41`.
+> P0 / jalon 1 : réalisé et validé localement le 13 octobre 2026.
+> Branche d'intégration : `codex/headrush-performance-p0`, issue de `9bef4c41`.
+> Ce document sépare code disponible, cible et qualification.
+> Aucun appel au HeadRush ou à un fournisseur IA exécuté pour cet audit.
+
+Références : [architecture de recherche](headrush_rig_research_architecture.md),
+[spécification de performance](headrush_performance_rigs_spec.md),
+[conception historique](headrush_core.md), [qualité du prompt](headrush_prompt_quality.md)
+et [fournisseurs IA](rig_ai_providers.md). Le domaine HeadRush reste distinct du
+contrat public M5. Les développements et validations passent par Pixi et Git.
+
+## 1. Matrice initiale confrontée au code
+
+**Disponible** signifie implémenté dans le code inspecté ; cela ne prouve ni
+déploiement ni qualification sur le firmware actuellement installé.
+**Partiel** indique un socle réutilisable avec une limite précise. **Absent**
+signifie non implémenté dans le flux HeadRush inspecté. **Inconnu** exige une
+preuve supplémentaire, sans valeur par défaut optimiste.
+
+Les lignes ci-dessous référencent le checkout initial ; les noms de fonctions
+restent les repères après évolution.
+
+| Capacité | État initial | Preuve et limite | Dépendance / suite |
+|---|---|---|---|
+| Recherche Web pendant la génération | Disponible | `rig_ai/providers.py:78–119` construit les outils de recherche ; `:206–299` collecte les résultats/citations natifs. Une URL ne prouve pas chaque affirmation. | Réutiliser les fournisseurs, ajouter preuves par affirmation. |
+| Contexte musical précis | Partiel | `prompt.py:74–86` reçoit artiste, titre, catalogue, rig existant et `guidance`. `web/rig_ai_routes.py:196–199` accepte seulement artiste/titre/consignes. | Dossier version, partie, arrangement et contraintes joueur. |
+| Données Guitar Pro dans le flux HeadRush | Absent | `web/rig_ai_routes.py:81` et `web/device_routes.py:503` construisent le prompt sans analyse GP. Les lecteurs existent indépendamment. | Jalon 2 : adaptateur structuré, sans réécrire les parsers. |
+| Extraction GP7/8 | Partiel | `parser/gpif_adapter.py:315–424` expose pistes/accordages/partie ; `:630–686` sections et tempo ; `:1773–1781` diagnostics dont reprises non dépliées. Aucun lecteur d'automations sonores RSE dans cette voie. | Porter limites par champ. Position écrite, occurrence jouée et timecode restent distincts. |
+| Extraction GP3/4/5 | Partiel | `parser/guitarpro_adapter.py:80–130` choisit une piste ; `:178–217` tempo par mesure et dynamique forcée à MF ; `:251–259` tempo d'en-tête. | Ne pas annoncer lecture de `mixTableChange` ni dynamique réellement extraite. |
+| Provenance persistée | Partiel | `web/rig_ai_routes.py:118–144` conserve les URLs dans le binding ; fournisseur/modèle/statut de recherche restent dans la réponse HTTP `generation`. | Contrat de preuves durable avec source, portée, contradictions, inconnues et producteur. |
+| Budget et correction IA | Partiel | `providers.py:92,109,116,150–175` borne sortie/recherche/délai ; `web/rig_ai_routes.py:84–114` autorise une correction technique. | Réutiliser ces bornes ; ajouter cache, reprise et invalidation par dépendance. |
+| Catalogue modèles/paramètres | Disponible | `catalog.py:248–282` lit ModuleTypes, catégories et métadonnées Patch. `params.py` valide les valeurs convertibles. | Catalogue distinct des presets, rigs et fichiers. |
+| Compatibilité après changement de firmware | Disponible | `compatibility.py:28–75` compare produit, table de modules et paramètres effectivement utilisés sans exiger égalité de firmware live. | Étendre seulement aux nouvelles capacités utilisées ; aucune régénération fondée sur la version seule. |
+| Noms de presets et disponibilité contextuelle | Partiel | `client.py:46–57` autorise `blockPresets` et `categoryBlocksFlags` comme lectures ; `build_catalog` ne constitue pas cet inventaire. | Jalon 3 : collecteur qualifié et identité ; nom seul = contenu inconnu. |
+| Inventaire des rigs | Partiel | `client.py:337–352` liste GUID/nom/couleur ; `snapshot.py:135` capture seulement le rig chargé. | Indexer exports et snapshots. Charger un autre rig est une mutation, exclue d'un inventaire passif. |
+| NAM, IR, clones et convolutions présents | Absent | `prompt_catalog.py:143` annonce absence d'inventaire des fichiers ; les sélecteurs texte non énumérés ne sont pas importables par `device_value`. | Résolution exacte des assets, empreinte, calibration et rôle ampli seul/chaîne complète. |
+| Plan de chaîne et paramètres | Disponible | `plan.py:133–240` résout modèles, placement et paramètres ; `chain.py:36–49` impose profil de slots. | Profil de placement FretWise, pas limite universelle du Core ; nouveaux layouts demandent contrat distinct. |
+| Rejet des options ignorées | Absent au départ | `prompt.py:257–308` vérifie formes connues sans fermer les objets ; `plan.py:143–225` ignore champs supplémentaires de performance et placement. | **Jalon 1 / H01 prioritaire** : rejet localisé avant stockage ou application, bindings valides préservés. |
+| Programmation scènes / footswitches | Absent | `plan.py` ne compile pas Hardware Assign ; `pusher.py:50` exclut `/Evil/Engine/FootSwitch` des racines d'écriture. | Qualification puis compilation de bypass simples ; conserver exclusion tant que contrat non qualifié. |
+| Capture des assignations | Disponible | `snapshot.py:36,45–62,135` capture FootSwitch ; son diff sert de preuve d'état. | Capturer ne prouve ni compréhension des enums ni persistance des scènes. |
+| Consentement et dérive matérielle | Partiel | `pusher.py:105–128` lie jeton aux opérations, puis compare ID/nom/ModuleTypes ; aucun paramètre ou FootSwitch dans `device_token`. | H10/H17 : préconditions complètes, comparaison à l'aperçu, nouvelle revue si dérive. |
+| Application, relecture, sauvegarde | Partiel | `pusher.py:293–315` applique puis relit chaîne/paramètres et peut sauvegarder. Aucun journal durable de reprise après réponse perdue. | H11/H12 : distinguer effectué/inconnu/persisté, relecture avant reprise ; aucune relance aveugle. |
+| Simulation musicale, groupes, conflits de presets | Absent | Aucun contrat de performance ni compilateur dédié dans `devices/headrush_core/`. | Jalons 4–7 après contrats d'intention et capacités. |
+| Jouabilité autonome et qualité sonore | Inconnu pour les futurs rigs | Aucun essai de scènes, commandes au pied ou audio dans cette session. | H12–H16 sur rig de test autorisé ; aucune mention « prêt à jouer » avant ces preuves. |
+
+## 2. Décisions et ordre de réalisation
+
+Un responsable unique intègre. Développement senior possède le contrat et son
+raccordement ; QA vérifie les entrées adverses et la non-régression ; métier
+vérifie l'intention musicale et les messages ; intégration vérifie Pixi, Git et
+les limites de livraison. Les rigs personnels et changements étrangers restent
+hors incréments.
+
+| Jalon demandé | Travail et condition de sortie | Dépendances | État |
+|---|---|---|---|
+| 1 — Fermer les faux succès (P0) | Contrat du binding existant fermé ; erreurs localisées ; aucune scène/assignation/option inconnue acceptée puis oubliée ; corpus valide conservé. | H01, routes import/génération et accès direct au plan. | Réalisé, preuves §5 |
+| 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | À réaliser |
+| 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | À réaliser |
+| 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | À réaliser |
+| 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | À réaliser |
+| 6 — Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | À réaliser |
+| 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | À réaliser |
+| 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | À réaliser |
+
+Les trois usages restent cibles : **Passages**, **Pédales et groupes**, **Mixte**.
+P0 n'ajoute aucun de ces comportements ; il empêche de les annoncer comme
+importés lorsque seul un rig statique est produit. Le premier MVP matériel peut
+être utile avec les modules actuels, sans attendre NAM.
+
+## 3. Plan de validation H01–H18
+
+Cette table indique les preuves à produire, pas des tests déjà réussis.
+
+| Cas | Preuve hors appareil | Preuve matérielle restante |
+|---|---|---|
+| H01 Champs ignorés | Refus localisé à chaque frontière : réponse LLM, import, plan, bibliothèque. Corpus existant valide. | Aucune pour le rejet. |
+| H02 Résidu solo | Couplet → Solo → Couplet retrouve tous les contrôles possédés. | Relecture et écoute des niveaux/queues. |
+| H03 Répétition libre | Solo direct, refrain → couplet et rappel répété déterministes. | Idempotence du rappel réellement adressé. |
+| H04 Effet libre | Conservation ou remise à zéro conforme à la politique. | Vérifier interactions scène/commande manuelle. |
+| H05 Groupes | Deux états explicites ; autres contrôles inchangés. | Alternance après commandes intercalées. |
+| H06 Chevauchement | Refus des propriétaires concurrents au MVP. | Aucun chevauchement autorisé sans qualification future. |
+| H07 Maintien | Refus des séquences sans sémantique qualifiée, dont release absent. | Appui/release et interactions réelles. |
+| H08 Adressage | Instance ≠ slot ≠ scène ≠ bouton ; résolution après déplacement. | Correspondance banque/mode/gestes. |
+| H09 Presets/assets | Dépendance absente, renommée ou homonyme refusée. | Présence et contenu exacts des dépendances. |
+| H10 Consentement | Tout changement des opérations invalide l'aperçu. | Plan appliqué identique au plan approuvé. |
+| H11 Panne partielle | Panne injectée après chaque mutation, réponse perdue ; état incertain, pas de rejeu aveugle. | Relecture/récupération sur rig de test. |
+| H12 Persistance | Transport factice séparant RAM et stockage. | Sauver, charger ailleurs, recharger ; redémarrage seulement si autorisé. |
+| H13 Ressources | Résidents comptés même bypassés ; fichiers et contraintes Full/Lite. | DSP et compatibilité de chaîne observés. |
+| H14 Audio | Contrat distinct pour bypass, preset, scène, Doubling et changement de rig. | Niveau, clics, latence et queues mesurés séparément. |
+| H15 Autonomie | Aucun besoin réseau/LLM dans le plan de jeu. | Jeu avec FretWise déconnecté. |
+| H16 Jeu humain | Compter banques, gestes et utilitaires ; secours accessibles. | Passage rapide, erreur d'appui et retour libre. |
+| H17 Dérive | Mutation de paramètres/assignations après aperçu invalide préconditions. | Modification tactile avant application refusée. |
+| H18 Portée presets | Empreinte, contrôles indirects, propriétaire partagé ; refus si portée inconnue. | Pas d'écrasement implicite d'un preset partagé. |
+
+Pour le jalon 2, ajouter les cas de recherche de la spécification : bonne URL
+mais mauvaise version ; affirmation absente de la source ; copies d'une même
+interview regroupées ; RSE non lu et reprise non dépliée visibles comme limites ;
+deux guitares simultanées exigeant arrangement ; provenance révisée sans prétendre
+améliorer le son. Pour les jalons suivants : presets homonymes/absents, candidat
+impossible au pied, solo amélioré mais couplet dégradé, comparaison à niveau égal,
+invalidation ciblée après modification GP/preset/monitoring.
+
+## 4. Qualification matérielle et inconnues
+
+Les [notes officielles 5.2, p.3](https://cdn.inmusicbrands.com/Software/SGEE/52/READ%20ME%20-%20HeadRush%20Core%20Firmware%20Update%20Instructions%20v5.2.0.pdf#page=3)
+ont été relues le 13 octobre 2026 : deux captures NAM A2 Full par rig ou quatre
+A2 Lite via deux blocs doublés, avec prise en charge des métadonnées de
+calibration. Ce plafond constructeur ne démontre ni la présence des fichiers
+ni le contrat API du Core de l'utilisateur, ni un budget DSP garanti.
+
+La [FAQ constructeur, scènes et presets de blocs](https://support.headrushfx.com/en/support/solutions/articles/69000844379-headrush-core-frequently-asked-questions)
+confirme leur existence et la réutilisation des presets entre rigs. Elle ne
+qualifie pas les propriétés HTTP, l'adressage direct du deuxième état ou
+l'empreinte des contenus. Le manuel 5.2 reste la référence prévue par la
+spécification ; sa relecture Web a échoué pendant cet audit. Aucune affirmation
+supplémentaire n'en est présentée comme revérifiée ici.
+
+À isoler dans le profil de capacités : rappel direct versus alternance, mémoire
+d'alternance, geste momentané de groupe, portée de Doubling avec plusieurs blocs,
+mode/banque persistés ou transitoires, écrasements indirects d'un preset et
+préservation des queues par type de transition. Les observations historiques
+décrites dans `headrush_core.md` restent bornées à leur expérience d'origine.
+
+Alternative vérifiable tant que ces points restent inconnus : conception et
+simulation hors ligne ; rig statique via le contrat existant ; fiche de montage
+et prérequis explicites. Aucune simulation ne vaut une validation au pied.
+
+## 5. Journal d'incréments
+
+| Incrément | Décision | Preuves | Limites / prochaine étape |
+|---|---|---|---|
+| État initial — 2026-10-13 | Priorité H01 avant enrichissement du prompt ou des écritures. | Lecture code/configuration et sources constructeur ci-dessus. | Ni fournisseur IA appelé, ni HeadRush contacté, ni déploiement. |
+| P0 — 2026-10-13 | Contrat v1 fermé ; imports, plan et chargement refusent les options non compilées. Une correction IA ne peut pas supprimer silencieusement une fonction non prise en charge. | 458 tests ciblés réussis, dont 64 nouveaux cas P0 ; Ruff et mypy ciblés réussis ; contrôle navigateur et readiness local ci-dessous. | Non déployé. Aucun contact HeadRush ni appel fournisseur réel. Ensuite dossier musical/provenance et inventaire passif. |
+
+### P0 — contrat effectivement livré
+
+Le module [binding_contract.py](../src/fretwise/devices/headrush_core/binding_contract.py)
+est partagé entre import, chargement CLI, lecture du rig enregistré et construction
+du plan. Les champs acceptés restent ceux du format historique :
+
+- Racine : `schemaVersion`, `device`, `rig`, `song`, `tone`, `confidence`, `sources`, `blocks`.
+- `device` : `deviceId`, `appVersion` ; `rig` : `name`, `programChange`.
+- `song` : `artist`, `title` ; `tone` : `summary`, `mustHave`, `avoid`.
+- Bloc : `module`, `why`, `params` ; chaque paramètre est résolu contre le catalogue.
+
+Les champs descriptifs sont conservés comme documentation, sans effet matériel.
+Une fonction de performance n'est pas ajoutée à ce contrat : même `scenes: []`
+est refusé, avec le chemin concerné. Les formes invalides, valeurs non finies ou
+non représentables et clés JSON dupliquées sont refusées. Le décodage HTTP de
+l'import contrôle les doublons avant toute perte de clé par le lecteur JSON.
+Les réparations historiques des champs absents et noms de rigs restent disponibles.
+Les plans d'allocation Program Change sans blocs restent possibles ; un import
+de proposition musicale exige toujours une chaîne non vide.
+
+La génération IA peut encore corriger une erreur technique de module/paramètre,
+une seule fois. Un champ non supporté ou une clé dupliquée interrompt ce chemin :
+aucune suppression automatique de l'intention pour rendre la réponse acceptable.
+Si un fichier enregistré existe mais est invalide, sa lecture renvoie
+`422 stored_rig_invalid` ; aucun repli silencieux vers le rig embarqué et aucun
+écrasement du fichier. La liste des rigs reste un index descriptif, pas une
+validation complète de chaque fichier ; la lecture effective applique le contrôle.
+
+### Preuves exécutées
+
+- **64 nouveaux tests** : [contrat](../tests/test_headrush_binding_contract.py) et
+  [API](../tests/test_headrush_binding_api.py). Rejets racine/sections/blocs,
+  doublons texte/objet HTTP/fichier, préservation octet pour octet, absence de
+  remplacement par le bundle, réparation IA qui ne retire pas une scène,
+  cas Program Change seul et quatre fixtures de bindings historiques.
+- **458 tests de régression réussis** : cœur HeadRush, prompt, compatibilité,
+  import/API, Studio, images, fournisseurs simulés, préférences/secrets et UI.
+  Rapport local : `output/headrush-p0/pytest.xml` (hors Git).
+- **Ruff** : cinq modules Python modifiés et deux fichiers de tests, sans erreur.
+  **mypy strict** : cinq modules, `--follow-imports=silent`, sans erreur.
+  Ce résultat ciblé ne constitue pas une validation complète du dépôt.
+- **Pixi** : `pixi lock --check` réussi, aucune dépendance changée.
+- **Préflight serveur local** : Dockerfile/Compose inspectés ; application en
+  profil `server`, stockage temporaire et modèles ML requis ; `/health/ready`
+  renvoie `200`, `status: ready`, moteur `onnxruntime-cpu`, bundle
+  `fingering-production-2026-08-20`. Aucun conteneur de production modifié.
+- **Navigateur réel local** : Studio et formulaire partagés servis à
+  `127.0.0.1:8876`, stockage isolé, réseau sortant interdit dans le harness.
+  Import d'une chaîne valide augmentée de `scenes` : `422`, message
+  « Refusé : rien n'a été enregistré », chemin `scenes` affiché ; rig existant
+  conservé octet pour octet. Capture : `output/playwright/headrush-p0-refused.png`.
+  Images appareil neutralisées pendant ce contrôle ; aucune preuve d'affichage
+  des images live ou de disponibilité de l'instrument.
+- **Protection des travaux étrangers** : empreintes SHA-256 des deux fichiers
+  personnels initialement modifiés inchangées après tests ; ni ces fichiers ni
+  les artefacts de test ne font partie du commit. M5 inchangé.
+
+Relectures croisées : métier a confronté le contrat aux cinq rigs locaux valides
+(dont un personnel, lu seulement) ; QA a identifié et testé les pertes d'intention
+par réparation automatique et par doublons HTTP/stockage. Intégration a corrigé
+ces frontières avant validation finale.
+
+### Prochaine tranche concrète
+
+Jalon 2 : introduire `song.context.v1` et `research.evidence.v1` séparément du
+binding matériel. Première sortie : dossier local consultable avec identité de
+référence, empreinte GP, pistes/accordages/sections/tempos effectivement extraits,
+limitations RSE/reprises, provenance fournisseur et affirmations non encore
+étayées marquées comme telles. Réutiliser lecteurs et routes existants. Tester
+mauvaise version, copies d'une même source et données non extraites avant de
+transmettre ce dossier à la génération. Les scènes attendent leur profil de
+capacités ; aucune écriture FootSwitch n'est ouverte par P0.
+
+Les comptes rendus doivent conserver séparément : **contrat valide**, **plan
+applicable**, **état relu**, **persistance vérifiée**, **jeu/audio vérifiés**.
