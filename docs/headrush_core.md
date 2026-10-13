@@ -8,6 +8,13 @@
 > État du matériel au moment de la rédaction : firmware `5.1.0.2a63755`,
 > `DeviceName = HeadRush Core_3570`, 118 rigs, aucun `loadedProgMIDICC` assigné.
 
+**Étude firmware 5.2 (13 octobre 2026).** Pour les scènes par passage, les groupes
+d'effets et leurs footswitches, voir la
+[spécification des rigs de scène](headrush_performance_rigs_spec.md).
+Elle actualise les limites NAM et les queues d'effets, distingue les capacités
+matérielles de l'importeur actuel et définit les qualifications encore nécessaires.
+Les observations 5.1 ci-dessous restent historiques.
+
 **Implémentation actuelle (20 septembre 2026).** Le parcours disponible construit
 un prompt depuis le catalogue puis valide directement un binding ; le compilateur
 d'intention présenté ci-dessous reste une cible de conception. Le mode texte manuel
