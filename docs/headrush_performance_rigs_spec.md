@@ -5,6 +5,10 @@
 > Sources constructeur, playbook utilisateur et code FretWise ont été croisés.
 > Aucun rig ni réglage matériel n'a été modifié pour cette étude.
 
+Pour la recherche Web LLM, l'association Guitar Pro/presets et l'arbitrage
+entre architectures sonores, voir
+[la conception globale des rigs](headrush_rig_research_architecture.md).
+
 ## 1. Décision proposée
 
 FretWise doit concevoir un **rig jouable**, avec ses sons, ses transitions et ses
