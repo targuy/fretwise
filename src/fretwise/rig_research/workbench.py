@@ -139,6 +139,48 @@ class Workbench:
         )
         return {"artifact": record, "plan": plan, "simulation": simulate_performance(intent, [])}
 
+    def native_candidate(
+        self,
+        design_id: str,
+        candidate_id: str,
+        configuration_id: str,
+        resource_id: str,
+        *,
+        observations: tuple[Path, Path],
+        scene_journal: Path,
+    ) -> dict[str, object]:
+        """Prepare a local candidate preview; this method is not exposed by HTTP dispatch."""
+        from fretwise.rig_research.native_preparation import prepare_native_candidate
+
+        return prepare_native_candidate(
+            _doc(self.artifacts.load(design_id, kind="design")),
+            candidate_id,
+            configuration_id,
+            resources=_doc(self.artifacts.load(resource_id, kind="resources")),
+            catalog=self.catalog,
+            observations=observations,
+            scene_journal=scene_journal,
+        )
+
+    def native_intent(
+        self,
+        performance_id: str,
+        resource_id: str,
+        *,
+        observations: tuple[Path, Path],
+        scene_journal: Path,
+    ) -> dict[str, object]:
+        """Prepare an explicit loaded-rig intent; no song candidate is silently adapted."""
+        from fretwise.rig_research.native_preparation import prepare_native_intent
+
+        return prepare_native_intent(
+            _doc(self.artifacts.load(performance_id, kind="performance")),
+            resources=_doc(self.artifacts.load(resource_id, kind="resources")),
+            catalog=self.catalog,
+            observations=observations,
+            scene_journal=scene_journal,
+        )
+
     def evaluation(
         self,
         document: dict[str, object],

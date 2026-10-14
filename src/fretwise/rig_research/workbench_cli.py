@@ -104,6 +104,76 @@ def export_scene_evidence(journal: Path, output: Path) -> None:
     click.echo(f"{label} : {output}. Portée locale ; aucune qualification globale.")
 
 
+@rig_workbench.command("native-prepare")
+@click.argument("source_kind", type=click.Choice(["candidate", "loaded-rig"]))
+@click.argument("source_id")
+@click.option("--resource-id", required=True)
+@click.option("--candidate-id")
+@click.option("--configuration-id")
+@click.option(
+    "--observation",
+    multiple=True,
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--scene-journal", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path)
+)
+@click.option("--catalog", required=True, type=click.Path(exists=True, path_type=Path))
+@click.option("--store", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
+def prepare_native(
+    source_kind: str,
+    source_id: str,
+    resource_id: str,
+    candidate_id: str | None,
+    configuration_id: str | None,
+    observation: tuple[Path, ...],
+    scene_journal: Path,
+    catalog: Path,
+    store: Path,
+    output: Path,
+) -> None:
+    """Calculate a native preview from immutable local inputs; never contact a device."""
+    try:
+        if len(observation) != 2:
+            raise ValueError("Fournir exactement deux --observation")
+        if output.exists() or output.is_symlink():
+            raise ValueError("La sortie doit être un nouveau fichier")
+        _output_guard(output, catalog, scene_journal, *observation, store=store)
+        for proof in (scene_journal, *observation):
+            if output.resolve().is_relative_to(proof.resolve().parent):
+                raise ValueError("Choisir une sortie hors répertoires de preuves")
+        bench = Workbench(store, load_catalog(catalog))
+        pair = (observation[0], observation[1])
+        if source_kind == "candidate":
+            if candidate_id is None or configuration_id is None:
+                raise ValueError("--candidate-id et --configuration-id requis")
+            result = bench.native_candidate(
+                source_id,
+                candidate_id,
+                configuration_id,
+                resource_id,
+                observations=pair,
+                scene_journal=scene_journal,
+            )
+        else:
+            if candidate_id is not None or configuration_id is not None:
+                raise ValueError("Un rig chargé ne référence pas un candidat musical")
+            result = bench.native_intent(
+                source_id, resource_id, observations=pair, scene_journal=scene_journal
+            )
+        encoded = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        with output.open("x", encoding="utf-8") as stream:
+            stream.write(encoded)
+    except (ValueError, OSError, DeviceError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    label = (
+        "Préparation refusée" if result["status"] == "refused" else "Aperçu calculé hors appareil"
+    )
+    click.echo(f"{label} : {output}. Non appliqué ; aucune autorisation ni qualification globale.")
+
+
 def _output_guard(output: Path, *sources: Path, store: Path | None = None) -> None:
     target = output.resolve()
     if any(target == source.resolve() for source in sources):

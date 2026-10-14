@@ -184,3 +184,44 @@ Le parent `unknown` est conservé ; le rapport ne le transforme pas en succès.
 
 Les artefacts personnels restent hors Git. Le parcours de développement a été
 vérifié localement ; il ne constitue pas un déploiement sur mblanche.
+
+### Préparation native locale depuis l'atelier
+
+`native-prepare` relie les intentions de l'atelier aux observations archivées et
+aux preuves de scènes auditées. Elle ne contacte pas le Core. Deux origines
+restent distinctes : un candidat musical déjà enregistré, ou une intention
+avancée explicite décrivant le rig chargé. Aucun candidat n'est remappé en silence.
+
+```powershell
+pixi run --frozen -e dev fretwise rig-workbench native-prepare candidate ID_DESIGN --candidate-id ID_CANDIDAT --configuration-id ID_CONFIGURATION --resource-id ID_INVENTAIRE --observation capture-1.json --observation capture-2.json --scene-journal journal-scenes.json --catalog catalogue.json --store recherche --output apercu-natif.json
+pixi run --frozen -e dev fretwise rig-workbench native-prepare loaded-rig ID_INTENTION --resource-id ID_INVENTAIRE --observation capture-1.json --observation capture-2.json --scene-journal journal-scenes.json --catalog catalogue.json --store recherche --output apercu-natif.json
+```
+
+Les identifiants désignent des artefacts immuables de l'atelier : `design`,
+`performance` et `resources`. Les observations sont deux fichiers locaux complets
+et stables ; elles ne prouvent pas l'état actuel du Core. Le journal est celui du
+suivi des deux derniers appuis, dont la chaîne de preuves est entièrement réauditée.
+Une nouvelle lecture et un accord exact resteraient nécessaires avant application.
+Cette commande locale n'est pas exposée par le dispatch HTTP de l'atelier.
+
+L'aperçu `headrush.native-preparation.v1` conserve les empreintes des entrées,
+la portée appareil/firmware/rig, les commandes sémantiques et leur couverture :
+assertion de conformité, changement proposé avec valeur avant/après, ou refus
+localisé. Une commande déjà satisfaite ne crée pas d'écriture artificielle.
+Ces changements décrivent des différences de propriétés ; ils ne qualifient
+ni leur regroupement en requêtes HTTP ni l'atomicité d'une future application.
+Un refus rend l'ensemble refusé, sans liste d'opérations partiellement applicable.
+La sortie doit être nouvelle et extérieure au stockage et aux répertoires de preuves.
+
+Premier périmètre : configuration observée de Scratch, bypass Amp.On au slot 3,
+deux scènes 7/8 et boutons physiques 2/3. `preserve_current` conserve l'accès
+observé ; il n'invente ni mode natif ni confirmation visuelle de la banque A.
+Les changements de placement, paramètres, presets, assets, groupes ou gestes
+hors de cette portée sont refusés. Le plan de base d'un candidat est recalculé
+depuis son binding et le catalogue pour détecter les incohérences.
+
+Cet aperçu n'est ni un profil matériel qualifié, ni une autorisation, ni un plan
+accepté par l'exécuteur matériel. `prepared_offline` signifie seulement calcul
+local complet dans ce sous-ensemble ; `nativeReady`, `authorizationReady`,
+`hardwareQualified`, `persistenceQualified` et `audioQualified` restent false.
+Une intention QA sur rig chargé ne constitue pas une adaptation sonore d'un morceau.

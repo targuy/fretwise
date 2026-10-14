@@ -64,7 +64,7 @@ hors incréments.
 | 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | Réalisé localement, preuves §6 ; recherche modulaire et appel OpenAI explicite intégrés §7 |
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
-| 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil |
+| 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil ; préparation native locale raccordée à l'atelier dans le sous-ensemble observé |
 | 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Réparation RAM, appuis OFF → ON → OFF et persistance après sauvegarde/rechargement observés sur Scratch ; audio, autonomie et qualification globale non clôturés |
 | 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
@@ -928,6 +928,58 @@ ou redémarrage n'a été effectué. Les indicateurs globaux `nativeReady`,
 
 **Scratch est désormais enregistré avec la configuration QA, ampli OFF.** Son
 ancienne version n'a pas été restaurée, conformément au plan approuvé.
+
+### Préparation native raccordée aux intentions de l'atelier
+
+`native_preparation.py`, les méthodes locales `Workbench.native_candidate` /
+`native_intent` et la commande `native-prepare` relient désormais intention,
+ressources, catalogue, deux captures locales et chaîne de preuves de scènes.
+Le [guide de l'atelier](headrush_workbench.md) décrit les deux origines distinctes.
+Le plan sémantique existant est réutilisé ; aucun ancien module épinglé aux essais
+matériels ni aucun contrat public de M5 n'a été modifié.
+
+Le rapport séparé `headrush.native-preparation.v1` couvre chaque commande par
+une assertion vérifiée, une différence de propriété proposée, ou un refus.
+Une configuration conforme ne produit pas d'écriture artificielle. Une paire
+de colonnes entièrement neutres peut produire les six différences nécessaires
+aux scènes observées ; cela ne qualifie ni six PUT séparés ni leur atomicité.
+Tout refus supprime les opérations proposées et la configuration attendue,
+et marque toutes les couvertures refusées. Aucune application partielle.
+
+Les preuves restent limitées au même appareil/firmware/rig et à Amp.On slot 3,
+avec les accès et libellés observés. L'état initial doit déjà correspondre aux
+captures. Une position d'ampli ou un layout incompatibles dans un candidat sont
+refusés sans remappage implicite. Le plan de base est recalculé depuis le binding
+et comparé ; les méthodes de placement restent refusées, même à valeur égale.
+`preserve_current` conserve l'accès, sans affirmer un mode natif ou une banque
+visuellement constatée. Aucun preset, groupe, NAM, changement de gain/niveau ou
+effet indirect n'est promu par ces seules preuves.
+
+Validation exécutée : **138 tests réussis** (19 nouveaux fonctionnels, 91
+régressions atelier/CLI, 28 QA indépendants), Ruff et mypy strict propres ;
+relecture métier favorable. Les adverses couvrent faux rapports de preuve,
+dérive/colonnes mixtes, contrôles aliasés, boutons inversés, basePlan falsifié,
+modification de fichiers pendant le calcul et sortie CLI protégée. Préflight
+Docker/Compose/Pixi effectué ; contrôle local readiness réussi séparément.
+Le dispatch HTTP n'expose pas cette commande à chemins locaux. Aucun déploiement.
+
+Démonstration CLI hors appareil sur les captures réelles H12 archivées :
+`output/headrush-workbench/native-preparation-real/preview.json`.
+Résultat `prepared_offline`, origine `loaded_rig`, **sept assertions, zéro
+opération et zéro refus** : la configuration demandée est déjà présente.
+Empreinte de revue : `3ac771bea1963d283e9cd8f248387a4a48ae9942270a10e9734bb88dfdd3eb12`.
+Les captures sont explicitement des fichiers fournis, horodatés 14:44:45–46 Paris,
+pas des lectures fraîches. Cette intention QA n'est pas un candidat American Idiot.
+Les indicateurs d'application, autorisation et qualification restent false.
+Un exécuteur matériel consommant ces propositions reste à intégrer et qualifier.
+
+Le musicien a indiqué une Fender Telecaster ’72 Thinline et une enceinte de
+monitoring reliée au Core ; la position du sélecteur reste inconnue. Le protocole
+humain `output/headrush-workbench/post-reload-listening-review.md` est préparé
+et relu : quatre appuis ON → ON → OFF → OFF, dix lectures maximum, aucun autre
+effet. Il couvre un sous-cas H03 et des constats sonores qualitatifs, pas H03
+général ni H15. Au terme de cet incrément, l'accord est demandé et l'essai
+n'est pas exécuté. Aucune nouvelle mutation du Core après H12.
 
 ### Sorties restant à qualifier
 
