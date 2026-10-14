@@ -507,3 +507,24 @@ une réutilisation automatique. H12 et les observations natives restent limités
 à leurs constats. Tous les indicateurs globaux de qualification restent false.
 
 Compte rendu : `output/headrush-workbench/post-reload-listening-result.md`.
+
+#### Suite corrigée : ON répété corroboré, alternances non dénombrées
+
+La revue distincte `ecb20c1a3310a0bb8cbe49c1f830a94ff367ecf93473ac3b458f171b0bd4d96b`
+est ensuite autorisée pour ON4→OFF3→OFF3, trois gestes et huit captures maximum.
+Deux lectures de départ retrouvent ON. Le rappel ON4 confirmé par le musicien
+est corroboré à 17:42:33–34 Paris, sans différence avec le préflight hors temps/CPU.
+Le retour sans clic ni retard reste qualitatif, sans mesure de latence.
+
+Après la consigne OFF3, la première lecture à 17:46:04 Paris retrouve exactement
+ON. Arrêt immédiat, cinq captures au total, sans deuxième lecture OFF ni dernière
+consigne. Le musicien précise avoir alterné plusieurs fois OFF et ON, avec
+changement sonore. Nombre total de gestes et dernier bouton inconnus ; le
+contrôle d'un OFF isolé et le respect du budget ne sont donc pas établis.
+Cette lecture ON ne démontre pas une panne du rappel OFF.
+
+L'interprétation antérieure d'un OFF unique est conservée en archive, remplacée
+par cette clarification dans le journal courant. Aucune écriture logicielle,
+sauvegarde, chargement ou déconnexion. L'essai reste `stopped`, qualifications
+globales false ; les preuves H12 et historiques restent inchangées.
+Compte rendu : `output/headrush-workbench/post-reload-listening-corrected-result.md`.

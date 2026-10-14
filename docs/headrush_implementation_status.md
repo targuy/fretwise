@@ -1012,8 +1012,24 @@ Une nouvelle séquence distincte ON4→OFF3→OFF3 a reçu un accord explicite s
 revue `ecb20c1a3310a0bb8cbe49c1f830a94ff367ecf93473ac3b458f171b0bd4d96b`.
 Budget propre : trois gestes, huit captures, aucune mutation logicielle,
 sauvegarde, chargement ou déconnexion. Ses deux lectures initiales retrouvent
-exactement ON stable. La première consigne ON4 répétée est émise ; son constat
-humain reste attendu. Aucun succès de cette nouvelle séquence n'est encore déclaré.
+exactement ON stable. Le rappel ON4, déclaré court et relâché, est corroboré
+à 17:42:33–34 Paris par deux captures identiques au préflight hors temps/CPU.
+Le musicien décrit alors une absence de clic et de retard ; ce retour qualitatif
+ne démontre pas un changement sonore isolé lors de ON→ON.
+
+Après la consigne OFF3, la première lecture à 17:46:04 Paris retrouve exactement
+ON. La garde arrête la séquence sans deuxième lecture OFF ni dernière consigne.
+Le musicien précise ensuite avoir alterné plusieurs fois les deux boutons,
+avec changement sonore. Le nombre réel et le dernier geste sont inconnus :
+l'ancienne interprétation d'un OFF unique est remplacée dans le journal courant,
+et sa version antérieure reste archivée. ON est compatible avec ces alternances ;
+aucune panne du rappel OFF n'est établie.
+
+Bilan : cinq captures sur huit, un premier geste isolé confirmé puis plusieurs
+gestes non dénombrés ; respect du budget de trois gestes non établi. Aucun
+chargement, sauvegarde ou changement logiciel. L'essai corrigé reste `stopped`.
+Compte rendu : `output/headrush-workbench/post-reload-listening-corrected-result.md`.
+Un contrôle séparé limité à OFF puis OFF est préparé, sans autorisation acquise.
 
 ### Invalidation ciblée d'une preuve d'accès contestée
 
@@ -1061,7 +1077,8 @@ maintenant exécutée et vérifiée sous la revue de réparation v3. Les deux
 étiquettes sont physiquement confirmées et le premier appui OFF est corroboré
 par les lectures, mais le suivi s'est arrêté sur la variation de `dirty`.
 La campagne historique `scene_finish` a corroboré ON puis OFF ; elle ne valide
-plus le repérage physique 2/3. La nouvelle séquence corrigée reste en cours.
+plus le repérage physique 2/3. La nouvelle séquence corrigée reste arrêtée après
+le rapport d'alternances multiples ; OFF isolé et répétition restent à corroborer.
 Les anciens journaux `unknown` sont conservés ; le lecteur ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.
