@@ -629,9 +629,31 @@ porte l'empreinte
 Compilation des preuves réelles et validation du lanceur : aucune erreur,
 aucun contact matériel. L'adaptateur ne permet que les deux payloads ordonnés,
 une fois chacun ; perte de réponse ou dérive donne `unknown` sans compensation.
-Ce plan reste **non autorisé et non exécuté**. Le lecteur des trois appuis se
-prépare séparément pour les nouvelles assignations 7/8 ; l'accord v2 n'est pas
-transposé implicitement à ces nouvelles cibles.
+Ce plan reste **non autorisé et non exécuté**. L'accord v2 n'est pas transposé
+implicitement aux nouvelles cibles 7/8.
+
+Le lecteur accepte désormais une campagne issue uniquement d'un journal de
+réparation réel, vérifié et complet. Ses deux références initiales doivent être
+les dernières captures après la seconde écriture ; aucun état synthétique ou
+ancien journal `unknown` ne peut les remplacer. Les positions physiques des
+deux noms restent à relever après réparation, avant tout appui.
+
+La suite commune du lecteur passe **134 tests** : 73 existants et 61 nouveaux
+(31 fonctionnels, 30 QA indépendants), avec Ruff et mypy strict propres.
+Rapport : `output/headrush-workbench/pytest-scene-repaired-witness-final.xml`.
+L'enveloppe nouvelle conserve chaque variation de `LastScene` dans {-1, 6, 7},
+et des vingt booléens `SceneActive1..10` / `FootSwitchOn1..10`, sans leur prêter
+une sémantique qualifiée. Les autres champs restent gardés, sauf Amp.On attendu,
+horodatage et charge CPU. Le lecteur ne réalise aucune écriture.
+
+Deux nouvelles lectures à **08:41:52 UTC (10:41:52 Paris)** confirment exactement
+l'état post-retrait : Scratch modifié, ampli OFF, même empreinte stable.
+Preuves : `output/headrush-workbench/passive/scenes-removed-20261014T084152Z/`.
+La revue `output/headrush-workbench/scene-repair-review.md` regroupe les deux
+écritures et les trois appuis conditionnels pour un nouvel accord unique.
+En cas de réussite complète, Scratch restera modifié en mémoire, ampli OFF.
+Aucun chargement, sauvegarde, discard, retour à Yesterday ou changement de
+banque/mode n'est inclus ; aucune qualification globale n'est déclarée.
 
 ### Sorties restant à qualifier
 
@@ -644,9 +666,11 @@ ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
 Scratch a été observé ; le plan des deux scènes vise désormais Amp.On au slot 3,
 avec valeurs avant/après et inverse exacts, sans changement de modèle ou preset.
-L'accord v2 pour les trois appuis courts OFF/ON/OFF est acquis et aucun de ces
-gestes n'a été consommé. Les deux étiquettes manquent à l'écran principal ; leur
-placement dans Hardware Assign reste à relever avant tout appui. Un suivi séparé en lecture seule est
-préparé ; il conserve l'ancien journal `unknown` et ne restaure pas l'appareil.
+Les trois appuis prévus sous v2 n'ont pas été consommés, mais le retrait manuel
+a invalidé leur état de référence. La remise en place sur 7/8 et le nouveau
+suivi OFF/ON/OFF sont préparés et testés ; ils attendent un accord distinct.
+Après réparation, les deux étiquettes doivent être réellement visibles sur
+deux boutons centraux avant tout appui. L'ancien journal `unknown` est conservé ;
+le lecteur ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.
