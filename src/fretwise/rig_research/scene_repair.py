@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import time
@@ -67,6 +68,7 @@ BUDGETS = {
     "postSeconds": 8,
 }
 SETTLE_INTERVAL_SECONDS = 0.25
+logger = logging.getLogger(__name__)
 
 
 class SceneRepairTransport(Protocol):
@@ -561,6 +563,8 @@ def apply_scene_repair(
             )
             _event(record, "unknown", deepcopy(record["failure"]))
             _persist(path, record)
+            # Persist the terminal proof before logging; added context is only stage/index.
+            logger.exception("Scene repair stopped (stage=%s, operation=%d)", stage, index)
             if not isinstance(exc, Exception):
                 raise
         return deepcopy(record)

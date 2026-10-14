@@ -677,6 +677,45 @@ avec les captures fraîches et le lien vers l'essai arrêté sans écriture :
 Elle n'est pas exécutée ; la revue initiale imposant l'arrêt sans répétition,
 un nouvel accord est requis pour recommencer cet essai précis.
 
+### Deuxième arrêt avant écriture et diagnostic des exceptions
+
+Après accord explicite pour recommencer, l'essai du **14 octobre à 09:05:29 UTC
+(11:05:29 Paris)** s'arrête également avant la première capture : une lecture
+tentée, zéro PUT, zéro chargement, zéro geste, aucune opération en attente.
+Journal terminal conservé sous
+`output/headrush-workbench/passive/scene-repair-journals/34de710fbcfc475e02cac4eaea10a52b1e87482d6df900316a242b24d13ee778/journal.json`.
+
+Le contrôle complet avec verrou, vérification des preuves et archivage passe
+ensuite en lecture seule à 09:07:11 UTC : 28 GET, deux captures conformes.
+Le lanceur exact, dont l'appel d'exécution est remplacé par ce seul contrôle,
+passe aussi à 09:08:36 UTC. L'audit QA rejoue le chemin complet hors ligne et
+atteint la garde validée avant l'écrivain factice volontairement interdit.
+Aucun défaut déterministe n'est reproduit ; les deux causes réelles restent
+inconnues. Les délais proches de 2,7 secondes ne prouvent pas un timeout.
+
+Preuves : `output/headrush-workbench/passive/guard-diagnostic-20261014T090711Z/`
+et `output/headrush-workbench/passive/launcher-diagnostic-20261014T090836Z/`.
+Ces diagnostics ne réservent ni ne reprennent une réparation.
+
+Le correctif local ajoute seulement une journalisation d'exception avec cause
+et pile, **après** enregistrement du journal terminal. Aucun contrôle, schéma,
+budget, appel natif ou comportement de reprise n'est modifié. Le contexte ajouté
+est limité à étape/index ; les messages d'exception ne sont pas présentés comme
+bornés ou expurgés. Ils restent dans les journaux locaux.
+
+Validation : suite commune de **199 tests réussis**, puis **66 tests de réparation
+réussis sur la version finale**, incluant quatre tests de diagnostic et la panne
+d'un gestionnaire de logs. Ruff et mypy strict propres. Les 134 tests du lecteur
+appartiennent à la suite commune ; le dernier ajustement déplace seulement le
+log après l'enregistrement terminal. Aucun déploiement web n'est concerné.
+
+Une troisième proposition conserve les mêmes deux écritures et les trois
+appuis conditionnels, avec le diagnostic corrigé et deux lectures complètes
+de préflight immédiatement avant l'essai. Un préflight non conforme arrête
+avant toute réservation ou écriture. Aucune troisième tentative n'est exécutée.
+Revue : `output/headrush-workbench/scene-repair-review-v3.md` ; accord distinct
+requis conformément à l'arrêt sans répétition des revues déjà approuvées.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
