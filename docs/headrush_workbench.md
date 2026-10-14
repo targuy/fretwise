@@ -1,0 +1,163 @@
+# Atelier HeadRush : conception, simulation et retours d'écoute
+
+L'atelier `/headrush-workbench` prolonge le [dossier musical](headrush_musical_dossier.md)
+dans FretWise web et HeadRush Studio. Il conserve les variantes et refuse toute
+option qu'il ne sait pas interpréter. Références : jalons 3–8 de
+l'[architecture de recherche](headrush_rig_research_architecture.md),
+[spécification de performance et H01–H18](headrush_performance_rigs_spec.md).
+
+## Parcours utilisateur
+
+1. Ouvrir `/headrush-research`, choisir version, rôle et piste source puis suivre
+   « Concevoir les sons et commandes au pied ». Les autres pistes sont omises
+   explicitement : aucune reconstitution automatique d'une production multipiste.
+2. Préparer les demandes de recherche modulaires et importer une réponse, ou
+   lancer explicitement OpenAI avec la configuration déjà enregistrée.
+   Une nouvelle recherche produit une nouvelle variante du dossier.
+3. Examiner l'inventaire. Le catalogue local ne découvre pas les fichiers du
+   Core. Importer au besoin un inventaire passif ou des exports dont le contenu
+   est connu. Voir [contrat de ressources](headrush_resources.md).
+4. Renseigner guitare, micros, monitoring et nombre de gestes accepté. Choisir
+   scènes par passage, pedalboard libre ou combinaison des deux. Définir les
+   blocs actifs par passage, les effets facultatifs, les intentions et critères
+   d'écoute. Les réglages du catalogue sont des propositions, pas les réglages
+   attestés de l'artiste.
+5. Comparer les contrastes demandés à une variante simplifiée lorsque des effets
+   facultatifs existent. Examiner erreurs, compromis, configurations, matrice
+   des scènes et gestes. Simuler les boutons dans l'ordre puis hors ordre.
+6. Exporter le dossier de qualification. Il identifie les preuves manquantes ;
+   il n'autorise pas l'application. Les scènes physiques, le DSP, les transitions
+   audio et la persistance demandent la [campagne sur appareil](headrush_hardware_qualification.md).
+7. Après une écoute réelle, consigner les résultats par passage et les conditions
+   utilisées. L'historique préserve les variantes préférées et expose les
+   régressions ; il ne calcule aucun pourcentage de fidélité.
+
+Les noms, commentaires et réponses externes sont rendus comme texte. Les routes
+sont réservées à l'opérateur autorisé ; la garde administrateur s'applique avant
+lecture du corps et accès au stockage en mode multi-utilisateur.
+
+## Contrats et responsabilités
+
+| Contrat | Fonction | Limite explicite |
+|---|---|---|
+| `device.resources.v1` | Modèles, presets, rigs, assets et profil de capacités | Disponibilité et contenu connu distincts de qualification physique |
+| `tone.brief.v1` | Contraintes joueur, fonctions sonores et passages | Repères occurrence/timecode déclarés par l'utilisateur, jamais présentés comme extraits du GP |
+| `tone.candidates.v1` | Architectures, configurations, comparaison et dépendances | Candidats hors appareil ou à réviser ; aucune qualité sonore prouvée |
+| `performance.intent.v1` | Instances, contrôles, scènes, groupes, états et commandes | Aucun champ inconnu accepté ; gestes non pris en charge refusés |
+| `performance.plan.v1` | Commandes complètes, chemins sources et aperçu | Un mapping importé ne s'autoqualifie pas comme matériel |
+| `performance.simulation.v1` | État après chaque action | Ni audio ni effet réel sur appareil |
+| `rig.research.request.v1` / `rig.research.result.v1` | Prompts modulaires, portée, provenance et budgets | Source retournée ne prouve pas affirmation étayée |
+| `rig.evaluation.v1` | Observations par passage dans des conditions précises | Préférence déclarée, pas mesure objective automatique |
+
+Le générateur courant matérialise les presets de départ dont les valeurs natives
+et contrôles affectés sont connus. Les réglages explicites prennent priorité.
+Un preset incomplet ou un effet indirect non représentable empêche une conclusion
+positive. Les assets sélectionnés doivent correspondre au modèle et aux identités
+de l'inventaire ; calibration, rôle et ressources résidentes restent contrôlés.
+L'affectation native des fichiers et les variantes NAM ne sont pas qualifiées
+par leur seule présence dans un candidat.
+
+La génération automatique produit des scènes de **bypass**. Une demande non
+neutre de caractère de gain ou de mise au premier plan reçoit un diagnostic
+`needs_revision` tant que des contrôles adéquats ne l'expriment pas. Activer une
+saturation ne démontre pas un boost de volume. L'intention avancée peut décrire
+des paramètres, sélecteurs et effets de presets explicitement ; leur mapping
+natif requiert toujours des preuves indépendantes.
+
+Le placement et les valeurs utilisent le catalogue et le planificateur existants.
+Les états initiaux sont explicites. Une case « actif » au premier passage dirige
+le bypass initial ; une valeur `On` importée qui la contredit est refusée.
+Plusieurs configurations sont proposées si les accès demandés ne tiennent pas
+dans la disposition choisie. Le coût d'un changement de rig ou de banque reste
+inconnu tant que les gestes physiques ne sont pas qualifiés ; il n'est pas
+considéré inférieur au budget de gestes par défaut.
+
+## Contrôles, scènes et conflits
+
+Chaque contrôle appartient à `scenes`, `fixed` ou `group:<id>`. Une scène énumère
+tous les contrôles qu'elle possède et conserve explicitement les autres.
+Un groupe possède deux vecteurs complets ON/OFF. Les paramètres indirectement
+écrasés par un preset ou un sélecteur participent à la validation des propriétaires.
+Les cycles et conflits transitifs sont refusés.
+
+Une assignation associe banque, bouton et geste à une cible. La simulation d'un
+bouton vérifie la banque active. Les rappels directs de scène et les actions de
+groupe constituent aussi des commandes sémantiques explicites ; ils ne prouvent
+pas l'existence d'un accès physique identique.
+
+Le compilateur produit toutes les commandes attendues et leurs chemins de
+provenance. Un profil natif doit couvrir chacune d'elles et chaque assertion de
+relecture. Identité appareil, table de modèles, ressources, état observé et
+intention participent aux empreintes. Une source de qualification fiable est
+requise séparément du JSON fourni. Un profil de fixture reste une fixture.
+
+`execution.py` est un banc d'exécution **simulé uniquement** : sauvegarde durable,
+consentement lié à toutes les opérations et au choix de persistance, relecture
+avant/après chaque mutation, journal avant effet et arrêt sur dérive. Une réponse
+perdue ou interruption conserve `unknown`/`started` et interdit le rejeu.
+Réconcilier signifie relire, jamais répéter automatiquement une commande.
+Une sauvegarde simulée n'est déclarée persistée qu'après rechargement conforme.
+
+## Recherche, budgets et cache
+
+Trois modules séparent contexte musical, recherche documentaire et adaptation.
+Le paquet manuel est déterministe, limité à 96 Kio. Ses dépendances comprennent
+contexte, preuves et version des prompts. Les résultats importés sont limités à
+12 000 jetons déclarés, trois recherches et une réparation. Ces usages restent
+déclaratifs. La requête et le résultat complet sont conservés avec leurs empreintes.
+
+Le parcours automatique OpenAI réalise un seul appel explicite, sans réparation
+ni repli fournisseur ; le mode manuel enregistré reste inchangé. Le reçu durable
+précède l'appel et interdit sa répétition après état incertain, même après
+redémarrage. Identité du fournisseur, modèle choisi, métadonnées de sources et
+usage rapporté viennent du transport, pas du texte généré.
+
+Limites natives : 6 000 jetons de sortie, trois appels d'outil et délai de 180 s.
+Le total de 12 000 jetons est contrôlé **après** l'appel sur les compteurs retournés
+par le fournisseur : ce n'est pas un plafond dur de facturation sur le contexte
+Web ajouté. Un usage absent reste inconnu, jamais zéro. Les demandes identiques
+avec même modèle/prompts réutilisent le résultat ; une requête nouvelle constitue
+une nouvelle dépense potentielle. Aucun secret n'est conservé dans ces traces.
+
+Les affirmations générées restent `inferred`, `to_test` ou `unknown`, même avec
+une URL. Une mauvaise version, source absente ou vérification humaine inventée
+est refusée. Les preuves humaines antérieures ne sont pas écrasées par le modèle.
+
+## Historique et écoute
+
+Stockage immuable : `<research>/workbench/`. Empreinte intégrale, parent vérifié,
+schéma strict, anciennes variantes conservées. Les références d'inventaire exact
+permettent de rouvrir une variante sans adopter implicitement un autre état.
+
+La comparaison des dépendances distingue une nouvelle preuve documentaire d'un
+changement de contexte, ressources, joueur, intention ou producteur. Le premier
+exige une revue documentaire sans annoncer de gain sonore ; les autres rendent
+les conclusions concernées à revalider. Aucun ancien fichier préféré n'est remplacé.
+
+Les évaluations se rattachent à une variante, un candidat, une version, une partie
+et des passages existants. Seules les mêmes conditions déclarées sont regroupées :
+guitare, micros, monitoring, référence/version/partie et égalisation des niveaux.
+Les rigs et variantes restent identifiés dans le groupe et chaque régression.
+
+## CLI et API
+
+Toutes les commandes utilisent Pixi. L'interface CLI exécute les mêmes contrats
+que le web ; sorties hors stockage immuable et fichiers sources conservés.
+
+```powershell
+pixi run -e dev fretwise rig-workbench --help
+pixi run -e dev fretwise rig-workbench run resources request.json --catalog data/devices/headrush-core/catalog/5.1.0.2a63755.json --store output/research --output output/resources.json
+pixi run -e dev fretwise rig-workbench collect --host headrushcore.local --catalog data/devices/headrush-core/catalog/5.1.0.2a63755.json --preset-module Amp --output output/inventaire.json
+```
+
+Pour `resources`, `request.json` contient `{"document": null, "parentId": null}`.
+Les autres actions et champs exacts sont définis par `Workbench.dispatch` :
+`template`, `design`, `performance`, `simulate`, `evaluation`, `compare`,
+`listening`, `evaluations`, `qualification`, `research-request`, `research-import`,
+`research-run`.
+Les routes correspondantes utilisent `POST /api/devices/headrush/workbench/<action>`.
+`GET .../artifacts/<id>` et `GET .../history/<kind>` relisent les variantes validées.
+L'API de cet atelier n'expose aucun chargement, sauvegarde ou application matérielle.
+
+Les artefacts personnels restent hors Git. Le parcours de développement a été
+vérifié localement ; il ne constitue pas un déploiement sur mblanche.

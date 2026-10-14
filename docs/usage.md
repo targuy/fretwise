@@ -176,8 +176,12 @@ rtk pixi run fretwise rig-dossier morceau.gp --artist "Artiste" --title "Titre" 
 rtk pixi run fretwise rig-dossier morceau.gp --artist "Artiste" --title "Titre" --version "Studio 2001" --part "Guitare solo" --track-id 42 --output output/dossier-solo.json
 ```
 
-Le dossier reste indépendant du binding matériel et n'est pas encore transmis
-à la génération IA. [Contrats, stockage et limites](headrush_musical_dossier.md).
+Le dossier reste indépendant du binding matériel. Le lien **Concevoir les sons
+et commandes au pied** ouvre `/headrush-workbench` : recherche manuelle ou appel
+OpenAI explicite, inventaire, intentions par passage, candidats, simulation,
+historique et écoutes. [Guide de l'atelier](headrush_workbench.md) et
+[contrats du dossier](headrush_musical_dossier.md). La programmation physique
+reste soumise aux preuves et autorisations de la campagne de qualification.
 
 ```powershell
 rtk pixi run headrush-studio

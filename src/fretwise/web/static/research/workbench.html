@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Atelier HeadRush · FretWise</title>
+  <link rel="stylesheet" href="/headrush-research.css">
+  <script src="/headrush-workbench.js" defer></script>
+</head>
+<body><main class="workbench">
+  <a href="/headrush-research">← Dossier musical</a>
+  <p class="eyebrow">CONCEPTION HEADRUSH · ATELIER</p>
+  <h1>Du passage musical au geste au pied.</h1>
+  <p>Comparez des propositions, répétez leurs transitions en simulation et conservez vos écoutes.
+    La programmation et le résultat sonore sur le Core restent à qualifier.</p>
+  <p id="status" role="status" aria-live="polite"></p>
+  <section>
+    <h2>1. Référence et recherche</h2>
+    <label>Identifiant du dossier<input id="dossier-id" maxlength="64"></label>
+    <button id="load-dossier" type="button">Ouvrir le dossier</button>
+    <p id="reference"></p>
+    <div id="research-tools" hidden>
+      <button id="research-request" type="button">Préparer la recherche documentée</button>
+      <button id="research-run" type="button">Rechercher avec OpenAI configuré</button>
+      <p class="hint">Mode manuel : export des demandes pour votre outil de recherche, puis import de sa réponse.
+        Le bouton OpenAI transmet ce dossier dérivé avec la configuration existante ; le fichier Guitar Pro et ses notes complètes restent locaux.
+        Un seul appel, sans relance automatique. Budget total vérifié après réponse : le coût maximal n'est pas garanti.
+        Les citations proposées restent à vérifier.</p>
+      <details><summary>Demandes de recherche</summary><pre id="research-prompts"></pre></details>
+      <label>Réponse de recherche<input id="research-file" type="file" accept=".json,application/json"></label>
+      <button id="research-import" type="button">Vérifier et créer une variante du dossier</button>
+    </div>
+  </section>
+  <section id="resources-section" hidden>
+    <h2>2. Ressources disponibles</h2>
+    <p id="resources-summary"></p><ul id="resource-limits"></ul>
+    <details><summary>Importer ou examiner un inventaire</summary>
+      <p>Catalogue, presets de blocs, rigs et fichiers restent distincts. Un nom seul laisse son contenu inconnu.</p>
+      <label>Inventaire exporté<input id="resources-file" type="file" accept=".json,application/json"></label>
+      <button id="resources-import" type="button">Conserver cet inventaire</button>
+      <button id="resources-export" type="button">Télécharger l’inventaire</button>
+      <pre id="resource-details"></pre>
+    </details>
+  </section>
+  <section id="brief-section" hidden>
+    <h2>3. Sons, arrangement et contraintes</h2>
+    <p id="arrangement"></p>
+    <div class="grid">
+      <label>Guitare<input id="guitar" maxlength="500" placeholder="Modèle et accordage"></label>
+      <label>Micros<input id="pickups" maxlength="500" placeholder="Type et position"></label>
+      <label>Écoute / amplification<input id="monitoring" maxlength="500" placeholder="Casque, FRFR, ampli…"></label>
+      <label>Usage<select id="mode"><option value="passages">Scènes par passage</option><option value="pedals">Pedalboard libre</option><option value="mixed">Scènes et effets libres</option></select></label>
+      <label>Gestes acceptables par transition<input id="max-gestures" type="number" min="1" max="10" value="1"></label>
+      <label class="check"><input id="allow-banks" type="checkbox"> Accepter un changement de banque à qualifier</label>
+    </div>
+    <h3>Chaîne proposée</h3>
+    <p class="hint">Valeurs initiales tirées du catalogue : propositions à écouter. Les marqueurs Guitar Pro ne choisissent aucun matériel d’origine.</p>
+    <div id="blocks"></div>
+    <div class="actions"><select id="new-module" aria-label="Modèle à ajouter"></select><button id="add-block" type="button">Ajouter un bloc</button></div>
+    <h3>Intentions par passage</h3><div id="passages"></div>
+    <button id="add-passage" type="button">Ajouter un passage</button>
+    <div class="actions"><button id="generate" type="button">Comparer les architectures</button></div>
+  </section>
+  <section id="design-section" hidden>
+    <h2>4. Candidats et commandes</h2>
+    <p id="design-id"></p><div id="candidates"></div>
+    <label>Configuration à examiner<select id="configuration"></select></label>
+    <p id="config-status"></p><div id="scene-matrix" class="table-wrap"></div>
+    <h3>Commandes proposées au pied</h3><div id="assignments" class="table-wrap"></div>
+    <h3>Transitions et nombre de gestes</h3><div id="gestures" class="table-wrap"></div>
+    <h3>Répéter une séquence en simulation</h3>
+    <p class="hint">Cliquer un bouton affecté exige sa banque active. Le changement de banque simulé reste une hypothèse ergonomique à qualifier.</p>
+    <div id="simulation-buttons" class="actions"></div>
+    <button id="simulation-reset" type="button">Revenir à l’état initial</button>
+    <pre id="simulation-state"></pre>
+    <div class="actions">
+      <button id="export-design" type="button">Télécharger les candidats</button>
+      <button id="qualification" type="button">Exporter le dossier de qualification</button>
+    </div>
+    <details><summary>Aperçu complet et intention avancée</summary>
+      <p>Chaque commande conserve sa provenance. Groupes, sélecteurs et effets indirects des presets sont contrôlés.
+        Une intention valide ne prouve pas la correspondance des commandes natives sur le Core.</p>
+      <pre id="plan"></pre>
+      <label>Intention complète<textarea id="performance-json" rows="18" spellcheck="false"></textarea></label>
+      <button id="performance-validate" type="button">Valider et conserver une intention avancée</button>
+      <pre id="advanced-result"></pre>
+    </details>
+  </section>
+  <section id="listening-section" hidden>
+    <h2>5. Retour d’écoute</h2>
+    <p>Rapport déclaré pour le candidat et la référence affichés. Aucun score de fidélité calculé.</p>
+    <label>Rig réellement écouté<input id="listening-rig" maxlength="500" placeholder="Identifiant ou nom vérifié sur le Core"></label>
+    <label class="check"><input id="level-matched" type="checkbox"> Niveaux égalisés avant comparaison</label>
+    <div id="listening-passages"></div>
+    <label>Conclusion et conditions particulières<textarea id="listening-notes" rows="3" maxlength="2000"></textarea></label>
+    <label class="check"><input id="preferred" type="checkbox"> Conserver comme variante préférée dans ces conditions</label>
+    <button id="save-listening" type="button">Enregistrer le retour d’écoute</button>
+    <button id="load-listening" type="button">Relire les écoutes conservées pour cette variante</button>
+    <pre id="listening-summary"></pre>
+  </section>
+  <section>
+    <h2>Historique préservé</h2>
+    <button id="refresh-history" type="button">Actualiser les variantes</button>
+    <div class="grid">
+      <label>Variante ancienne<select id="history-old"></select></label>
+      <label>Variante récente<select id="history-new"></select></label>
+    </div>
+    <div class="actions"><button id="history-open" type="button">Ouvrir la variante récente</button><button id="history-compare" type="button">Identifier les données à revalider</button></div>
+    <pre id="history-comparison"></pre>
+  </section>
+</main></body>
+</html>

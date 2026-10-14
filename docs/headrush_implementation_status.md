@@ -5,8 +5,10 @@
 > Branche d'intégration : `codex/headrush-performance-p0`, issue de `9bef4c41`.
 > Jalon 2 : réalisé et validé localement le 14 octobre 2026, branche
 > `codex/headrush-musical-dossier`, issue du commit P0 `0e479e28`.
-> Ce document sépare code disponible, cible et qualification.
-> Aucun appel au HeadRush ou à un fournisseur IA exécuté pour cet audit.
+> Jalons 3–8 : atelier intégré sur `codex/headrush-complete-workflow`, preuves §7.
+> Ce document sépare code disponible, cible et qualification physique restante.
+> L'audit initial était hors appareil ; observations et essai IA réels du 14 octobre
+> sont consignés séparément au §7.
 
 Références : [architecture de recherche](headrush_rig_research_architecture.md),
 [spécification de performance](headrush_performance_rigs_spec.md),
@@ -59,15 +61,16 @@ hors incréments.
 | Jalon demandé | Travail et condition de sortie | Dépendances | État |
 |---|---|---|---|
 | 1 — Fermer les faux succès (P0) | Contrat du binding existant fermé ; erreurs localisées ; aucune scène/assignation/option inconnue acceptée puis oubliée ; corpus valide conservé. | H01, routes import/génération et accès direct au plan. | Réalisé, preuves §5 |
-| 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | Réalisé localement, preuves §6 ; raccordement automatique recherche ultérieur |
-| 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | À réaliser |
-| 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | À réaliser |
-| 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | À réaliser |
-| 6 — Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | À réaliser |
-| 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | À réaliser |
-| 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | À réaliser |
+| 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | Réalisé localement, preuves §6 ; recherche modulaire et appel OpenAI explicite intégrés §7 |
+| 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
+| 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
+| 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil |
+| 6 — Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Compilateur et banc de pannes livrés ; qualification physique non clôturée |
+| 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
+| 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
-Les trois usages restent cibles : **Passages**, **Pédales et groupes**, **Mixte**.
+Les trois usages sont accessibles dans l'atelier hors appareil : **Passages**,
+**Pédales et groupes**, **Mixte**.
 P0 n'ajoute aucun de ces comportements ; il empêche de les annoncer comme
 importés lorsque seul un rig statique est produit. Le premier MVP matériel peut
 être utile avec les modules actuels, sans attendre NAM.
@@ -276,7 +279,7 @@ Décisions :
   `bindings.json` `5112d85b6127c9c94210d2aac77664a84c35cc27b3792c9cca61c1dac980ec26` ;
   rig Muse `15af6faa23da893129d2417ee756bcc24adbb3eb17983ec08aa10775fe0a9712`.
 
-### Limites et prochaine tranche
+### Limites à la clôture historique de J2 et tranche suivante
 
 Le dossier n'est pas encore transmis automatiquement à la génération IA.
 `provider_evidence` consigne des métadonnées fournies sans inventer affirmation
@@ -289,3 +292,119 @@ presets de blocs, rigs, fichiers NAM/IR ; conserver connu/inconnu et empreintes.
 Commencer exports/fixtures et transports factices. Tout chargement implicite
 d'un autre rig reste exclu d'une collecte passive ; qualification réelle et
 écritures demanderont le protocole et les autorisations de session appropriés.
+
+## 7. Atelier intégré, recherche et qualification — 2026-10-14
+
+### Fonctions livrées localement
+
+La page `/headrush-workbench`, partagée web et Studio, relie dossier musical,
+recherche modulaire, inventaire, contraintes joueur, candidats, simulation des
+commandes, variantes et comptes rendus d'écoute. Même orchestration disponible
+via `fretwise rig-workbench`. Le [guide de l'atelier](headrush_workbench.md) décrit
+contrats, champs et limites ; le [moteur de performance](headrush_performance_engine.md)
+sépare commandes sémantiques et mapping natif à qualifier.
+
+- Inventaires séparés modèles, presets de blocs, rigs et fichiers ; identité,
+  contenu connu/inconnu, dépendances et calibration NAM explicites.
+- Intentions par passage et variantes utiles, scènes de bypass, groupes libres,
+  usage mixte, états ON/OFF complets et retour à tous les contrôles possédés.
+  Le générateur refuse explicitement un gain ou niveau demandé qu'il ne représente
+  pas. Les intentions avancées acceptent paramètres/presets/sélecteurs seulement
+  lorsque leurs effets et propriétaires sont décrits complètement.
+- Compilation complète, aperçu, simulation hors ordre et conflits transitifs.
+  Plusieurs configurations possibles ; gestes de changement de rig/banque
+  inconnus ne deviennent jamais un coût arbitraire respectant le budget.
+- Banc d'exécution simulé avec sauvegarde, consentement lié au plan et à sa
+  persistance, journal avant effet, état incertain sans rejeu, relecture et
+  comparaison après sauvegarde/rechargement factices.
+- Historique immuable, réouverture des ressources exactes, préférences et
+  observations par passage. Invalidation ciblée : une nouvelle source documentaire
+  ne constitue pas une amélioration sonore. Aucun score de fidélité inventé.
+- Recherche en trois modules, import manuel strict et appel OpenAI explicite.
+  Reçu durable avant appel, cache lié au modèle et aux prompts, aucun nouvel appel
+  automatique après réponse incertaine ou refusée. Configuration manuelle conservée.
+
+Commits de socle : `5dabe76b` (inventaires), `e1658bb4` (conception, compilateur,
+simulation et historique), après J2 `6aa25f19` et P0 `0e479e28`. Les incréments
+suivants du même périmètre sont identifiés dans l'historique Git de la branche.
+
+### Preuves exécutées hors appareil
+
+- **361 tests de l'atelier et des nouveaux contrats** réussis : ressources 32,
+  conception 40, performance 48, exécution simulée 61, historique 42, recherche
+  modulaire 29, fournisseur 18, orchestration/routes 72, CLI 19.
+  Rapport : `output/headrush-workbench/pytest-new.xml`.
+- **612 tests de régression** réussis, couvrant HeadRush existant, fournisseurs,
+  accès, J2 et conversions CLI. Un avertissement connu sur fixture MIDI, aucun
+  échec. Rapport : `output/headrush-workbench/pytest-regression.xml`.
+- **66 tests de qualification load-only** réussis, dont 34 adverses QA indépendants.
+  Cas : GUID/noms modifiés, bibliothèque absente/renommée/dupliquée, scratch modifié
+  malgré `dirty=false`, échec à chaque lecture, réponse perdue, acquittement ambigu,
+  disque plein, reprise interdite même avec autre dossier de journal.
+- Après l'essai réel, quatre tests de diagnostic fournisseur ont été ajoutés :
+  **142 tests** recherche/fournisseur/atelier/CLI réussis sur la version finale,
+  dont 22 fournisseur. Ils remplacent les 138 mêmes tests de la campagne initiale :
+  **1 043 cas distincts validés**, en incluant régression et qualification factice.
+  Rapports finaux : `pytest-research-final.xml` et `pytest-qualification.xml`
+  dans `output/headrush-workbench/`.
+- Ruff et mypy strict ciblés réussis ; verrou Pixi à jour. Aucun changement de
+  dépendance ni d'interface M5. Vérification du dépôt entier non revendiquée.
+- Navigateur réel local, stockage synthétique isolé, sortie réseau du serveur
+  de contrôle interdite : référence précise, conception, deux candidats,
+  Couplet → Solo → Couplet, réouverture d'écoute/historique, import JSON à clé
+  répétée refusé, changement de dossier effaçant l'ancien aperçu, texte HTML
+  malveillant inerte, export des recherches. Aucune exception JavaScript ; deux
+  réponses HTTP 422 attendues pendant les essais adverses. Capture inspectée :
+  `output/playwright/headrush-workbench-candidates.png`.
+  Le diagnostic de rejet OpenAI est aussi affiché en français dans le navigateur,
+  vérifié avec réponse interceptée factice, sans second appel fournisseur.
+- Préflight web : Dockerfile/Compose inspectés, application complète profil
+  `server`, modèles requis ; `/health/ready` renvoie `200 ready`, moteur
+  `onnxruntime-cpu`, bundle `fingering-production-2026-08-20`. Page atelier et
+  inventaire de 277 modèles accessibles. Preuve locale `readiness.json` sous
+  `output/headrush-workbench/`. **Aucun déploiement mblanche effectué.**
+
+### Observations réelles, sans qualification abusive
+
+Collecte passive à 04:55 UTC : Core_3570, produit HV01, firmware
+`5.2.0.2a405ee`, 277 modèles, 138 rigs, 109 noms de presets sur cinq types.
+58 lectures (53 GET et cinq requêtes `blockPresets` autorisées en lecture),
+deux snapshots cohérents. Table de modules inchangée depuis le catalogue 5.1 :
+`f7650e599ccb72090693545cb991a35d008471c71a1488a06667772857cdfe97`.
+Aucun chargement implicite ni valeur NAM/IR inventée.
+Traces : `output/headrush-workbench/passive/20261014T045552Z/`.
+
+Essai OpenAI unique, clé existante et dossier précis autorisés par le musicien :
+référence studio « American Idiot (2004) », piste source 4 (guitare rythmique),
+11 sections, autres pistes explicitement omises. Dossier dérivé uniquement ;
+fichier GP et notes complètes non envoyés. Modèle `gpt-5.6-terra`, une recherche,
+17 106 tokens d'entrée et 2 652 de sortie : **résultat refusé**, plafond total
+12 000 dépassé (19 758 consommés) ; 37 sources natives dépassent aussi la limite
+de 32 par appel. Neuf affirmations brutes conservées, sans promotion en preuves
+ni contrôle complet après le premier refus. Aucun second appel. Le plafond total
+est vérifié après réponse ; il ne constitue pas une garantie de coût maximal.
+Reçu durable :
+`output/headrush-workbench/real-case/research/provider-runs/63ee67530d9e26eb43b1c84bda853531e2ffe7f3827ad61bbecb81f07f30723d.json`.
+
+Deux chargements seulement avaient été autorisés : « #FW - SCRATCH », puis
+retour « #FW - Green Day - American Idiot ». Exécution à 05:16 UTC : refus
+**avant tout chargement**, car « #FW - beatles - yesterday » était désormais
+actif. `loadCalls=[]`, aucune écriture de paramètre/sauvegarde, aucune correction
+implicite. Le journal et la réservation anti-rejeu sont conservés. Une nouvelle
+double lecture a préparé un plan pour Scratch puis retour Yesterday, soumis à
+nouvel accord et confirmation de sauvegarde du rig courant. Ce plan n'est pas
+une autorisation ni une preuve d'exécution.
+
+### Sorties restant à qualifier
+
+Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
+des commandes, gestes au pied, réglages de scènes, persistance, charge DSP,
+transitions audio et jeu autonome ne sont pas démontrés. Le harnais limité aux
+deux chargements ne peut produire ces qualifications. Ni fixture, ni profil JSON,
+ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
+
+La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
+Prochaine étape : observer le scratch selon le plan nouvellement approuvé, puis
+préparer le plan exact des deux scènes sur son état réel avant toute demande
+d'autorisation de réglage/sauvegarde. Le jugement sonore restera une écoute du
+musicien, consignée avec guitare, micros, monitoring, version et niveaux comparés.

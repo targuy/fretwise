@@ -230,11 +230,13 @@ def save_settings(updates: dict[str, Any]) -> dict[str, Any]:
         return get_settings()
 
 
-def generation_settings() -> tuple[str, str, str, bool]:
-    """Return private provider configuration for internal generation only."""
+def generation_settings(*, provider_override: str | None = None) -> tuple[str, str, str, bool]:
+    """Return private configuration; explicit selection never changes saved mode."""
     with _LOCK:
         preferences = _preferences()
-        provider = preferences["mode"]
+        if provider_override is not None and provider_override not in _PROVIDERS:
+            raise RigAIError("settings_invalid", "Fournisseur explicite inconnu.")
+        provider = provider_override if provider_override is not None else preferences["mode"]
         if provider == "manual":
             raise RigAIError("manual_mode", "Mode manuel : collez la réponse de votre IA.", 409)
         key, _ = _credential(provider, _read(_paths()[1]))

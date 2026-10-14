@@ -202,3 +202,50 @@ Code : [settings.py](../src/fretwise/rig_ai/settings.py),
 [prompt et parseur](../src/fretwise/devices/headrush_core/prompt.py),
 [présentation du catalogue](../src/fretwise/devices/headrush_core/prompt_catalog.py),
 [interface partagée](../src/fretwise/web/static/js/headrush.js).
+
+## Recherche structurée de l'atelier — 14 octobre 2026
+
+L'action explicite `research-run` utilise OpenAI avec la configuration existante,
+sans changer le mode manuel enregistré. Elle envoie les trois modules de recherche
+dans **un seul appel** : contexte musical, recherche documentaire et adaptation.
+Elle ne répare ni ne répète automatiquement une réponse. Cette voie reste distincte
+de la génération de bindings décrite plus haut.
+
+Le reçu `research.provider.run.v1` est écrit durablement avant l'appel, dans
+`<ResearchStore>/provider-runs/<cacheKey>.json`. Un reçu commencé, inconnu ou refusé
+empêche sa répétition pour les mêmes entrées. Il conserve la réponse et l'usage
+retournés sans clé ni signature privée. Le résultat est un nouveau dossier seulement
+si tous les contrôles passent. Les sources retournées ne constituent pas une
+vérification documentaire des affirmations.
+
+| Limite | Contrôle effectif |
+|---|---|
+| Un appel, aucune réparation | Orchestration locale et reçu avant transport |
+| 6 000 jetons de sortie | Paramètre envoyé au fournisseur |
+| Trois appels d'outil | Paramètre envoyé et compteur retourné contrôlé |
+| 180 secondes | Délai du transport |
+| 12 000 jetons, entrée + sortie | Contrôle **après** réponse sur l'usage fournisseur |
+| 32 sources retournées par appel | Contrat local de résultat ; aucun retrait silencieux |
+
+Le seuil de 12 000 jetons **n'est pas un plafond financier garanti avant l'appel**.
+Les outils Web peuvent ajouter des jetons d'entrée. Un dépassement entraîne un refus
+du résultat après consommation ; il n'annule pas l'appel ni son coût. Les compteurs
+absents restent inconnus (`null`), jamais remplacés par zéro. Les sommes partielles
+affichées sont des bornes basses.
+
+`run_research` retourne aussi `diagnostics`, dérivé du reçu sans le modifier.
+`diagnose_research_run(document)` permet le même diagnostic **hors ligne**, sans
+configuration, appel, import de dossier ou écriture. Les codes séparent
+`total_token_budget_exceeded`, `search_budget_exceeded`, `source_limit_exceeded`
+et `result_contract_refused`. En présence d'une limite dépassée, le diagnostic marque
+les contrôles restants `not_fully_evaluated` : aucune conformité implicite des
+affirmations. Le reçu et son identité de cache restent inchangés.
+
+L'essai unique autorisé du 14 octobre, sur la partie rythmique studio d'« American
+Idiot », a retourné 17 106 jetons d'entrée, 2 652 de sortie, une recherche et 37 sources.
+Le total 19 758 dépasse le seuil de 7 758 jetons ; les sources dépassent aussi 32.
+Le premier rejet du validateur portait sur les jetons d'entrée. Neuf affirmations
+brutes ont été conservées dans le reçu, sans nouveau dossier ni promotion documentaire.
+Les contrôles ultérieurs de ces affirmations n'ont pas tous été exécutés. Aucun
+second appel n'a été lancé pour corriger ce résultat. Ces observations ne constituent
+ni un test acoustique ni une preuve de déploiement.

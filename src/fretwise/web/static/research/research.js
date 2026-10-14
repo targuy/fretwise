@@ -84,6 +84,7 @@
     }));
     list('calls', e.calls.length ? e.calls.map(call => `${call.provider} / ${call.model} · ${call.operation} · ${call.createdAt || 'date inconnue'} · recherche Web ${call.webSearch ? 'activée' : 'désactivée'} · sources : ${call.sourceIds.join(', ') || 'aucune'}`) : ['Aucun appel fournisseur dans ce dossier.']);
     $('permalink').href = `?dossier=${dossier.id}`;
+    $('workbench').href = `/headrush-workbench?dossier=${dossier.id}`;
     $('document').textContent = JSON.stringify(dossier, null, 2);
     $('result').hidden = false;
   }
