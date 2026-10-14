@@ -860,6 +860,39 @@ Le véritable export a été exécuté sans contact matériel :
 Il porte `mode=hardware`, `status=observed_only` ; les quatre indicateurs de
 qualification native, matérielle, de persistance et audio restent false.
 
+### Préparation H12 : sauvegarder Scratch puis vérifier son rechargement
+
+Le module local `scene_persistence.py` prépare et contrôle une unique sauvegarde
+du Scratch courant, un chargement de Yesterday puis un retour à Scratch.
+Le [protocole H12](headrush_hardware_qualification.md) précise les gardes, le
+journal avant effet, la réservation unique, les captures et l'arrêt sans rejeu.
+L'accord devra couvrir explicitement l'écrasement du Scratch sauvegardé par
+la configuration QA actuelle, ampli OFF, ainsi que les deux chargements.
+
+La préparation réelle a confronté les quatre captures historiques de Yesterday :
+deux à 05:54:35 UTC avec EffectType4=3, deux à 06:38:28–34 UTC avec EffectType4=0.
+Seul ce champ diffère, sur l'emplacement 4 vide. Les deux configurations complètes
+connues sont explicitement admises pour la destination ; le contrôle final de
+Scratch reste inchangé. La cause de cette variation n'est pas déduite.
+Comparaison locale : `output/headrush-workbench/yesterday-backup-comparison.json`.
+
+Une nouvelle lecture passive à **12:31:11 UTC (14:31:11 Paris)** retrouve deux
+captures stables exactement égales au dernier OFF observé, dialogue fermé.
+Aucun chargement ni aucune sauvegarde n'a été effectué.
+Plan préparé et validé hors appareil :
+`output/headrush-workbench/scene-persistence-plan.review.json`, empreinte
+`906fcca44a6f9c2277f441c210e0985306ec15e70783b8b9b162bb8a37e63475`.
+Revue lisible : `output/headrush-workbench/scene-persistence-review.md`.
+Le lanceur `run_scene_persistence.py validate` confirme `errors=[]`, `deviceIO=false`.
+Validation finale commune : **72 tests réussis** (55 fonctionnels, 17 QA indépendants),
+rapport `output/headrush-workbench/pytest-scene-persistence-final.xml` ; Ruff et
+mypy strict propres. Le module figé a pour SHA256
+`c9ecc67af94ed0029310053035c7c049b8ebbd011d81aac148ee5491c1854ba3`.
+Relecture fonctionnelle et audit indépendant du plan réel conformes : 52 preuves
+intactes, aucune réservation H12 créée. Les rigs et bindings personnels sont inchangés.
+L'essai réel est **non autorisé et non exécuté** ; aucun indicateur de persistance
+ou de qualification globale n'est promu par sa préparation.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. La correspondance

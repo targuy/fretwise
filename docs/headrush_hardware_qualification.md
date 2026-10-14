@@ -414,3 +414,43 @@ SHA256 fichier : `ea9473575886695f77e1ea6a1f28f5fc238efc26d8cdaae6a2b75aa5375e10
 Le parent `unknown` est conservé. `dirty=false` n'est qu'une valeur observée.
 La preuve porte uniquement sur ces deux rappels après le premier OFF réconcilié ;
 persistance, DSP, audio et autonomie restent non qualifiés.
+
+### Essai H12 borné de sauvegarde et rechargement
+
+`scene_persistence.py` fournit un parcours local distinct, sans reprise automatique :
+un `saveRig([])` sur le Scratch dont les rappels viennent d'être audités, un
+`loadRigConfirm([GUID_destination, ""])`, puis un retour au GUID Scratch.
+Le plan lie le journal `scene_finish` complet, ses deux captures finales, deux
+captures complètes de la destination, les métadonnées natives `x-methods` et
+les empreintes du logiciel. La préparation ne réserve rien et ne contacte pas
+l'appareil. Un accord nouveau couvre explicitement l'écrasement du Scratch
+sauvegardé par sa configuration d'essai et les deux chargements.
+
+Avant chacun des trois effets : deux captures complètes identiques à l'état
+attendu, `dirty=false`, dialogue fermé, preuves inchangées. La réservation unique
+est attachée au parent ; l'opération en attente est durable avant son appel.
+Les accusés doivent être strictement booléens et vrais. Une réponse perdue,
+une garde invalide ou une erreur disque interdit l'effet suivant et tout rejeu.
+
+Après sauvegarde, deux captures doivent égaler entièrement le départ. Après les
+chargements, seuls dirty, LastScene dans {-1,6,7} et les vingt booléens
+SceneActive/FootSwitchOn sont projetés séparément. Chaque capture brute et ses
+différences sont conservées. Tous les paramètres, chaînes, scènes et assignations
+restent comparés. Deux captures consécutives doivent être stables, indicateurs
+compris. Le budget est d'une sauvegarde, deux chargements et 42 captures, avec
+12 captures / huit secondes d'acceptation après chaque effet ; une requête en
+cours n'est pas interrompue. Aucun PUT, discard, geste, redémarrage ou compensation.
+
+Une seule paire de destination alternative peut être déclarée. Les deux
+configurations complètes doivent différer exclusivement par EffectType4 0/3 sur
+un emplacement 4 vide, conformément aux deux observations de Yesterday. Ce
+champ n'est jamais ignoré : la destination doit correspondre à une des deux
+configurations connues, et la garde avant retour exige l'état réellement observé.
+Cette alternative n'assouplit aucun contrôle sur Scratch.
+
+Un résultat matériel complet peut produire `persistenceAfterReloadObserved=true`
+pour cette seule configuration après aller-retour. Une fixture peut uniquement
+produire `simulationPersistenceVerified=true`. Les indicateurs globaux
+`nativeReady`, `hardwareQualified`, `persistenceQualified`, `audioQualified` et
+`powerCycleQualified` restent false. La réussite laisse Scratch sélectionné et
+sauvegardé avec l'ampli OFF ; elle ne restaure pas son état initial.
