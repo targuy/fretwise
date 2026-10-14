@@ -397,3 +397,20 @@ et charge CPU. **dirty=false ne prouve jamais une sauvegarde ou une persistance.
 Le résultat `complete` de ce suivi ne décrit que les deux observations ; il ne
 réécrit pas le statut du premier témoin. `nativeReady`, `hardwareQualified` et
 `persistenceQualified` restent false.
+
+#### Résultat matériel observé le 14 octobre 2026
+
+Plan `522facdae315f65e953c35c27623281944ca3848c7f06946a4f84dd26e74f9a6`,
+code testé `a0cd7b17b661bcdf28a57bf9a4f4eddec18be351` : consentement reçu,
+ON bouton 3 puis OFF bouton 2 déclarés courts et relâchés. Deux captures stables
+confirment chaque état, respectivement à **14:07:24–25** et **14:08:17–18 Paris**.
+Le suivi termine `complete`, deux gestes et six lectures au total, sans mutation
+logicielle, sauvegarde, chargement ou restauration. État final identique au départ
+hors horodatage/CPU : Scratch, ampli OFF, scènes 7/8 toujours configurées.
+
+Audit QA indépendant des six captures et scellés conforme. Journal final :
+`output/headrush-workbench/passive/scene-finish-journals/522facdae315f65e953c35c27623281944ca3848c7f06946a4f84dd26e74f9a6/journal.json`.
+SHA256 fichier : `ea9473575886695f77e1ea6a1f28f5fc238efc26d8cdaae6a2b75aa5375e1012`.
+Le parent `unknown` est conservé. `dirty=false` n'est qu'une valeur observée.
+La preuve porte uniquement sur ces deux rappels après le premier OFF réconcilié ;
+persistance, DSP, audio et autonomie restent non qualifiés.

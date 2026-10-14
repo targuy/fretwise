@@ -65,7 +65,7 @@ hors incréments.
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil |
-| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Réparation RAM vérifiée, premier OFF physique corroboré ; ON/OFF restant préparé, persistance et qualification globale non clôturées |
+| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Réparation RAM et appuis OFF → ON → OFF observés ; persistance, audio, autonomie et qualification globale non clôturés |
 | 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
@@ -770,12 +770,12 @@ persistance ou qualification sonore n'en découle. `dirty=false` ne démontre
 aucune sauvegarde ; aucune commande de sauvegarde n'a été envoyée par le suivi.
 Le contenu reste différent du Scratch initial et sa persistance n'est pas prouvée.
 
-Les deux gestes ON puis OFF restent non effectués. Un suivi distinct est préparé
+À ce stade, les deux gestes ON puis OFF restent non effectués. Un suivi distinct est préparé
 depuis ces observations, avec `dirty` conservé comme booléen observé et sans lui
 attribuer de sens de sauvegarde. Aucun premier appui OFF ne sera rejoué et aucun
 nouveau geste ne sera guidé avant revue de ce contrat actualisé.
 
-### Lecteur des deux derniers appuis livré, non exécuté
+### Lecteur des deux derniers appuis livré
 
 Le module autonome `scene_finish.py` traite uniquement ON puis OFF. Il audite
 le témoin arrêté et ses preuves, exige deux captures de réconciliation distinctes
@@ -797,16 +797,53 @@ Le plan réel et son lanceur passent la validation locale sans aucun contact Cor
 `output/headrush-workbench/scene-finish-plan.review.json`, empreinte
 `522facdae315f65e953c35c27623281944ca3848c7f06946a4f84dd26e74f9a6`.
 Revue lisible : `output/headrush-workbench/scene-finish-review.md`.
-Le suivi est préparé, **non autorisé et non démarré** ; aucune réservation
+Au terme de cette préparation, le suivi est **non autorisé et non démarré** ; aucune réservation
 `scene-finish` ni aucun nouvel appui n'a été créé. Les fichiers personnels sont
 inchangés. Aucun changement web ni déploiement n'est concerné.
 
+### Deux derniers appuis autorisés, exécutés et observés
+
+Après accord explicite sur le plan `522facdae315f65e953c35c27623281944ca3848c7f06946a4f84dd26e74f9a6`,
+version testée `a0cd7b17b661bcdf28a57bf9a4f4eddec18be351`, un préflight passif
+à 12:01:19 UTC confirme l'état OFF réconcilié sans différence. Le nouveau suivi
+est ensuite démarré. Le musicien déclare séparément chaque appui court relâché :
+ON bouton 3, puis OFF bouton 2. Aucun premier OFF n'est rejoué.
+
+| Observation du 14 octobre 2026 | Heure Paris | Amp.On | LastScene | Scène active |
+|---|---|---|---|---|
+| Départ, deux captures | 14:01:28–29 | false | 6 | 7 |
+| Après ON bouton 3, deux captures | 14:07:24–25 | true | 7 | 8 |
+| Après OFF bouton 2, deux captures | 14:08:17–18 | false | 6 | 7 |
+
+Journal `complete` : **deux gestes, six lectures, zéro PUT, chargement,
+sauvegarde, discard ou compensation**, aucun défi ni échec restant.
+`dirty=false` est observé dans les six captures, sans inférence de sauvegarde.
+Les quatre différences à chaque transition sont uniquement Amp.On, LastScene,
+SceneActive7 et SceneActive8. FootSwitchOn1..9 restent false et FootSwitchOn10
+reste true, comme avant. Tous les autres champs stables sont inchangés.
+
+État ON : `66fa1d734094918faf9c30eaeb8896d3944ec04f9edc631e7b5c21b48004addb`.
+État final OFF égal au départ :
+`50e4b1dc616adb2b9b0bdab08ee9abc04ee0b62b1f1989de2da4bc5d203d60ca`.
+Journal : `output/headrush-workbench/passive/scene-finish-journals/522facdae315f65e953c35c27623281944ca3848c7f06946a4f84dd26e74f9a6/journal.json`.
+Empreinte fichier : `ea9473575886695f77e1ea6a1f28f5fc238efc26d8cdaae6a2b75aa5375e1012`.
+Audit QA hors appareil : six captures, événements, réservations et dépendances
+conformes. Le parent reste `unknown`, empreinte inchangée `f1daa259…585d054`.
+
+Les trois gestes OFF → ON → OFF sont ainsi corroborés localement, à travers
+le premier témoin arrêté, ses deux lectures de réconciliation et ce suivi complet.
+Ce constat ne transforme pas le premier journal en succès et ne généralise pas
+la correspondance à d'autres modes, rigs, boutons ou versions du firmware.
+Scratch reste chargé, ampli OFF, scènes temporaires présentes. Aucune restauration
+du Scratch initial ni aucun retour à Yesterday n'a été exécuté.
+`nativeReady`, `hardwareQualified` et `persistenceQualified` restent false.
+
 ### Sorties restant à qualifier
 
-Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
-des commandes, gestes au pied, réglages de scènes, persistance, charge DSP,
-transitions audio et jeu autonome ne sont pas démontrés. Le harnais limité aux
-deux chargements ne peut produire ces qualifications. Ni fixture, ni profil JSON,
+Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. La correspondance
+OFF bouton 2 / scène 7 et ON bouton 3 / scène 8, les réglages et les trois appuis
+ont été observés sur ce Scratch. Leur généralisation, la persistance, la charge DSP,
+les transitions audio et le jeu autonome restent à qualifier. Ni fixture, ni profil JSON,
 ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
@@ -817,7 +854,7 @@ référence a été invalidée par le retrait manuel. La remise en place sur 7/8
 maintenant exécutée et vérifiée sous la revue de réparation v3. Les deux
 étiquettes sont physiquement confirmées et le premier appui OFF est corroboré
 par les lectures, mais le suivi s'est arrêté sur la variation de `dirty`.
-ON puis OFF restent à observer sous un contrat actualisé. Les anciens journaux
-`unknown` sont conservés ; le lecteur ne restaure pas l'appareil.
+ON puis OFF sont maintenant observés sous le contrat actualisé ci-dessus.
+Les anciens journaux `unknown` sont conservés ; le lecteur ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.
