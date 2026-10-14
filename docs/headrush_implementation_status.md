@@ -65,7 +65,7 @@ hors incréments.
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil |
-| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Réparation RAM et appuis OFF → ON → OFF observés ; persistance, audio, autonomie et qualification globale non clôturés |
+| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Réparation RAM, appuis OFF → ON → OFF et persistance après sauvegarde/rechargement observés sur Scratch ; audio, autonomie et qualification globale non clôturés |
 | 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
@@ -890,15 +890,52 @@ mypy strict propres. Le module figé a pour SHA256
 `c9ecc67af94ed0029310053035c7c049b8ebbd011d81aac148ee5491c1854ba3`.
 Relecture fonctionnelle et audit indépendant du plan réel conformes : 52 preuves
 intactes, aucune réservation H12 créée. Les rigs et bindings personnels sont inchangés.
-L'essai réel est **non autorisé et non exécuté** ; aucun indicateur de persistance
-ou de qualification globale n'est promu par sa préparation.
+Au terme de cette préparation, l'essai réel était **non autorisé et non exécuté** ;
+aucun indicateur de persistance ou de qualification globale n'était promu.
+
+### H12 autorisé : sauvegarde et rechargement observés
+
+Accord explicite reçu pour le plan `906fcca44a6f9c2277f441c210e0985306ec15e70783b8b9b162bb8a37e63475`,
+version testée `22a4f64106ab763183be487b7a90837ed36a5f7f`. Le préflight passif
+de 14:44:22 Paris retrouve l'état OFF attendu. L'essai termine `complete` à
+**14:44:48 Paris**, avec **une sauvegarde, deux chargements et quatorze captures**.
+Les trois appels sont acquittés puis corroborés par deux captures stables.
+
+| Opération du 14 octobre 2026 | Heure Paris | Résultat observé |
+|---|---|---|
+| Sauvegarde de Scratch | 14:44:35 | Configuration complète inchangée, deux relectures |
+| Chargement de Yesterday | 14:44:37 | Deux captures stables horodatées 14:44:39–40 ; variante historique EffectType4=3 |
+| Retour à Scratch | 14:44:42 | Deux captures stables horodatées 14:44:45–46 ; configuration complète égale au départ |
+
+Les deux publications intermédiaires des chargements sont archivées, sans être
+retenues comme preuves finales. Yesterday correspond exactement à sa variante
+historique autorisée ; aucune troisième configuration n'a été admise. Scratch
+retrouve aussi ses indicateurs initiaux : l'empreinte stable finale reste
+`50e4b1dc616adb2b9b0bdab08ee9abc04ee0b62b1f1989de2da4bc5d203d60ca`.
+Scènes `FW QA OFF` / `FW QA ON` sur assignations 7/8 et ampli OFF sont conservés.
+
+Journal : `output/headrush-workbench/passive/scene-persistence-journals/906fcca44a6f9c2277f441c210e0985306ec15e70783b8b9b162bb8a37e63475/journal.json`.
+Scellé du journal : `acabdb91c21099f745f27260572e034b38c0c233849dd0b12e60e37f3327f8b2`.
+SHA256 fichier : `3fce25ab94282c04ac87dd52f514092202338b823be743627375a54f45b8753b`.
+Audit QA indépendant conforme : 52 fichiers référencés, 44 événements, 14 captures,
+réservation et parents inchangés. Aucun rappel au pied après rechargement n'a
+encore été demandé ou observé.
+`persistenceAfterReloadObserved=true` décrit cette seule configuration après
+sauvegarde et aller-retour. Aucun PUT de paramètre, discard, geste, compensation
+ou redémarrage n'a été effectué. Les indicateurs globaux `nativeReady`,
+`hardwareQualified`, `persistenceQualified`, `audioQualified` et
+`powerCycleQualified` restent false. Les journaux précédents restent conservés.
+
+**Scratch est désormais enregistré avec la configuration QA, ampli OFF.** Son
+ancienne version n'a pas été restaurée, conformément au plan approuvé.
 
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. La correspondance
 OFF bouton 2 / scène 7 et ON bouton 3 / scène 8, les réglages et les trois appuis
-ont été observés sur ce Scratch. Leur généralisation, la persistance, la charge DSP,
-les transitions audio et le jeu autonome restent à qualifier. Ni fixture, ni profil JSON,
+ont été observés sur ce Scratch, puis retrouvés après sauvegarde et rechargement.
+Leur généralisation, la charge DSP, les transitions audio, le redémarrage et le jeu
+autonome restent à qualifier. Ni fixture, ni profil JSON,
 ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.

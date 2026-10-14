@@ -454,3 +454,31 @@ produire `simulationPersistenceVerified=true`. Les indicateurs globaux
 `nativeReady`, `hardwareQualified`, `persistenceQualified`, `audioQualified` et
 `powerCycleQualified` restent false. La réussite laisse Scratch sélectionné et
 sauvegardé avec l'ampli OFF ; elle ne restaure pas son état initial.
+
+#### Résultat H12 réel du 14 octobre 2026
+
+Plan `906fcca44a6f9c2277f441c210e0985306ec15e70783b8b9b162bb8a37e63475`,
+code testé `22a4f64106ab763183be487b7a90837ed36a5f7f` : accord explicite puis
+exécution de 14:44:34 à 14:44:48 Paris. Journal `complete`, une sauvegarde de
+Scratch, deux chargements, quatorze captures ; aucune opération en attente.
+Chaque opération a un acquittement vrai et une double preuve stable.
+
+Yesterday est réellement relu dans sa variante historique EffectType4=3,
+empreinte stable `08f81496d5778d8b276cdf6a52f065a0e380a6fb9c97916ad4a0a2693a843bb6`.
+Après retour, les captures 12/13 horodatées 14:44:45–46 retrouvent exactement Scratch,
+ampli OFF, scènes 7/8 et assignations conservées, indicateurs compris.
+L'empreinte stable finale égale celle du départ :
+`50e4b1dc616adb2b9b0bdab08ee9abc04ee0b62b1f1989de2da4bc5d203d60ca`.
+Deux publications transitoires sont archivées pendant les chargements ; elles
+ne constituent pas les captures finales de validation.
+
+La configuration QA a remplacé la version enregistrée de Scratch, conformément
+à l'accord. `persistenceAfterReloadObserved=true` est limité à ce rig et cet
+aller-retour. Aucun nouveau geste, redémarrage, audio, jeu déconnecté ou DSP
+n'est qualifié. Les cinq indicateurs globaux restent false.
+Journal : `output/headrush-workbench/passive/scene-persistence-journals/906fcca44a6f9c2277f441c210e0985306ec15e70783b8b9b162bb8a37e63475/journal.json`.
+Scellé : `acabdb91c21099f745f27260572e034b38c0c233849dd0b12e60e37f3327f8b2`.
+SHA256 fichier : `3fce25ab94282c04ac87dd52f514092202338b823be743627375a54f45b8753b`.
+Audit QA indépendant conforme : 52 fichiers référencés, 44 événements, 14 captures,
+réservation et parents inchangés. Les boutons n'ont pas été réessayés après ce
+rechargement ; leur comportement post-rechargement reste à observer.
