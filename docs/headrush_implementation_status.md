@@ -655,6 +655,28 @@ En cas de réussite complète, Scratch restera modifié en mémoire, ampli OFF.
 Aucun chargement, sauvegarde, discard, retour à Yesterday ou changement de
 banque/mode n'est inclus ; aucune qualification globale n'est déclarée.
 
+### Remise en place autorisée, arrêt avant toute écriture
+
+Le musicien autorise explicitement les deux phases de la session
+`4c5f2cc2e9e31e2236b5834803489b88da793f0ec9e590dec052b1693de1b680`.
+L'essai du **14 octobre à 08:47:30 UTC (10:47:30 Paris)** s'arrête durant la
+première lecture de garde : `puts=0`, `completed=0`, `pending=null`, `reads=1`.
+Aucun événement capture ou tentative PUT n'est enregistré. Le journal est
+terminal `unknown` ; sa cause exacte n'a pas été conservée par le gestionnaire
+d'erreur et n'est pas établie. Il reste intact avec sa réservation.
+
+Journal : `output/headrush-workbench/passive/scene-repair-journals/9bcf092d70b58d283fc77eb005d2ca153cfcda6cebe5ee9830c148b3f634df75/journal.json`.
+Deux lectures passives à 08:48:05 UTC puis deux captures avec le même adaptateur
+et archivage à 08:50:08 UTC réussissent et correspondent exactement au plan.
+Ce diagnostic n'emploie aucun client capable d'écrire et ne reprend pas l'essai.
+Preuves : `output/headrush-workbench/passive/repair-read-diagnostic-20261014T085008Z/`.
+
+Une proposition distincte conserve les mêmes actions, états et code testé,
+avec les captures fraîches et le lien vers l'essai arrêté sans écriture :
+`output/headrush-workbench/scene-repair-review-v2.md`.
+Elle n'est pas exécutée ; la revue initiale imposant l'arrêt sans répétition,
+un nouvel accord est requis pour recommencer cet essai précis.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
