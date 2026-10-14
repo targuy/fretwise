@@ -485,6 +485,30 @@ lecture, champ étranger modifié, métadonnées incohérentes et retour résidu
 Ruff et mypy strict des deux modules passent. Cumul des campagnes décrites :
 **1 229 cas distincts validés**, sans revendiquer une suite globale du dépôt.
 
+### Premier départ réel de l'essai scènes : aucun effet
+
+L'utilisateur a autorisé le plan `3e4ed4a8…d4c`, confirmé les deux rigs sauvegardés
+et sa disponibilité. Départ à **06:38:34 UTC (08:38:34 Paris)** : arrêt pendant la
+garde source, avant toute tentative. Compteurs : `loads=0`, `puts=0`, `gestures=0`.
+Les deux captures concordent ; seul écart avec la référence : `EffectType4: 3 → 0`
+sur le slot vide. Yesterday, ses réglages et tous les autres champs comparés concordent.
+Le journal conserve `unknown`, aucun défi humain, aucun drapeau de qualification.
+La QA a confirmé hors ligne journal, empreintes et absence d'événement `attempt`.
+
+Une seconde revue hors ligne compare les deux nouvelles captures aux deux captures
+initiales de Yesterday à 05:39 UTC : égalité complète, en excluant uniquement
+`capturedAt` et `cpuPercent`. Empreinte canonique commune
+`0e2021c47730f667d4e5f36c144d377586798cd7c17152270f4ae6952800c940`.
+C'est une preuve de l'état relu à 06:38 UTC, pas une attribution du changement au
+chargement précédent ; ses journaux restent `unknown` et ne sont pas réécrits.
+
+Un nouveau plan remplace seulement les deux captures source et leurs empreintes,
+sans changer code, actions, budget ou sauvegardes Scratch :
+`output/headrush-workbench/scene-trial-plan.review-v2.json`, hash
+`9b7eddc005d29e7eed90470a585d3dd9267f4c725fae132191aa35741d8dc5e4`.
+Ancien journal et réservation conservés ; aucune relance automatique.
+Ce nouveau plan reste à confirmer avant exécution.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
