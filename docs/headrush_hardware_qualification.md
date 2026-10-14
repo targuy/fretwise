@@ -528,3 +528,25 @@ par cette clarification dans le journal courant. Aucune écriture logicielle,
 sauvegarde, chargement ou déconnexion. L'essai reste `stopped`, qualifications
 globales false ; les preuves H12 et historiques restent inchangées.
 Compte rendu : `output/headrush-workbench/post-reload-listening-corrected-result.md`.
+
+#### Contrôle distinct OFF isolé puis répété : résultat complet
+
+La revue `f7ad9bd714213eec686ffac8d47371840cedaea3f8723d657f6863b4654f0b21`
+est autorisée pour deux appuis séparés sur OFF central 3/5, six captures maximum.
+Départ ON stable à 17:56:44–45 Paris. Premier OFF confirmé et son changé déclaré ;
+deux captures à 17:58:50–51 corroborent OFF avec les quatre différences attendues
+(Amp.On, LastScene, SceneActive7/8). Après le second OFF, retour « identique » :
+les deux captures à 18:01:46/49 retrouvent exactement le premier OFF hors temps/CPU.
+
+Six captures, deux appuis rapportés, journal opérateur manuel `complete` et
+audit QA indépendant conforme. Zéro mutation logicielle, sauvegarde, chargement,
+discard ou déconnexion. État final OFF stable
+`50e4b1dc616adb2b9b0bdab08ee9abc04ee0b62b1f1989de2da4bc5d203d60ca`.
+Le budget est consommé. Aucune consigne supplémentaire.
+
+Ce sous-cas corrobore ON→OFF et le rappel répété OFF avec position humaine 3/5.
+Il ne qualifie pas H03 général ni H15, ne mesure aucune latence et ne réécrit
+aucun ancien essai arrêté. L'intégration automatique du repérage corrigé reste
+distincte ; le conflit historique et les indicateurs globaux false sont conservés.
+Compte rendu : `output/headrush-workbench/off-only-listening-result.md`.
+SHA256 du journal : `440295803bf10717f47cdb678cf9211bebec83fa9db8d34a5b50b88dfd2a5938`.

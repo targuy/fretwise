@@ -1029,7 +1029,34 @@ Bilan : cinq captures sur huit, un premier geste isolé confirmé puis plusieurs
 gestes non dénombrés ; respect du budget de trois gestes non établi. Aucun
 chargement, sauvegarde ou changement logiciel. L'essai corrigé reste `stopped`.
 Compte rendu : `output/headrush-workbench/post-reload-listening-corrected-result.md`.
-Un contrôle séparé limité à OFF puis OFF est préparé, sans autorisation acquise.
+Un contrôle séparé limité à OFF puis OFF a ensuite été préparé ; sa réalisation
+distincte est décrite ci-dessous.
+
+### Contrôle OFF isolé puis répété : résultat observé
+
+La revue `f7ad9bd714213eec686ffac8d47371840cedaea3f8723d657f6863b4654f0b21`
+reçoit un accord pour deux appuis guidés sur le même OFF central 3/5, six
+captures maximum, aucun autre effet. Le départ à 17:56:44–45 Paris retrouve ON.
+Le premier appui, confirmé « fait et oui », est corroboré par deux captures OFF
+à 17:58:50–51. Les quatre différences sont exactement Amp.On, LastScene et
+SceneActive7/8. Le second appui reçoit le retour « identique » ; les captures
+à 18:01:46/49 sont strictement égales au premier OFF hors temps/CPU.
+
+Journal opérateur `complete`, six captures et deux appuis rapportés :
+`output/headrush-workbench/passive/off-only-listening-f7ad9bd714213eec686ffac8d47371840cedaea3f8723d657f6863b4654f0b21/operator-log.json`.
+SHA256 fichier : `440295803bf10717f47cdb678cf9211bebec83fa9db8d34a5b50b88dfd2a5938`.
+Audit QA indépendant conforme, budget consommé, aucune consigne suivante.
+Zéro écriture logicielle, sauvegarde, chargement, discard ou déconnexion.
+Scratch reste OFF, empreinte stable
+`50e4b1dc616adb2b9b0bdab08ee9abc04ee0b62b1f1989de2da4bc5d203d60ca`.
+
+ON→OFF et le rappel OFF répété sont corroborés dans ce sous-cas. Son changé
+puis identique restent des perceptions, sans mesure de latence ni preuve
+d'absence de clic ou coupure déduite du dernier retour. Le rapport humain
+position 3/5 ne remplace pas les anciennes preuves en place : son intégration
+automatique exige une nouvelle chaîne auditée. Le conflit historique reste actif.
+H03 général, H15 sans réseau et les qualifications globales restent non validés.
+Compte rendu : `output/headrush-workbench/off-only-listening-result.md`.
 
 ### Invalidation ciblée d'une preuve d'accès contestée
 
@@ -1077,8 +1104,9 @@ maintenant exécutée et vérifiée sous la revue de réparation v3. Les deux
 étiquettes sont physiquement confirmées et le premier appui OFF est corroboré
 par les lectures, mais le suivi s'est arrêté sur la variation de `dirty`.
 La campagne historique `scene_finish` a corroboré ON puis OFF ; elle ne valide
-plus le repérage physique 2/3. La nouvelle séquence corrigée reste arrêtée après
-le rapport d'alternances multiples ; OFF isolé et répétition restent à corroborer.
+plus le repérage physique 2/3. La séquence corrigée reste arrêtée après
+le rapport d'alternances multiples. Le contrôle OFF séparé a ensuite corroboré
+OFF isolé et répétition, sans transformer cet ancien essai en réussite.
 Les anciens journaux `unknown` sont conservés ; le lecteur ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.
