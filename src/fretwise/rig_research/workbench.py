@@ -88,6 +88,14 @@ class Workbench:
         """Provide explicit editable proposals; section names do not select tones."""
         return brief_template(self.dossiers.load(dossier_id), self.catalog)
 
+    def snapshot_template(
+        self, dossier_id: str, snapshot: dict[str, object],
+    ) -> dict[str, object]:
+        """Import a local base with provenance; this method is not exposed by HTTP."""
+        from fretwise.rig_research.snapshot_brief import build_snapshot_brief
+
+        return build_snapshot_brief(self.dossiers.load(dossier_id), self.catalog, snapshot)
+
     def design(
         self,
         dossier_id: str,

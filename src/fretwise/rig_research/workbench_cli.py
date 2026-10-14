@@ -62,6 +62,30 @@ def run_workbench(action: str, request: Path, catalog: Path, store: Path, output
     click.echo(f"Résultat : {output}. Aucune écriture appareil ni validation sonore.")
 
 
+@rig_workbench.command("template-from-snapshot")
+@click.argument("dossier_id")
+@click.argument("snapshot", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--catalog", required=True, type=click.Path(exists=True, path_type=Path))
+@click.option("--store", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
+def template_from_snapshot(
+    dossier_id: str, snapshot: Path, catalog: Path, store: Path, output: Path,
+) -> None:
+    """Import an archived base into a reviewable brief; never contact a device."""
+    try:
+        if output.exists() or output.is_symlink():
+            raise ValueError("La sortie doit être un nouveau fichier")
+        _output_guard(output, snapshot, catalog, store=store)
+        source = decode_document(read_bounded(snapshot, MAX_DOCUMENT_BYTES))
+        result = Workbench(store, load_catalog(catalog)).snapshot_template(dossier_id, source)
+        encoded = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        with output.open("x", encoding="utf-8") as stream:
+            stream.write(encoded)
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Base à réviser : {output}. Aucun clonage, accès appareil ni validation sonore.")
+
+
 @rig_workbench.command("collect")
 @click.option("--host", required=True, help="Adresse du Core, lectures uniquement.")
 @click.option("--catalog", required=True, type=click.Path(exists=True, path_type=Path))

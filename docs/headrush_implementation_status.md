@@ -1112,6 +1112,44 @@ des témoignages ; une LED de scène ne prouve pas Amp.On. USB/MIDI/Bluetooth ne
 pas vérifiés. Les anciennes preuves et la contestation du repérage restent intactes.
 Aucune action sur le Core n'a été réalisée pour préparer cette proposition.
 
+### Base sonore archivée vers dossier musical : import local livré
+
+`snapshot_brief.py` ajoute un adaptateur pur `build_snapshot_brief`, exposé par
+`Workbench.snapshot_template` et la commande locale
+`fretwise rig-workbench template-from-snapshot DOSSIER_ID CAPTURE --catalog CATALOGUE --store STOCKAGE --output SORTIE`.
+Le template générique et les routes HTTP restent inchangés. L'entrée est une
+capture `RigSnapshot` nue, pas l'enveloppe d'un témoin de qualification.
+
+Le rapport versionné `tone.snapshot-brief.v1` contient le brief éditable, les
+empreintes du dossier, du catalogue et de la capture, les valeurs natives et
+converties ainsi que chaque exclusion. Les valeurs ON/OFF sont conservées pour
+tous les passages. Normaliseurs inconnus, bornes absentes/ambiguës, valeurs hors
+domaine, instances ambiguës et paramètres inconnus sont refusés. Les entiers
+natifs non énumérés et autres valeurs non représentables sont explicitement exclus.
+Placement, routage, réglages du rig, scènes et boutons ne sont pas clonés.
+
+Cas réel exécuté uniquement sur archives : capture American Idiot du 14 octobre
+2026 à 04:55:53 UTC, Amp/Cab/Para EQ, dossier piste 4. La CLI produit **11 passages,
+122 paramètres importés et 14 exclusions**. Rapport local
+`output/headrush-workbench/real-case/snapshot-base-proposal.json`, identifiant
+`3ca138651913f671ce52d952c7d67febaa76e01dda900b5ba6c008c8efeeb36b`, SHA256 fichier
+`dc810d6af290d16024fc6a2207a264620c27aef2fd0fc23a6b7622a1cf16ed63`.
+`allWritableParametersRepresented=false` : base partielle à réviser, sans preuve
+de son identique. Conserver l'enveloppe avec le brief ; une conception ultérieure
+peut reproposer des valeurs par défaut pour les champs exclus.
+
+Un brouillon distinct `real-case/american-idiot-musical-draft.json` reprend les
+faits déjà déclarés : Fender Telecaster 72 Thinline et enceinte reliée au Core.
+Sélection des micros inconnue ; « pas de micro » n'est pas interprété comme une
+position de sélecteur. Les onze passages conservent la même base : aucune variation
+musicale inventée. Ce brouillon reste à réviser avant génération d'un candidat.
+
+Validation : **174 tests réussis**, dont 43 nouveaux, Ruff et mypy strict conformes.
+QA indépendante favorable : recalcul réel identique et 11 contre-cas refusés.
+Test local de readiness réussi séparément ; Docker/Compose/Pixi relus, aucun
+déploiement. Aucun accès Core ou fournisseur IA pour cet incrément. Les archives,
+modules historiques figés, bindings personnels et rig Muse restent préservés.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes natives
