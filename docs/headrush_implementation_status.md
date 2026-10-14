@@ -507,7 +507,62 @@ sans changer code, actions, budget ou sauvegardes Scratch :
 `output/headrush-workbench/scene-trial-plan.review-v2.json`, hash
 `9b7eddc005d29e7eed90470a585d3dd9267f4c725fae132191aa35741d8dc5e4`.
 Ancien journal et réservation conservés ; aucune relance automatique.
-Ce nouveau plan reste à confirmer avant exécution.
+Ce nouveau plan a ensuite été explicitement autorisé par l'utilisateur.
+
+### Essai v2 : bypass vérifié, publication des scènes observée
+
+Départ à **06:45:06 UTC (08:45:06 Paris)** : Scratch chargé et état complet vérifié,
+puis `Amp.On=false` à 06:45:08 et `true` à 06:45:10, chacun corroboré par deux
+relectures complètes. À 06:45:11, les six propriétés FootSwitch prévues ont été
+envoyées en un PUT. La double lecture suivante est instable : `dirty=true` apparaît
+d'abord, puis les deux textes et couleurs sont publiés. L'essai s'arrête `unknown`.
+Compteurs exacts : **un chargement, trois PUT, zéro geste**. Aucun inverse,
+rechargement, retour, sauvegarde ou discard n'a été tenté.
+
+La réconciliation passive liée au journal confirme ensuite un état stable : les
+six valeurs demandées concordent, Amp.On=true, Scratch PC112, dialogue fermé.
+Exactement cinq différences avec l'hypothèse initiale de configuration : `dirty`
+faux → vrai, `FootSwitchText1/2` vides → `FW QA OFF/ON`, `FootSwitchColour1/2`
+−1 → 1. Aucun autre écart. Ce sont des effets observés pour cet essai, pas des
+invariants généraux du firmware. Textes présents dans l'API ne prouvent pas encore
+leurs positions physiques ; un constat sans appui a été demandé au musicien.
+
+Preuves : sous `output/headrush-workbench/passive/scene-trial-journals/9b7eddc0…c5e4/`,
+journal SHA-256 `be44da45337621fe3ff0d6852f7e29eb5438b60dd3835a197891732db6cbfc3d`,
+réconciliation `reconciliation-1438417a692a440ea6915ee7ce33ec2b.json`, état stable
+`e3d577d1f348b476403c6aa7878f9b614b898fb982f7951ac0fac0c727bcd2bc`.
+La QA confirme les empreintes et le journal immuable. Le Core est laissé sur
+Scratch modifié en RAM, ampli ON ; aucune restauration ni qualification des gestes
+ou de la persistance n'est déclarée.
+
+### Suivi des trois appuis : lecteur validé, constat physique attendu
+
+`scene_reader.py` expose uniquement la capture complète par `CoreClient`.
+`scene_witness.py` lie une campagne de lectures à l'accord v2 et aux trois
+gestes encore inutilisés. Il vérifie le journal parent et ses preuves, les neuf
+fichiers logiciels, les deux captures de départ et l'égalité du périmètre des
+gestes. Une réservation unique empêche d'ouvrir un second budget depuis une
+copie du plan. Les défis et captures sont persistés ; les différences admises
+restent une hypothèse expérimentale explicitement enregistrée. Un résultat
+complet ne positionne ni `nativeReady` ni `hardwareQualified` à vrai.
+
+Validation commune : **73 tests réussis** (21 métier, 47 QA adverses,
+5 lecteur), Ruff et mypy strict propres. Rapport :
+`output/headrush-workbench/pytest-scene-witness-final.xml`.
+Plan local validé sans contact appareil :
+`output/headrush-workbench/scene-witness-plan.review.json`, empreinte
+`29a822ee740e1531b888ac276e28427a47c6f6f7598cd38841c2f19dd4bf577a`.
+Revue lisible : `output/headrush-workbench/scene-witness-review.md`.
+La préparation antérieure au dernier durcissement logiciel est conservée comme
+`scene-witness-plan.superseded-before-start.json` ; elle n'a jamais été démarrée.
+
+Cette campagne n'a pas démarré : aucun nouveau contact matériel, aucune
+réservation ni aucun appui. Le relevé humain des cinq étiquettes physiques reste
+nécessaire ; leur position ne peut pas être déduite des textes de l'API.
+L'accord v2 couvre déjà les trois appuis prévus et n'est pas redemandé.
+Le lecteur ne contient aucun chargement, PUT, sauvegarde, discard ou retour.
+Ces nouveaux modules servent le suivi local ; aucune route ni interface web
+n'est modifiée et aucun déploiement de production n'est effectué.
 
 ### Sorties restant à qualifier
 
@@ -520,6 +575,9 @@ ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
 Scratch a été observé ; le plan des deux scènes vise désormais Amp.On au slot 3,
 avec valeurs avant/après et inverse exacts, sans changement de modèle ou preset.
-L'essai et ses gestes restent à autoriser après constat de l'accès physique et
-revue du plan exact avec ses conditions de retour. Le jugement sonore restera une écoute du
-musicien, consignée avec guitare, micros, monitoring, version et niveaux comparés.
+L'accord v2 pour les trois appuis courts OFF/ON/OFF est acquis et aucun de ces
+gestes n'a été consommé. Le constat des étiquettes et positions physiques reste
+attendu avant de guider le premier appui. Un suivi séparé en lecture seule est
+préparé ; il conserve l'ancien journal `unknown` et ne restaure pas l'appareil.
+Le jugement sonore restera une écoute du musicien, consignée avec guitare,
+micros, monitoring, version et niveaux comparés.
