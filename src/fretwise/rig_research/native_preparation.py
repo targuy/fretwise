@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import re
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import cast
 
@@ -20,7 +22,7 @@ from fretwise.devices.headrush_core.plan import build_plan
 from fretwise.rig_research import scene_finish, scene_witness
 from fretwise.rig_research.design import validate_candidates
 from fretwise.rig_research.dossier import DossierError, decode_document, read_bounded
-from fretwise.rig_research.history import content_hash
+from fretwise.rig_research.history import content_hash, object_fields, text_value
 from fretwise.rig_research.performance import compile_performance, validate_performance_intent
 from fretwise.rig_research.qualification import _safe, _stable_content
 from fretwise.rig_research.resources import validate_resources_document
@@ -30,6 +32,65 @@ from fretwise.rig_research.scene_repair import _meta_value
 
 SCHEMA_VERSION = "headrush.native-preparation.v1"
 _FS = "/Evil/Engine/FootSwitch"
+_DISPUTES_PATH = Path(__file__).with_name("evidence_disputes.json")
+_MAX_DISPUTES_BYTES = 64 * 1024
+
+
+def _load_disputes(pins: dict[Path, str]) -> tuple[list[dict[str, object]], str]:
+    """Read mandatory current exclusions without rewriting historical observations."""
+    path = _DISPUTES_PATH
+    _safe(path)
+    raw = read_bounded(path, _MAX_DISPUTES_BYTES)
+    document = object_fields(decode_document(raw), "schemaVersion disputes", "evidencePolicy")
+    if document["schemaVersion"] != "headrush.evidence-disputes.v1":
+        raise DossierError("evidencePolicy.schemaVersion: version inconnue")
+    rows = document["disputes"]
+    if not isinstance(rows, list) or len(rows) > 64:
+        raise DossierError("evidencePolicy.disputes: liste de 64 conflits maximum requise")
+    identifiers: set[str] = set()
+    journals: set[str] = set()
+    disputes: list[dict[str, object]] = []
+    for index, value in enumerate(rows):
+        location = f"evidencePolicy.disputes[{index}]"
+        row = object_fields(value, "id status finishJournalHash paths reason provenance", location)
+        identifier = text_value(row["id"], location + ".id", 80)
+        digest = row["finishJournalHash"]
+        if identifier != row["id"] or re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,79}", identifier) is None:
+            raise DossierError(f"{location}.id: identifiant invalide")
+        if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
+            raise DossierError(f"{location}.finishJournalHash: SHA256 requis")
+        if identifier in identifiers or digest in journals:
+            raise DossierError(f"{location}: conflit ou journal répété")
+        identifiers.add(identifier)
+        journals.add(digest)
+        if row["status"] != "disputed":
+            raise DossierError(f"{location}.status: disputed requis, aucune levée implicite")
+        paths = row["paths"]
+        allowed = {"access.off.button", "access.on.button"}
+        if (
+            not isinstance(paths, list)
+            or not 1 <= len(paths) <= 2
+            or any(not isinstance(item, str) or item not in allowed for item in paths)
+            or len(set(paths)) != len(paths)
+        ):
+            raise DossierError(f"{location}.paths: positions contestées distinctes requises")
+        text_value(row["reason"], location + ".reason", 1000)
+        provenance = object_fields(
+            row["provenance"], "kind reportedOn statement", location + ".provenance"
+        )
+        if provenance["kind"] != "project_user_report":
+            raise DossierError(f"{location}.provenance.kind: déclaration utilisateur requise")
+        day = provenance["reportedOn"]
+        try:
+            valid_day = isinstance(day, str) and date.fromisoformat(day).isoformat() == day
+        except ValueError:
+            valid_day = False
+        if not valid_day:
+            raise DossierError(f"{location}.provenance.reportedOn: date ISO requise")
+        text_value(provenance["statement"], location + ".provenance.statement", 2000)
+        disputes.append(row)
+    pins[path.resolve()] = hashlib.sha256(raw).hexdigest()
+    return disputes, content_hash(document)
 
 
 def _rows(value: object) -> list[dict[str, object]]:
@@ -435,6 +496,7 @@ def _prepare(
     if errors:
         raise DossierError("\n".join(errors))
     proof = _proof(scene_journal, observations)
+    disputes, policy_hash = _load_disputes(proof.pins)
     software = {}
     for function in (_prepare, build_plan, compile_performance, validate_candidates):
         path = Path(inspect.getfile(function)).resolve()
@@ -443,6 +505,14 @@ def _prepare(
         software[path.name] = digest
     semantic = compile_performance(intent, resources=resources)
     review = _Review(proof, deepcopy(proof.state))
+    finish = _d(_d(proof.evidence["provenance"])["finish"])
+    for dispute in disputes:
+        if dispute["finishJournalHash"] == finish["journalHash"]:
+            review.refuse(
+                "access.mapping",
+                "mapping_disputed",
+                f"{dispute['id']}: {dispute['reason']} Aucun remappage automatique.",
+            )
     snap, device = _d(proof.state["snapshot"]), _d(resources["device"])
     expected_device = _d(snap["device"])
     if (
@@ -528,12 +598,13 @@ def _prepare(
             "basis": "supplied_local_files_not_live_reads",
             "captures": proof.observations,
         },
-        "producer": {"name": "fretwise.native_preparation", "version": "1", "software": software},
+        "producer": {"name": "fretwise.native_preparation", "version": "2", "software": software},
         "dependencies": {
             "intent": content_hash(intent),
             "resources": content_hash(resources),
             "catalog": content_hash(catalog.to_json()),
             "evidence": proof.evidence["evidenceId"],
+            "evidencePolicy": policy_hash,
             "observation": _stable(proof.state),
         },
         "proofFiles": [

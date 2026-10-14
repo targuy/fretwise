@@ -213,9 +213,11 @@ ni leur regroupement en requêtes HTTP ni l'atomicité d'une future application.
 Un refus rend l'ensemble refusé, sans liste d'opérations partiellement applicable.
 La sortie doit être nouvelle et extérieure au stockage et aux répertoires de preuves.
 
-Premier périmètre : configuration observée de Scratch, bypass Amp.On au slot 3,
-deux scènes 7/8 et boutons physiques 2/3. `preserve_current` conserve l'accès
-observé ; il n'invente ni mode natif ni confirmation visuelle de la banque A.
+Premier périmètre historique : configuration observée de Scratch, bypass Amp.On
+au slot 3 et deux scènes 7/8. Le repérage physique déclaré 2/3 a ensuite été
+contredit par un rapport humain 3/4, Prev inclus. Il n'est plus admis pour une
+préparation native. `preserve_current` ne transforme pas un accès contesté en
+accès valide ; il n'invente ni mode natif ni confirmation visuelle de la banque A.
 Les changements de placement, paramètres, presets, assets, groupes ou gestes
 hors de cette portée sont refusés. Le plan de base d'un candidat est recalculé
 depuis son binding et le catalogue pour détecter les incohérences.
@@ -225,3 +227,17 @@ accepté par l'exécuteur matériel. `prepared_offline` signifie seulement calcu
 local complet dans ce sous-ensemble ; `nativeReady`, `authorizationReady`,
 `hardwareQualified`, `persistenceQualified` et `audioQualified` restent false.
 Une intention QA sur rig chargé ne constitue pas une adaptation sonore d'un morceau.
+
+Le registre embarqué `evidence_disputes.json` exclut les preuves d'accès contestées
+par l'identité du journal de scènes, indépendamment de son chemin et de l'identifiant
+d'export. Sa lecture est obligatoire pour les deux origines. Un conflit produit
+`mapping_disputed`, supprime toutes les opérations et la configuration attendue,
+et refuse toute la couverture, y compris un aperçu sans écriture. Un registre
+absent, invalide ou modifié pendant le calcul empêche la sortie d'un aperçu.
+Son empreinte figure dans `dependencies.evidencePolicy` et dans les fichiers
+de preuve ; le producteur porte désormais la version 2.
+
+Les anciens journaux et aperçus restent des archives, jamais corrigés en place.
+La déclaration humaine d'un nouveau repérage ne lève pas automatiquement le
+conflit et ne remappe aucune commande ; une chaîne de preuves distincte est
+nécessaire avant d'en accepter la réutilisation.

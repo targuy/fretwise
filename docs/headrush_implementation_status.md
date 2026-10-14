@@ -981,11 +981,73 @@ effet. Il couvre un sous-cas H03 et des constats sonores qualitatifs, pas H03
 général ni H15. Au terme de cet incrément, l'accord est demandé et l'essai
 n'est pas exécuté. Aucune nouvelle mutation du Core après H12.
 
+### Correction du repérage après le premier rappel post-rechargement
+
+Le protocole de quatre appuis a reçu un accord explicite. Ses deux captures
+initiales retrouvent l'état OFF attendu. Après la première consigne, le musicien
+corrige le repérage : **1 Prev, 2 vide, 3 FW QA OFF, 4 FW QA ON, 5 Next rig**.
+Il confirme ensuite un seul appui court et relâché sur ON4. Le plan nommait ON3
+et OFF2 : la séquence reste arrêtée, sans exécuter les trois gestes suivants.
+
+Deux lectures de réconciliation à **14:01:19 et 14:01:22 UTC**, le 14 octobre,
+retrouvent Scratch stable, ampli ON, dialogue fermé. Empreinte stable :
+`66fa1d734094918faf9c30eaeb8896d3944ec04f9edc631e7b5c21b48004addb`.
+Les seuls écarts depuis le préflight sont Amp.On, LastScene 6→7,
+SceneActive7 true→false et SceneActive8 false→true. Le budget consommé est de
+quatre captures et un geste déclaré ; aucune mutation logicielle, sauvegarde,
+chargement ou déconnexion. `dirty=false` ne prouve aucune sauvegarde.
+
+Un **clic audible dans l'enceinte** est déclaré. Ce retour qualitatif ne donne
+ni sa cause ni une mesure de latence ou de niveau. Aucun constat de coupure
+ou de retard n'est fourni. L'ampli est ON en mémoire ; H12 avait enregistré OFF.
+Compte rendu : `output/headrush-workbench/post-reload-listening-result.md`.
+
+Le repérage historique OFF2/ON3 est désormais contesté. Les journaux, captures,
+export de scènes et aperçu natif antérieurs restent inchangés ; les observations
+natives et H12 conservent leur portée, mais l'ancien accès physique ne doit plus
+servir à préparer une action. La déclaration corrigée OFF3/ON4 n'est pas
+substituée rétroactivement dans la chaîne de preuves.
+
+Une nouvelle séquence distincte ON4→OFF3→OFF3 a reçu un accord explicite sous la
+revue `ecb20c1a3310a0bb8cbe49c1f830a94ff367ecf93473ac3b458f171b0bd4d96b`.
+Budget propre : trois gestes, huit captures, aucune mutation logicielle,
+sauvegarde, chargement ou déconnexion. Ses deux lectures initiales retrouvent
+exactement ON stable. La première consigne ON4 répétée est émise ; son constat
+humain reste attendu. Aucun succès de cette nouvelle séquence n'est encore déclaré.
+
+### Invalidation ciblée d'une preuve d'accès contestée
+
+La préparation native lit désormais obligatoirement un registre embarqué strict
+`headrush.evidence-disputes.v1`. Le conflit est lié au scellé du journal de scènes
+historique, pas à son nom de fichier ni à l'identifiant d'export. Les deux chemins
+atelier, candidat et intention explicite, passent par le même contrôle.
+`mapping_disputed` refuse l'ensemble, retire toutes les opérations et la
+configuration attendue, même lorsque l'ancien aperçu ne proposait aucune écriture.
+Un registre absent, invalide ou modifié pendant le calcul empêche tout aperçu.
+Son empreinte est incluse dans les dépendances et les preuves du producteur v2.
+
+La vraie commande CLI, rejouée **hors appareil** avec les mêmes archives H12,
+produit `refused`, sept couvertures refusées, zéro opération :
+`output/headrush-workbench/native-preparation-real/preview-mapping-disputed.json`.
+Empreinte de revue : `38ee25930c431aa119438d33f35f941b2caf01c91a31957b6d2d78cabcdc1dc9`.
+Les preuves historiques, l'ancien aperçu et les modules figés restent inchangés.
+Le nouveau rapport humain 3/4 est conservé sans remappage ni levée automatique.
+Ce correctif réalise l'invalidation ciblée pour ce type de preuve ; il ne qualifie
+pas une nouvelle commande matérielle et n'applique aucune action au Core.
+
+Validation : **80 tests réussis** (37 fonctionnels et régression, 15 QA du registre,
+28 QA de préparation), Ruff et mypy strict propres ; revue métier favorable.
+La readiness locale passe séparément, un test. Configuration Docker/Compose/Pixi
+relue, aucune route HTTP ni interface web modifiée et aucun déploiement effectué.
+Les deux fichiers personnels étrangers au chantier conservent leurs empreintes.
+
 ### Sorties restant à qualifier
 
-Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. La correspondance
-OFF bouton 2 / scène 7 et ON bouton 3 / scène 8, les réglages et les trois appuis
-ont été observés sur ce Scratch, puis retrouvés après sauvegarde et rechargement.
+Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes natives
+7/8, les réglages et les états d'ampli ont été observés sur ce Scratch, puis
+retrouvés après sauvegarde et rechargement. Leur ancien repérage physique 2/3
+est contredit par le nouveau rapport humain 3/4 ; cette correction doit être
+traitée par une chaîne de preuves distincte avant réutilisation automatique.
 Leur généralisation, la charge DSP, les transitions audio, le redémarrage et le jeu
 autonome restent à qualifier. Ni fixture, ni profil JSON,
 ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
@@ -998,7 +1060,8 @@ référence a été invalidée par le retrait manuel. La remise en place sur 7/8
 maintenant exécutée et vérifiée sous la revue de réparation v3. Les deux
 étiquettes sont physiquement confirmées et le premier appui OFF est corroboré
 par les lectures, mais le suivi s'est arrêté sur la variation de `dirty`.
-ON puis OFF sont maintenant observés sous le contrat actualisé ci-dessus.
+La campagne historique `scene_finish` a corroboré ON puis OFF ; elle ne valide
+plus le repérage physique 2/3. La nouvelle séquence corrigée reste en cours.
 Les anciens journaux `unknown` sont conservés ; le lecteur ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.

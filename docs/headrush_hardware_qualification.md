@@ -482,3 +482,28 @@ SHA256 fichier : `3fce25ab94282c04ac87dd52f514092202338b823be743627375a54f45b875
 Audit QA indépendant conforme : 52 fichiers référencés, 44 événements, 14 captures,
 réservation et parents inchangés. Les boutons n'ont pas été réessayés après ce
 rechargement ; leur comportement post-rechargement reste à observer.
+
+#### Premier rappel post-rechargement : repérage corrigé, séquence arrêtée
+
+Le protocole distinct de quatre appuis ON→ON→OFF→OFF a reçu un accord. Après
+deux captures initiales OFF, le premier rapport humain contredit le repérage
+historique. Positions déclarées, de gauche à droite en comptant Prev :
+**Prev, vide, FW QA OFF, FW QA ON, Next rig**. Un unique appui court et relâché
+sur ON4 est confirmé ultérieurement. L'ancien plan ON3/OFF2 reste arrêté ;
+aucun des trois gestes suivants n'est demandé.
+
+Les deux captures de réconciliation à 14:01:19/22 UTC confirment Scratch stable,
+ampli ON et dialogue fermé, empreinte
+`66fa1d734094918faf9c30eaeb8896d3944ec04f9edc631e7b5c21b48004addb`.
+Seuls Amp.On, LastScene et SceneActive7/8 changent depuis le préflight.
+Quatre captures et un geste déclaré sont consommés, sans mutation logicielle,
+chargement, sauvegarde ou déconnexion. Les anciennes preuves restent intactes.
+
+Le clic est déclaré audible dans l'enceinte ; cause, amplitude et latence
+restent inconnues. Aucun constat de coupure ou retard n'est fourni. Cela ne
+valide ni H03 général ni la qualité sonore. La corrélation physique historique
+2/3 est contestée ; le rapport corrigé 3/4 doit être corroboré séparément pour
+une réutilisation automatique. H12 et les observations natives restent limités
+à leurs constats. Tous les indicateurs globaux de qualification restent false.
+
+Compte rendu : `output/headrush-workbench/post-reload-listening-result.md`.
