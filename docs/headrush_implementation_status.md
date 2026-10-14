@@ -564,6 +564,36 @@ Le lecteur ne contient aucun chargement, PUT, sauvegarde, discard ou retour.
 Ces nouveaux modules servent le suivi local ; aucune route ni interface web
 n'est modifiée et aucun déploiement de production n'est effectué.
 
+### Constat physique négatif : boutons centraux vides
+
+L'utilisateur rapporte ensuite : « page scratch, rien sur les boutons à part
+prev rig et next rig ». L'accès physique OFF/ON n'est donc pas corroboré ; aucun
+appui n'est guidé et les trois gestes autorisés restent inutilisés. La campagne
+du lecteur n'est pas démarrée et aucune réservation n'est créée.
+
+Deux captures passives du **14 octobre à 07:51:23 UTC (09:51:23 Paris)**
+confirment Scratch, ampli ON, dirty=true, et exactement le même état complet que
+la référence configurée : zéro différence, empreinte stable
+`e3d577d1f348b476403c6aa7878f9b614b898fb982f7951ac0fac0c727bcd2bc`.
+Preuves : `output/headrush-workbench/passive/physical-access-20261014T075123Z/`.
+Ces lectures GET n'ajoutent aucun chargement, PUT, sauvegarde ou geste.
+
+`Module1/2=Unassigned` est observé, mais ne suffit pas à expliquer les boutons
+vides : le bundle de l'éditeur affiche une tuile si `ModeNew=SCENE`, y compris
+avec Unassigned. Le manuel p.33 n'exige pas d'assignation de bloc préalable.
+Aucune modification de Module/Operation n'est donc justifiée sur cette base.
+L'illustration officielle p.32 place la banque B en haut, A en bas ; son
+rapprochement avec les dix tuiles ordonnées du bundle suggère que 1–5 appartiennent
+à B et 6–10 à A. **Cette correspondance reste une inférence**, et la banque
+active n'est pas connue. En Hybrid, les deux boutons extrêmes servent à la
+navigation de rigs. Les textes API ne prouvent donc pas leur accessibilité.
+
+Le musicien est invité à ouvrir uniquement Hardware Assign par son icône pour
+relever rangée, position et repères A/B des deux textes, sans toucher les cases,
+les réglages ou les boutons au pied. Cette consultation ne modifie pas le
+périmètre d'actions déjà autorisé. Aucun changement de banque ou de mode n'est
+exécuté ni demandé dans cette vérification.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
@@ -576,8 +606,8 @@ La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites
 Scratch a été observé ; le plan des deux scènes vise désormais Amp.On au slot 3,
 avec valeurs avant/après et inverse exacts, sans changement de modèle ou preset.
 L'accord v2 pour les trois appuis courts OFF/ON/OFF est acquis et aucun de ces
-gestes n'a été consommé. Le constat des étiquettes et positions physiques reste
-attendu avant de guider le premier appui. Un suivi séparé en lecture seule est
+gestes n'a été consommé. Les deux étiquettes manquent à l'écran principal ; leur
+placement dans Hardware Assign reste à relever avant tout appui. Un suivi séparé en lecture seule est
 préparé ; il conserve l'ancien journal `unknown` et ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.
