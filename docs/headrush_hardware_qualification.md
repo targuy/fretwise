@@ -159,6 +159,69 @@ Preuves locales, conservées sans réécriture :
 Ce résultat vérifie le refus effectif d'une cible source périmée. Il ne démontre
 ni chargement du scratch, ni aller-retour, ni qualification de performance.
 
+#### Retour restant après publication asynchrone du chargement
+
+`execute_remaining_return` traite seulement un premier chargement resté en attente
+avant validation du scratch : ancien journal `unknown`, exactement une tentative
+vers le GUID Scratch, `pending` égal à cette tentative, `scratchObserved=false`.
+Un arrêt après constat d'une modification d'un scratch déjà validé n'est pas repris
+par cette voie. Le premier chargement n'est jamais rejoué.
+
+L'opérateur invoque explicitement le **second chargement jamais tenté** du plan
+déjà autorisé, après deux nouvelles captures passives cohérentes. Cette autorisation
+doit toujours couvrir exactement son GUID source ; aucun scope supplémentaire
+n'est inféré. Empreintes du plan, journal initial, réservation, sauvegarde et
+observations sont vérifiées avant l'accès matériel et avant l'appel. Une réservation
+exclusive distincte empêche tout second essai du retour, même avec un autre journal.
+Le journal initial et toutes ses preuves restent inchangés.
+
+Deux lectures fraîches doivent encore égaler la réconciliation Scratch. Le retour
+est journalisé avant l'unique invocation, de séquence globale 2. Après celle-ci,
+les lectures seules sont bornées par défaut à 12 observations et 8 secondes,
+avec pause de 0,2 seconde ; le délai est contrôlé entre appels réseau et n'interrompt
+pas une lecture en cours. Les identités source ou Scratch peuvent apparaître
+transitoirement, mais aucune autre identité, dialogue, garde, table ou bibliothèque
+modifiée n'est admise. Seules **deux observations source consécutives, entièrement
+égales à l'état avant**, permettent `completed`. Les données reçues sont conservées
+avant leur validation afin de garder les divergences. Aucun nouvel appel de
+chargement ne découle d'une lecture invalide ou d'un dépassement de délai.
+
+#### Observation réelle : sélection source revenue, égalité brute incomplète
+
+Nouveau plan `081abed9ce40ab4b4449c8530ae131b5e3568528fe211f1a2880fb2e19b47df5`,
+autorisé avec confirmation de sauvegarde de Yesterday :
+
+- `05:39:37 UTC` : premier chargement Scratch. Son identité apparaît dans une
+  capture contenant encore la chaîne Yesterday ; la lecture suivante détecte une
+  incohérence chaîne brute/snapshot. Journal initial `unknown`, un seul appel.
+- `05:40:19 UTC` : deux captures passives stables de Scratch, Amp slot 3, Cab slot 4,
+  PC 112, dialogue fermé, `dirty=false`.
+- `05:51:05 UTC` : retour restant vers Yesterday, unique deuxième chargement.
+  Douze observations retrouvent Yesterday mais pas l'égalité brute complète.
+- `05:54:35 UTC` : deux nouvelles captures passives stables confirment Yesterday,
+  PC 6. Chaîne canonique, paramètres des blocs, Rig et FootSwitch concordent avec
+  la source avant. Seul `chainProperties.EffectType4` vaut 3 au lieu de 0, alors
+  que `ModuleType4=0` identifie toujours un emplacement vide.
+
+Les métadonnées actuelles nomment les catégories `Normal=0`, `Pedal=1`, `Amp=2`,
+`Cab=3`, `External=4`, `Looper=5`. Le slot 4 contenait Cab sur Scratch ; ses slots
+vides 6/7 conservaient eux aussi des catégories Amp/Cab précédentes. Une catégorie
+non réinitialisée à la libération du slot est une hypothèse cohérente avec ces
+lectures, **sans preuve de son innocuité audio/DSP ou de sa portée persistante**.
+Le champ n'est pas supprimé du comparateur pour rendre l'essai positif.
+
+Résultat : les deux chargements autorisés ont été effectués, Yesterday est
+sélectionné, aucune écriture de paramètre ni sauvegarde/discard ; le journal de
+retour reste `unknown` et `sourceRestored=false` pour l'égalité intégrale demandée.
+Ce résultat ne qualifie pas scènes, persistance ou audio.
+
+Preuves locales : `output/headrush-workbench/passive/load-only-journals/` contient
+les journaux du hash ci-dessus et de son suffixe `-return` ;
+`reconciliation-20261014T054019Z/`, `return-verification-20261014T055435Z/` et
+`return-differences.json` conservent captures, métadonnées et comparaison.
+Le code du retour a été vérifié par **151 tests factices**, dont 85 nouveaux cas
+de reprise. Rapport : `output/headrush-workbench/pytest-qualification-return.xml`.
+
 ### 3. Première mutation minimale de paramètre
 
 Choisir un seul contrôle de bypass qualifié sur une instance explicitement identifiée.
@@ -217,8 +280,11 @@ déjà relues. Ne jamais annoncer rollback ni retenter `saveRigAs` après répon
 Ne jamais supprimer une ressource créée si son identité ou ses utilisateurs sont inconnus.
 
 La réconciliation lit et consigne état actuel ; elle ne rejoue aucune commande et
-ne transforme pas cet état en preuve de persistance. Nouveau plan, nouvelle sauvegarde
-et nouvelle confirmation sont nécessaires avant une reprise autorisée.
+ne transforme pas cet état en preuve de persistance. Répéter une mutation déjà tentée
+ou élargir son périmètre exige nouveau plan, sauvegarde et confirmation. Le seul
+retour jamais tenté peut rester couvert par l'autorisation initiale, sous les
+conditions strictes du parcours explicite décrit au §2 ; il n'est jamais déduit
+automatiquement d'une réconciliation.
 Un verrou local du simulateur abandonné après crash demande examen du journal et absence vérifiée
 de processus actif avant retrait manuel. Aucun nettoyage automatique des preuves.
 Pour le parcours matériel de chargement seul, les états sont `started`, `unknown`,

@@ -395,6 +395,42 @@ double lecture a préparé un plan pour Scratch puis retour Yesterday, soumis à
 nouvel accord et confirmation de sauvegarde du rig courant. Ce plan n'est pas
 une autorisation ni une preuve d'exécution.
 
+L'utilisateur a ensuite approuvé ce nouveau plan et confirmé Yesterday sauvegardé.
+À 05:39:37 UTC, le premier chargement Scratch a été tenté et acquitté. Le journal
+est resté `unknown` après détection d'une divergence entre chaîne brute et snapshot ;
+le second chargement n'a pas été tenté par cet exécuteur. Une capture enregistrée
+affichait déjà l'identité Scratch mais encore les blocs de Yesterday. La lecture
+discordante suivante n'a pas été conservée par ce premier harnais.
+
+Deux captures passives à 05:40:19 UTC sont ensuite cohérentes : Scratch contient
+Amp au slot 3 et Cab au slot 4, Program Change 112, dialogue fermé, `dirty=false`.
+Elles soutiennent l'hypothèse d'une identité publiée avant stabilisation des blocs,
+sans prouver un mécanisme interne du firmware. Le journal initial reste immuable.
+La reprise préparée porte uniquement sur le retour Yesterday déjà autorisé,
+jamais tenté ; elle ne rejoue pas le chargement Scratch.
+Preuves : `output/headrush-workbench/passive/reconciliation-20261014T054019Z/` et
+`load-only-journals/081abed9ce40ab4b4449c8530ae131b5e3568528fe211f1a2880fb2e19b47df5/`
+dans le même dossier `passive`.
+
+La reprise a été revue et testée : **151 tests de qualification réussis**, dont
+85 nouveaux cas de retour, portant le cumul à **1 128 cas distincts** sur ces
+campagnes. Ruff et mypy strict du module réussis. Retour exécuté à 05:51:05 UTC :
+les deux chargements autorisés ont été consommés, aucun autre changement envoyé.
+Yesterday est revenu (GUID exact, PC 6), puis deux lectures à 05:54:35 UTC ont
+confirmé son état stable. Chaîne canonique, blocs, réglages et FootSwitch concordent
+avec l'état avant ; seul `EffectType4` passe de 0 à 3 sur un slot toujours vide.
+Cette catégorie correspond à Cab dans les métadonnées actuelles. L'hypothèse d'une
+catégorie résiduelle après libération est étayée par d'autres slots vides, mais son
+innocuité audio/DSP n'est pas démontrée. Aucun champ ignoré pour contourner l'écart :
+le journal de retour reste `unknown`, restauration intégrale non déclarée.
+
+Le bundle éditeur actuel a également été lu par deux GET statiques, sans exécution :
+`main.d6006a0b.js`, SHA-256
+`b15c551f19e30684eea4968a7e8b91045f535f61cea494628e48702285d5e8f8`.
+Il confirme les valeurs de scènes `NO CHANGE=0`, `ON=1`, `OFF=2` et leur nommage.
+Cette preuve de code éditeur ne qualifie pas le rappel physique ni le résultat audio.
+Traces : `passive/editor-contract-20261014T054529Z/` sous le même dossier de travail.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
@@ -404,7 +440,8 @@ deux chargements ne peut produire ces qualifications. Ni fixture, ni profil JSON
 ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
-Prochaine étape : observer le scratch selon le plan nouvellement approuvé, puis
-préparer le plan exact des deux scènes sur son état réel avant toute demande
-d'autorisation de réglage/sauvegarde. Le jugement sonore restera une écoute du
+Scratch a été observé ; le plan des deux scènes vise désormais Amp.On au slot 3,
+avec valeurs avant/après et inverse exacts, sans changement de modèle ou preset.
+L'essai et ses gestes restent à autoriser après validation du harnais dédié et
+de ses conditions de retour. Le jugement sonore restera une écoute du
 musicien, consignée avec guitare, micros, monitoring, version et niveaux comparés.

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -21,6 +22,7 @@ from fretwise.rig_research.resources import content_hash
 PLAN_VERSION = "headrush.load-only.review.v1"
 STATE_VERSION = "headrush.load-observation.v1"
 JOURNAL_VERSION = "headrush.load-only.journal.v1"
+RETURN_JOURNAL_VERSION = "headrush.load-only.return-journal.v1"
 _RIGS = "/Evil/API/Rigs"
 _CHAIN = "/Evil/Engine/Patch/Chain"
 _METHOD = "loadRigConfirm"
@@ -583,5 +585,374 @@ def execute_load_only(
         journal["state"] = "unknown" if calls else "refused"
         journal["lastError"] = f"{type(exc).__name__}: {exc}"
         # The pending call is retained. No compensating mutation is ever inferred.
+    _persist(journal_path, journal)
+    return deepcopy(journal)
+
+
+def _read_local(path: Path) -> tuple[dict[str, object], str]:
+    _safe(path)
+    raw = read_bounded(path, _MAX_BYTES)
+    return decode_document(raw), hashlib.sha256(raw).hexdigest()
+
+
+def _return_evidence(
+    plan_path: Path,
+    previous_path: Path,
+    reconciliation_paths: tuple[Path, Path],
+    review_hash: str,
+    previous_hash: str,
+) -> tuple[
+    dict[str, object], dict[str, object], dict[str, object], dict[str, object], dict[Path, str]
+]:
+    plan, backup = _review(plan_path, review_hash)
+    previous, previous_bytes = _read_local(previous_path)
+    _object(
+        previous,
+        "schemaVersion plan reviewHash state startedAt sourceSavedConfirmed loadCalls "
+        "observations pending lastError sourceRestored scratchObserved nativeReady "
+        "hardwareGesturesQualified persistenceQualified audioQualified",
+        "previousJournal",
+    )
+    if (
+        previous["schemaVersion"] != JOURNAL_VERSION
+        or previous["state"] != "unknown"
+        or previous["reviewHash"] != review_hash
+        or content_hash(previous["plan"]) != content_hash(plan)
+        or content_hash(previous) != _sha(previous_hash, "previousJournalHash")
+        or previous["sourceSavedConfirmed"] is not True
+        or previous["scratchObserved"] is not False
+    ):
+        raise QualificationRefused("Journal initial incompatible avec le retour restant")
+    for key in (
+        "sourceRestored",
+        "nativeReady",
+        "hardwareGesturesQualified",
+        "persistenceQualified",
+        "audioQualified",
+    ):
+        if previous[key] is not False:
+            raise QualificationRefused(
+                "Journal initial déclare déjà un retour ou une qualification"
+            )
+    _text(previous["startedAt"], "previous.startedAt")
+    _text(previous["lastError"], "previous.lastError")
+    calls = previous["loadCalls"]
+    if not isinstance(calls, list) or len(calls) != 1:
+        raise QualificationRefused("Une seule tentative initiale vers le scratch est requise")
+    call = _object(calls[0], "sequence path method arguments attemptedAt", "previous.loadCalls[0]")
+    source, target = (
+        cast(dict[str, object], plan["sourceRig"]),
+        cast(dict[str, object], plan["targetRig"]),
+    )
+    if (
+        type(call["sequence"]) is not int
+        or call["sequence"] != 1
+        or call["path"] != _RIGS
+        or call["method"] != _METHOD
+        or call["arguments"] != [target["id"], ""]
+    ):
+        raise QualificationRefused("Tentative initiale hors du premier chargement autorisé")
+    _text(call["attemptedAt"], "previous.attemptedAt")
+    if content_hash(previous["pending"]) != content_hash(call):
+        raise QualificationRefused("Opération en attente incohérente")
+    marker_path = plan_path.parent / f".load-only-{review_hash}.started.json"
+    marker, marker_bytes = _read_local(marker_path)
+    _object(marker, "reviewHash journalDirectory", "previousReservation")
+    _safe(Path(_text(marker["journalDirectory"], "journalDirectory")))
+    if (
+        marker["reviewHash"] != review_hash
+        or previous_path.name != "journal.json"
+        or previous_path.parent.name != review_hash
+        or Path(_text(marker["journalDirectory"], "journalDirectory")).resolve()
+        != previous_path.parent.resolve()
+    ):
+        raise QualificationRefused("Réservation initiale liée à un autre journal")
+    pins = {previous_path: previous_bytes, marker_path: marker_bytes}
+    current_plan, pins[plan_path] = _read_local(plan_path)
+    if content_hash(current_plan) != content_hash(plan):
+        raise QualificationRefused("Plan modifié pendant sa validation")
+    backup_path = Path(str(cast(dict[str, object], plan["currentBackup"])["path"]))
+    _, pins[backup_path] = _read_local(backup_path)
+    if pins[backup_path] != cast(dict[str, object], plan["currentBackup"])["fileSha256"]:
+        raise QualificationRefused("Sauvegarde modifiée pendant sa validation")
+    observations = previous["observations"]
+    allowed = [
+        "source-before-1.json",
+        "source-before-2.json",
+        "scratch-1.json",
+        "scratch-2.json",
+    ]
+    if not isinstance(observations, list) or not 2 <= len(observations) <= len(allowed):
+        raise QualificationRefused("Preuves source avant chargement absentes")
+    source_states: list[dict[str, object]] = []
+    for index, raw in enumerate(observations):
+        entry = _object(raw, "file hash", "previous.observations")
+        if entry["file"] != allowed[index]:
+            raise QualificationRefused("Ordre ou nom de preuve initiale incompatible")
+        location = previous_path.parent / allowed[index]
+        state, pins[location] = _read_local(location)
+        if content_hash(state) != _sha(entry["hash"], "observation.hash"):
+            raise QualificationRefused("Preuve initiale modifiée")
+        _state(state, plan, source if index < 2 else target)
+        if index < 2:
+            source_states.append(state)
+    before = source_states[-1]
+    if content_hash(_stable_content(source_states[0])) != content_hash(
+        _stable_content(before)
+    ) or content_hash(
+        _snapshot_content(cast(dict[str, object], before["snapshot"]))
+    ) != content_hash(_snapshot_content(backup)):
+        raise QualificationRefused("Preuves source différentes de la sauvegarde approuvée")
+    if (
+        not isinstance(reconciliation_paths, tuple)
+        or len(reconciliation_paths) != 2
+        or reconciliation_paths[0].resolve() == reconciliation_paths[1].resolve()
+    ):
+        raise QualificationRefused("Deux fichiers distincts de réconciliation requis")
+    reconciled: list[dict[str, object]] = []
+    for location in reconciliation_paths:
+        state, pins[location] = _read_local(location)
+        reconciled.append(_state(state, plan, target))
+    if content_hash(_stable_content(reconciled[0])) != content_hash(_stable_content(reconciled[1])):
+        raise QualificationRefused("Réconciliation scratch instable")
+    return plan, previous, before, reconciled[-1], pins
+
+
+def _unchanged_files(pins: dict[Path, str]) -> None:
+    for path, expected in pins.items():
+        _safe(path)
+        if hashlib.sha256(read_bounded(path, _MAX_BYTES)).hexdigest() != expected:
+            raise QualificationRefused("Preuve locale modifiée pendant la reprise")
+
+
+def _return_guards(
+    state: dict[str, object], plan: dict[str, object], before: dict[str, object]
+) -> None:
+    """Distinguish asynchronously published content from an unsafe identity or guard."""
+    _object(
+        state,
+        "schemaVersion snapshot catalogHash dialogOpen dirty chainProperties library",
+        "state",
+    )
+    if (
+        state["schemaVersion"] != STATE_VERSION
+        or state["catalogHash"] != plan["catalogHash"]
+        or state["dirty"] is not False
+        or state["dialogOpen"] is not False
+    ):
+        raise QualificationRefused("Garde, dialogue ou catalogue modifié pendant le retour")
+    snapshot = state["snapshot"]
+    if not isinstance(snapshot, dict):
+        raise QualificationRefused("Identité de lecture absente")
+    rig = snapshot.get("rig")
+    allowed_rigs = [cast(dict[str, object], plan[key]) for key in ("sourceRig", "targetRig")]
+    if not isinstance(rig, dict) or not any(
+        all(rig.get(key) == allowed[key] for key in ("id", "name")) for allowed in allowed_rigs
+    ):
+        raise QualificationRefused("Autre GUID ou nom pendant le retour : arrêt")
+    expected_device = cast(dict[str, object], plan["device"])
+    if snapshot.get("device") != {
+        "appVersion": expected_device["firmware"],
+        "deviceName": expected_device["name"],
+        "product": expected_device["product"],
+    }:
+        raise QualificationRefused("Appareil ou firmware modifié pendant le retour")
+    library = state["library"]
+    if not isinstance(library, list):
+        raise QualificationRefused("Bibliothèque inconnue pendant le retour")
+    indexed: dict[str, object] = {}
+    for item in library:
+        entry = _object(item, "id name", "library")
+        identifier = _text(entry["id"], "library.id")
+        if identifier in indexed:
+            raise QualificationRefused("Identité de bibliothèque répétée")
+        indexed[identifier] = _text(entry["name"], "library.name")
+    for key in ("sourceRig", "targetRig"):
+        wanted = cast(dict[str, object], plan[key])
+        if indexed.get(str(wanted["id"])) != wanted["name"]:
+            raise QualificationRefused("Bibliothèque modifiée pendant le retour")
+    if content_hash(library) != content_hash(before["library"]):
+        raise QualificationRefused("Bibliothèque complète modifiée pendant le retour")
+
+
+def execute_remaining_return(
+    plan_path: Path,
+    previous_journal_path: Path,
+    reconciliation_paths: tuple[Path, Path],
+    *,
+    journal_root: Path,
+    confirm_review_hash: str,
+    confirm_previous_journal_hash: str,
+    return_authorized: bool,
+    transport: LoadOnlyTransport,
+    max_observations: int = 12,
+    timeout_s: float = 8.0,
+    poll_interval_s: float = 0.2,
+) -> dict[str, object]:
+    """Consume only the never-attempted second load after explicit stable reconciliation.
+
+    The initial unknown journal remains byte-identical. This is an explicit return,
+    not a retry or automatic compensation. A separate durable reservation prohibits
+    every subsequent return attempt. Publication may settle through bounded read-only
+    observations after the one load, but unsafe identity/guards stop immediately.
+    The deadline is checked between bounded transport calls; it cannot interrupt a
+    read already in progress. No other device mutation is exposed here.
+    """
+    if return_authorized is not True:
+        raise QualificationRefused("Autorisation explicite du seul retour restant requise")
+    if (
+        type(max_observations) is not int
+        or not 2 <= max_observations <= 40
+        or type(timeout_s) not in {int, float}
+        or not 0 < timeout_s <= 60
+        or type(poll_interval_s) not in {int, float}
+        or not 0 <= poll_interval_s <= 1
+    ):
+        raise QualificationRefused("Bornes de réconciliation invalides")
+    plan, previous, before, reconciled, pins = _return_evidence(
+        plan_path,
+        previous_journal_path,
+        reconciliation_paths,
+        confirm_review_hash,
+        confirm_previous_journal_hash,
+    )
+    _safe(journal_root)
+    directory = journal_root / f"{confirm_review_hash}-return"
+    _safe(directory)
+    reservation = plan_path.parent / f".load-only-{confirm_review_hash}.return-started.json"
+    _safe(reservation)
+    try:
+        with reservation.open("xb") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "reviewHash": confirm_review_hash,
+                        "previousJournalHash": confirm_previous_journal_hash,
+                        "journalDirectory": str(directory.resolve()),
+                    },
+                    sort_keys=True,
+                ).encode("utf-8")
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+    except FileExistsError:
+        raise QualificationRefused("Retour déjà réservé : aucune nouvelle tentative") from None
+    directory.mkdir(parents=True, exist_ok=False)
+    journal_path = directory / "journal.json"
+    journal: dict[str, object] = {
+        "schemaVersion": RETURN_JOURNAL_VERSION,
+        "reviewHash": confirm_review_hash,
+        "plan": deepcopy(plan),
+        "previousJournalPath": str(previous_journal_path.resolve()),
+        "previousJournalHash": confirm_previous_journal_hash,
+        "previousLoadCalls": deepcopy(previous["loadCalls"]),
+        "returnAuthorized": True,
+        "state": "started",
+        "startedAt": datetime.now(UTC).isoformat(),
+        "loadCalls": [],
+        "totalLoadCalls": 1,
+        "observations": [],
+        "pending": None,
+        "lastError": None,
+        "sourceRestored": False,
+        "scratchReconciled": True,
+        "nativeReady": False,
+        "hardwareGesturesQualified": False,
+        "persistenceQualified": False,
+        "audioQualified": False,
+        "evidenceFiles": [
+            {"path": str(path.resolve()), "fileSha256": digest} for path, digest in pins.items()
+        ],
+        "limits": {
+            "maxObservations": max_observations,
+            "timeoutSeconds": timeout_s,
+            "pollIntervalSeconds": poll_interval_s,
+        },
+    }
+    _persist(journal_path, journal)
+    observations = cast(list[dict[str, object]], journal["observations"])
+    calls = cast(list[dict[str, object]], journal["loadCalls"])
+
+    def read_observation(label: str) -> tuple[dict[str, object], dict[str, object]]:
+        record: dict[str, object] = {
+            "label": label,
+            "file": None,
+            "hash": None,
+            "diagnostic": None,
+            "matchedSource": False,
+        }
+        observations.append(record)
+        try:
+            state = transport.read_state()
+            digest = content_hash(state)
+            filename = f"{label}.json"
+            _persist(directory / filename, state)
+            record.update(file=filename, hash=digest)
+            _persist(journal_path, journal)
+            return state, record
+        except Exception as exc:
+            record["diagnostic"] = f"{type(exc).__name__}: {exc}"
+            _persist(journal_path, journal)
+            raise
+
+    try:
+        source, target = (
+            cast(dict[str, object], plan["sourceRig"]),
+            cast(dict[str, object], plan["targetRig"]),
+        )
+        for index in (1, 2):
+            fresh, record = read_observation(f"scratch-fresh-{index}")
+            _state(fresh, plan, target)
+            if content_hash(_stable_content(fresh)) != content_hash(_stable_content(reconciled)):
+                raise QualificationRefused("Scratch actuel différent de la réconciliation")
+            record["diagnostic"] = "reconciliation_match"
+        _unchanged_files(pins)
+        event: dict[str, object] = {
+            "sequence": 2,
+            "path": _RIGS,
+            "method": _METHOD,
+            "arguments": [source["id"], ""],
+            "attemptedAt": datetime.now(UTC).isoformat(),
+        }
+        calls.append(event)
+        journal.update(pending=event, state="unknown", totalLoadCalls=2)
+        _persist(journal_path, journal)
+        _unchanged_files(pins)
+        transport.load_rig(str(source["id"]))
+        deadline = time.monotonic() + timeout_s
+        matches = 0
+        expected_hash = content_hash(_stable_content(before))
+        for index in range(1, max_observations + 1):
+            if time.monotonic() >= deadline:
+                break
+            actual, record = read_observation(f"source-after-{index}")
+            _return_guards(actual, plan, before)
+            try:
+                _state(actual, plan, source)
+                matched = content_hash(_stable_content(actual)) == expected_hash
+                record["matchedSource"] = matched
+                record["diagnostic"] = "source_match" if matched else "source_content_pending"
+                matches = matches + 1 if matched else 0
+            except QualificationRefused as exc:
+                record["diagnostic"] = f"publication_incomplete: {exc}"
+                matches = 0
+            _persist(journal_path, journal)
+            if matches == 2 and time.monotonic() < deadline:
+                _unchanged_files(pins)
+                journal.update(state="completed", pending=None, sourceRestored=True)
+                break
+            if index < max_observations:
+                time.sleep(min(poll_interval_s, max(0.0, deadline - time.monotonic())))
+        else:
+            matches = 0
+        if journal["state"] != "completed":
+            raise QualificationRefused(
+                "Retour non stabilisé dans les bornes : aucun nouveau chargement"
+            )
+    except Exception as exc:
+        journal["state"] = "unknown" if calls else "refused"
+        journal["lastError"] = f"{type(exc).__name__}: {exc}"
+        if observations and observations[-1]["diagnostic"] is None:
+            observations[-1]["diagnostic"] = journal["lastError"]
     _persist(journal_path, journal)
     return deepcopy(journal)
