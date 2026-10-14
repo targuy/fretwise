@@ -550,3 +550,23 @@ aucun ancien essai arrêté. L'intégration automatique du repérage corrigé re
 distincte ; le conflit historique et les indicateurs globaux false sont conservés.
 Compte rendu : `output/headrush-workbench/off-only-listening-result.md`.
 SHA256 du journal : `440295803bf10717f47cdb678cf9211bebec83fa9db8d34a5b50b88dfd2a5938`.
+
+#### Proposition H15 Wi-Fi : préparée, non exécutée
+
+Le musicien confirme Wi-Fi présent, aucun câble Ethernet. La revue distincte
+`37abaa1208c553eab8fa132a0705828f8b89a1b6958f832d1c205be4d1a00905`
+propose ON4 connecté depuis OFF stable, puis OFF3 → ON4 → OFF3 avec Wi-Fi du Core
+coupé, suivi de sa réactivation. Quatre appuis maximum, deux basculements Wi-Fi,
+six tentatives de capture et une probe ; aucun chargement ni sauvegarde. Après
+arrêt, seule la remise Wi-Fi ON est permise, sans nouvelle capture ou appui.
+
+Plan `34af1286e6243cb598e7a51146a50ba0090ce953bf0ce5e19b47b6b5c8f2739b`,
+suivi local `63ea03d7360917d19447d3327d89bc498ca1bb887fb1bfcf53475b8e7ba3b037`.
+42 tests simulés, Ruff, mypy strict et contre-revue QA passent. La validation
+locale lie 21 fichiers ; aucun accès Core ni réservation de campagne.
+
+Les constats intermédiaires seront humains, sans état natif déduit d'une LED de
+scène. Une panne de DNS/connexion seule ne prouve pas l'isolation. Les autres liens
+USB/MIDI/Bluetooth restent inconnus. Toute réponse HTTP ou erreur après connexion
+arrête la phase hors réseau. Aucune qualification globale n'est acquise par ces
+tests. Revue exacte : `output/headrush-workbench/wifi-autonomy-review.md`.

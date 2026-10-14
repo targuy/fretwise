@@ -1084,6 +1084,34 @@ La readiness locale passe séparément, un test. Configuration Docker/Compose/Pi
 relue, aucune route HTTP ni interface web modifiée et aucun déploiement effectué.
 Les deux fichiers personnels étrangers au chantier conservent leurs empreintes.
 
+### H15 : essai Wi-Fi préparé, accord distinct demandé
+
+Le musicien déclare une connexion Wi-Fi du Core, sans câble Ethernet. Une nouvelle
+proposition bornée part de Scratch OFF : un ON connecté, coupure manuelle du Wi-Fi,
+puis OFF → ON → OFF guidés séparément et remise Wi-Fi ON. Maximum : quatre appuis,
+deux basculements Wi-Fi, six tentatives de capture complète et une probe séparée.
+Après arrêt, seule la remise Wi-Fi ON reste permise ; aucune reprise ni capture
+supplémentaire. Aucun chargement, sauvegarde ou envoi de réglage n'est prévu.
+
+Revue : `output/headrush-workbench/wifi-autonomy-review.md`, SHA256
+`37abaa1208c553eab8fa132a0705828f8b89a1b6958f832d1c205be4d1a00905`.
+Plan exact : `wifi-autonomy-plan.review.json`, SHA256
+`34af1286e6243cb598e7a51146a50ba0090ce953bf0ce5e19b47b6b5c8f2739b`.
+Suivi opérateur local : `h15_wifi_session.py`, SHA256
+`63ea03d7360917d19447d3327d89bc498ca1bb887fb1bfcf53475b8e7ba3b037`.
+Ses 21 références sont validées hors appareil, sans réservation de campagne.
+
+Validation : **42 tests simulés réussis**, Ruff et mypy strict conformes ;
+contre-tests QA indépendants favorables. La probe distingue panne avant connexion
+et erreur après connexion ; cette dernière arrête toujours l'essai. Pas de
+redirection, proxy, lecture du corps HTTP ou reconnexion implicite. Les rapports
+humains rejetés sont conservés, avec nombre réel de gestes inconnu.
+
+Cette préparation ne démontre pas H15. Les états intermédiaires hors Wi-Fi restent
+des témoignages ; une LED de scène ne prouve pas Amp.On. USB/MIDI/Bluetooth ne sont
+pas vérifiés. Les anciennes preuves et la contestation du repérage restent intactes.
+Aucune action sur le Core n'a été réalisée pour préparer cette proposition.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes natives
