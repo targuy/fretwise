@@ -716,6 +716,65 @@ avant toute réservation ou écriture. Aucune troisième tentative n'est exécut
 Revue : `output/headrush-workbench/scene-repair-review-v3.md` ; accord distinct
 requis conformément à l'arrêt sans répétition des revues déjà approuvées.
 
+### Remise en place réellement exécutée et vérifiée
+
+Après accord explicite sur la revue v3, deux lectures de préflight concordantes
+à **09:43:47 UTC (11:43:47 Paris)** valident l'état attendu, sans mutation.
+L'exécution démarre à 09:44:01 UTC et se termine vérifiée à **09:44:11 UTC
+(11:44:11 Paris)** : **deux PUT, neuf captures, deux opérations terminées**.
+Aucun chargement, sauvegarde, discard, compensation ou appui n'a été effectué.
+
+L'ampli est ON. Les quatre champs résiduels 1/2 sont neutralisés ; les scènes
+7/8 portent `FW QA OFF` et `FW QA ON`, avec actions ampli OFF/ON. La première
+lecture après la seconde écriture montre seulement le retard de publication
+prévu des textes et couleurs 7/8. Les deux suivantes correspondent exactement
+à l'état complet attendu. Scratch reste modifié en mémoire.
+
+Journal : `output/headrush-workbench/passive/scene-repair-journals/e805e3a663be79d79e399894d0eae507efde2d8058fdf563831bb50bc04ed7f6/journal.json`.
+Empreinte du journal : `8bdfff3dff0100ef546b0ad37d365415bd348c39a167872aae8fb609364f2351`.
+Captures finales : `capture-07.json` et `capture-08.json` dans ce répertoire.
+État complet stable : `41891a1cc786d0da2273b026eb615fbba802611aa745d1fdb33017a33834fdb5`.
+
+`configurationVerified=true` décrit ce résultat limité. `physicalMappingQualified`,
+`nativeReady` et `hardwareQualified` restent false. Les deux journaux antérieurs
+restent `unknown` et ne sont pas promus ni modifiés ; leur cause demeure inconnue.
+
+L'accord v3 couvre déjà les trois appuis conditionnels. Le relevé humain des
+noms et positions sur l'écran principal est demandé avant de préparer puis
+démarrer le lecteur. Aucun nouvel accord n'est requis pour ces mêmes gestes ;
+aucun geste ne sera demandé tant que les deux noms ne sont pas accessibles.
+
+### Premier appui OFF observé ; indicateur dirty différent du contrat
+
+Le musicien confirme **OFF en position 2, ON en position 3** sur l'écran principal.
+Le témoin démarre avec deux captures conformes à **09:45:36 UTC** puis demande
+un seul appui court OFF, relâché. Le musicien confirme ce geste ; aucun second
+appui n'est demandé.
+
+La capture de **09:46:30 UTC (11:46:30 Paris)** montre seulement quatre différences :
+`Amp.On=true→false`, `LastScene=-1→6`, `SceneActive7=false→true`, et
+**`dirty=true→false`**. Les trois premières sont conformes à l'essai ; la dernière
+sort du contrat initial. Le témoin s'arrête `unknown`, gestes=1, lectures=3,
+nextStep=0, challenge=null. Il n'est ni repris ni promu en succès.
+
+Journal : `output/headrush-workbench/passive/repaired-scene-witness-journals/05e978cc7c56e9fa9ccf5e5023ac9d1c5800771cea52580dbf2063d0ccdf3c69/journal.json`.
+Empreinte fichier : `f1daa2595d430f2fb4178b83f3bce5d9788e64ad0a3a4fedd907c0632585d054`.
+Deux lectures passives indépendantes à **09:47:21 UTC** sont stables et exactement
+identiques à la capture après appui. Preuves :
+`output/headrush-workbench/passive/scene-off-observation-20261014T094721Z/`.
+État stable : `50e4b1dc616adb2b9b0bdab08ee9abc04ee0b62b1f1989de2da4bc5d203d60ca`.
+
+La corrélation locale bouton 2 / assignation 7 / ampli OFF est donc documentée,
+avec rapport humain et état relu. Aucun résultat global de trois gestes,
+persistance ou qualification sonore n'en découle. `dirty=false` ne démontre
+aucune sauvegarde ; aucune commande de sauvegarde n'a été envoyée par le suivi.
+Le contenu reste différent du Scratch initial et sa persistance n'est pas prouvée.
+
+Les deux gestes ON puis OFF restent non effectués. Un suivi distinct est préparé
+depuis ces observations, avec `dirty` conservé comme booléen observé et sans lui
+attribuer de sens de sauvegarde. Aucun premier appui OFF ne sera rejoué et aucun
+nouveau geste ne sera guidé avant revue de ce contrat actualisé.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
@@ -727,11 +786,12 @@ ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
 Scratch a été observé ; le plan des deux scènes vise désormais Amp.On au slot 3,
 avec valeurs avant/après et inverse exacts, sans changement de modèle ou preset.
-Les trois appuis prévus sous v2 n'ont pas été consommés, mais le retrait manuel
-a invalidé leur état de référence. La remise en place sur 7/8 et le nouveau
-suivi OFF/ON/OFF sont préparés et testés ; ils attendent un accord distinct.
-Après réparation, les deux étiquettes doivent être réellement visibles sur
-deux boutons centraux avant tout appui. L'ancien journal `unknown` est conservé ;
-le lecteur ne restaure pas l'appareil.
+Les trois appuis prévus sous l'ancien essai v2 n'ont pas été consommés et leur
+référence a été invalidée par le retrait manuel. La remise en place sur 7/8 est
+maintenant exécutée et vérifiée sous la revue de réparation v3. Les deux
+étiquettes sont physiquement confirmées et le premier appui OFF est corroboré
+par les lectures, mais le suivi s'est arrêté sur la variation de `dirty`.
+ON puis OFF restent à observer sous un contrat actualisé. Les anciens journaux
+`unknown` sont conservés ; le lecteur ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.
