@@ -468,8 +468,10 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
     """
 
     from fretwise.web.rig_ai_routes import _atomic_json, register_rig_ai_routes
+    from fretwise.web.rig_research_routes import register_research_routes
 
     register_rig_ai_routes(app, require_admin)
+    register_research_routes(app, require_admin, lambda: _store_dir() / "research")
 
     @app.get("/api/devices")
     async def list_devices() -> JSONResponse:

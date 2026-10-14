@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Dossier musical · FretWise</title>
+  <link rel="stylesheet" href="/headrush-research.css">
+  <script src="/headrush-research.js" defer></script>
+</head>
+<body>
+<main>
+  <a href="/">← FretWise / Studio</a>
+  <p class="eyebrow">CONCEPTION HEADRUSH · DOSSIER MUSICAL</p>
+  <h1>Une référence précise, des limites visibles.</h1>
+  <p>Choisissez la version et la partie à adapter. La partition décrit une transcription ;
+    elle ne prouve pas le matériel de l’enregistrement.</p>
+  <form id="context-form">
+    <div class="grid">
+      <label>Artiste<input id="artist" required maxlength="200"></label>
+      <label>Morceau<input id="title" required maxlength="200"></label>
+      <label>Version de référence<input id="version" placeholder="Album, année ou concert précis" maxlength="500"></label>
+      <label>Partie et rôle<input id="part" placeholder="Guitare solo, guitare rythmique…" maxlength="500"></label>
+    </div>
+    <label>Référence audio ou vidéo (facultatif)<input id="reference-url" type="url" placeholder="https://…" maxlength="2048"></label>
+    <label>Partition Guitar Pro · maximum 16 Mio<input id="score" type="file" accept=".gp,.gp3,.gp4,.gp5" required></label>
+    <label>Piste source<select id="track"><option value="">Lister les pistes avant de choisir</option></select></label>
+    <button id="extract" type="submit">Construire le dossier</button>
+    <p class="hint">Analyse locale, aucune IA ni commande envoyée au HeadRush. Le fichier GP reste temporaire ;
+      seuls les champs extraits sont conservés dans le dossier.</p>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+  <section id="result" hidden>
+    <h2>Contexte extrait</h2>
+    <p id="readiness"></p>
+    <dl id="summary"></dl>
+    <h3>Sections écrites</h3><ul id="sections"></ul>
+    <h3>Limites d’extraction</h3><ul id="limitations"></ul>
+    <div class="actions">
+      <button id="download" type="button">Télécharger le dossier JSON</button>
+      <button id="download-evidence" type="button">Télécharger les preuves JSON</button>
+      <a id="permalink" href="#">Lien vers ce dossier</a>
+    </div>
+    <h2>Affirmations et sources</h2>
+    <p id="evidence-summary"></p>
+    <p>Import vérifie structure, références et cohérence documentaire déclarée.
+      Il ne consulte pas les sources et ne certifie ni les faits ni le son.
+      Une URL seule ne permet pas le statut « documenté ».</p>
+    <ul id="claims"></ul>
+    <h3>Sources et provenance déclarée</h3><ul id="sources"></ul>
+    <h3>Appels fournisseur consignés</h3><ul id="calls"></ul>
+    <label>Importer un fichier research.evidence.v1<input id="evidence-file" type="file" accept=".json,application/json"></label>
+    <button id="import-evidence" type="button">Valider et conserver une variante</button>
+    <p class="hint">Chaque variante possède son propre lien. Les dossiers précédents restent consultables.</p>
+    <details><summary>Document complet</summary><pre id="document"></pre></details>
+  </section>
+</main>
+</body>
+</html>

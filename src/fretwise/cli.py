@@ -48,6 +48,7 @@ from fretwise.pdf_conformance import (
     legacy_shadow_pdf_conformance_report,
 )
 from fretwise.pipeline import PipelineResult, run_pipeline_with_guard_report
+from fretwise.rig_research.cli import rig_dossier
 from fretwise.scoring import CostFunction, CostWeights
 
 
@@ -1331,6 +1332,9 @@ def _results_to_json(results: list[FingeringResult]) -> str:
 
 def _print_json(results: list[FingeringResult]) -> None:
     click.echo(_results_to_json(results))
+
+
+main.add_command(rig_dossier)
 
 
 if __name__ == "__main__":

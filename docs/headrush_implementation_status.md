@@ -3,6 +3,8 @@
 > État initial audité le 13 octobre 2026, checkout `9bef4c41`.
 > P0 / jalon 1 : réalisé et validé localement le 13 octobre 2026.
 > Branche d'intégration : `codex/headrush-performance-p0`, issue de `9bef4c41`.
+> Jalon 2 : réalisé et validé localement le 14 octobre 2026, branche
+> `codex/headrush-musical-dossier`, issue du commit P0 `0e479e28`.
 > Ce document sépare code disponible, cible et qualification.
 > Aucun appel au HeadRush ou à un fournisseur IA exécuté pour cet audit.
 
@@ -57,7 +59,7 @@ hors incréments.
 | Jalon demandé | Travail et condition de sortie | Dépendances | État |
 |---|---|---|---|
 | 1 — Fermer les faux succès (P0) | Contrat du binding existant fermé ; erreurs localisées ; aucune scène/assignation/option inconnue acceptée puis oubliée ; corpus valide conservé. | H01, routes import/génération et accès direct au plan. | Réalisé, preuves §5 |
-| 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | À réaliser |
+| 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | Réalisé localement, preuves §6 ; raccordement automatique recherche ultérieur |
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | À réaliser |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | À réaliser |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | À réaliser |
@@ -197,7 +199,7 @@ Relectures croisées : métier a confronté le contrat aux cinq rigs locaux vali
 par réparation automatique et par doublons HTTP/stockage. Intégration a corrigé
 ces frontières avant validation finale.
 
-### Prochaine tranche concrète
+### Tranche annoncée après P0 — réalisée au §6
 
 Jalon 2 : introduire `song.context.v1` et `research.evidence.v1` séparément du
 binding matériel. Première sortie : dossier local consultable avec identité de
@@ -210,3 +212,80 @@ capacités ; aucune écriture FootSwitch n'est ouverte par P0.
 
 Les comptes rendus doivent conserver séparément : **contrat valide**, **plan
 applicable**, **état relu**, **persistance vérifiée**, **jeu/audio vérifiés**.
+
+## 6. Jalon 2 — dossier musical et preuves, 2026-10-14
+
+**Livré localement** : contrats `song.context.v1`, `research.evidence.v1` et
+`rig.research.dossier.v1` dans `src/fretwise/rig_research/` ; commande
+`fretwise rig-dossier` ; page `/headrush-research` partagée web/Studio, extraction,
+consultation, téléchargement et variantes de preuves. Voir
+[guide d'utilisation et contrat](headrush_musical_dossier.md).
+
+Décisions :
+
+- Une référence possède version et partie explicites ; sans piste, inventaire
+  seulement. Piste choisie par ID source, autres parties déclarées omises.
+- GP7/8 réutilise `GpifAdapter` ; positions écrites uniquement. RSE, déroulé joué
+  et timecodes restent inconnus. Capo/tempo absent ne devient pas défaut observé.
+- GP3/4/5 reste aux métadonnées : anomalies d'attributs du lecteur historique
+  empêchent de revendiquer notes/techniques fiables. M1 et M5 inchangés.
+- Preuves validées par affirmation/portée ; sources copiées regroupables via
+  origine déclarée ; URL seule, mauvaise version et contradiction hors portée
+  ne peuvent promouvoir un statut documentaire. Vérification **déclarée**, sans
+  consultation automatique ni certificat de vérité.
+- Dossiers adressés par empreinte, anciennes variantes préservées ; cache lié
+  aux octets GP, sélection, référence et versions. Budget GP 16 Mio, GPIF 32 Mio,
+  ZIP 4 096 entrées, JSON 2 Mio. Aucune relance automatique après erreur.
+- Import et consultation réservés administrateur en mode multi-utilisateur.
+  Rendu texte et sauvegarde atomique ; contenu GP temporaire, données dérivées
+  persistées hors Git. Aucun fournisseur ni appareil appelé par ce parcours.
+
+### Preuves exécutées
+
+- **147 tests J2 réussis** : 55 contexte, 36 preuves, 15 cache/stockage/CLI et
+  41 routes. Rapport `output/headrush-j2/pytest-dossier.xml`.
+  Cas : deux pistes GPIF IDs17/42, GP3/4/5 binaires synthétiques, fichier original
+  modifié pendant lecture, fingerprint stable, ZIP/DTD/nombres adverses,
+  mauvaise version, origine copiée, absence de support, limites non extraites,
+  nouvelles variantes et corruption conservée sans écrasement.
+- **548 tests** dans la campagne de régression principale : premiers 83 tests
+  J2, 458 tests HeadRush existants et 7 conversions CLI. Les 147 tests J2 finaux
+  remplacent ces 83 : **612 cas distincts validés** au total sur ces campagnes.
+  Rapport `output/headrush-j2/pytest.xml`. Avertissement connu sur fixture MIDI
+  contenant un tempo hors piste zéro ; aucun échec. Le senior a aussi exécuté
+  extraction + lecteur GPIF historique : 161 réussis, 1 ignoré avant ajout des
+  derniers cas adverses QA.
+- **Ruff** : modules et tests modifiés sans erreur. **mypy strict** : huit
+  modules du contrat/raccordement, `--follow-imports=silent`, sans erreur.
+  Commande `fretwise rig-dossier --help` disponible ; `pixi lock --check` réussi.
+- **Sécurité relecture croisée** : correction avant intégration d'un mauvais
+  argument passé à la garde admin ; 12 combinaisons réel garde/utilisateur/route
+  vérifient refus avant lecture du corps ou accès au stockage. Noms Windows
+  réservés refusés ; versions de schéma et normalisation intégrées au cache.
+- **Navigateur local** : Studio isolé `127.0.0.1:8877`, fixture synthétique,
+  sortie réseau bloquée dans le serveur de contrôle. Inventaire → piste 42 →
+  tempo/techniques → cache → import variante → refus mauvaise version →
+  réouverture original et variante réussis. Texte `<img ... onerror>` affiché
+  littéralement, aucun élément image injecté, aucune erreur JavaScript.
+  Capture inspectée : `output/playwright/headrush-j2-dossier.png`.
+- **Préflight web** : Dockerfile/Compose et stockage persisté inspectés.
+  Application locale profil `server`, modèles requis, `/health/ready` :
+  `200 ready`, `onnxruntime-cpu`, bundle `fingering-production-2026-08-20`.
+  Page J2 également disponible sur application web complète. **Non déployé**.
+- **Préservation** : empreintes des deux fichiers personnels inchangées :
+  `bindings.json` `5112d85b6127c9c94210d2aac77664a84c35cc27b3792c9cca61c1dac980ec26` ;
+  rig Muse `15af6faa23da893129d2417ee756bcc24adbb3eb17983ec08aa10775fe0a9712`.
+
+### Limites et prochaine tranche
+
+Le dossier n'est pas encore transmis automatiquement à la génération IA.
+`provider_evidence` consigne des métadonnées fournies sans inventer affirmation
+ou consultation ; aucun appel réel effectué ici. Pas de scènes, programmation
+FootSwitch, qualification matérielle ou écoute. L'import de preuves ne vérifie
+pas leur authenticité. Le cache n'impose pas de quota global de stockage.
+
+**Jalon 3** : construire profil de capacités et inventaires distincts modèles,
+presets de blocs, rigs, fichiers NAM/IR ; conserver connu/inconnu et empreintes.
+Commencer exports/fixtures et transports factices. Tout chargement implicite
+d'un autre rig reste exclu d'une collecte passive ; qualification réelle et
+écritures demanderont le protocole et les autorisations de session appropriés.

@@ -161,6 +161,24 @@ au runtime (priorité API) comme au nettoyage (`gears_supersede`).
 
 ### Concevoir un rig HeadRush Core
 
+**Dossier musical (jalon 2)** : ouvrir **Dossier musical** dans le Studio,
+ou **Dossier musical et preuves** dans le panneau HeadRush de FretWise.
+La page `/headrush-research` demande artiste, morceau et partition ; préciser
+version/partie, lister les pistes puis choisir leur identifiant source.
+Le dossier expose les données réellement extraites et leurs limites. Télécharger
+les preuves JSON permet de préparer puis importer une variante documentaire.
+Accès administrateur sur le serveur multi-utilisateur ; opérateur local dans Studio.
+
+```powershell
+# Inventaire sans sélection implicite
+rtk pixi run fretwise rig-dossier morceau.gp --artist "Artiste" --title "Titre" --output output/dossier.json
+# Extraction ciblée ; identifiant affiché par la première commande
+rtk pixi run fretwise rig-dossier morceau.gp --artist "Artiste" --title "Titre" --version "Studio 2001" --part "Guitare solo" --track-id 42 --output output/dossier-solo.json
+```
+
+Le dossier reste indépendant du binding matériel et n'est pas encore transmis
+à la génération IA. [Contrats, stockage et limites](headrush_musical_dossier.md).
+
 ```powershell
 rtk pixi run headrush-studio
 ```
