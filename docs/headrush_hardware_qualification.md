@@ -224,7 +224,8 @@ de reprise. Rapport : `output/headrush-workbench/pytest-qualification-return.xml
 
 ### 3. Première mutation minimale de paramètre
 
-Choisir un seul contrôle de bypass qualifié sur une instance explicitement identifiée.
+Choisir un seul contrôle de bypass documenté sur une instance explicitement identifiée.
+L'essai qualifie son effet matériel ; il ne suppose pas cette qualification déjà acquise.
 Consigner le journal préparé et l'empreinte de confirmation avant d'activer écriture.
 Relire rig/dialogue/paramètres/assignations/presets juste avant la mutation.
 Comparer immédiatement **tout état pertinent**, y compris contrôles censés rester fixes.
@@ -300,3 +301,63 @@ résultat attendu, observation réelle, preuve locale, verdict `pass` / `fail` /
 limitations et décision suivante. Une preuve audio ou un essai humain ne peut pas
 être inventé par une fixture. Séparer dans le compte rendu tests simulés, lectures
 passives, chargements réellement observés et fonctions restant non testées.
+
+## Banc expérimental de scènes en RAM
+
+`rig_research/scene_qualification.py` fournit un essai distinct du chargement seul.
+Son plan `headrush.scene-trial.plan.v1` lie deux captures de chaque rig, leurs
+empreintes, les métadonnées de l'appareil, le code éditeur et les valeurs exactes.
+`scene_transport.py` adapte ce contrat au Core : aucun accès réseau à la construction,
+deux GUID admissibles, `Amp.On` booléen et les six propriétés FootSwitch prévues
+seulement. Il n'expose ni déclencheur de scène synthétique, ni sauvegarde, ni discard.
+Ce parcours n'est pas raccordé à une écriture automatique dans l'atelier web.
+
+La première portée vise l'Amp déjà présent. Elle ne change ni son modèle, ni son
+gain, ni un preset. Le bypass de l'ampli peut modifier fortement timbre et niveau :
+ce n'est pas l'activation d'un effet discret. Un consentement de session distinct
+est requis pour ce plan ; l'ancien accord des deux chargements est entièrement consommé.
+
+Budget maximal : **trois chargements, cinq PUT, trois appuis courts relâchés,
+zéro sauvegarde/discard**. Séquence : source → Scratch, Amp OFF → ON, configuration
+de deux scènes à un état, constat de leur accès, appuis OFF → ON → OFF, inverse
+exact des réglages, rechargement Scratch puis retour source si toutes les gardes passent.
+Chaque PUT à plusieurs propriétés peut être partiel ; son acquittement ne vaut pas preuve.
+
+Sur le Scratch observé, les six valeurs proposées sont :
+
+| Propriété | Avant | Essai |
+|---|---:|---:|
+| `ModeNew1` | `0` | `2` |
+| `ModeNew2` | `0` | `2` |
+| `UserFootSwitchText1` | `""` | `"FW QA OFF"` |
+| `UserFootSwitchText2` | `""` | `"FW QA ON"` |
+| `Scene1_3_Mode` | `0` | `2` |
+| `Scene2_3_Mode` | `0` | `1` |
+
+Les valeurs intermédiaires dérivées doivent être déclarées exactement, avec base
+`hypothesis` ou `observed`. Une liste vide signifie hypothèse « aucun autre delta »,
+pas preuve d'absence de delta. Aucun champ FootSwitch n'est ignoré globalement.
+`LastScene`, indicateurs ou `dirty` résiduels peuvent empêcher le retour ; l'essai
+s'arrête alors `unknown`, sans chargement ni compensation supplémentaire.
+Cette première stratégie n'est donc pas une garantie de restauration automatique.
+
+Les fonctions publiques séparent les opérations : `validate_scene_trial_plan`
+contrôle hors appareil ; `start_scene_trial` réserve puis prépare ;
+`advance_scene_trial` reçoit un compte rendu humain lié au défi courant ;
+`restore_scene_trial` utilise uniquement l'inverse prévu ;
+`reconcile_scene_trial` relit sans poursuivre. La présence d'un label ou le compte
+rendu humain seul ne prouve pas l'effet : une relecture complète doit corroborer l'appui.
+
+Le bundle actuel affiche dix tuiles d'assignation sur deux rangées ; cela ne prouve
+pas leur correspondance avec boutons, banque et mode physiques. Il lit plusieurs
+indicateurs dérivés sans en définir la mise à jour native. En mode scène, une tuile
+dessinée éteinte ne constitue pas une preuve d'ampli OFF. L'accès physique reste à
+constater avant qualification. Sans cible et défi d'accès explicites, le plan reste
+`ready=false`. Un essai peut proposer des positions comme hypothèses et conserver
+« banque non affichée » ; `ready=true` signifie alors admissible à l'expérimentation,
+pas accès physique prouvé. Le constat des libellés aux positions prévues après
+configuration est obligatoire avant le premier appui. Une absence ou divergence
+arrête l'essai ; elle n'autorise aucun changement de banque ou inverse implicite.
+
+Même une campagne expérimentale entièrement observée conserve `nativeReady=false` :
+persistance, audio, autonomie hors réseau et autres gestes demandent leurs propres essais.

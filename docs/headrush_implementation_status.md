@@ -65,7 +65,7 @@ hors incréments.
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil |
-| 6 — Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Compilateur et banc de pannes livrés ; qualification physique non clôturée |
+| 6 — Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Compilateur, banc de pannes et harnais expérimental RAM livrés ; qualification physique non clôturée |
 | 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
@@ -431,6 +431,60 @@ Il confirme les valeurs de scènes `NO CHANGE=0`, `ON=1`, `OFF=2` et leur nommag
 Cette preuve de code éditeur ne qualifie pas le rappel physique ni le résultat audio.
 Traces : `passive/editor-contract-20261014T054529Z/` sous le même dossier de travail.
 
+### Essai de scènes préparé hors appareil
+
+Le retour borné et ses preuves sont versionnés dans `c225e6e2`. Le module suivant,
+`scene_qualification.py`, définit une campagne expérimentale avec consentement
+distinct, captures et journal, gestes humains liés à des défis, relectures complètes
+et état `unknown` sans rejeu. L'adaptateur `scene_transport.py` restreint les appels
+aux deux GUID et aux propriétés exactes du plan. Aucun déclencheur de scène inventé,
+aucun accès matériel depuis une fixture, aucune sauvegarde/discard implicite.
+
+Le protocole vise Amp.On au slot 3, déjà présent sur Scratch : OFF → ON, configuration
+de deux scènes, trois appuis OFF → ON → OFF, inverse exact puis rechargements gardés.
+Limites : trois chargements, cinq PUT, trois appuis, zéro sauvegarde. Un écart dérivé
+non prévu, un `dirty` restant ou un indicateur de scène résiduel peut empêcher la
+restauration ; ce premier harnais ne promet pas une compensation automatique.
+Le [protocole détaillé](headrush_hardware_qualification.md#banc-expérimental-de-scènes-en-ram)
+présente les six valeurs et les frontières de preuve.
+
+Le prochain plan repose sur les captures source fraîches de 05:54:35 UTC, pas sur
+l'ancienne valeur `EffectType4=0`. Banque, mode physique et correspondance des boutons
+restent à constater par le musicien ; les dix tuiles de l'éditeur ne les démontrent pas.
+L'accès incomplet garde le plan `ready=false`. Aucune des écritures de cet essai n'a
+été autorisée ou exécutée. L'ancien accord des deux chargements est entièrement consommé.
+
+Constat humain ultérieur : « Prev Rig » à gauche, « Next Rig » à droite, boutons
+centraux vides et aucune indication de banque. Cette disposition correspond au mode
+Hybrid décrit dans le [guide officiel 5.2, p.30](https://cdn.inmusicbrands.com/Software/SGEE/52/HeadRush%20Core%20-%20User%20Guide%20-%20v5.2.0.pdf#page=30),
+sans identifier la banque active ou la correspondance des indices natifs.
+L'absence d'indication est conservée comme inconnue, sans redemander une valeur
+invisible. Note locale : `output/headrush-workbench/physical-access-observation.json`.
+Le plan préparé `scene-trial-plan.prepared.json`, hash
+`3338f994c5d4b2de8f9f01de6a86c3643cd9ce8f779153b6c70576b51decb989`,
+est structurellement validé contre les captures réelles ; son exécution reste refusée
+par `ready=false`. Une hypothèse explicite « aucun autre delta » ne vaut pas qualification.
+
+Après arbitrage métier/QA, la revue expérimentale suivante propose les boutons centraux
+2 et 3 comme **cibles à vérifier**, avec banque « non affichée ». Elle évite d'exiger
+l'affichage de labels encore non configurés : le défi après configuration doit prouver
+leur présence et leur position avant tout appui. `ready=true` signifie admissible à
+ce protocole expérimental, jamais correspondance physique qualifiée. Une absence ou
+divergence arrête l'essai, éventuellement avec Scratch encore modifié en RAM ; ce risque
+figure dans la demande d'accord. Revue : `output/headrush-workbench/scene-trial-review.md` ;
+plan `scene-trial-plan.review.json`, hash
+`3e4ed4a8db3513557ef5375be448b45e0c025141bd661a1be2ebc659ab176d4c`.
+Ce plan n'est ni une autorisation ni une exécution.
+
+Validation finale hors appareil : **101 tests réussis** (41 harnais, 39 cas adverses QA,
+21 adaptateur), rapport `output/headrush-workbench/pytest-scene-trial-final.xml`.
+Un premier passage avait reproduit une reprise de défi après interruption de lecture ;
+le correctif invalide tout défi dont les lectures ont commencé. Les autres cas couvrent
+PUT partiel, réponse perdue, journal copié ou altéré, modification d'une preuve pendant
+lecture, champ étranger modifié, métadonnées incohérentes et retour résiduel interdit.
+Ruff et mypy strict des deux modules passent. Cumul des campagnes décrites :
+**1 229 cas distincts validés**, sans revendiquer une suite globale du dépôt.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
@@ -442,6 +496,6 @@ ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
 Scratch a été observé ; le plan des deux scènes vise désormais Amp.On au slot 3,
 avec valeurs avant/après et inverse exacts, sans changement de modèle ou preset.
-L'essai et ses gestes restent à autoriser après validation du harnais dédié et
-de ses conditions de retour. Le jugement sonore restera une écoute du
+L'essai et ses gestes restent à autoriser après constat de l'accès physique et
+revue du plan exact avec ses conditions de retour. Le jugement sonore restera une écoute du
 musicien, consignée avec guitare, micros, monitoring, version et niveaux comparés.
