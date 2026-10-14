@@ -65,7 +65,7 @@ hors incréments.
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil |
-| 6 — Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Compilateur, banc de pannes et harnais expérimental RAM livrés ; qualification physique non clôturée |
+| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Réparation RAM vérifiée, premier OFF physique corroboré ; ON/OFF restant préparé, persistance et qualification globale non clôturées |
 | 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
@@ -774,6 +774,32 @@ Les deux gestes ON puis OFF restent non effectués. Un suivi distinct est prépa
 depuis ces observations, avec `dirty` conservé comme booléen observé et sans lui
 attribuer de sens de sauvegarde. Aucun premier appui OFF ne sera rejoué et aucun
 nouveau geste ne sera guidé avant revue de ce contrat actualisé.
+
+### Lecteur des deux derniers appuis livré, non exécuté
+
+Le module autonome `scene_finish.py` traite uniquement ON puis OFF. Il audite
+le témoin arrêté et ses preuves, exige deux captures de réconciliation distinctes
+et postérieures, puis un nouvel accord lié au plan et au parent. Une marque
+unique auprès du parent interdit un nouveau budget par copie. Le journal initial
+reste inchangé ; le premier OFF n'est pas rejoué. Aucun écrivain natif n'est utilisé.
+
+Deux lectures de départ doivent égaler entièrement l'état OFF réconcilié. Après
+chaque rapport humain, deux états stables doivent corroborer ON puis OFF, sous
+un budget de 26 captures et deux gestes. dirty est consigné comme booléen, sans
+inférence de sauvegarde. Tous les autres réglages restent gardés ; les indicateurs
+FootSwitch explicitement déclarés et Amp.On font seuls partie de l'enveloppe.
+Les indicateurs de qualification native, matérielle et de persistance restent false.
+
+Validation commune : **79 tests réussis** (18 fonctionnels, 61 QA adverses),
+Ruff et mypy strict propres. Rapport :
+`output/headrush-workbench/pytest-scene-finish-final.xml`.
+Le plan réel et son lanceur passent la validation locale sans aucun contact Core :
+`output/headrush-workbench/scene-finish-plan.review.json`, empreinte
+`522facdae315f65e953c35c27623281944ca3848c7f06946a4f84dd26e74f9a6`.
+Revue lisible : `output/headrush-workbench/scene-finish-review.md`.
+Le suivi est préparé, **non autorisé et non démarré** ; aucune réservation
+`scene-finish` ni aucun nouvel appui n'a été créé. Les fichiers personnels sont
+inchangés. Aucun changement web ni déploiement n'est concerné.
 
 ### Sorties restant à qualifier
 

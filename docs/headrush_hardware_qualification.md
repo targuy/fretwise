@@ -361,3 +361,39 @@ arrête l'essai ; elle n'autorise aucun changement de banque ou inverse implicit
 
 Même une campagne expérimentale entièrement observée conserve `nativeReady=false` :
 persistance, audio, autonomie hors réseau et autres gestes demandent leurs propres essais.
+
+### Observation distincte des deux appuis restant après un OFF réconcilié
+
+Le parcours local `scene_finish.py` couvre uniquement ON puis OFF, après un
+premier OFF déclaré et observé dont le témoin s'est arrêté sur `dirty=true→false`.
+Il répond à H08 (adressage constaté), H10 (nouveau plan et consentement), H11
+(journal incertain conservé sans rejeu) et H17 (garde complète avant observation).
+Il ne qualifie pas H12-H16 ni les interactions complexes.
+
+Le parent doit être un témoin réparé audité, terminal `unknown`, exactement un
+rapport OFF, trois lectures au total et aucune étape promue. Sa dernière capture
+doit montrer seulement les quatre différences réellement constatées : ampli OFF,
+dirty=false, LastScene=6 et SceneActive7=true. Deux captures passives distinctes
+et postérieures doivent être égales à cette observation complète. Le journal,
+le plan, la réservation et toutes les dépendances du parent restent immuables.
+
+Le nouveau plan fixe OFF sur bouton 2 et ON sur bouton 3, déjà confirmés par le
+musicien. Son accord porte sur deux appuis courts relâchés, dans cet ordre : ON,
+puis OFF. Une réservation unique attachée au parent empêche de recréer un budget
+par copie du plan ou changement de répertoire. Le lecteur n'expose aucun PUT,
+chargement, save, discard ou compensation et ne rejoue jamais le premier OFF.
+
+Deux captures initiales doivent encore égaler la réconciliation. Après chaque
+rapport humain lié au défi courant, deux captures consécutives stables doivent
+corroborer Amp.On=true puis false. Chaque période est bornée à 12 lectures et
+huit secondes d'acceptation, sans préemption d'une requête réseau en cours ; le
+budget total est de 26 captures. Tout échec rend ce nouveau journal terminal
+`unknown`, sans geste suivant ni répétition automatique.
+
+L'enveloppe admet dirty comme booléen observé, LastScene dans {-1,6,7}, et les
+vingt booléens SceneActive1..10/FootSwitchOn1..10. Chaque variation reste archivée.
+Les autres champs restent entièrement comparés, sauf Amp.On attendu, horodatage
+et charge CPU. **dirty=false ne prouve jamais une sauvegarde ou une persistance.**
+Le résultat `complete` de ce suivi ne décrit que les deux observations ; il ne
+réécrit pas le statut du premier témoin. `nativeReady`, `hardwareQualified` et
+`persistenceQualified` restent false.
