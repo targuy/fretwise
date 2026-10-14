@@ -1,0 +1,236 @@
+# Qualification HeadRush : protocole à exécuter sur appareil autorisé
+
+Statut : protocole de qualification ; les résultats de chaque campagne sont conservés
+dans son journal et ses observations, avec leurs empreintes. Ce document ne vaut pas
+constat d'exécution. Les répétitions de `execution.py` utilisent exclusivement un
+transport simulé. Le parcours distinct `qualification.py` peut effectuer deux
+chargements natifs explicitement autorisés, dans les limites décrites ci-dessous.
+Aucun de ces tests ne prouve, à lui seul, persistance matérielle, geste physique ou audio.
+
+Références : [H01–H18 et PERF-01–08](headrush_performance_rigs_spec.md),
+[conception et preuves](headrush_rig_research_architecture.md).
+Le contrat M5 reste inchangé.
+
+## Périmètre et conditions d'entrée
+
+La cible est le **GUID et le nom explicitement approuvés pour la campagne**.
+Aucun nom de rig inventé par le protocole ne remplace cette sélection. Le nom seul
+ne suffit pas à identifier une cible. Pour modifier paramètres ou scènes, privilégier
+un rig de test dédié et préserver les ressources partagées. Le retour vers le rig
+source fait partie du périmètre à autoriser lorsqu'un changement de rig est prévu.
+Une sauvegarde JSON n'est pas un rollback natif démontré : conserver aussi l'export
+natif utilisateur lorsque disponible et vérifier sa procédure de restauration.
+
+Pour une campagne modifiant paramètres, scènes ou assignations, préparer avant
+l'autorisation d'écriture un dossier concret contenant :
+
+1. Produit, appareil cible, firmware, version applicative et empreinte du catalogue ;
+   profil de capacités avec preuve datée de chaque fonction utilisée, et portée
+   `rig` / `global` / `transient`. Les valeurs d'enum ne viennent pas d'une supposition.
+2. GUID et nom du rig de test, état avant complet et stable : chaîne, chaque paramètre
+   touché ou préservé, Hardware Assign, scène initiale, banque/mode pertinents,
+   presets/assets exacts et leurs empreintes. Aucune lecture manquante ni dialogue ouvert.
+3. Intention retenue, matrice passages/sons et attribution de chaque contrôle ;
+   identité des instances séparée de leur slot, et gestes physiques à tester.
+4. Plan compilé exact, mutations ordonnées, valeurs avant/après, assertions de relecture,
+   créations de ressources et portée, choix de sauvegarde/rechargement, empreintes complètes.
+5. Sauvegarde avant immuable, destination des journaux et résultats ; procédure d'arrêt
+   et retour manuel validée. Aucun preset partagé ne doit être remplacé.
+6. Autorisation humaine portant sur **cet appareil, ce GUID, ce plan et cette fenêtre
+   d'essai** ; activer écriture seulement ensuite. Un succès de tests ou un profil JSON
+   indiquant `supported` ne constitue pas cette autorisation.
+
+L'exécuteur de plans de performance reste limité à la simulation. Son éventuel
+adaptateur matériel devra être revu et qualifié séparément. Le parcours natif de
+chargement seul ne permet aucune écriture de paramètre, scène, preset ou assignation.
+La présence de ce parcours ne constitue pas une autorisation de l'exécuter.
+
+## Matrice de sortie
+
+| Cas | Condition requise | Preuve attendue |
+|---|---|---|
+| H01 | Aucun champ ou geste ignoré | Import rejeté avec chemin ou commande compilée et vérifiable |
+| H02 | Couplet → Solo → Couplet restaure tous contrôles propriétaires | États attendus et relus identiques, preset compris |
+| H03 | Solo direct et rappels hors ordre sont déterministes | Solo ; Refrain → Couplet ; Couplet → Couplet |
+| H04 | Effet manuel conservé ou repris selon politique explicite | Chorus manuel puis toutes scènes, dans les deux sens |
+| H05 | Groupe ON/OFF ne modifie que ses contrôles | ON → commande disjointe → OFF ; alternance native mesurée |
+| H06 | Propriétés concurrentes refusées | Même contrôle ; preset écrasant contrôle manuel ; alias natif |
+| H07 | Maintien/release défini, aucun retour précédent inventé | Press → scène → release ; release absent ; fonction refusée si inconnue |
+| H08 | Instances, slots, banques et scènes non confondus | Déplacement instance et changement mode/banque invalident mappings |
+| H09 | Chaque dépendance identifiée et présente | Fichier absent, homonyme, contenu modifié et preset renommé refusés |
+| H10 | Consentement lié à tout plan et choix de persistance | Scène, assignation, nom, ressource, état avant ou save modifié : jeton invalide |
+| H11 | Effet incertain conservé après panne | Journal écrit avant tentative, aucune répétition automatique, relecture avant nouveau plan |
+| H12 | Sauvegarde réellement persistée | Save acquitté puis autre rig → rechargement rig test → comparaison complète |
+| H13 | Budget résident et disponibilité établis | Bypass compté ; Full/Lite/A1, stéréo, fichiers et DSP observé distincts |
+| H14 | Chaque type de transition mesuré séparément | Niveau, crêtes/clics, latence et queues : bypass, preset, scène, Doubling, rig |
+| H15 | Autonomie sans FretWise | Déconnexion après préparation ; séquences jouées sur appareil seul |
+| H16 | Ergonomie réelle conforme | Gestes/bank changes comptés, retour après erreur, repères lisibles |
+| H17 | Dérive native invalide aperçu avant mutation | Modification tactile de paramètre, assignation, preset ou cible ; zéro écriture |
+| H18 | Portée preset exhaustive et ressources partagées protégées | Gain manuel affecté détecté ; preset utilisé ailleurs inchangé |
+
+Une mention « prêt à jouer » exige les preuves applicables H12–H16.
+Compilation, lecture conforme, sauvegarde acquittée et préférence d'écoute sont
+des résultats distincts, conservés séparément.
+
+## Campagne progressive sur le rig de test
+
+### 1. Qualification passive
+
+Lire métadonnées et état sans `loadRig`, `saveRig`, `set_properties` ni `invoke`.
+La collecte de noms utilise seulement la méthode déjà admise `blockPresets`.
+Consigner les appels exacts et comparer état avant/après. Une bibliothèque de noms
+ne prouve pas contenu des presets. Ne jamais charger successivement tous les rigs
+sous l'étiquette « inventaire passif ».
+
+Deux captures cohérentes détectent une dérive visible ; elles ne constituent pas
+une transaction atomique. Répéter la lecture après tout changement tactile observé.
+Un champ absent devient inconnu. Un module non résolu ou FootSwitch vide empêche
+de considérer la sauvegarde comme complète. Borner durée, nombre d'appels et réponses.
+
+### 2. Observation avec deux chargements explicitement autorisés
+
+`qualification.execute_load_only` et `CoreLoadOnlyTransport` forment un parcours
+distinct de la simulation de performance. Le contrat actuel accepte uniquement
+une cible **`#FW - SCRATCH` avec son GUID exact approuvé**, puis le retour au GUID
+source approuvé. Il ne crée ni ne renomme cette cible et refuse de la remplacer
+par un homonyme. Une autre cible nécessite un contrat et un plan revus pour elle.
+
+Le plan `headrush.load-only.review.v1` fixe l'appareil, le firmware, l'empreinte
+de `ModuleTypes`, les deux identités, la sauvegarde et les deux appels exacts à
+`/Evil/API/Rigs.loadRigConfirm([guid, ""])`. Son `reviewHash` doit correspondre
+à la confirmation. L'opérateur confirme aussi que le travail source à conserver
+est sauvegardé ou exporté : `dirty=false` ne démontre pas cette conservation,
+notamment pour Program Change. La sauvegarde JSON n'est pas une restauration native.
+
+Avant tout accès au transport, le parcours réserve une marque exclusive durable
+liée au hash, à côté du plan, puis un journal. Une nouvelle destination de journal
+ne permet pas de rejouer ce plan. Les liens symboliques et points de réanalyse
+Windows sont refusés sur les chemins de stockage et leurs ancêtres.
+
+Les contrôles suivants précèdent les chargements :
+
+- Identité appareil/firmware/catalogue exacte, bibliothèque contenant les GUID et
+  noms source et scratch, dialogue explicitement fermé et `dirty` explicitement faux.
+- Deux lectures source cohérentes, correspondant à la sauvegarde approuvée hors
+  horodatage et CPU. Paramètres, FootSwitch et chaîne doivent être complets ; le
+  routage et les queues de la chaîne brute sont également conservés dans le journal.
+- Journal `unknown` écrit et synchronisé avant chaque tentative de chargement.
+  Un résultat autre que le booléen `true` interrompt le parcours ; même `true` exige
+  ensuite la relecture de l'identité et du contenu.
+- Deux lectures du scratch enregistrées, puis deux nouvelles lectures avant retour.
+  Tout changement entre ces captures, même avec `dirty=false`, bloque le retour.
+- Après le second chargement, deux lectures source comparées à l'état initial.
+  Tout écart est signalé sans correction ni troisième chargement.
+
+Maximum : deux tentatives de chargement. Zéro sauvegarde, discard, création,
+suppression, message MIDI, modification de preset, de paramètre ou d'assignation.
+Après une réponse perdue, un échec de lecture ou de journal, aucune commande
+compensatoire n'est déduite. Le scratch peut rester sélectionné ; le journal doit
+alors rester incertain et guider une décision humaine séparée.
+
+Un résultat `completed` démontre seulement le parcours observé source → scratch →
+source et l'égalité du contenu relu dans ce périmètre. `nativeReady`,
+`hardwareGesturesQualified`, `persistenceQualified` et `audioQualified` restent faux.
+Les captures multiples détectent des dérives visibles sans rendre l'appareil
+transactionnel ; aucune intervention concurrente sur l'appareil n'est admise
+pendant cette fenêtre d'essai.
+
+#### Observation réelle du 14 octobre 2026 : refus avant chargement
+
+À `05:16:27 UTC`, le parcours autorisé pour le plan
+`3464375d6b0adf8d1bbf90f7d9cc6cce935096f41efa07f082420e53761575cf` s'est arrêté
+sur `refused` : le rig courant différait du GUID source approuvé. Le journal porte
+`loadCalls=[]`, `scratchObserved=false` et `sourceRestored=false`. Aucun chargement,
+retour ou changement de paramètre n'a été exécuté par ce parcours.
+
+La relecture passive à `05:16:47 UTC` identifie **`#FW - beatles - yesterday`**,
+GUID `5de5bc82-549d-4809-9802-0cad11ea2e55`, avec `dirty=false` et dialogue fermé.
+Le plan visait comme source **`#FW - Green Day - American Idiot`**, GUID
+`f24f2325-51ce-4790-acfc-1d65379fa9b1`. L'autorisation et la confirmation de
+conservation de ce dernier ne sont pas transférées automatiquement au rig courant.
+Un nouveau plan concret et la confirmation de conservation du nouveau rig source
+sont nécessaires pour autoriser une autre tentative.
+
+Preuves locales, conservées sans réécriture :
+
+- Journal : `output/headrush-workbench/passive/load-only-journals/3464375d6b0adf8d1bbf90f7d9cc6cce935096f41efa07f082420e53761575cf/journal.json`.
+- Relecture : `output/headrush-workbench/passive/current-selection-after-refusal.json`.
+
+Ce résultat vérifie le refus effectif d'une cible source périmée. Il ne démontre
+ni chargement du scratch, ni aller-retour, ni qualification de performance.
+
+### 3. Première mutation minimale de paramètre
+
+Choisir un seul contrôle de bypass qualifié sur une instance explicitement identifiée.
+Consigner le journal préparé et l'empreinte de confirmation avant d'activer écriture.
+Relire rig/dialogue/paramètres/assignations/presets juste avant la mutation.
+Comparer immédiatement **tout état pertinent**, y compris contrôles censés rester fixes.
+Au moindre écart, arrêter ; aucune sauvegarde, aucune poursuite automatique.
+
+### 4. Scènes et gestes
+
+Ajouter les scènes Couplet, Refrain et Solo après la preuve de mutation minimale.
+Exécuter H02–H08 dans l'ordre puis hors ordre. Tester séparément rappel direct,
+bascule, second état, appui, relâchement et maintien : aucun n'en prouve un autre.
+Filmer appuis et écran si autorisé ; noter banque, bouton physique, index natif,
+état avant, geste, état après et nombre d'actions réellement nécessaires.
+
+### 5. Sauvegarde et rechargement
+
+L'autorisation doit inclure le changement temporaire de rig nécessaire au test.
+Sauver, contrôler acquittement, charger un autre rig de test connu puis recharger
+le GUID original. Relire scènes, assignations, presets, paramètres et état initial.
+`dirty=false`, succès HTTP et retour de `saveRig` ne suffisent pas.
+Redémarrage seulement dans une autorisation distincte et explicite ; sinon le marquer
+non testé. Toute initialisation manuelle requise devient une étape visible du dossier.
+
+### 6. Audio, ressources et jeu humain
+
+Documenter guitare, micros, volume, interface, monitoring, niveaux et référence.
+Réutiliser une prise DI autorisée si disponible ; sinon consigner variation de jeu.
+Comparer timbres à niveau perçu comparable, puis tester le rôle de solo avec accompagnement.
+Capturer attaque, accord, note tenue et transition ; mesurer crête, clic, silence,
+latence et durée de queue séparément pour chaque type de transition.
+Les critères d'acceptation viennent du besoin musical et sont fixés avant l'essai.
+
+Tester d'abord scènes sans NAM. Pour NAM, relever chaque fichier résident et son hash,
+qualité Full/Lite/A1, calibration, inclusion éventuelle du baffle et unités résidentes ;
+ne pas déduire économie DSP d'un bypass. Qualifier portée du sélecteur A/B avant
+de promettre indépendance de plusieurs blocs. Mesurer charge réelle et transitions.
+Une métadonnée ou nom de firmware ne suffit pas à certifier faisabilité.
+
+Déconnecter FretWise ; jouer toutes commandes prévues, changer banque, revenir au
+refrain après une erreur d'appui. Conserver résultats audio et ergonomie même s'ils
+contredisent une amélioration du solo ou la préférence pour une variante.
+
+## Pannes et reprise
+
+Injecter d'abord en simulation une panne avant/après chaque mutation et chaque
+relecture, réponse perdue après effet réel simulé, save refusé, reload divergent,
+interruption du processus et échec disque après mutation.
+
+Pour `execution.py`, les états du journal sont `prepared`, `started`, `unknown`,
+`readback_verified`, `persisted`. Ils décrivent uniquement une répétition simulée.
+`started` après interruption est aussi incertain que `unknown`.
+Écrire `started` avant chaque tentative ; conserver opération en attente et celles
+déjà relues. Ne jamais annoncer rollback ni retenter `saveRigAs` après réponse perdue.
+Ne jamais supprimer une ressource créée si son identité ou ses utilisateurs sont inconnus.
+
+La réconciliation lit et consigne état actuel ; elle ne rejoue aucune commande et
+ne transforme pas cet état en preuve de persistance. Nouveau plan, nouvelle sauvegarde
+et nouvelle confirmation sont nécessaires avant une reprise autorisée.
+Un verrou local du simulateur abandonné après crash demande examen du journal et absence vérifiée
+de processus actif avant retrait manuel. Aucun nettoyage automatique des preuves.
+Pour le parcours matériel de chargement seul, les états sont `started`, `unknown`,
+`refused` et `completed`. La réservation adjacente au plan est conservée après
+succès, refus ou interruption. Changer de journal ou supprimer cette preuve ne
+constitue pas une autorisation de recommencer les chargements.
+
+## Fiche de résultat minimale
+
+Conserver : ID campagne, opérateur, date, appareil/GUID/versions, empreintes intention,
+ressources/profil/plan/avant, ID journal, cas Hxx, condition de départ, action exacte,
+résultat attendu, observation réelle, preuve locale, verdict `pass` / `fail` / `not_run`,
+limitations et décision suivante. Une preuve audio ou un essai humain ne peut pas
+être inventé par une fixture. Séparer dans le compte rendu tests simulés, lectures
+passives, chargements réellement observés et fonctions restant non testées.
