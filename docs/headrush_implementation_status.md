@@ -594,6 +594,45 @@ les réglages ou les boutons au pied. Cette consultation ne modifie pas le
 périmètre d'actions déjà autorisé. Aucun changement de banque ou de mode n'est
 exécuté ni demandé dans cette vérification.
 
+### Banque B confirmée puis retrait manuel des deux scènes
+
+L'utilisateur confirme voir `FW QA OFF` et `FW QA ON` dans la banque B de
+Hardware Assign, puis rapporte les avoir retirées par erreur. Le premier
+constat établit leur banque dans cette interface ; il ne prouve toujours pas
+la banque active de l'écran principal ni le mapping de chaque indice physique.
+Le plan précédent n'est pas relancé et le témoin reste non démarré.
+
+Deux lectures GET à **08:19:11 UTC (10:19:11 Paris)** sont concordantes : Scratch
+reste sélectionné, dirty=true. `ModeNew1/2` est passé de 2 à 0 ; les deux textes
+natifs sont vides et leurs couleurs valent -1. `UserFootSwitchText1/2` et les
+actions `Scene1_3_Mode=2`, `Scene2_3_Mode=1` sont encore mémorisés. **Amp.On est
+désormais false** ; le rapport humain n'établit pas la cause de ce changement.
+Zéro autre différence avec la référence configurée. Aucune de ces lectures ne
+produit de PUT, chargement ou appui guidé.
+
+Preuves : `output/headrush-workbench/passive/scenes-removed-20261014T081911Z/`,
+état stable `1f4f42bfae991f7befaf02d62fce80fceae6e3b15ca3c19d8756c72a7568daa2`.
+La remise en place se prépare depuis ces nouvelles captures, avec accord
+matériel distinct avant toute écriture : rétablir Amp.On=true, nettoyer les
+quatre champs utilisateur/scène résiduels de 1/2 suivant le backup original,
+et configurer deux scènes sur 7/8. Leur correspondance avec les cases centrales
+de A reste une hypothèse à corroborer après configuration. Aucun changement de
+banque, mode, modèle, preset, MIDI, sauvegarde, discard ou chargement n'est prévu.
+
+Le module local `scene_repair.py` et son adaptateur ont été validés sur
+**62 tests** (18 métier, 44 QA adverses), avec Ruff et mypy strict propres.
+Empreinte du module testé :
+`7d18b01fc3fdddeefafe5927ee58fbc12485c8e8c60039e98376d830f25e953b`.
+La revue locale `output/headrush-workbench/scene-repair-plan.review.json`
+porte l'empreinte
+`9bcf092d70b58d283fc77eb005d2ca153cfcda6cebe5ee9830c148b3f634df75`.
+Compilation des preuves réelles et validation du lanceur : aucune erreur,
+aucun contact matériel. L'adaptateur ne permet que les deux payloads ordonnés,
+une fois chacun ; perte de réponse ou dérive donne `unknown` sans compensation.
+Ce plan reste **non autorisé et non exécuté**. Le lecteur des trois appuis se
+prépare séparément pour les nouvelles assignations 7/8 ; l'accord v2 n'est pas
+transposé implicitement à ces nouvelles cibles.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel : correspondance
