@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import click
@@ -79,6 +80,28 @@ def collect_workbench(
     except (ValueError, OSError, DeviceError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Inventaire passif : {output}. Contenus non lus et capacités restent inconnus.")
+
+
+@rig_workbench.command("scene-evidence")
+@click.argument("journal", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
+def export_scene_evidence(journal: Path, output: Path) -> None:
+    """Audit local scene observations and export their exact scope without device I/O."""
+    from fretwise.rig_research.scene_evidence import build_scene_evidence
+
+    try:
+        if output.exists() or output.is_symlink():
+            raise ValueError("La sortie doit être un nouveau fichier ; aucune preuve remplacée")
+        if output.resolve().is_relative_to(journal.resolve().parent):
+            raise ValueError("Choisir une sortie hors du répertoire du journal")
+        result = build_scene_evidence(journal)
+        encoded = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        with output.open("x", encoding="utf-8") as stream:
+            stream.write(encoded)
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    label = "Preuves simulées" if result["mode"] == "fixture" else "Preuves observées"
+    click.echo(f"{label} : {output}. Portée locale ; aucune qualification globale.")
 
 
 def _output_guard(output: Path, *sources: Path, store: Path | None = None) -> None:

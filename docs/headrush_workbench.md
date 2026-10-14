@@ -141,7 +141,7 @@ Les rigs et variantes restent identifiés dans le groupe et chaque régression.
 
 ## CLI et API
 
-Toutes les commandes utilisent Pixi. L'interface CLI exécute les mêmes contrats
+Toutes les commandes utilisent Pixi. Les actions `run` exécutent les mêmes contrats
 que le web ; sorties hors stockage immuable et fichiers sources conservés.
 
 ```powershell
@@ -158,6 +158,29 @@ Les autres actions et champs exacts sont définis par `Workbench.dispatch` :
 Les routes correspondantes utilisent `POST /api/devices/headrush/workbench/<action>`.
 `GET .../artifacts/<id>` et `GET .../history/<kind>` relisent les variantes validées.
 L'API de cet atelier n'expose aucun chargement, sauvegarde ou application matérielle.
+
+### Export local des observations de scènes
+
+```powershell
+pixi run --frozen -e dev fretwise rig-workbench scene-evidence chemin/du/journal.json --output output/preuves-scenes.json
+```
+
+Cette commande locale audite les preuves du suivi des deux derniers appuis,
+le premier OFF réconcilié et la réparation préalable. Elle ne contacte ni
+l'appareil ni un fournisseur IA. La sortie doit être un nouveau fichier, hors
+répertoire du journal ; aucune preuve existante n'est remplacée.
+
+Le rapport `headrush.scene-evidence.v1` conserve l'appareil, le firmware, le rig,
+le contrôle ciblé, les positions rapportées par le musicien, les états observés
+et les empreintes des captures et des trois campagnes. La banque A reste une
+cible du plan, sans prétendre qu'une lettre était affichée. L'identifiant est
+déterministe pour les mêmes preuves et la même version du producteur.
+
+Un rapport matériel porte `mode=hardware`, `status=observed_only` ; un rapport de
+test porte `mode=fixture`, `status=simulated_only`. Aucun ne constitue un profil
+accepté par le compilateur natif ni une autorisation d'action. Les indicateurs
+de qualification matérielle, native, de persistance et audio restent false.
+Le parent `unknown` est conservé ; le rapport ne le transforme pas en succès.
 
 Les artefacts personnels restent hors Git. Le parcours de développement a été
 vérifié localement ; il ne constitue pas un déploiement sur mblanche.

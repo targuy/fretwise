@@ -838,6 +838,28 @@ Scratch reste chargé, ampli OFF, scènes temporaires présentes. Aucune restaur
 du Scratch initial ni aucun retour à Yesterday n'a été exécuté.
 `nativeReady`, `hardwareQualified` et `persistenceQualified` restent false.
 
+### Export audité des preuves de scènes
+
+`scene_evidence.py` consolide hors appareil la réparation, le premier OFF
+réconcilié et les deux derniers gestes. La commande locale
+`fretwise rig-workbench scene-evidence JOURNAL --output NOUVEAU_FICHIER`
+est décrite dans le [guide de l'atelier](headrush_workbench.md).
+Le rapport ne contacte pas le Core, ne modifie aucune preuve et n'active aucun
+profil du compilateur natif. Les données de fixture sont explicitement séparées
+des observations matérielles : `simulated_only` contre `observed_only`.
+Appareil, firmware, GUID, contrôle, positions humaines et affectations natives
+restent dans la portée déclarée. La banque A est une cible du plan, pas une
+lettre prétendument lue sur l'écran. Le parent reste `unknown`.
+
+Validation : **54 tests ciblés réussis** (16 fonctionnels, 38 QA indépendants),
+**19 tests de régression CLI réussis**, Ruff et mypy propres. Aucun ancien
+auditeur ni fichier logiciel lié aux campagnes matérielles n'a été modifié.
+Le véritable export a été exécuté sans contact matériel :
+`output/headrush-workbench/scene-evidence.real.json`, identifiant
+`90d3b119a02f5d9454069af7d54ee379432931a508024bb214fc0f1be0d28203`.
+Il porte `mode=hardware`, `status=observed_only` ; les quatre indicateurs de
+qualification native, matérielle, de persistance et audio restent false.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. La correspondance
