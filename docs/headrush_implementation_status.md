@@ -62,7 +62,7 @@ hors incréments.
 |---|---|---|---|
 | 1 — Fermer les faux succès (P0) | Contrat du binding existant fermé ; erreurs localisées ; aucune scène/assignation/option inconnue acceptée puis oubliée ; corpus valide conservé. | H01, routes import/génération et accès direct au plan. | Réalisé, preuves §5 |
 | 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | Réalisé localement, preuves §6 ; recherche modulaire et appel OpenAI explicite intégrés §7 |
-| 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
+| 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaires passifs réalisés : 277 modèles, 2 369 noms de presets, 138 rigs, 393 fichiers dans six racines ; contenus et capacités non observés restent inconnus |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil ; préparation native locale raccordée à l'atelier dans le sous-ensemble observé |
 | 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Bypass, appuis et persistance observés sur Scratch ; jeu hors Wi-Fi rapporté normal et retour OFF relu le 15 octobre. Audio mesuré et qualification générale non clôturés |
@@ -1420,6 +1420,33 @@ synthétique ; le préflight réel n'est pas réservé. Code SHA256
 Plan/revue : `output/headrush-workbench/american-idiot-trial/review-v1/`,
 empreinte de revue `eec263134b6c0b8df8db5c3dab327b439e67e319dfe5680bc5543a59ddccba74`.
 À ce stade : **préparé, pas autorisé ni exécuté sur l'appareil**.
+
+### Inventaire des fichiers NAM, clones et IR — 15 octobre 2026
+
+Le nouveau module `file_inventory.py` expose uniquement le contrat observé
+`FileAccess.ls`, sans élargir le client historique ni ouvrir un sélecteur de bloc.
+Six racines justifiées par le bundle d'éditeur et la métadonnée IR fraîche sont
+admises. Les métadonnées et l'identité sont relues avant/après ; chemins,
+profondeur, réponses, entrées, requêtes et durée sont bornés. Toute erreur
+conserve un cache incomplet et termine la session, sans répétition.
+
+Collecte réelle `american-idiot-trial/file-names/` : **16 NAM, 7 clones,
+1 SuperClone, 369 IR**, soit 393 noms de fichiers et 22 dossiers. Aucun dossier
+non visité dans les six racines sélectionnées. 64 requêtes de collecte et
+44 GET d'encadrement, zéro mutation. Les deux états complets gardent exactement
+l'empreinte du British du préflight. `libraryComplete=false` reste explicite :
+les emplacements non sélectionnés, contenus, empreintes des octets, calibrations
+et coûts ne sont pas déduits des noms. Ces listes ne sont pas promues en assets
+résolus ni en variantes NAM applicables.
+
+Module validé par **79 tests métier + 33 contre-tests QA** ; intégration
+**145 tests** avec les ressources existantes et la readiness, Ruff/mypy strict
+conformes. SHA256 source
+`504a083c1537aec74abf8f4a20bff89a13f588042748844691dff1d65fb9845d`.
+Le [contrat de ressources](headrush_resources.md) détaille couverture et limites.
+Cette collecte complète le volet inventaire de J3 ; elle ne clôture pas les
+qualifications matérielles générales de J3/J6/J7. L'accord American Idiot demandé
+reste unique et n'est pas élargi par ces nouvelles lectures.
 
 ### Qualifications matérielles restant ouvertes
 

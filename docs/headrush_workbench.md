@@ -283,7 +283,7 @@ contestation historique conservée. Il cite l'adaptateur et le manifeste dans
 ses dépendances. Les deux observations fournies restent des archives, jamais
 présentées comme des lectures actuelles. L'ancien chemin `--scene-journal`
 conserve son refus `mapping_disputed`. Les limites de `prepared_offline`, les
-indicateurs globaux false et l'absence d'exécuteur restent inchangés.
+indicateurs globaux false et l'absence d'exécuteur de performance restent inchangés.
 
 ### Presets et variantes du producteur v3
 
