@@ -62,11 +62,11 @@ hors incréments.
 |---|---|---|---|
 | 1 — Fermer les faux succès (P0) | Contrat du binding existant fermé ; erreurs localisées ; aucune scène/assignation/option inconnue acceptée puis oubliée ; corpus valide conservé. | H01, routes import/génération et accès direct au plan. | Réalisé, preuves §5 |
 | 2 — Dossier musical et preuves | Contrats versionnés : version/partie/arrangement, champs GP extraits et limitations, affirmations et sources, provenance des appels. | Socle parsers et recherche existants ; cas adverses recherche ci-dessous. | Réalisé localement, preuves §6 ; recherche modulaire et appel OpenAI explicite intégrés §7 |
-| 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaires passifs réalisés : 277 modèles, 2 369 noms de presets, 138 rigs, 393 fichiers dans six racines ; contenus et capacités non observés restent inconnus |
+| 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Terminé dans la portée observée : 277 modèles, 2 369 noms de presets, 138 rigs, 393 fichiers dans six racines ; provenance et capacités établies/refusées/inconnues explicites. Les contenus sont à résoudre lorsqu'un candidat les exige |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil ; préparation native locale raccordée à l'atelier dans le sous-ensemble observé |
-| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Bypass, appuis et persistance observés sur Scratch ; jeu hors Wi-Fi rapporté normal et retour OFF relu le 15 octobre. Audio mesuré et qualification générale non clôturés |
-| 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
+| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Compilation hors appareil et qualification ciblée Scratch réalisées ; exécution de performance intégrée à l'atelier encore absente. Les campagnes opérateur ne remplacent pas ce parcours produit |
+| 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; application native intégrée des groupes, rappels de presets et variantes NAM absente |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
 Les trois usages sont accessibles dans l'atelier hors appareil : **Passages**,
@@ -1419,7 +1419,8 @@ synthétique ; le préflight réel n'est pas réservé. Code SHA256
 `0f52da5ddae0fe02bf45be144d8aa80ed3e8454f335c67d088a83115b5c80c15`.
 Plan/revue : `output/headrush-workbench/american-idiot-trial/review-v1/`,
 empreinte de revue `eec263134b6c0b8df8db5c3dab327b439e67e319dfe5680bc5543a59ddccba74`.
-À ce stade : **préparé, pas autorisé ni exécuté sur l'appareil**.
+À ce stade historique : **préparé, pas encore autorisé ni exécuté**.
+L'accord reçu et l'arrêt réel sans chargement sont consignés ci-dessous.
 
 ### Inventaire des fichiers NAM, clones et IR — 15 octobre 2026
 
@@ -1444,13 +1445,64 @@ Module validé par **79 tests métier + 33 contre-tests QA** ; intégration
 conformes. SHA256 source
 `504a083c1537aec74abf8f4a20bff89a13f588042748844691dff1d65fb9845d`.
 Le [contrat de ressources](headrush_resources.md) détaille couverture et limites.
-Cette collecte complète le volet inventaire de J3 ; elle ne clôture pas les
-qualifications matérielles générales de J3/J6/J7. L'accord American Idiot demandé
-reste unique et n'est pas élargi par ces nouvelles lectures.
+Cette collecte clôture J3 dans sa portée observée, avec les inconnues explicites.
+Il n'est pas nécessaire d'ouvrir chaque preset ou fichier pour fermer l'inventaire.
+Elle ne livre pas l'application native de performance encore manquante en J6/J7.
+L'accord American Idiot n'est pas élargi par ces nouvelles lectures.
+
+### Essai American Idiot arrêté avant chargement et retour seul préparé
+
+Le musicien confirme le British sauvegardé/exporté et autorise le plan complet
+`eec263134b6c0b8df8db5c3dab327b439e67e319dfe5680bc5543a59ddccba74`.
+La première lecture du 15 octobre 2026 à 18:57:47 UTC trouve déjà
+**#FW - Green Day - American Idiot**, GUID
+`f24f2325-51ce-4790-acfc-1d65379fa9b1`, au lieu du British attendu.
+L'essai s'arrête : **une capture, 15 GET, zéro chargement**. Son journal reste
+`unknown`, sans reprise ni transformation de cet arrêt en aller réussi.
+
+Une confirmation passive à 19:00:34 UTC retrouve exactement American Idiot,
+hors date et mesure CPU. Les deux fichiers `already-loaded/` représentent
+l'observation initiale et cette confirmation ultérieure, pas deux nouvelles
+captures. La tentative suivante échoue dès le premier GET sur la résolution
+de `headrushcore.local` ; aucun état plus récent n'est affirmé.
+
+Comparaison locale indépendante : **122/122 paramètres natifs du candidat
+identiques**, Amp6/Cab7/ParaEQ8 actifs. Les 14 exclusions d'import restent
+explicites. La scène théorique Intro/A1 n'est pas programmée dans ce rig.
+Le musicien peut évaluer cette base sans appliquer les six opérations du
+plan de reconstruction. Compte rendu d'écoute encore attendu ; aucun résultat
+sonore n'est déduit de l'égalité des paramètres.
+
+`existing_rig_return.py` prépare séparément un seul retour au British.
+Il exige le parent arrêté sans chargement, une confirmation stable, les captures
+British d'origine, un compte rendu et un accord exact de retour. Il ne reprend
+pas l'ancien journal. Budget : un chargement, 14 captures, 500 GET, 120 secondes ;
+stabilisation limitée à 12 captures/huit secondes, timeout quatre secondes.
+Réservation avant effet, arrêt définitif sur écart et comparaison intégrale du
+British final. Aucun réglage, appui, sauvegarde ou compensation automatique.
+
+Plan local : `american-idiot-trial/return-review-v1/`, revue
+`7371f683abf675a3032f172469179b07a875c1b51d6de30c717443b094eb1ee5`.
+La confirmation de sauvegarde British déjà reçue reste acquise. Compte rendu,
+accord du retour seul et disponibilité réseau sont regroupés en une demande.
+**Préparé, pas encore autorisé ni exécuté** ; disponibilité réseau à retrouver
+et état à contrôler avant chargement.
+
+Validation : **120 tests d'intégration réussis** (32 nouveaux tests métier,
+16 contre-tests de retour, 71 régressions du parcours précédent et une readiness
+locale), Ruff et mypy strict conformes. Préflight Docker/Compose/Pixi inspecté ;
+aucun déploiement. Les fichiers personnels et le journal parent restent inchangés.
+La contre-revue finale porte les tests adverses à **19/19**, dont trois cas
+supplémentaires sur la provenance des captures ; le plan réel est admis hors réseau.
+Source de retour SHA256
+`953298f7d62246f1c8a2905206000506d662f88c58d75a9f209a07854b183a3f`.
 
 ### Qualifications matérielles restant ouvertes
 
-Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes natives
+J3 est terminé dans sa portée d'inventaire et de capacités documentées. J6 et J7
+restent **partiels** : il manque l'exécuteur de performance intégré à l'atelier,
+puis les applications natives propres aux groupes, presets et NAM. Il ne s'agit
+pas d'exiger une qualification universelle de l'appareil. Les scènes natives
 7/8, les réglages et les états d'ampli ont été observés sur ce Scratch, puis
 retrouvés après sauvegarde et rechargement. Leur ancien repérage physique 2/3
 est contredit par les nouveaux constats 3/4 ; ceux-ci disposent désormais d'une

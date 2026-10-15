@@ -330,3 +330,27 @@ endpoint, avec délai borné, et contrôle cette liaison avant chaque accès.
 Le résultat `returned_verified` prouve ce retour observé, pas une qualification
 globale du rig ou une mesure audio. Le compte rendu reste une déclaration du
 musicien. Cette API n'est pas un exécuteur général de scènes ni un dispatch web.
+
+### Retour seul après un arrêt sans chargement
+
+`rig_research.existing_rig_return` couvre le cas où le premier contrôle de
+l'essai précédent trouve sa cible déjà chargée. Le parent doit être audité,
+terminal `unknown`, avec exactement une observation et zéro chargement.
+Il reste inchangé ; aucun aller fictif ni reprise de son accord n'est créé.
+
+`prepare_return` utilise seulement des fichiers locaux. La provenance distingue
+une observation parent suivie d'une confirmation ultérieure de deux captures
+postérieures. Dans les deux cas, état complet stable et chronologie sont exigés.
+La destination doit être exactement la source originale du parent.
+
+`execute_return` reçoit un accord `existing_rig_return_only` et le compte rendu
+d'écoute regroupé. Deux lectures contrôlent l'état avant l'unique chargement,
+puis deux lectures doivent retrouver exactement la source. Maximum : un
+chargement, 14 captures, 500 GET, 120 secondes ; même fenêtre de stabilisation
+de huit secondes et timeout de quatre secondes que l'essai initial.
+La réservation est liée au parent et empêche toute copie ou répétition après
+erreur. Aucun réglage, sauvegarde, appui ou compensation automatique.
+
+Cette API opérateur ne ferme pas le manque d'application de performance depuis
+l'atelier : `execution.py` reste limité à la simulation. Les scènes Scratch
+qualifiées ne sont pas automatiquement transférables à un autre rig.
