@@ -193,6 +193,25 @@ class Workbench:
             addressing_archive=addressing_archive,
         )
 
+    def native_application(
+        self,
+        performance_id: str,
+        resource_id: str,
+        *,
+        observations: tuple[Path, Path],
+        addressing_archive: Path,
+    ) -> dict[str, object]:
+        """Prepare a bounded RAM application from stored intent; never contact Core."""
+        from fretwise.rig_research.native_application import prepare_native_application
+
+        return prepare_native_application(
+            _doc(self.artifacts.load(performance_id, kind="performance")),
+            resources=_doc(self.artifacts.load(resource_id, kind="resources")),
+            catalog=self.catalog,
+            observations=observations,
+            addressing_archive=addressing_archive,
+        )
+
     def evaluation(
         self,
         document: dict[str, object],

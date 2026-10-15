@@ -1,4 +1,4 @@
-"""Pixi-managed CLI for the offline workbench and passive resource collection."""
+"""Pixi-managed workbench, passive collection and explicit bounded RAM application."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import cast
 import click
 
 from fretwise.devices.headrush_core.catalog import load_catalog
-from fretwise.devices.headrush_core.client import CoreClient, DeviceError
+from fretwise.devices.headrush_core.client import CoreClient, CoreWriteClient, DeviceError
 from fretwise.rig_ai.errors import RigAIError
 from fretwise.rig_research.dossier import (
     MAX_DOCUMENT_BYTES,
@@ -17,6 +17,7 @@ from fretwise.rig_research.dossier import (
     read_bounded,
     write_document,
 )
+from fretwise.rig_research.history import object_fields
 from fretwise.rig_research.resources import collect_resources
 from fretwise.rig_research.workbench import Workbench
 
@@ -218,6 +219,126 @@ def prepare_native(
         "Préparation refusée" if result["status"] == "refused" else "Aperçu calculé hors appareil"
     )
     click.echo(f"{label} : {output}. Non appliqué ; aucune autorisation ni qualification globale.")
+
+
+@rig_workbench.command("native-application-prepare")
+@click.argument("performance_id")
+@click.option("--resource-id", required=True)
+@click.option(
+    "--observation", multiple=True, required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--addressing-archive", required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option("--catalog", required=True, type=click.Path(exists=True, path_type=Path))
+@click.option("--store", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
+def prepare_application(
+    performance_id: str,
+    resource_id: str,
+    observation: tuple[Path, ...],
+    addressing_archive: Path,
+    catalog: Path,
+    store: Path,
+    output: Path,
+) -> None:
+    """Prepare the observed Scratch subset from immutable artifacts, without device I/O."""
+    from fretwise.rig_research.scene_qualification import MAX_BYTES
+
+    try:
+        if len(observation) != 2:
+            raise ValueError("Fournir exactement deux --observation")
+        if output.exists() or output.is_symlink():
+            raise ValueError("La sortie doit être un nouveau fichier")
+        sources = [catalog, addressing_archive, *observation]
+        _output_guard(output, *sources, store=store)
+        for proof in sources[1:]:
+            if output.resolve().is_relative_to(proof.resolve().parent):
+                raise ValueError("Choisir une sortie hors répertoires de preuves")
+        plan = Workbench(store, load_catalog(catalog)).native_application(
+            performance_id, resource_id,
+            observations=(observation[0], observation[1]),
+            addressing_archive=addressing_archive,
+        )
+        for pin in cast(list[dict[str, object]], plan["proofFiles"]):
+            proof = Path(str(pin["path"])).resolve()
+            if output.resolve() == proof or (
+                proof.name in ("journal.json", "operator-log.json")
+                and output.resolve().is_relative_to(proof.parent)
+            ):
+                raise ValueError("Choisir une sortie hors preuves transitives")
+        encoded = json.dumps(
+            plan, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        if len(encoded) > MAX_BYTES:
+            raise ValueError("Plan RAM trop volumineux ; aucune sortie créée")
+        with output.open("xb") as stream:
+            stream.write(encoded)
+    except (ValueError, OSError, DeviceError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Plan RAM à autoriser : {output}. Aucun accès appareil ; non appliqué.")
+
+
+@rig_workbench.command("native-apply")
+@click.option("--plan", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--authorization", required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option("--journal-root", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option(
+    "--host", required=True, help="Core visé par l'accord exact ; aucune découverte réseau.",
+)
+def apply_application(plan: Path, authorization: Path, journal_root: Path, host: str) -> None:
+    """Apply one explicitly authorized RAM plan; no save, load, foot press or retry."""
+    from fretwise.rig_research.native_application import (
+        CoreNativeApplicationTransport,
+        NativeApplicationAuthorization,
+        apply_native_application,
+        decode_native_application_plan,
+        validate_native_application_plan,
+    )
+    from fretwise.rig_research.scene_qualification import MAX_BYTES
+
+    try:
+        document = decode_native_application_plan(read_bounded(plan, MAX_BYTES))
+        errors = validate_native_application_plan(document)
+        if errors:
+            raise ValueError("\n".join(errors))
+        consent = object_fields(
+            decode_document(read_bounded(authorization, MAX_DOCUMENT_BYTES)),
+            "review_hash scope put_count ram_only_confirmed operator", "authorization",
+        )
+        if (
+            consent["review_hash"] != document["reviewHash"]
+            or consent["scope"] != "native_scene_ram_application"
+            or type(consent["put_count"]) is not int
+            or consent["put_count"] not in (0, 1)
+            or consent["ram_only_confirmed"] is not True
+            or not isinstance(consent["operator"], str)
+            or not consent["operator"].strip()
+        ):
+            raise ValueError("Accord exact du plan RAM requis")
+        auth = NativeApplicationAuthorization(
+            review_hash=cast(str, consent["review_hash"]),
+            scope=consent["scope"],
+            put_count=consent["put_count"],
+            ram_only_confirmed=True,
+            operator=consent["operator"],
+        )
+        reader = CoreClient(host=host, timeout=4)
+        writer = CoreWriteClient(host=host, timeout=4)
+        transport = CoreNativeApplicationTransport(reader, writer, document)
+        result = apply_native_application(
+            plan, journal_root=journal_root, authorization=auth, transport=transport,
+        )
+    except (ValueError, OSError, DeviceError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False))
+    if result["state"] == "unknown":
+        raise click.ClickException("Application arrêtée ; résultat inconnu, aucune répétition.")
 
 
 def _output_guard(output: Path, *sources: Path, store: Path | None = None) -> None:

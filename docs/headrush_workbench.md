@@ -354,3 +354,53 @@ erreur. Aucun réglage, sauvegarde, appui ou compensation automatique.
 Cette API opérateur ne ferme pas le manque d'application de performance depuis
 l'atelier : `execution.py` reste limité à la simulation. Les scènes Scratch
 qualifiées ne sont pas automatiquement transférables à un autre rig.
+
+### Application RAM du sous-ensemble Scratch observé
+
+Le raccordement local `Workbench.native_application` et les commandes
+`native-application-prepare` / `native-apply` ajoutent une application distincte
+du simulateur. Aucun endpoint HTTP d'écriture n'est ouvert. La préparation
+recharge l'intention et les ressources immuables de l'atelier, réaudite les
+archives d'adressage corrigé et recompile entièrement l'aperçu ; un aperçu
+modifié puis réempreinté ne suffit pas.
+
+Portée stricte : même Scratch/appareil/firmware que les archives admises,
+Amp slot 3, scènes natives 7/8, noms `FW QA OFF` / `FW QA ON`, adressage historique
+OFF3/ON4. Si les deux scènes sont déjà présentes, le plan contient zéro PUT et
+une application autorisée ne fait que vérifier leur présence. Si les deux
+colonnes sont entièrement neutres, il propose un seul PUT de six propriétés.
+Une colonne seule, un autre rig, les groupes, presets, NAM et changements de
+configuration restent refusés. Ce PUT regroupé est une nouvelle transaction
+expérimentale ; la campagne historique n'en prouve pas l'atomicité.
+
+```powershell
+pixi run -e dev fretwise rig-workbench native-application-prepare ID_INTENTION --resource-id ID_INVENTAIRE --observation capture-1.json --observation capture-2.json --addressing-archive archives.json --catalog catalogue.json --store recherche --output application.json
+```
+
+La sortie compacte est bornée à 4 Mio. Le journal référence son chemin et son
+empreinte au lieu de dupliquer le catalogue ; les plafonds des anciens journaux
+et documents ne changent pas. Les captures peuvent partager une seconde
+d'horodatage ; elles restent des références locales, sans assertion de fraîcheur.
+Deux lectures complètes et distinctes sont requises avant tout PUT.
+
+Après revue du plan, l'accord JSON contient exactement `review_hash`, `scope`,
+`put_count`, `ram_only_confirmed` et `operator`. La portée doit être
+`native_scene_ram_application`, le nombre de PUT exactement zéro ou un selon
+le plan, et la confirmation RAM un vrai booléen `true`.
+
+```powershell
+pixi run -e dev fretwise rig-workbench native-apply --plan application.json --authorization accord.json --journal-root journaux --host headrushcore.local
+```
+
+Maximum : un PUT, 14 captures, 500 GET, 120 secondes. Après PUT, deux états
+complets identiques sont attendus en 12 captures/huit secondes maximum ; timeout
+de quatre secondes par requête. Les quatre libellés/couleurs dérivés attendus
+sont relus, jamais écrits. `dirty` peut être observé faux ou vrai sans inférer de
+sauvegarde ; tous les autres indicateurs et réglages restent invariants.
+Seuls date et CPU sont exclus de la comparaison.
+
+Réservation unique avant effet ; état `unknown` terminal, sans répétition ni
+compensation. Aucun chargement, sauvegarde, discard ou geste au pied. Les états
+`asserted_existing`, `configuration_simulated` et `configuration_observed`
+distinguent présence vérifiée, simulation et relecture matérielle. Aucun ne
+qualifie automatiquement l'accès physique actuel, le son ou la persistance.

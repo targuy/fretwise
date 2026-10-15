@@ -65,7 +65,7 @@ hors incréments.
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Terminé dans la portée observée : 277 modèles, 2 369 noms de presets, 138 rigs, 393 fichiers dans six racines ; provenance et capacités établies/refusées/inconnues explicites. Les contenus sont à résoudre lorsqu'un candidat les exige |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil ; préparation native locale raccordée à l'atelier dans le sous-ensemble observé |
-| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Compilation hors appareil et qualification ciblée Scratch réalisées ; exécution de performance intégrée à l'atelier encore absente. Les campagnes opérateur ne remplacent pas ce parcours produit |
+| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Scènes Scratch qualifiées et application RAM raccordée à l'atelier/CLI dans ce sous-ensemble ; transaction regroupée de six champs testée hors appareil, pas encore exécutée sur le Core |
 | 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; application native intégrée des groupes, rappels de presets et variantes NAM absente |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
@@ -1465,6 +1465,14 @@ hors date et mesure CPU. Les deux fichiers `already-loaded/` représentent
 l'observation initiale et cette confirmation ultérieure, pas deux nouvelles
 captures. La tentative suivante échoue dès le premier GET sur la résolution
 de `headrushcore.local` ; aucun état plus récent n'est affirmé.
+Le contrôle DNS du 15 octobre à 19:42:05 UTC résout de nouveau le nom.
+Ce contrôle ne contacte pas l'API et ne confirme donc pas l'état du rig.
+Deux captures passives à 19:47:58 et 19:47:59 UTC confirment ensuite
+American Idiot inchangé, `dirty=false`, aucun dialogue : 30 GET, zéro mutation.
+Leur empreinte stable
+`d2def3b57b0f95ce3859691dfdfe7d7687b95a6bdf765e3b01d8bfc37eb6cdaa`
+égale celle de la préparation du retour.
+Preuves : `american-idiot-trial/return-availability-20261015/`.
 
 Comparaison locale indépendante : **122/122 paramètres natifs du candidat
 identiques**, Amp6/Cab7/ParaEQ8 actifs. Les 14 exclusions d'import restent
@@ -1485,8 +1493,8 @@ Plan local : `american-idiot-trial/return-review-v1/`, revue
 `7371f683abf675a3032f172469179b07a875c1b51d6de30c717443b094eb1ee5`.
 La confirmation de sauvegarde British déjà reçue reste acquise. Compte rendu,
 accord du retour seul et disponibilité réseau sont regroupés en une demande.
-**Préparé, pas encore autorisé ni exécuté** ; disponibilité réseau à retrouver
-et état à contrôler avant chargement.
+**Préparé, pas encore autorisé ni exécuté** ; réseau et état retrouvés lors des
+lectures ci-dessus. Les deux contrôles avant chargement restent obligatoires.
 
 Validation : **120 tests d'intégration réussis** (32 nouveaux tests métier,
 16 contre-tests de retour, 71 régressions du parcours précédent et une readiness
@@ -1497,12 +1505,71 @@ supplémentaires sur la provenance des captures ; le plan réel est admis hors r
 Source de retour SHA256
 `953298f7d62246f1c8a2905206000506d662f88c58d75a9f209a07854b183a3f`.
 
+### Application RAM reliée aux artefacts de l'atelier
+
+`native_application.py`, `Workbench.native_application` et les commandes
+`native-application-prepare` / `native-apply` remplacent le manque de
+raccordement local pour le sous-ensemble Scratch observé. Le simulateur historique
+reste distinct ; aucune route HTTP d'écriture n'est ouverte. Les entrées
+immuables de l'atelier sont relues, les archives admises réauditées et l'aperçu
+recompilé intégralement avant préparation et application.
+
+Portée : Scratch observé, Amp au slot 3, scènes 7/8 et noms QA exacts.
+Zéro PUT si la configuration est présente ; sinon un PUT regroupant les six
+propriétés revues, uniquement si les deux colonnes sont entièrement neutres.
+Le cas partiel et toute extension groupe/preset/NAM sont refusés. Cette
+transaction de six champs reste expérimentale : elle n'est pas identique aux
+deux écritures de la campagne historique. Aucun transfert vers American Idiot.
+
+Deux contrôles complets précèdent toute écriture. Deux états finaux identiques
+sont requis ; les quatre libellés/couleurs publiés sont relus, pas écrits.
+L'indicateur `dirty` reste une observation, jamais une preuve de sauvegarde.
+Tous les autres paramètres et indicateurs sont invariants. Accord exact,
+réservation durable, état inconnu terminal ; aucun chargement, geste, sauvegarde
+ou compensation automatique. Le [guide](headrush_workbench.md) décrit le contrat.
+
+La démonstration utilise les vrais artefacts d'intention/inventaire et les
+captures H15 archivées, sans lire le Core. Elle trouve les scènes déjà présentes
+et prépare **zéro PUT**. Les horodatages à la même seconde sont conservés ;
+aucune date artificielle ni état actuel n'est inventé. 88 fichiers de preuve
+vérifiés. Le premier export de 5,15 Mo a révélé un dépassement avant exécution :
+il reste archivé comme non exécutable. L'export compact et le journal référençant
+le plan corrigent ce point sans modifier les plafonds historiques. Les plans
+RAM ont un décodeur strict dédié borné à 4 Mio ; les anciens documents restent
+bornés à 2 Mio. Aucun plan réel n'a été réservé ni appliqué.
+
+Validation locale : **107 tests d'intégration**, **42 tests métier** et
+**22 contre-tests QA** réussis. Après l'ultime garde du décodeur JSON contre
+les nombres non finis, neuf tests métier ciblés et deux contrôles QA repassent
+sur la source finale ; Ruff, format et mypy conformes. Les suites complètes
+précèdent cette seule garde, les contrôles ciblés la suivent. Préflight et
+readiness locale exécutés ; aucun déploiement ni accès matériel par ces tests.
+
+Plan compact final :
+`output/headrush-workbench/native-application/real-archive-plan-v3.json`,
+2 364 958 octets, 88 empreintes vérifiées, zéro PUT attendu. Revue
+`e437057fb971e03bd15850793dd471c9902b46622fb9cf26a53060f4484a60f5`,
+fichier SHA256
+`7ddcbe8dd795d73259a87e5a80872977fe04b950b39dcb66cf4d6da128e03523`,
+source `native_application.py` SHA256
+`5864e461c6393e234403732723200136c766c9794cb132ba0dcc825dca2e6b94`.
+Il démontre la préparation depuis les archives H15, pas une application
+actuelle : `nativeReady`, `hardwareQualified`, `persistenceQualified` et
+`audioQualified` restent faux. Les deux exports précédents restent conservés
+avec leurs limites ; seul v3 référence la source finale.
+
 ### Qualifications matérielles restant ouvertes
 
 J3 est terminé dans sa portée d'inventaire et de capacités documentées. J6 et J7
-restent **partiels** : il manque l'exécuteur de performance intégré à l'atelier,
-puis les applications natives propres aux groupes, presets et NAM. Il ne s'agit
-pas d'exiger une qualification universelle de l'appareil. Les scènes natives
+restent **partiels** : la nouvelle transaction RAM de six propriétés n'a pas
+encore été exécutée ; les applications natives propres aux groupes, presets et
+NAM restent absentes. Le raccordement logiciel local J6 est désormais disponible.
+La [fiche des extensions J7](headrush_native_extensions.md) distingue les quatre
+extensions, leurs preuves et la prochaine expérience ciblée. L'initialisation
+du second état via `createNewSceneState(6,0)` reste inconnue ; cette proposition
+n'est ni exécutable ni autorisée. Deux scènes distinctes restent l'alternative
+éprouvée sur Scratch. L'écoute American Idiot n'exige aucune de ces extensions.
+Il ne s'agit pas d'exiger une qualification universelle de l'appareil. Les scènes natives
 7/8, les réglages et les états d'ampli ont été observés sur ce Scratch, puis
 retrouvés après sauvegarde et rechargement. Leur ancien repérage physique 2/3
 est contredit par les nouveaux constats 3/4 ; ceux-ci disposent désormais d'une
