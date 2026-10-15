@@ -49,7 +49,7 @@ def test_catalog_integer_default_is_excluded_with_review_trace(
     assert "catalogue_default Cab.Colour" in str(candidate["limitations"])
     assert "état natif inconnu" in str(candidate["limitations"])
     assert candidate["hardwareReady"] is False
-    assert document["producerVersion"] == "headrush-design.2"
+    assert document["producerVersion"] == "headrush-design.3"
     assert design.validate_candidates(document) == []
     assert brief == before
 
@@ -173,7 +173,7 @@ def test_legacy_artifact_keeps_exact_content_and_can_parent_new_producer(
     assert "Colour" not in _params(_rows(current, "candidates")[0])
 
 
-@pytest.mark.parametrize("version", ["headrush-design.0", "headrush-design.3", "other"])
+@pytest.mark.parametrize("version", ["headrush-design.0", "headrush-design.4", "other"])
 def test_unknown_producer_is_not_admitted_even_with_matching_hash(
     dossier: dict[str, object], catalog: Catalog, version: str,
 ) -> None:

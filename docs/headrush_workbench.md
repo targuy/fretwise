@@ -284,3 +284,17 @@ ses dépendances. Les deux observations fournies restent des archives, jamais
 présentées comme des lectures actuelles. L'ancien chemin `--scene-journal`
 conserve son refus `mapping_disputed`. Les limites de `prepared_offline`, les
 indicateurs globaux false et l'absence d'exécuteur restent inchangés.
+
+### Presets et variantes du producteur v3
+
+`headrush-design.3` accepte les booléens natifs de presets même lorsque le
+catalogue leur associe des libellés d'interface. Il exige un vrai booléen :
+`0`, `1` et les chaînes ne sont pas convertis implicitement. Les entiers natifs
+sans options restent refusés dans les demandes explicites et les presets.
+Un preset invalide bloque le candidat entier, sans plan de base partiel.
+
+Les artefacts v1/v2 gardent leur version et leur empreinte ; les nouvelles
+variantes référencent leur parent. Le succès de résolution et de simulation
+n'atteste ni contenu d'un preset connu seulement par son nom ni qualification
+du rappel sur le Core. La fiche American Idiot corrigée v2 reste son archive
+musicale d'origine.

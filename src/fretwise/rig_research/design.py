@@ -22,8 +22,8 @@ from fretwise.rig_research.performance import (
 )
 from fretwise.rig_research.resources import resolve_resources, validate_resources_document
 
-PRODUCER_VERSION = "headrush-design.2"
-_READABLE_PRODUCER_VERSIONS = ("headrush-design.1", PRODUCER_VERSION)
+PRODUCER_VERSION = "headrush-design.3"
+_READABLE_PRODUCER_VERSIONS = ("headrush-design.1", "headrush-design.2", PRODUCER_VERSION)
 ROLES = ("core", "drive", "level", "delay", "reverb", "modulation", "other")
 
 
@@ -369,14 +369,16 @@ def _native_to_display(param: ParamSchema, value: object) -> object:
         raise DossierError(
             "Entier natif sans options non représentable ; aucune normalisation"
         )
-    if param.options:
+    # Boolean parameters may expose option labels (Single/Double, Stereo/Switch).
+    # As in device_value, the declared boolean type wins over those UI labels.
+    if param.type == "boolean":
+        if type(value) is not bool:
+            raise DossierError("Valeur native booléenne requise")
+        converted: object = value
+    elif param.options:
         if type(value) is not int or not 0 <= value < len(param.options):
             raise DossierError("Index natif de preset hors domaine")
         # Preserve the native index even when display labels are blank or repeated.
-        converted: object = value
-    elif param.type == "boolean":
-        if type(value) is not bool:
-            raise DossierError("Valeur native booléenne requise")
         converted = value
     elif param.type in {"integer", "number"}:
         if type(value) not in {int, float}:

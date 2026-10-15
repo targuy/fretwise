@@ -1358,11 +1358,33 @@ aucun déploiement ni accès Core/fournisseur. Les fichiers personnels conserven
 leurs empreintes. Source `design.py` validée : SHA256
 `be0c49f21ed5384f4baab29b497c8c022115a39b79f097cc6b4b383b7bd9ce9b`.
 
-Limite préexistante distinguée : certains booléens de presets possédant aussi des
+Limite préexistante alors distinguée : certains booléens de presets possédant aussi des
 options d'affichage (`Cab.DoubleMode`, `Cab.Doubling`) sont encore refusés comme
 index d'énumération. Ce faux refus reste explicite et sans plan partiel ; il n'est
 pas présenté comme une prise en charge complète des presets et n'affecte pas
 le candidat sans preset de cet essai.
+
+### Presets booléens — producteur v3, 15 octobre 2026
+
+Le producteur `headrush-design.3` corrige ce faux refus : le type booléen natif
+prime sur les libellés d'interface de `Cab.DoubleMode` et `Cab.Doubling`. Seuls
+`true` et `false` sont acceptés ; nombres et chaînes restent refusés. Les enums,
+paramètres continus et refus des entiers sans options gardent leur contrat.
+Un preset invalide ne produit toujours aucun plan partiel, même si une valeur
+explicite tente ensuite de masquer son défaut.
+
+Les archives des producteurs v1/v2 restent lisibles avec leurs propres empreintes.
+Les nouvelles variantes conservent leur parent ; aucune archive réelle ni fiche
+American Idiot v2 n'est régénérée en place. Cette correction de J7 porte sur la
+résolution hors appareil, sans qualifier le rappel matériel des presets.
+
+Validation Pixi : **241 tests**, dont 46 nouveaux couvrant booléens avec options,
+presets complets, types invalides et filiation v1/v2/v3 ; Ruff et mypy strict
+conformes. La contre-revue indépendante ajoute **27 cas adverses** réussis avec
+réseau interdit, dont archives réelles inchangées et refus avant compilation.
+Readiness locale vérifiée séparément. Préflight Docker/Compose/Pixi
+relu ; aucun déploiement. La qualification des ressources et du matériel reste
+distincte de ces résultats logiciels.
 
 ### Sorties restant à qualifier
 
