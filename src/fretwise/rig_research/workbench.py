@@ -89,7 +89,9 @@ class Workbench:
         return brief_template(self.dossiers.load(dossier_id), self.catalog)
 
     def snapshot_template(
-        self, dossier_id: str, snapshot: dict[str, object],
+        self,
+        dossier_id: str,
+        snapshot: dict[str, object],
     ) -> dict[str, object]:
         """Import a local base with provenance; this method is not exposed by HTTP."""
         from fretwise.rig_research.snapshot_brief import build_snapshot_brief
@@ -176,7 +178,8 @@ class Workbench:
         resource_id: str,
         *,
         observations: tuple[Path, Path],
-        scene_journal: Path,
+        scene_journal: Path | None = None,
+        addressing_archive: Path | None = None,
     ) -> dict[str, object]:
         """Prepare an explicit loaded-rig intent; no song candidate is silently adapted."""
         from fretwise.rig_research.native_preparation import prepare_native_intent
@@ -187,6 +190,7 @@ class Workbench:
             catalog=self.catalog,
             observations=observations,
             scene_journal=scene_journal,
+            addressing_archive=addressing_archive,
         )
 
     def evaluation(

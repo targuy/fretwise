@@ -166,18 +166,37 @@ class _Proof:
                 raise DossierError(f"proofs: fichier modifié pendant préparation ({path.name})")
 
 
-def _proof(scene_journal: Path, observations: tuple[Path, Path]) -> _Proof:
-    evidence = build_scene_evidence(scene_journal)
-    record, compiled, historical = scene_finish._read(scene_journal)
-    finish = _d(_d(evidence["provenance"])["finish"])
-    if record["journalHash"] != finish["journalHash"]:
-        raise DossierError("scene_journal: journal changé entre audits")
-    pins = dict(compiled.pins)
-    pins[scene_journal.resolve()] = str(finish["journalFileSha256"])
-    producer = _d(_d(evidence["provenance"])["producer"])
-    from fretwise.rig_research import scene_evidence
+def _proof(
+    scene_journal: Path | None,
+    observations: tuple[Path, Path],
+    addressing_archive: Path | None = None,
+) -> _Proof:
+    if (scene_journal is None) == (addressing_archive is None):
+        raise DossierError("Choisir exclusivement scene_journal ou addressing_archive")
+    if addressing_archive is not None:
+        from fretwise.rig_research.scene_addressing import _read_archive
 
-    pins[Path(str(scene_evidence.__file__)).resolve()] = str(producer["sha256"])
+        admitted = _read_archive(addressing_archive)
+        evidence, historical, pins = admitted.evidence, admitted.state, admitted.pins
+        native_metadata = admitted.metadata
+    else:
+        assert scene_journal is not None
+        evidence = build_scene_evidence(scene_journal)
+        record, compiled, historical = scene_finish._read(scene_journal)
+        finish = _d(_d(evidence["provenance"])["finish"])
+        if record["journalHash"] != finish["journalHash"]:
+            raise DossierError("scene_journal: journal changé entre audits")
+        pins = dict(compiled.pins)
+        pins[scene_journal.resolve()] = str(finish["journalFileSha256"])
+        producer = _d(_d(evidence["provenance"])["producer"])
+        from fretwise.rig_research import scene_evidence
+
+        pins[Path(str(scene_evidence.__file__)).resolve()] = str(producer["sha256"])
+        metadata = _d(compiled.plan["metadata"])
+        native_metadata = {
+            "amp": _d(_d(_pin(metadata["amp"], pins))["properties"]),
+            "footswitch": _d(_d(_pin(metadata["footswitch"], pins))["properties"]),
+        }
     if len(observations) != 2 or observations[0].resolve() == observations[1].resolve():
         raise DossierError("observations: deux fichiers distincts requis")
     states = []
@@ -232,14 +251,10 @@ def _proof(scene_journal: Path, observations: tuple[Path, Path]) -> _Proof:
             raise DossierError(
                 f"observations.snapshot.footswitch.Scene{index}: colonne partielle ou inconnue"
             )
-    metadata = _d(compiled.plan["metadata"])
     result = _Proof(
         evidence,
         state,
-        {
-            "amp": _d(_d(_pin(metadata["amp"], pins))["properties"]),
-            "footswitch": _d(_d(_pin(metadata["footswitch"], pins))["properties"]),
-        },
+        native_metadata,
         pins,
         references,
     )
@@ -487,15 +502,18 @@ def _prepare(
     resources: dict[str, object],
     catalog: Catalog,
     observations: tuple[Path, Path],
-    scene_journal: Path,
+    scene_journal: Path | None,
     origin: dict[str, object],
     candidate: dict[str, object] | None = None,
+    addressing_archive: Path | None = None,
 ) -> dict[str, object]:
     intent, resources = deepcopy(intent), deepcopy(resources)
     errors = validate_performance_intent(intent) + validate_resources_document(resources)
     if errors:
         raise DossierError("\n".join(errors))
-    proof = _proof(scene_journal, observations)
+    if addressing_archive is not None and origin["kind"] != "loaded_rig":
+        raise DossierError("addressing_archive: réservé à une intention explicite loaded_rig")
+    proof = _proof(scene_journal, observations, addressing_archive)
     disputes, policy_hash = _load_disputes(proof.pins)
     software = {}
     for function in (_prepare, build_plan, compile_performance, validate_candidates):
@@ -503,11 +521,20 @@ def _prepare(
         digest = hashlib.sha256(read_bounded(path, MAX_BYTES)).hexdigest()
         proof.pins[path] = digest
         software[path.name] = digest
+    if addressing_archive is not None:
+        for path, digest in proof.pins.items():
+            if path.name in ("scene_addressing.py", "scene_addressing_admissions.json"):
+                software[path.name] = digest
     semantic = compile_performance(intent, resources=resources)
     review = _Review(proof, deepcopy(proof.state))
-    finish = _d(_d(proof.evidence["provenance"])["finish"])
+    provenance = _d(proof.evidence["provenance"])
+    access_sources = (
+        list(_d(provenance["archives"]).values())
+        if addressing_archive is not None
+        else [_d(provenance["finish"])["journalHash"]]
+    )
     for dispute in disputes:
-        if dispute["finishJournalHash"] == finish["journalHash"]:
+        if dispute["finishJournalHash"] in access_sources:
             review.refuse(
                 "access.mapping",
                 "mapping_disputed",
@@ -598,7 +625,13 @@ def _prepare(
             "basis": "supplied_local_files_not_live_reads",
             "captures": proof.observations,
         },
-        "producer": {"name": "fretwise.native_preparation", "version": "2", "software": software},
+        "producer": {"name": "fretwise.native_preparation", "version": "3", "software": software},
+        "addressingEvidence": deepcopy(proof.evidence) if addressing_archive is not None else None,
+        "evidencePolicy": {
+            "hash": policy_hash,
+            "disputes": deepcopy(disputes),
+            "historicalAccessExcluded": addressing_archive is not None,
+        },
         "dependencies": {
             "intent": content_hash(intent),
             "resources": content_hash(resources),
@@ -650,7 +683,8 @@ def prepare_native_intent(
     resources: dict[str, object],
     catalog: Catalog,
     observations: tuple[Path, Path],
-    scene_journal: Path,
+    scene_journal: Path | None = None,
+    addressing_archive: Path | None = None,
 ) -> dict[str, object]:
     """Preview an explicit loaded-rig intention without presenting it as a song design."""
     return _prepare(
@@ -659,6 +693,7 @@ def prepare_native_intent(
         catalog=catalog,
         observations=observations,
         scene_journal=scene_journal,
+        addressing_archive=addressing_archive,
         origin={"kind": "loaded_rig", "intentId": intent.get("id")},
     )
 

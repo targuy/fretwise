@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 import click
 
@@ -69,7 +70,11 @@ def run_workbench(action: str, request: Path, catalog: Path, store: Path, output
 @click.option("--store", required=True, type=click.Path(file_okay=False, path_type=Path))
 @click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
 def template_from_snapshot(
-    dossier_id: str, snapshot: Path, catalog: Path, store: Path, output: Path,
+    dossier_id: str,
+    snapshot: Path,
+    catalog: Path,
+    store: Path,
+    output: Path,
 ) -> None:
     """Import an archived base into a reviewable brief; never contact a device."""
     try:
@@ -140,9 +145,8 @@ def export_scene_evidence(journal: Path, output: Path) -> None:
     required=True,
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
 )
-@click.option(
-    "--scene-journal", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path)
-)
+@click.option("--scene-journal", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--addressing-archive", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--catalog", required=True, type=click.Path(exists=True, path_type=Path))
 @click.option("--store", required=True, type=click.Path(file_okay=False, path_type=Path))
 @click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
@@ -153,7 +157,8 @@ def prepare_native(
     candidate_id: str | None,
     configuration_id: str | None,
     observation: tuple[Path, ...],
-    scene_journal: Path,
+    scene_journal: Path | None,
+    addressing_archive: Path | None,
     catalog: Path,
     store: Path,
     output: Path,
@@ -162,15 +167,21 @@ def prepare_native(
     try:
         if len(observation) != 2:
             raise ValueError("Fournir exactement deux --observation")
+        if (scene_journal is None) == (addressing_archive is None):
+            raise ValueError("Choisir exclusivement --scene-journal ou --addressing-archive")
+        if source_kind == "candidate" and addressing_archive is not None:
+            raise ValueError("--addressing-archive réservé à loaded-rig ; candidat non adapté")
         if output.exists() or output.is_symlink():
             raise ValueError("La sortie doit être un nouveau fichier")
-        _output_guard(output, catalog, scene_journal, *observation, store=store)
-        for proof in (scene_journal, *observation):
+        sources = [p for p in (scene_journal, addressing_archive, *observation) if p is not None]
+        _output_guard(output, catalog, *sources, store=store)
+        for proof in sources:
             if output.resolve().is_relative_to(proof.resolve().parent):
                 raise ValueError("Choisir une sortie hors répertoires de preuves")
         bench = Workbench(store, load_catalog(catalog))
         pair = (observation[0], observation[1])
         if source_kind == "candidate":
+            assert scene_journal is not None
             if candidate_id is None or configuration_id is None:
                 raise ValueError("--candidate-id et --configuration-id requis")
             result = bench.native_candidate(
@@ -185,8 +196,19 @@ def prepare_native(
             if candidate_id is not None or configuration_id is not None:
                 raise ValueError("Un rig chargé ne référence pas un candidat musical")
             result = bench.native_intent(
-                source_id, resource_id, observations=pair, scene_journal=scene_journal
+                source_id,
+                resource_id,
+                observations=pair,
+                scene_journal=scene_journal,
+                addressing_archive=addressing_archive,
             )
+        for pin in cast(list[dict[str, object]], result["proofFiles"]):
+            proof_path = Path(str(pin["path"])).resolve()
+            if proof_path.name in (
+                "operator-log.json",
+                "journal.json",
+            ) and output.resolve().is_relative_to(proof_path.parent):
+                raise ValueError("Choisir une sortie hors répertoires de preuves transitives")
         encoded = json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         with output.open("x", encoding="utf-8") as stream:
             stream.write(encoded)

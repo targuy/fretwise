@@ -1186,13 +1186,84 @@ Test local de readiness réussi séparément ; Docker/Compose/Pixi relus, aucun
 déploiement. Aucun accès Core ou fournisseur IA pour cet incrément. Les archives,
 modules historiques figés, bindings personnels et rig Muse restent préservés.
 
+### Adressage OFF3/ON4 : archives admises et réemploi local
+
+`scene_addressing.py` produit `headrush.scene-addressing-evidence.v1` depuis les
+deux journaux opérateur H15 et OFF-only. Leur paire d'empreintes est explicitement
+admise dans `scene_addressing_admissions.json` ; un checksum recalculé par le
+demandeur ne constitue pas une admission. Aucun script opérateur n'est exécuté.
+Captures, déclarations, chronologies, budgets et dépendances sont réaudités.
+La précision à la seconde des captures est conservée, sans ordre sub-seconde
+inventé. L'ancre H12 apporte la configuration, jamais son ancien accès contesté.
+
+L'atelier et la CLI proposent `--addressing-archive`, exclusivement pour une
+intention explicite `loaded-rig`, à la place de `--scene-journal`. Le producteur
+de préparation passe en version 3 et conserve `addressingEvidence`, la politique
+de contestation et les empreintes de l'adaptateur/manifeste. L'ancien chemin reste
+refusé `mapping_disputed`. Une intention 2/3 n'est jamais convertie silencieusement
+en 3/4 ; les candidats musicaux ne peuvent pas prendre ce raccourci.
+
+Vraie CLI exécutée hors appareil sur une **nouvelle intention explicite 3/4**,
+avec les deux captures finales H15 et un stockage local séparé :
+`output/headrush-workbench/addressing-preview-real/preview.json`,
+`prepared_offline`, **7 couvertures, 10 assertions, zéro opération ni refus**.
+Empreinte de revue :
+`2accdd74d252ed0bb67c87613665e8b63f33db27d6099973cabe56ec64112be5`.
+Preuve d'adressage :
+`c3a970f3233131c7d3d3d793b86cac8d15ed9a7cc2e4e9cd2ef583c72d72736c`.
+Les 82 fichiers épinglés correspondent à leurs empreintes après calcul.
+
+La même CLI reçoit séparément l'ancienne intention 2/3 inchangée : six refus,
+zéro opération et aucune configuration attendue, rapport `refused-old-intent.json`.
+Empreinte : `a8142e8496bb3c6ad149a8b4e10bd1f6571b7e33aca2b2b009328bb8f8eca9a6`.
+Cette démonstration ne relit pas le Core. Le repérage accepté couvre seulement
+ces archives, ce Scratch, son Amp.On et les deux rappels courts constatés ; aucun
+profil global, exécuteur, accord matériel ou état actuel n'est produit.
+
+Validation : **29 nouveaux tests et 99 régressions réussis**, Ruff conforme sur
+les sources et nouveaux tests ; mypy strict conforme sur les quatre modules
+modifiés, avec `follow-imports=silent` pour borner les dépendances historiques.
+Contre-revue QA indépendante : **18 contre-tests réussis**, dont fausse admission,
+rescellage, déplacement de campagne, descripteur invalide, dérive pendant lecture
+et nouvelle contestation visant H15/OFF. Readiness locale : un test réussi.
+Aucune route HTTP ni vue web modifiée. Préflight Docker/Compose/Pixi relu ;
+aucun déploiement production. Les sources historiques figées restent intactes.
+
+### Cas American Idiot : revue musicale locale, 2026-10-15
+
+Revue `output/headrush-workbench/real-case/american-idiot-musical-review.json`,
+statut `review_required`, ID
+`bf14491ad0b24be7b3e749a8ddc8993883a4280eb33536efb63d8aba8e00cf06`, SHA256
+`bc29465d054496ba0117144ac1dbd3e13b1f5d09123f8366c2c9033a68fd20c7`.
+Vue lisible voisine `american-idiot-musical-review.html`, huit sources locales
+revérifiées par empreinte, aucun accès appareil ou fournisseur.
+
+Onze intentions suivent les repères écrits de la piste rythmique 4. Le repère
+Guitar Solo ne sélectionne pas la piste solo 3, explicitement omise. Les objectifs
+de jeu sont des hypothèses d'arrangement, sans affirmation documentaire promue.
+Une seule base sonore est conservée : 122 paramètres et 14 exclusions. Les modèles
+interprétés depuis le catalogue sont les choix du rig archivé, pas des preuves du
+matériel studio.
+
+Deux organisations comparées : base fixe sans commande de passage, proposée en
+premier ; rappel optionnel des trois bypass Amp/Cab/EQ sur ON. Ce rappel ne
+restaure pas les 122 paramètres après édition et son adressage natif n'est pas
+qualifié sur ce rig. Aucun troisième son artificiel ni boost présumé ajouté.
+
+Le moteur valide le brief et résout les trois modèles, puis refuse explicitement
+la génération tant que `player.pickups` reste inconnu. Aucun `tone.candidates`
+produit, aucun contournement de ce contrôle. L'expression « pas de micro » n'est
+pas transformée en position de sélecteur ; les indicateurs de qualification restent
+false. Cette revue fait avancer l'arrangement sans solliciter de nouveaux gestes.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes natives
 7/8, les réglages et les états d'ampli ont été observés sur ce Scratch, puis
 retrouvés après sauvegarde et rechargement. Leur ancien repérage physique 2/3
-est contredit par le nouveau rapport humain 3/4 ; cette correction doit être
-traitée par une chaîne de preuves distincte avant réutilisation automatique.
+est contredit par les nouveaux constats 3/4 ; ceux-ci disposent désormais d'une
+chaîne d'archives admises distincte pour les aperçus locaux. Le refus de l'ancien
+repérage et l'absence d'exécuteur matériel général restent explicites.
 Leur généralisation, la charge DSP, les transitions audio mesurées et le redémarrage
 restent à qualifier. Le jeu durant une coupure Wi-Fi a désormais été rapporté
 normal sur ces deux scènes Scratch, avec retour OFF relu ; cette preuve limitée

@@ -235,9 +235,42 @@ d'export. Sa lecture est obligatoire pour les deux origines. Un conflit produit
 et refuse toute la couverture, y compris un aperçu sans écriture. Un registre
 absent, invalide ou modifié pendant le calcul empêche la sortie d'un aperçu.
 Son empreinte figure dans `dependencies.evidencePolicy` et dans les fichiers
-de preuve ; le producteur porte désormais la version 2.
+de preuve ; le producteur porte désormais la version 3.
 
 Les anciens journaux et aperçus restent des archives, jamais corrigés en place.
 La déclaration humaine d'un nouveau repérage ne lève pas automatiquement le
 conflit et ne remappe aucune commande ; une chaîne de preuves distincte est
 nécessaire avant d'en accepter la réutilisation.
+
+### Réutilisation explicite des archives d'adressage corrigé
+
+Pour une intention `loaded-rig` seulement, `--addressing-archive` sélectionne la
+chaîne distincte OFF3/ON4 observée les 14–15 octobre 2026. Cette option est
+exclusive de `--scene-journal`. Une origine `candidate` avec cette option est
+refusée ; aucun candidat musical ni ancien bouton 2/3 n'est adapté automatiquement.
+
+```powershell
+pixi run --frozen -e dev fretwise rig-workbench native-prepare loaded-rig ID_INTENTION --resource-id ID_INVENTAIRE --observation capture-1.json --observation capture-2.json --addressing-archive archives.json --catalog catalogue.json --store recherche --output apercu-natif.json
+```
+
+Le descripteur JSON `headrush.scene-addressing-archive.v1` contient exactement
+`schemaVersion`, `h15` et `off`. Chaque référence contient `path` (chemin absolu
+du journal opérateur) et `sha256` (empreinte de ses octets). Les deux journaux
+doivent correspondre à une paire explicitement admise dans
+`scene_addressing_admissions.json`. Recalculer soi-même un checksum n'ajoute
+aucune admission matérielle.
+
+L'adaptateur vérifie les captures, chronologies, déclarations, compteurs et
+dépendances locales. Il ne lance pas les scripts opérateurs et ne contacte pas
+l'appareil. L'ancre H12 fournit la configuration historique ; son ancien
+adressage n'est pas repris. Le rapport `headrush.scene-addressing-evidence.v1`
+distingue OFF isolé, OFF répété, ON isolé et les déclarations hors Wi-Fi. Les
+horodatages de captures sont précis à la seconde ; aucun ordre sub-seconde n'est
+déduit. La lettre de banque reste une cible de plan, sans confirmation visuelle.
+
+Le nouvel aperçu expose `addressingEvidence` et `evidencePolicy`, avec la
+contestation historique conservée. Il cite l'adaptateur et le manifeste dans
+ses dépendances. Les deux observations fournies restent des archives, jamais
+présentées comme des lectures actuelles. L'ancien chemin `--scene-journal`
+conserve son refus `mapping_disputed`. Les limites de `prepared_offline`, les
+indicateurs globaux false et l'absence d'exécuteur restent inchangés.
