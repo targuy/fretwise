@@ -72,6 +72,16 @@ dans la disposition choisie. Le coût d'un changement de rig ou de banque reste
 inconnu tant que les gestes physiques ne sont pas qualifiés ; il n'est pas
 considéré inférieur au budget de gestes par défaut.
 
+Le producteur `headrush-design.2` n'interprète plus les entiers natifs sans options
+comme des valeurs normalisées. Un défaut catalogue de ce type est exclu de
+l'initialisation avec un diagnostic localisé ; sa valeur reste inconnue dans
+la proposition. Une demande explicite ou un contenu de preset qui l'utilise
+est refusé, sans produire de plan de base partiellement applicable. Cela concerne
+notamment `Cab.Colour` : une couleur n'est pas un réglage continu.
+Les archives du producteur v1 restent lisibles avec leur propre empreinte de
+producteur ; une régénération v2 crée une nouvelle variante et conserve son parent.
+La lecture d'une archive ne lui donne aucune qualification matérielle.
+
 ## Contrôles, scènes et conflits
 
 Chaque contrôle appartient à `scenes`, `fixed` ou `group:<id>`. Une scène énumère

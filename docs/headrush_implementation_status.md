@@ -1256,6 +1256,114 @@ produit, aucun contournement de ce contrôle. L'expression « pas de micro » n'
 pas transformée en position de sélecteur ; les indicateurs de qualification restent
 false. Cette revue fait avancer l'arrangement sans solliciter de nouveaux gestes.
 
+### Cas American Idiot : génération avec micro chevalet, 2026-10-15
+
+Le musicien précise ensuite « chevalet ». Une nouvelle variante locale conserve
+le brouillon et la revue précédents ; seul `brief.player.pickups` change. Les
+contraintes `maxGestures=1` et `allowBankChange=false` restent des propositions
+du modèle, sans nouvelle préférence attribuée au musicien.
+
+`Workbench.design` est exécuté sur le dossier et l'inventaire archivés dans un
+stockage séparé `output/headrush-workbench/real-case/bridge-pickup/` :
+
+- brief `musical-draft.json`, ID
+  `e616159e69969785deeeebaaa10f035479252acebb66e8d79518ec3792aea129` ;
+- artefact `design-artifact.json`, ID
+  `fd8fac677c6da621083b1dadeab6bcf54dcaa83fbf4a558eed781e001393ff82` ;
+- bilan `generation-review.json`, SHA256 fichier
+  `889d38db24db2151c1adadbec283013ad4061a4e3430b954ed01466ccf18fc41` ;
+- fiche lisible `american-idiot-chevalet.html` ; audit indépendant
+  `qa-review.json`, SHA256 fichier
+  `931e83fdef8dec9571558201c89390f6612cb60292dc36b7d80419eb7477fc81`.
+
+Résultat : **un candidat `offline_candidate`, une configuration, trois blocs,
+onze passages, aucune erreur de validation**. Les 122 paramètres importés et
+leurs valeurs natives calculées sont conservés ; les 14 exclusions accompagnent
+la variante. Le moteur ajoute uniquement `Cab.Colour=13.0` depuis le catalogue
+(payload calculé `1.0` flottant). Cette valeur ne vient pas de l'import ; sa
+conversion native n'est pas qualifiée. Aucune écriture de couleur n'est autorisée
+ou justifiée par cet essai musical.
+
+Les onze passages partagent une scène logique, nommée `Intro` par le moteur.
+Le libellé générique du candidat « Contrastes demandés » n'ajoute aucun contraste.
+Le coût logique de transition est zéro parce que l'état sonore est identique ;
+deux rappels simulés restent idempotents. Les propositions Stomp/banque A/bouton 1
+ne correspondent pas à un accès physique qualifié sur ce rig et ne constituent
+aucune consigne d'appui. La fiche réutilise les onze objectifs d'arrangement de
+la revue musicale ; le brief généré conserve ses textes génériques antérieurs.
+
+Validation locale : schémas conformes, relecture du stockage immuable et seconde
+génération identique ; QA indépendante favorable, six empreintes d'entrée et
+trois de sortie vérifiées. Aucun code de production modifié pour cette génération.
+Aucun appel fournisseur ni accès Core ; anciens fichiers et changements personnels
+préservés. Le plan de performance conserve zéro opération native, avec le refus
+« Profil natif qualifié et observation complète requis ». `nativeReady`,
+`hardwareQualified` et `audioQualified` restent false.
+
+L'export existant `Workbench.qualification` est aussi exécuté et reproduit :
+`bridge-pickup/qualification-request.json`, ID
+`5e50f39aba50a43c3d9fe88ff12ebce5b7d82bc833ebf933e3807cac78f00d5e`.
+Il contient six étapes de base et sept commandes sémantiques, mais zéro opération
+native de performance, aucune cible physique ni sauvegarde et
+`authorizationReady=false`. Ce dossier de revue ne permet pas d'autoriser une
+application ; l'aperçu local ne résout ni les exclusions ni le mapping réel.
+
+La première écoute de la base existante avec guitare chevalet/monitoring est la
+suite musicale proposée. Chargement, sauvegarde et programmation exigent toujours
+un plan borné et l'accord correspondant ; les accords des essais Scratch sont
+consommés. La génération locale ne clôture pas les qualifications restantes.
+
+### Correction de l'initialisation des entiers et nouvelle variante
+
+La contre-revue du candidat précédent détecte une conversion non représentable :
+le défaut entier natif `Cab.Colour=1` devenait une valeur d'affichage `13.0`, puis
+un payload flottant `1.0`. Le contrat de l'importeur snapshot excluait déjà ce
+cas ; le générateur musical ne doit pas le réintroduire.
+
+`headrush-design.2` exclut ces défauts de l'initialisation et consigne le chemin,
+la valeur d'origine et la raison dans les limitations `catalogue_default`.
+Les champs concernés restent inconnus. Une valeur explicite ou provenant d'un
+preset produit un refus localisé, conserve la demande et empêche toute compilation
+partielle du plan de base. Les convertisseurs et bindings historiques ne changent
+pas. Les archives du producteur v1 restent lisibles avec leur propre empreinte ;
+une variante v2 n'écrase ni leur contenu ni leurs résultats historiques.
+
+Le même brief chevalet est régénéré avec le parent v1 conservé :
+`output/headrush-workbench/real-case/bridge-pickup/corrected/`.
+Nouveau design ID
+`05c78238312461afe983dc6496ef2ef8c794d43da763e6195eef7cb7cbe0967a` ; bilan
+`generation-review.json`, SHA256
+`39a17a17d34fa9435f2b661b6eda07fa658c99384bb37184b0e13c6e7994f55a`.
+La fiche à consulter est désormais `corrected/american-idiot-chevalet.html`.
+Un candidat, une configuration, onze passages, **122 paramètres inchangés,
+aucun défaut ajouté**. La comparaison des payloads ne relève que le retrait de
+`Cab.Colour` et de sa mention dans le descriptif ; les trois couleurs exclues
+figurent explicitement dans les limitations. Les 14 exclusions d'import restent
+annexées. Le recalcul est identique et les deux artefacts parent/enfant se relisent.
+
+Le dossier de qualification est exporté à nouveau. Son protocole générique
+« deux scènes / retour après solo » n'est pas adapté à ce candidat à état unique
+et ne constitue pas un essai planifié. Cible physique et sauvegarde restent nulles,
+`authorizationReady=false`, opérations natives de performance vides. L'écoute
+du rig existant, si préparée puis autorisée, évaluera ce rig identifié ; elle ne
+qualifiera pas automatiquement sa reconstruction proposée.
+
+Validation : **195 tests ciblés**, dont 21 nouveaux, **47 régressions de préparation
+native** et **18 contre-tests QA indépendants** réussis ; Ruff et mypy strict
+conformes. La QA vérifie notamment le refus avant `build_plan` des valeurs
+explicites/presets non représentables, la conservation des enums/booléens simples/
+valeurs continues, les producteurs inconnus et les archives réelles parent/enfant.
+Un test local de readiness réussit séparément. Préflight Docker/Compose/Pixi relu,
+aucun déploiement ni accès Core/fournisseur. Les fichiers personnels conservent
+leurs empreintes. Source `design.py` validée : SHA256
+`be0c49f21ed5384f4baab29b497c8c022115a39b79f097cc6b4b383b7bd9ce9b`.
+
+Limite préexistante distinguée : certains booléens de presets possédant aussi des
+options d'affichage (`Cab.DoubleMode`, `Cab.Doubling`) sont encore refusés comme
+index d'énumération. Ce faux refus reste explicite et sans plan partiel ; il n'est
+pas présenté comme une prise en charge complète des presets et n'affecte pas
+le candidat sans preset de cet essai.
+
 ### Sorties restant à qualifier
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes natives

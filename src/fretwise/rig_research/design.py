@@ -10,7 +10,7 @@ from typing import cast
 from fretwise.devices.headrush_core.binding_contract import validate_binding_document
 from fretwise.devices.headrush_core.catalog import Catalog, ParamSchema
 from fretwise.devices.headrush_core.params import ParamError, device_value, to_display
-from fretwise.devices.headrush_core.plan import build_plan
+from fretwise.devices.headrush_core.plan import Plan, build_plan
 from fretwise.rig_research.dossier import DossierError, validate_dossier
 from fretwise.rig_research.evidence import empty_evidence
 from fretwise.rig_research.history import content_hash, object_fields, text_value
@@ -22,7 +22,8 @@ from fretwise.rig_research.performance import (
 )
 from fretwise.rig_research.resources import resolve_resources, validate_resources_document
 
-PRODUCER_VERSION = "headrush-design.1"
+PRODUCER_VERSION = "headrush-design.2"
+_READABLE_PRODUCER_VERSIONS = ("headrush-design.1", PRODUCER_VERSION)
 ROLES = ("core", "drive", "level", "delay", "reverb", "modulation", "other")
 
 
@@ -134,14 +135,29 @@ def validate_brief(document: object) -> list[str]:
     return []
 
 
-def catalog_initial_params(catalog: Catalog, module: str) -> dict[str, object]:
-    """Return convertible catalogue values as explicit initialization proposals."""
+def catalog_initial_params(
+    catalog: Catalog, module: str, *, limitations: list[str] | None = None,
+) -> dict[str, object]:
+    """Return convertible defaults, recording excluded integer defaults when requested.
+
+    Native integers without enumeration labels cannot use the normalized numeric
+    binding contract. They remain unknown, not initialized. Candidate generation
+    always supplies ``limitations`` to retain this exclusion in its review.
+    """
     block = catalog.block(module)
     if block is None:
         raise DossierError(f"Module inconnu : {module}")
     result: dict[str, object] = {}
     for param in block.params:
         if not param.is_writable_safely or param.default is None:
+            continue
+        if param.type == "integer" and not param.options:
+            if limitations is not None:
+                limitations.append(
+                    f"catalogue_default {module}.{param.name} : défaut natif "
+                    f"{param.default!r} exclu ; entier sans options non représentable. "
+                    "Initialisation impossible, état natif inconnu ; aucune normalisation."
+                )
             continue
         value: object = param.default
         try:
@@ -282,6 +298,7 @@ def _binding(
                 if preset["module"] != module:
                     errors.append(f"{preset_id} appartient à un autre modèle que {module}")
                 else:
+                    prior_errors = len(errors)
                     content = cast(dict[str, object], preset["content"])
                     raw_values = cast(dict[str, object], content["values"])
                     affected = content["affectedControls"]
@@ -298,19 +315,33 @@ def _binding(
                             value = _native_to_display(param, native_value)
                             preset_values[key] = value
                         except (ParamError, ValueError, TypeError, OverflowError) as exc:
-                            errors.append(f"{preset_id}.{key} : {exc}")
-                    limitations.append(
-                        f"{preset_id} : contenu exporté matérialisé ; preset partagé préservé. "
-                        "Les paramètres explicites du brief ont priorité."
-                    )
+                            errors.append(f"{preset_id}.{key} [preset_content] : {exc}")
+                    if len(errors) == prior_errors:
+                        limitations.append(
+                            f"{preset_id} : contenu exporté matérialisé ; preset partagé préservé. "
+                            "Les paramètres explicites du brief ont priorité."
+                        )
+                    else:
+                        limitations.append(
+                            f"{preset_id} : matérialisation refusée ; "
+                            "aucune compilation partielle. "
+                            "Le preset demandé reste référencé dans le brief."
+                        )
+        explicit = cast(dict[str, object], block["params"])
+        for key in explicit:
+            param = schema.param(key)
+            if param is not None and param.type == "integer" and not param.options:
+                errors.append(
+                    f"blocks[{block['id']}].params.{key} [explicit] : entier natif sans "
+                    "options non représentable ; demande conservée, aucune normalisation."
+                )
         params = {
-            **catalog_initial_params(catalog, module),
+            **catalog_initial_params(catalog, module, limitations=limitations),
             **preset_values,
-            **cast(dict[str, object], block["params"]),
+            **explicit,
         }
         if schema.param("On") is not None:
             desired = str(block["id"]) in initial_enables
-            explicit = cast(dict[str, object], block["params"])
             if "On" in explicit and explicit["On"] is not desired:
                 errors.append(
                     f"{module}.On contredit l'état initial demandé par le premier passage"
@@ -334,6 +365,10 @@ def _binding(
 
 def _native_to_display(param: ParamSchema, value: object) -> object:
     """Convert native exported values, rejecting every unsupported field explicitly."""
+    if param.type == "integer" and not param.options:
+        raise DossierError(
+            "Entier natif sans options non représentable ; aucune normalisation"
+        )
     if param.options:
         if type(value) is not int or not 0 <= value < len(param.options):
             raise DossierError("Index natif de preset hors domaine")
@@ -573,6 +608,7 @@ def _candidate(
         resources,
         set(cast(list[str], passages[0]["enables"])),
     )
+    binding_errors = list(errors)
     for passage in passages:
         if passage["gainCharacter"] != "unchanged":
             errors.append(
@@ -632,7 +668,17 @@ def _candidate(
         if block["role"] == "core"
     ):
         errors.append("Mode pédales : un bloc fixe change entre passages ; définir un groupe")
-    static_plan = build_plan(binding, catalog)
+    # Preserve rejected intent in the binding; never feed it to the legacy
+    # numeric converter or emit a misleading partially materialized preset.
+    static_plan = (
+        Plan(
+            rig_name=str(cast(dict[str, object], binding["rig"])["name"]),
+            program_change=None,
+            app_version=catalog.app_version,
+            errors=binding_errors,
+        )
+        if binding_errors else build_plan(binding, catalog)
+    )
     errors.extend(static_plan.errors)
     limitations.extend(static_plan.warnings)
     if limitations:
@@ -838,7 +884,7 @@ def validate_candidates(document: object) -> list[str]:
         )
         if (
             doc["schemaVersion"] != "tone.candidates.v1"
-            or doc["producerVersion"] != PRODUCER_VERSION
+            or doc["producerVersion"] not in _READABLE_PRODUCER_VERSIONS
         ):
             raise DossierError("Version de candidats inconnue")
         _digest(doc["dossierId"], "dossierId")
@@ -860,7 +906,7 @@ def validate_candidates(document: object) -> list[str]:
         for key, value in (
             ("brief", brief),
             ("player", brief["player"]),
-            ("producer", PRODUCER_VERSION),
+            ("producer", doc["producerVersion"]),
         ):
             if dependencies[key] != content_hash(value):
                 raise DossierError(f"dependencies.{key} : empreinte incohérente")
