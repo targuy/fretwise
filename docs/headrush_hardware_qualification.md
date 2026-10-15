@@ -551,7 +551,7 @@ distincte ; le conflit historique et les indicateurs globaux false sont conserv�
 Compte rendu : `output/headrush-workbench/off-only-listening-result.md`.
 SHA256 du journal : `440295803bf10717f47cdb678cf9211bebec83fa9db8d34a5b50b88dfd2a5938`.
 
-#### Proposition H15 Wi-Fi : préparée, non exécutée
+#### Proposition H15 Wi-Fi : préparation historique
 
 Le musicien confirme Wi-Fi présent, aucun câble Ethernet. La revue distincte
 `37abaa1208c553eab8fa132a0705828f8b89a1b6958f832d1c205be4d1a00905`
@@ -570,3 +570,33 @@ scène. Une panne de DNS/connexion seule ne prouve pas l'isolation. Les autres l
 USB/MIDI/Bluetooth restent inconnus. Toute réponse HTTP ou erreur après connexion
 arrête la phase hors réseau. Aucune qualification globale n'est acquise par ces
 tests. Revue exacte : `output/headrush-workbench/wifi-autonomy-review.md`.
+
+#### H15 Wi-Fi : essai borné terminé le 15 octobre 2026
+
+Cette revue a été explicitement autorisée puis exécutée. Avant coupure, OFF→ON
+par ON4 déclaré est corroboré par deux paires complètes ; seuls les quatre champs
+attendus changent. Wi-Fi OFF est confirmé par le musicien ; une unique sonde
+échoue en résolution de nom avant connexion TCP (`gaierror`). Aucun accès Core
+pendant OFF3 → ON4 → OFF3, trois gestes déclarés séparément. Changement sonore,
+bon son puis fonctionnement normal rapportés ; états visuels de l'ampli inconnus.
+
+Wi-Fi ON puis reconnexion confirmés. Deux captures finales à **10:30:33 Paris**
+retrouvent l'état complet OFF de départ, hors date/CPU, dirty=false et dialogue
+fermé. Leur SHA256 identique :
+`baf3a1d9a376750e385c43aaa39039197dfb14ee2d99f4be5e8d2bef5c9e9075`.
+Les appels distincts sont consignés à 08:30:33.656 et .955 UTC.
+
+Journal `operator-log.json` sous
+`output/headrush-workbench/passive/h15-wifi-34af1286e6243cb598e7a51146a50ba0090ce953bf0ce5e19b47b6b5c8f2739b/`,
+SHA256 `9df6d015f450b599be913b6a15d7273c72c13184a4adaf46bf0fcd03282b7090`.
+Scellé local : `3fc56170704b6857d7600255f4b54eff721610531f3c668cacbc7761c7a2918f`.
+État `complete`, aucune erreur : **6/6 captures, 1/1 probe, 4/4 appuis déclarés,
+2/2 basculements Wi-Fi**, zéro PUT/load/save/discard. Budget clos. Réservation,
+21 références, captures, compteurs et témoignages relus indépendamment par QA.
+
+Conclusion limitée à ces deux scènes de Scratch, cet appareil et ce firmware :
+fonctionnement normal rapporté durant la coupure Wi-Fi déclarée, état OFF intégral
+corroboré après reconnexion. Aucune mesure de latence/niveau, aucun état natif
+intermédiaire, aucune isolation USB/MIDI/Bluetooth démontrée. H15 général et les
+indicateurs globaux ne sont pas promus ; le conflit historique de repérage demeure.
+Compte rendu : `output/headrush-workbench/wifi-autonomy-result.md`.

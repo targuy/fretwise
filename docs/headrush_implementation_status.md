@@ -7,7 +7,7 @@
 > `codex/headrush-musical-dossier`, issue du commit P0 `0e479e28`.
 > Jalons 3–8 : atelier intégré sur `codex/headrush-complete-workflow`, preuves §7.
 > Ce document sépare code disponible, cible et qualification physique restante.
-> L'audit initial était hors appareil ; observations et essai IA réels du 14 octobre
+> L'audit initial était hors appareil ; observations et essai IA réels des 14–15 octobre
 > sont consignés séparément au §7.
 
 Références : [architecture de recherche](headrush_rig_research_architecture.md),
@@ -65,7 +65,7 @@ hors incréments.
 | 3 — Capacités et inventaires (P1) | Modèles, presets, rigs, assets séparés ; contenu connu/inconnu ; lectures sans chargement implicite ; profils mode/banque/gestes. | Catalogue, snapshots, exports locaux ; qualification matérielle distincte. | Inventaire livré ; lecture réelle effectuée ; capacités physiques inconnues conservées |
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil ; préparation native locale raccordée à l'atelier dans le sous-ensemble observé |
-| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Réparation RAM, appuis OFF → ON → OFF et persistance après sauvegarde/rechargement observés sur Scratch ; audio, autonomie et qualification globale non clôturés |
+| 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Bypass, appuis et persistance observés sur Scratch ; jeu hors Wi-Fi rapporté normal et retour OFF relu le 15 octobre. Audio mesuré et qualification générale non clôturés |
 | 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; programmation physique et audio non clôturés |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
@@ -1084,7 +1084,7 @@ La readiness locale passe séparément, un test. Configuration Docker/Compose/Pi
 relue, aucune route HTTP ni interface web modifiée et aucun déploiement effectué.
 Les deux fichiers personnels étrangers au chantier conservent leurs empreintes.
 
-### H15 : essai Wi-Fi préparé, accord distinct demandé
+### H15 : préparation historique de l'essai Wi-Fi
 
 Le musicien déclare une connexion Wi-Fi du Core, sans câble Ethernet. Une nouvelle
 proposition bornée part de Scratch OFF : un ON connecté, coupure manuelle du Wi-Fi,
@@ -1111,6 +1111,42 @@ Cette préparation ne démontre pas H15. Les états intermédiaires hors Wi-Fi r
 des témoignages ; une LED de scène ne prouve pas Amp.On. USB/MIDI/Bluetooth ne sont
 pas vérifiés. Les anciennes preuves et la contestation du repérage restent intactes.
 Aucune action sur le Core n'a été réalisée pour préparer cette proposition.
+
+### H15 : essai Wi-Fi borné exécuté, 2026-10-15
+
+Accord explicite reçu pour cette revue. Deux captures OFF de départ, puis un
+appui ON physique 4/5 déclaré et deux captures ON stables : seuls Amp.On,
+LastScene et SceneActive7/8 changent. Le musicien confirme ensuite Wi-Fi OFF,
+sans Ethernet. L'unique probe échoue en résolution DNS avant connexion TCP ;
+elle complète cette déclaration sans prouver seule une isolation totale.
+
+Les trois gestes hors Wi-Fi OFF3 → ON4 → OFF3 sont déclarés séparément. Le
+musicien rapporte changement sonore, bon son puis fonctionnement normal.
+Aucun accès Core pendant ces gestes ; états natifs intermédiaires non observés.
+Après confirmation de reconnexion, deux captures à **10:30:33 Paris** retrouvent
+l'état complet OFF de départ, hors date/CPU, dirty=false et dialogue fermé.
+État stable : `50e4b1dc616adb2b9b0bdab08ee9abc04ee0b62b1f1989de2da4bc5d203d60ca`.
+
+Journal local `passive/h15-wifi-34af1286e6243cb598e7a51146a50ba0090ce953bf0ce5e19b47b6b5c8f2739b/operator-log.json`
+sous `output/headrush-workbench/`, SHA256
+`9df6d015f450b599be913b6a15d7273c72c13184a4adaf46bf0fcd03282b7090`.
+Scellé local : `3fc56170704b6857d7600255f4b54eff721610531f3c668cacbc7761c7a2918f`.
+Captures finales 05/06, SHA256 identique :
+`baf3a1d9a376750e385c43aaa39039197dfb14ee2d99f4be5e8d2bef5c9e9075`.
+Deux appels distincts consignés à 08:30:33.656 et .955 UTC, même date à la seconde.
+
+Suivi terminal `complete` : **6/6 captures, 1/1 probe, 4/4 appuis déclarés,
+2/2 basculements Wi-Fi**. Zéro écriture logicielle, sauvegarde, chargement ou
+discard. Contre-revue QA indépendante conforme : réservation, 21 références,
+six captures, compteurs et témoignages. Rapport :
+`output/headrush-workbench/wifi-autonomy-result.md`.
+
+Cet essai corrobore le fonctionnement rapporté de ces deux scènes Scratch durant
+la coupure Wi-Fi déclarée et leur état OFF final après reconnexion. Il ne mesure
+ni latence ni niveaux audio, ne contrôle pas USB/MIDI/Bluetooth et ne qualifie pas
+les autres fonctions ou rigs. Les indicateurs globaux restent false et le conflit
+historique d'adressage reste actif. Aucune nouvelle manipulation demandée pour
+cet essai ; son budget est entièrement consommé.
 
 ### Base sonore archivée vers dossier musical : import local livré
 
@@ -1157,8 +1193,10 @@ Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes nat
 retrouvés après sauvegarde et rechargement. Leur ancien repérage physique 2/3
 est contredit par le nouveau rapport humain 3/4 ; cette correction doit être
 traitée par une chaîne de preuves distincte avant réutilisation automatique.
-Leur généralisation, la charge DSP, les transitions audio, le redémarrage et le jeu
-autonome restent à qualifier. Ni fixture, ni profil JSON,
+Leur généralisation, la charge DSP, les transitions audio mesurées et le redémarrage
+restent à qualifier. Le jeu durant une coupure Wi-Fi a désormais été rapporté
+normal sur ces deux scènes Scratch, avec retour OFF relu ; cette preuve limitée
+ne qualifie pas l'autonomie de tous les parcours. Ni fixture, ni profil JSON,
 ni sauvegarde simulée ne suffit pour déclarer `nativeReady`.
 
 La [campagne H01–H18](headrush_hardware_qualification.md) précise ces limites.
