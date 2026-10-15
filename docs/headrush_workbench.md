@@ -298,3 +298,35 @@ variantes référencent leur parent. Le succès de résolution et de simulation
 n'atteste ni contenu d'un preset connu seulement par son nom ni qualification
 du rappel sur le Core. La fiche American Idiot corrigée v2 reste son archive
 musicale d'origine.
+
+### Écoute d'un rig existant avec accord regroupé
+
+`rig_research.existing_rig_trial` fournit un parcours matériel distinct de
+l'application d'un candidat : deux chargements exacts, une pause d'écoute
+durable, puis retour conditionnel au rig de départ. La préparation locale exige
+deux observations complètes et stables ainsi que le contrat de `loadRigConfirm`.
+Elle épingle les fichiers, le logiciel, l'appareil, la bibliothèque et les deux
+GUID. L'accord unique couvre l'aller et le retour et confirme que la source
+est sauvegardée ; le témoin `dirty=false` ne remplace pas cette confirmation.
+
+`start_existing_rig_trial` consomme une réservation durable avant la première
+lecture, contrôle deux états et charge la cible une seule fois. Son contenu
+actuel est observé, sans supposer qu'une ancienne archive décrit encore ce rig.
+Après deux états stables, le journal passe à `awaiting_listening` et fournit
+un jeton. `finish_existing_rig_trial` consomme ce jeton et le compte rendu humain,
+contrôle deux états de la cible, charge une fois la source et vérifie son retour
+exact. Aucun accord intermédiaire ni appui au pied n'est nécessaire.
+
+Bornes cumulées : deux chargements, 28 captures complètes, 1 000 GET ; zéro
+réglage PUT, preset, sauvegarde, discard ou compensation. Chaque phase automatisée
+est limitée à 120 secondes hors pause. La stabilisation après chargement est
+limitée à 12 captures et huit secondes vérifiées avant chaque requête ; une
+requête en cours peut dépasser cette fenêtre de quatre secondes au plus, puis
+la capture est refusée. Dates de capture et mesure CPU sont les seuls champs
+exclus des comparaisons. Toute dérive ou incertitude arrête l'essai sans rejeu.
+
+L'adaptateur matériel exige des clients de lecture/écriture visant le même
+endpoint, avec délai borné, et contrôle cette liaison avant chaque accès.
+Le résultat `returned_verified` prouve ce retour observé, pas une qualification
+globale du rig ou une mesure audio. Le compte rendu reste une déclaration du
+musicien. Cette API n'est pas un exécuteur général de scènes ni un dispatch web.

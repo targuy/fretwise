@@ -1386,7 +1386,42 @@ Readiness locale vérifiée séparément. Préflight Docker/Compose/Pixi
 relu ; aucun déploiement. La qualification des ressources et du matériel reste
 distincte de ces résultats logiciels.
 
-### Sorties restant à qualifier
+### Inventaire étendu et essai regroupé American Idiot — 15 octobre 2026
+
+Préflight passif `american-idiot-trial/preflight-20261015T175859Z` : Core
+`5.2.0.2a405ee`, rig **21-GTR-British J8 Drive**,
+GUID `804a2c3a-abb1-4a65-b3af-0af080edb022`. Deux états complets stables,
+aucun dialogue, `dirty=false` ; 56 lectures, aucune mutation. Ce rig est le
+retour proposé, pas Yesterday ni Scratch. La confirmation humaine qu'il est
+sauvegardé/exporté reste nécessaire avant les chargements.
+
+Collecte étendue `american-idiot-trial/all-preset-names` : **277 modèles
+interrogés, 2 369 noms de presets, 138 rigs**, 352 lectures en 12,968 secondes,
+aucune mutation. Les deux captures d'encadrement restent identiques au préflight
+(empreinte stable `e2511d7a12c0c035d79c82b3374b2d39c205b9edcbc7f72cf1de6566b509654c`).
+Chaque réponse est archivée. Ce sont des noms ; les contenus et empreintes des
+presets restent inconnus. L'absence d'assets dans ce document signifie non
+collectés, pas absents de l'appareil. Les métadonnées FileAccess et IR sont
+lues séparément, sans appel de méthode de chargement.
+
+Le nouveau parcours `existing_rig_trial` prépare British → American Idiot
+(`f24f2325-51ce-4790-acfc-1d65379fa9b1`) → British avec **un seul accord**,
+une pause pour jouer et **un seul compte rendu regroupé**. Il ne reconstruit
+pas le candidat, ne programme pas de scène et n'effectue aucune sauvegarde.
+Les deux chargements maximum sont réservés et journalisés avant émission ;
+états complets contrôlés avant/après, arrêt définitif sans rejeu sur écart.
+Limites détaillées dans [l'atelier](headrush_workbench.md).
+
+Validation : **50 tests métier + 21 contre-tests QA**, Ruff et mypy strict
+conformes. Le plan des vrais GUID passe aussi un aller/pause/retour simulé
+isolé, réseau interdit, en huit captures. La fixture est explicitement
+synthétique ; le préflight réel n'est pas réservé. Code SHA256
+`0f52da5ddae0fe02bf45be144d8aa80ed3e8454f335c67d088a83115b5c80c15`.
+Plan/revue : `output/headrush-workbench/american-idiot-trial/review-v1/`,
+empreinte de revue `eec263134b6c0b8df8db5c3dab327b439e67e319dfe5680bc5543a59ddccba74`.
+À ce stade : **préparé, pas autorisé ni exécuté sur l'appareil**.
+
+### Qualifications matérielles restant ouvertes
 
 Jalons 3, 6 et 7 restent **partiels** du point de vue matériel. Les scènes natives
 7/8, les réglages et les états d'ampli ont été observés sur ce Scratch, puis
