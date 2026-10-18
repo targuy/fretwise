@@ -35,6 +35,9 @@ Variables d'environnement (toutes optionnelles, défauts raisonnables) :
 | `FRETWISE_DOWNLOADS_DIR` | `~/Downloads` | dossier surveillé pour les `.gp` téléchargés |
 | `FRETWISE_GDRIVE_DIR` | `G:\Mon Drive\partitions` | miroir Google Drive |
 | `FRETWISE_GEARS_DIR` | `<repo>/data/gears` | fiches gears JSON |
+| `FRETWISE_TONE3000_DIR` | frère de `FRETWISE_PARTITIONS_ROOT` (`…\Tone3000`) | bibliothèque locale des NAM/IR téléchargés depuis TONE3000 (sidecar licence/créateur) |
+| `FRETWISE_TONE3000_CLIENT_ID` | — | clé *publiable* TONE3000, requise pour lier le compte (device grant) |
+| `FRETWISE_TONE3000_TOKEN_FILE` | `~/.fretwise/tone3000_token.json` | jeton OAuth TONE3000, hors git |
 | `FRETWISE_DATASET_ROOT` | `D:\...\GuitarDataSet` | données brutes/intermédiaires d'entraînement |
 | `FRETWISE_HANDOFF_DIR` | `D:\...\handoff-FretWise-GuitarDataset` | tampon d'échange historique (déprécié) |
 | `NOTION_TOKEN` | — | requis uniquement pour la sync Notion directe |

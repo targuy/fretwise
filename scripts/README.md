@@ -165,6 +165,46 @@ un réseau partagé.
 
 ---
 
+## TONE3000 — `tone3000_*` (→ `fretwise.tone3000`)
+
+Socle PC de l'intégration TONE3000 (captures NAM et IR). Étude de faisabilité,
+cadre légal et découpage : **`docs/tone3000.md`**. Ces scripts **ne touchent
+aucun appareil** : ils lient le compte, lisent l'API et rangent les fichiers
+demandés dans la bibliothèque locale.
+
+| Script | Rôle |
+|---|---|
+| `tone3000_link.py` | Lie le compte TONE3000 par **Device Authorization Grant** (RFC 8628) : affiche le code d'activation et l'URL, attend la validation, stocke le jeton hors git. `--status` n'affiche que l'état du jeton (aucun appel réseau), `--force` refait l'appairage |
+| `tone3000_list.py` | Affiche une **liste bornée** de tones (`trending`, `latest`, `favorited`, `downloaded`, `created`) avec `--page`, `--per-page`, `--format {nam,ir}`, `--json` |
+| `tone3000_download.py` | Télécharge les modèles d'un `tone_id` dans la bibliothèque locale (sidecar licence/créateur, déduplication par sha256 et par `model_id`). `--format`, `--size lite`, `--dry-run` |
+
+```powershell
+$env:FRETWISE_TONE3000_CLIENT_ID = "<cle publiable TONE3000>"
+pixi run python scripts/tone3000_link.py
+pixi run python scripts/tone3000_link.py --status
+pixi run python scripts/tone3000_list.py trending --format nam
+pixi run python scripts/tone3000_download.py 4242 --size lite --dry-run
+pixi run python scripts/tone3000_download.py 4242 --size lite
+```
+
+**Palier gratuit, et le code le fait respecter.** `GET /tones/search` (palier
+commercial) et `GET /tones/{id}/download` (partenaires) sont refusés
+*localement*, avant tout appel réseau — cf. `COMMERCIAL_TIER_PATHS` dans
+`fretwise/tone3000/client.py` et les tests `tests/test_tone3000_client.py`. La
+découverte plein catalogue passe donc par le sélecteur hébergé de TONE3000
+(`prompt=select_tone`, P2), pas par une barre de recherche interne. Le catalogue
+n'est jamais caché : seuls les fichiers explicitement demandés sont écrits, avec
+leur créateur et leur licence. Toute restitution doit porter la mention
+« Powered by TONE3000 ».
+
+Variables d'environnement : `FRETWISE_TONE3000_CLIENT_ID` (clé *publiable*,
+jamais committée), `FRETWISE_TONE3000_TOKEN_FILE` (défaut
+`~/.fretwise/tone3000_token.json`), `FRETWISE_TONE3000_DIR` (défaut : dossier
+`Tone3000` frère de `FRETWISE_PARTITIONS_ROOT`), `FRETWISE_TONE3000_BASE_URL`
+(base d'API, utile en test).
+
+---
+
 ## Utilitaires historiques (dev / QA / assets)
 
 | Groupe | Scripts | Rôle |
