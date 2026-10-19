@@ -126,7 +126,7 @@ Deux limites concrètes interdisent de réduire la scène 8 à un simple test de
   de l'état 2 ne promet donc pas de rallumer Cab2. Depuis la scène 6, qui allume
   Cab2, la conservation serait différente. L'historique du jeu compte.
 
-## Prochaine validation musicale proposée
+## Proposition initiale à 17:42 UTC, remplacée par l'actualisation ci-dessous
 
 La configuration existante évite de créer un second état pour les besoins de
 l'étude. **Aucun appel `createNewSceneState` n'est proposé sur ce rig modifié.**
@@ -173,3 +173,67 @@ Tous les indicateurs de qualification globale restent faux.
 Le [rapport structuré local](../output/headrush-workbench/continuation-20261019/nam-observations.json)
 conserve les empreintes des six fichiers sources, les valeurs des deux instances,
 les deux états des scènes 6/8 et la proposition d'observation non autorisée.
+
+## Actualisation à 17:55 UTC : nouveau départ, archives conservées
+
+La paire [avant](../output/headrush-workbench/continuation-20261019/scene6-inputs/state-before.json)
+et [après](../output/headrush-workbench/continuation-20261019/scene6-inputs/state-after.json)
+encadre les métadonnées FootSwitch : **41 GET, zéro mutation**, états concordants
+hors date/CPU, empreinte stable
+`12e4cfde9932ad7184004d17d36bb5790daa964c68d833380fe4af7cb99c0703`.
+Ces captures remplacent le départ proposé, pas les observations historiques.
+Leur écart avec 17:42 est réel ; son origine n'est pas déduite des captures.
+
+- NAM2 au slot 2 référence maintenant `Neural Amp Modeler/User/EVH5150IIIRed.nam`,
+  `FileMissing=""`, et reste ON.
+- IR (1024) occupe maintenant le slot 3, ON, avec
+  `Impulse Responses/User/EVH5150III412.wav`.
+- Les deux instances NAM ont `LightMode=true`, libellé Lite dans la métadonnée.
+- Amp6 et Cab7 sont déjà OFF. NAM8 et Cab2 sont toujours OFF.
+
+SCENE 6 conserve les quatre cibles de bypass, mais seulement **deux transitions**
+sont attendues depuis ce nouveau départ : NAM8 et Cab2 passent ON. Amp6 et Cab7
+restent OFF ; NAM2 et IR restent ON et leurs paramètres sont invariants.
+Il ne s'agit donc plus d'une comparaison Amp/Cab contre NAM/Cab2. Le niveau
+résultant n'est pas établi ; l'entrée NAM8 reste à +20 dB.
+Les chemins renseignés ne prouvent toujours ni les octets ni le rôle des fichiers.
+
+L'utilisateur autorise l'emploi de Test nam et confirme voir **SCENE 6**.
+La sauvegarde/export de cet état n'est pas confirmée ; l'accord final sur un
+appui borné n'est pas encore recueilli. Aucun appui n'est demandé à ce stade.
+Le futur observateur consignera `dirty` comme booléen aux deux phases, sans
+en déduire une sauvegarde ni bloquer sur sa seule variation.
+
+## Observateur local d'un appui existant
+
+Le module [existing_scene_observation.py](../src/fretwise/rig_research/existing_scene_observation.py)
+implémente un parcours distinct de l'application RAM. Il ne crée ni ne modifie
+les scènes : `prepare_existing_scene_observation` épingle deux captures, trois
+métadonnées et les sources ; `start_existing_scene_observation` vérifie l'accord
+exact, réserve la tentative et relit deux états ; `finish_existing_scene_observation`
+consomme le rapport humain avant les deux lectures finales. Son lecteur n'expose
+que des GET, avec un plafond de 104 requêtes pour quatre captures et un délai
+de 60 secondes par phase. Une requête déjà bloquée peut dépasser ce délai de son
+timeout de quatre secondes ; son résultat n'est alors pas admis.
+
+L'accord porte sur le hash du plan, le scope `existing_scene_single_observation`,
+un opérateur, la sauvegarde confirmée, un appui unique à faible volume et le
+libellé physique confirmé. Le libellé SCENE 6 doit être unique dans les dix
+assignations lues. Le rapport précise le libellé, le nombre d'appuis, leur durée
+courte, le relâchement, le volume faible et le constat libre. `reportedPressCount`
+conserve le nombre déclaré même si le rapport est refusé ; `gestures` compte
+les rapports d'appui admis, pas une mesure physique du nombre réel de pressions.
+
+Tous les paramètres restent invariants sauf les quatre cibles `On`, les vingt
+booléens `SceneActive`/`FootSwitchOn`, `LastScene` dans {-1, 5}, et `dirty` booléen.
+Les deux captures finales doivent être identiques hors dirty/date/CPU, y compris
+les voyants et LastScene. Tous les `FootswitchHeld` restent faux ; `LastSceneState`
+et les dix `SceneState` restent zéro. `parametersObserved` distingue les valeurs
+relues de `sceneAttributionCorroborated`, qui exige LastScene=5 dans les deux
+captures. Aucun voyant n'est supposé exclusif ni preuve du son.
+
+Un écart ou une lecture incomplète termine sur `unknown`, sans répétition ni
+compensation. Un marqueur durable empêche de consommer deux fois le rapport.
+Le mode fixture ne reçoit jamais de qualification matérielle ; même un essai
+réel réussi laisse les quatre qualifications globales false. Seules les
+observations bornées et le compte rendu sonore séparé peuvent être revendiqués.

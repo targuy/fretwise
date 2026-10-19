@@ -1599,7 +1599,7 @@ micros, monitoring, version et niveaux comparés.
 
 ## 8. Reprise du 19 octobre 2026
 
-### État actuel relu : Test nam, travail utilisateur conservé
+### État relu à 17:40–17:42 UTC : Test nam, travail utilisateur conservé
 
 Quatre captures complètes encadrent une lecture des métadonnées des deux objets
 NAM : **78 GET, zéro mutation** au total. Rig `Test nam`, GUID
@@ -1607,7 +1607,7 @@ NAM : **78 GET, zéro mutation** au total. Rig `Test nam`, GUID
 Les états du 19 octobre à 17:40:35, 17:40:37, 17:42:26 et 17:42:28 UTC sont
 identiques hors date/CPU, empreinte stable
 `a4707e317d1ad1c098f258d5f732b1b34c745e8c472a60bf559792ae1388e545`.
-Le travail utilisateur non sauvegardé reste intact.
+L'état utilisateur en mémoire reste intact ; `dirty` ne prouve pas la sauvegarde.
 
 L'ancien retour American Idiot → British et le plan d'application Scratch ne
 correspondent pas à cet état. Aucun de ces plans n'a été exécuté ni réservé
@@ -1668,3 +1668,45 @@ Les jalons ne sont pas renommés pour masquer les manques : J3 reste clos dans
 sa portée observée, J6 et J7 restent partiels côté application matérielle.
 La question de préparation matérielle est regroupée : choix de Test nam,
 sauvegarde/export et visibilité du libellé SCENE 6, ou poursuite logiciel seul.
+
+### Départ actualisé à 17:55 UTC
+
+Deux nouvelles captures encadrent la métadonnée FootSwitch : 41 GET, aucune
+mutation, paire stable. Le rig contient désormais NAM EVH actif au slot 2 et
+IR EVH actif au slot 3 ; les deux NAM déclarent Lite. Amp6 et Cab7 sont déjà
+OFF. Les [observations datées](headrush_nam_observations.md) conservent les deux
+configurations et leurs empreintes distinctes, sans inférer l'origine du changement.
+
+SCENE 6 conserve quatre cibles de bypass mais ne provoquerait ici que deux
+transitions : NAM Fender8 et Cab2 passent ON, tandis que NAM EVH et IR restent
+actifs. L'utilisateur accepte Test nam et confirme le libellé SCENE 6. Il n'a
+pas encore confirmé la sauvegarde/export de cet état ni approuvé le plan final.
+Aucun appui ou retour n'est déduit de cette réponse de préparation.
+
+### Observation bornée de SCENE 6 préparée
+
+`existing_scene_observation.py` fournit préparation, accord exact, deux captures
+avant, rapport d'un appui court puis deux captures après. Plafonds : un appui,
+quatre captures, 104 GET, aucune mutation logicielle. Les quatre cibles de bypass
+sont vérifiées ; tous les autres paramètres restent invariants, avec une
+enveloppe explicite pour les indicateurs de scène et `dirty` observé aux deux
+phases. Deux états postérieurs stables restent obligatoires. Les diagnostics
+locaux bornés et les marqueurs durables empêchent la répétition après échec ou
+altération d'une preuve. Le [guide détaillé](headrush_nam_observations.md)
+distingue paramètres relus, attribution au geste et jugement sonore.
+
+Une nouvelle paire réelle à 18:08:19 UTC retrouve le départ de 17:55 inchangé
+hors dirty/date/CPU : 40 GET et zéro mutation. La préparation locale du plan
+n'effectue ni réservation ni lecture matérielle. Le replay sur copies des vraies
+archives utilise un état postérieur et un rapport humain synthétiques : parcours
+complet, quatre lectures simulées, zéro GET réel, aucune qualification matérielle.
+Les 39 tests fonctionnels, 25 contre-tests QA indépendants, Ruff/format, mypy
+strict et la readiness locale passent. Trois variantes QA de restauration des
+preuves sont ensuite renforcées et repassent sur la source inchangée. Les revues
+métier et QA sont favorables. Source finale SHA256
+`3c4bb64d5600bbb78cef2ae77a3499905ead7f52061048ef460ab976bdfcf286` ;
+plan de revue
+`5a5e18f26dfe68cbd5334133d7dfc367d232335150c3cc5788b12be424512276`,
+dans `output/headrush-workbench/continuation-20261019/scene6-observation/review-v1/`.
+L'accord final et la sauvegarde/export de Test nam restent à confirmer ensemble.
+J6/J7 ne sont pas déclarés clos par cette préparation ; aucun appui réel exécuté.
