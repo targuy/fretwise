@@ -92,6 +92,48 @@ def template_from_snapshot(
     click.echo(f"Base à réviser : {output}. Aucun clonage, accès appareil ni validation sonore.")
 
 
+@rig_workbench.command("import-tone3000")
+@click.argument("resource_id")
+@click.option(
+    "--library", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path),
+)
+@click.option(
+    "--sidecar", required=True, multiple=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option("--catalog", required=True, type=click.Path(exists=True, path_type=Path))
+@click.option("--store", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
+def import_tone3000(
+    resource_id: str,
+    library: Path,
+    sidecar: tuple[Path, ...],
+    catalog: Path,
+    store: Path,
+    output: Path,
+) -> None:
+    """Verify selected existing NAM/IR files; no login, download, installation or device access."""
+    try:
+        if output.exists() or output.is_symlink():
+            raise ValueError("La sortie doit être un nouveau fichier")
+        _output_guard(output, catalog, *sidecar, store=store)
+        if output.resolve().is_relative_to(library.resolve()):
+            raise ValueError("Choisir une sortie hors bibliothèque TONE3000")
+        result = Workbench(store, load_catalog(catalog)).import_tone3000_assets(
+            resource_id, library_root=library, sidecars=tuple(path.absolute() for path in sidecar),
+        )
+        encoded = json.dumps(
+            result, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+        if len(encoded) > MAX_DOCUMENT_BYTES:
+            raise ValueError("Résultat trop volumineux ; artefacts conservés dans l'atelier")
+        with output.open("xb") as stream:
+            stream.write(encoded)
+    except (ValueError, OSError, DeviceError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Fichiers locaux vérifiés : {output}. Présence sur le Core non établie.")
+
+
 @rig_workbench.command("collect")
 @click.option("--host", required=True, help="Adresse du Core, lectures uniquement.")
 @click.option("--catalog", required=True, type=click.Path(exists=True, path_type=Path))

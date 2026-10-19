@@ -66,7 +66,7 @@ hors incréments.
 | 4 — Intentions et candidats | Besoins par passage et variantes comparables : simplicité, référence, ergonomie. Arrangement multipiste explicite. | Jalons 2–3 ; aucun NAM par défaut. | Générateur bypass et comparaison livrés ; demandes de gain/niveau non représentées refusées explicitement |
 | 5 — Schéma, simulation et aperçu (P2) | État initial, propriétaires de contrôles, rappels déterministes, ressources résidentes, gestes et transitions simulés. | Jalons 1–4 ; H01–H11, H17–H18 hors appareil. | Livré et testé hors appareil ; préparation native locale raccordée à l'atelier dans le sous-ensemble observé |
 | 6 - Scènes simples (P3) | Compilation bypass, plan exact, sauvegarde, relecture, persistance et essai physique. | Profil qualifié, rig de test et autorisation de session. | Scènes Scratch qualifiées et application RAM raccordée à l'atelier/CLI dans ce sous-ensemble ; transaction regroupée de six champs testée hors appareil, pas encore exécutée sur le Core |
-| 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution et simulation livrés ; application native intégrée des groupes, rappels de presets et variantes NAM absente |
+| 7 — Groupes, presets, NAM, plusieurs configurations (P4/P5) | Identités/empreintes d'assets, effets indirects des presets, alternances et ressources vérifiées. | Scènes simples éprouvées ; qualification propre à chaque extension. | Contrats, résolution, simulation et import des fichiers TONE3000 locaux livrés ; métadonnées NAM 5.2 et scène existante à deux états observées. Application native intégrée des groupes, rappels de presets et variantes NAM encore absente |
 | 8 — Retours et historique | Conditions d'écoute, variantes, préférences et invalidation ciblée conservées. | Candidats/versionnements ; preuve documentaire séparée de préférence sonore. | Livré ; essais d'interface synthétiques distincts d'écoutes réelles |
 
 Les trois usages sont accessibles dans l'atelier hors appareil : **Passages**,
@@ -1596,3 +1596,75 @@ OFF isolé et répétition, sans transformer cet ancien essai en réussite.
 Les anciens journaux `unknown` sont conservés ; le lecteur ne restaure pas l'appareil.
 Le jugement sonore restera une écoute du musicien, consignée avec guitare,
 micros, monitoring, version et niveaux comparés.
+
+## 8. Reprise du 19 octobre 2026
+
+### État actuel relu : Test nam, travail utilisateur conservé
+
+Quatre captures complètes encadrent une lecture des métadonnées des deux objets
+NAM : **78 GET, zéro mutation** au total. Rig `Test nam`, GUID
+`595a80c7-5da8-4430-8fed-6bf3b4f7b8d6`, `dirty=true`, aucun dialogue.
+Les états du 19 octobre à 17:40:35, 17:40:37, 17:42:26 et 17:42:28 UTC sont
+identiques hors date/CPU, empreinte stable
+`a4707e317d1ad1c098f258d5f732b1b34c745e8c472a60bf559792ae1388e545`.
+Le travail utilisateur non sauvegardé reste intact.
+
+L'ancien retour American Idiot → British et le plan d'application Scratch ne
+correspondent pas à cet état. Aucun de ces plans n'a été exécuté ni réservé
+pendant cette reprise. L'ancien accord de sauvegarde British ne concerne pas
+Test nam. Aucun chargement ou nettoyage destiné à forcer un essai n'est proposé.
+
+Les [observations NAM détaillées](headrush_nam_observations.md) apportent les
+métadonnées 5.2 complètes des deux instances, dont les seconds sélecteurs,
+`OutputMode`, `CalibrateInput`, `Doubling` et `DoubleMode`. Un chemin de fichier
+est renseigné au slot 8 ; la seconde instance porte `__potential_double__` et
+`No Files`. Deux instances ne prouvent donc pas deux captures NAM chargées.
+Le catalogue historique est conservé ; aucun alias de paramètre n'est inventé.
+
+Une scène à deux états existe déjà, ce qui évite une création pour les besoins
+de l'étude. Son état 2 rappelle toutefois un preset et conserve Cab2 : son effet
+nominal dépend de l'état précédent. L'alternative proposée est un seul rappel
+de **SCENE 6**, sans preset, avec Amp6/Cab7 OFF et NAM8/Cab2 ON. Ce n'est encore
+qu'une proposition : sauvegarde, libellé physique, disponibilité humaine et
+revue exacte doivent être établis avant appui. L'entrée NAM étant réglée à
++20 dB, aucun niveau équivalent n'est supposé. Aucun geste n'a été demandé.
+
+### Bibliothèque TONE3000 reliée à l'atelier, sans installation
+
+Le nouvel adaptateur `tone3000_assets.py` relit les sidecars explicitement
+sélectionnés et les octets locaux : tailles et SHA256 sont recalculés, puis les
+sources revérifiées. Les déclarations de la bibliothèque ne sont pas des preuves
+matérielles. Le parent reste intact ; `Workbench.import_tone3000_assets` archive
+rapport et inventaire enfant avec filiation et dépendances. La commande locale
+`rig-workbench import-tone3000` est documentée dans le [guide](headrush_workbench.md).
+
+Les créateurs, licences, URL publiques et métadonnées déclarées sont conservés.
+La présence Core, le rôle, la qualité et la calibration restent inconnus ;
+`nativeReady=false`. Aucun téléchargement, authentification, installation,
+sélection de fichier sur le Core ou appel IA n'est inclus. Aucun chemin local
+n'est exposé par une nouvelle route HTTP. Un rapport archivé ne promet pas que
+les fichiers existent encore à la prochaine consultation.
+
+La bibliothèque configurée `C:\Users\benoit\iCloudDrive\Tone3000` n'existe pas
+lors du contrôle local de cette reprise. Aucune importation de fichier musical
+réel n'est donc revendiquée : essais sur fixtures explicitement synthétiques.
+Le pont reste directement utilisable avec une bibliothèque existante sélectionnée.
+
+Validation : **211 tests d'intégration réussis** en 14,19 s, dont 41 du pont,
+13 du raccordement Workbench/CLI, 32 ressources, 18 bibliothèque TONE3000,
+72 atelier, 19 CLI historiques, 15 CLI scènes et une readiness locale.
+Après la dernière garde de sélection bornée, 91 tests pont/ressources/bibliothèque
+repassent et **25 contre-tests QA indépendants** réussissent. Ruff et mypy
+strict ciblés conformes ; relecture de l'intégration favorable.
+Source du pont SHA256
+`0bc7e4e86d95f889012db7c4b176ffb78b80d869b8ce88f4e45bb16348a1f0d6`.
+Les cas adverses couvrent notamment fichiers altérés, changements pendant la
+lecture, chemins ADS/liens/hardlinks, tailles cumulées, métadonnées incohérentes
+et fausses déclarations d'installation. Préflight Docker/Compose/Pixi inspecté ;
+aucun déploiement production, aucun appel de fournisseur et aucun téléchargement.
+Bindings et rig personnel Muse conservent leurs empreintes antérieures.
+
+Les jalons ne sont pas renommés pour masquer les manques : J3 reste clos dans
+sa portée observée, J6 et J7 restent partiels côté application matérielle.
+La question de préparation matérielle est regroupée : choix de Test nam,
+sauvegarde/export et visibilité du libellé SCENE 6, ou poursuite logiciel seul.

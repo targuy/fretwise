@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
@@ -28,6 +29,10 @@ from fretwise.rig_research.research_workflow import (
     validate_research_request,
 )
 from fretwise.rig_research.resources import resources_from_catalog, validate_resources_document
+from fretwise.rig_research.tone3000_assets import (
+    build_tone3000_import,
+    validate_tone3000_import,
+)
 
 
 def _doc(record: dict[str, object]) -> dict[str, object]:
@@ -49,6 +54,7 @@ class Workbench:
                 "evaluation": validate_evaluation,
                 "research-request": validate_research_request,
                 "research-run": self._validate_research_run,
+                "asset-import": validate_tone3000_import,
             },
         )
 
@@ -87,6 +93,33 @@ class Workbench:
     def template(self, dossier_id: str) -> dict[str, object]:
         """Provide explicit editable proposals; section names do not select tones."""
         return brief_template(self.dossiers.load(dossier_id), self.catalog)
+
+    def import_tone3000_assets(
+        self,
+        resource_id: str,
+        *,
+        library_root: Path,
+        sidecars: Sequence[Path],
+    ) -> dict[str, object]:
+        """Verify selected local files and retain a child inventory; never contact Core."""
+        library = library_root.resolve()
+        store = self.dossiers.root.resolve()
+        if store.is_relative_to(library) or library.is_relative_to(store):
+            raise DossierError("Bibliothèque et stockage de l'atelier doivent être séparés")
+        parent = _doc(self.artifacts.load(resource_id, kind="resources"))
+        if parent["catalogHash"] != self.catalog.contract_hash:
+            raise DossierError("Inventaire issu d'une autre table de modèles")
+        report = build_tone3000_import(parent, library_root=library_root, sidecars=sidecars)
+        imported = self.artifacts.save(
+            "asset-import", report, dependencies={"resourceArtifact": resource_id},
+        )
+        resources = self.artifacts.save(
+            "resources", cast(dict[str, object], report["resources"]), parent_id=resource_id,
+            dependencies={
+                "importArtifact": str(imported["id"]), "importHash": str(report["importHash"]),
+            },
+        )
+        return {"import": imported, "resources": resources}
 
     def snapshot_template(
         self,

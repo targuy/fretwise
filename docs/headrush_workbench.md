@@ -404,3 +404,39 @@ compensation. Aucun chargement, sauvegarde, discard ou geste au pied. Les états
 `asserted_existing`, `configuration_simulated` et `configuration_observed`
 distinguent présence vérifiée, simulation et relecture matérielle. Aucun ne
 qualifie automatiquement l'accès physique actuel, le son ou la persistance.
+
+### Fichiers TONE3000 locaux vers l'inventaire de conception
+
+`import-tone3000` vérifie une sélection explicite de fichiers déjà téléchargés.
+La commande ne se connecte pas au compte, ne télécharge rien et ne contacte pas
+le Core. Elle conserve l'inventaire parent et produit deux artefacts immuables :
+rapport de vérification/provenance et inventaire enfant lié à ce rapport.
+
+```powershell
+pixi run -e dev fretwise rig-workbench import-tone3000 ID_INVENTAIRE --library D:/Tone3000 --sidecar D:/Tone3000/index/42__7.json --catalog data/devices/headrush-core/catalog/5.1.0.2a63755.json --store output/atelier --output output/import-tone3000.json
+```
+
+Les identifiants et chemins de cet exemple sont à remplacer par ceux de la
+bibliothèque choisie. Répéter `--sidecar` pour plusieurs fichiers, jusqu'à 16.
+La sortie doit être nouvelle, hors bibliothèque et hors stockage de l'atelier.
+Bibliothèque et stockage ne peuvent pas être imbriqués.
+
+Pour chaque fichier : comparaison de la taille et du SHA256 recalculés au
+sidecar, lecture bornée, refus des liens/chemins ambigus et second contrôle des
+sources avant retour. Un fichier incohérent fait échouer la sélection entière.
+Les métadonnées déclarées restent conservées : créateur, licence, page publique,
+architecture, taille annoncée et date de téléchargement. Les octets ne sont ni
+exécutés ni validés par un décodeur NAM/IR.
+
+`localContentVerified=true` décrit les octets contrôlés lors de l'import.
+`presentOnDevice=null` et `availability=unknown` restent inchangés, même si le
+sidecar déclare une installation. Rôle, qualité et calibration demeurent inconnus.
+`residentUnits=1` représente un fichier, pas une mesure de charge DSP.
+Le résolveur conserve donc les dépendances non prêtes pour une application native.
+Le rapport archivé reste consultable après déplacement des fichiers ; un nouvel
+import exige à nouveau les fichiers et leurs empreintes exactes.
+
+L'API Python correspondante est `Workbench.import_tone3000_assets`. Elle n'est
+pas exposée par le dispatch HTTP : les chemins locaux ne deviennent pas un
+moyen de lire des fichiers à distance. Aucune installation NAM ni programmation
+de scène n'est ajoutée par cet import.

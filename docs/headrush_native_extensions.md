@@ -6,6 +6,13 @@ actuellement chargé. Cette fiche complète les exigences **PERF-01 à PERF-08**
 les étapes **P4/P5** de la [spécification de performance](headrush_performance_rigs_spec.md).
 Elle suit le principe de livraison incrémentale du [plan projet](fretwise_plan_projet.md).
 
+Actualisation du 19 octobre : les [observations NAM et scènes existantes](headrush_nam_observations.md)
+complètent les preuves ci-dessous. Deux instances NAM 5.2, leurs métadonnées et
+une scène à deux états sont désormais capturées sur `Test nam`. L'application
+native reste non qualifiée ; la création d'un nouvel état n'est plus la prochaine
+expérience privilégiée. Le [pont TONE3000 local](headrush_workbench.md#fichiers-tone3000-locaux-vers-linventaire-de-conception)
+relie les octets vérifiés à un inventaire enfant, sans prouver leur présence Core.
+
 ## Livré, observé et restant à appliquer
 
 | Extension | Code déjà livré | Preuves disponibles | Application native manquante |
@@ -165,7 +172,9 @@ demande de changement pendant le jeu, aucun déploiement ni sélecteur n'est ajo
 ## Statut de sortie J7
 
 **Contrats, résolution et simulation livrés ; applications natives des extensions
-ci-dessus partielles ou absentes selon le tableau.** La prochaine étape est
-limitée à l'initialisation dual-scene, sans transporter ses conclusions vers
-les presets ou NAM. Aucun `nativeReady`, résultat audio, sauvegarde persistante
+ci-dessus partielles ou absentes selon le tableau.** Depuis les observations du
+19 octobre, la prochaine expérience proposée concerne une scène existante sans
+rappel de preset, sous réserve de sauvegarde et repérage humain. L'étude de
+création dual-scene ci-dessus reste archivée, sans autorisation d'exécution.
+Aucun `nativeReady`, résultat audio, sauvegarde persistante
 ou qualification matérielle globale n'est produit par ce document.
