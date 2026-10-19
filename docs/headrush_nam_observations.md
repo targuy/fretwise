@@ -237,3 +237,41 @@ compensation. Un marqueur durable empêche de consommer deux fois le rapport.
 Le mode fixture ne reçoit jamais de qualification matérielle ; même un essai
 réel réussi laisse les quatre qualifications globales false. Seules les
 observations bornées et le compte rendu sonore séparé peuvent être revendiqués.
+
+## Essai réel terminé à 18:13:49 UTC
+
+Après accord groupé sur le plan et confirmation de sauvegarde/export, un seul
+appui court est demandé. Le rapport utilisateur est conservé tel quel :
+« fait relaché son changé car il a actvé NAM aussi ». Quatre captures et 80 GET
+composent l'essai, avec zéro mutation logicielle, sauvegarde ou chargement.
+La version exécutée est `7e3e278d`, source SHA256
+`3c4bb64d5600bbb78cef2ae77a3499905ead7f52061048ef460ab976bdfcf286`.
+
+| Observation | Avant (deux lectures) | Après (deux lectures) |
+| --- | --- | --- |
+| Amp6 / Cab7 | OFF / OFF | OFF / OFF |
+| NAM Fender8 / Cab2 | OFF / OFF | ON / ON |
+| NAM EVH2 / IR3 | ON / ON | ON / ON |
+| LastScene / LastSceneState | -1 / 0 | 5 / 0 |
+| SceneActive6 / FootSwitchOn6 | false / false | true / false |
+| dirty | true / true | true / true |
+| CPU, mesures ponctuelles | 43 %, 41 % | 60 %, 68 % |
+
+Les autres paramètres, modèles/fichiers sélectionnés, presets, routage et
+assignations restent identiques ; les deux captures finales concordent hors
+dirty/date/CPU. L'état observé et l'attribution à SCENE 6 sont corroborés.
+Le voyant FootSwitchOn6 reste false alors que la scène est active : il ne permet
+pas à lui seul de déterminer l'activation de la scène.
+
+Les deux instances NAM sont ON et portent le libellé Lite, sans preuve nouvelle
+sur leurs fichiers ou leur calibration. La CPU n'est ni une mesure de pic ni
+un budget soutenu ou un coût isolé des NAM. Le son changé est rapporté ; aucune
+absence de clic, coupure, retard ou inconfort n'est déduite. Ni égalité de niveau,
+ni latence, persistance, Doubling, chargement de fichier ou groupe à deux états
+ne sont qualifiés par cet essai.
+
+Le [résultat local](../output/headrush-workbench/continuation-20261019/scene6-observation/result.json)
+épingle le journal, l'accord, le compte rendu, le plan et les quatre captures.
+Le Core reste dans ce montage après essai ; aucune restauration ou sauvegarde
+n'est exécutée. Les qualificatifs globaux restent faux, distincts de cette
+observation bornée réussie.

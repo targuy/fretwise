@@ -1683,7 +1683,7 @@ actifs. L'utilisateur accepte Test nam et confirme le libellé SCENE 6. Il n'a
 pas encore confirmé la sauvegarde/export de cet état ni approuvé le plan final.
 Aucun appui ou retour n'est déduit de cette réponse de préparation.
 
-### Observation bornée de SCENE 6 préparée
+### Observation bornée de SCENE 6 préparée puis exécutée
 
 `existing_scene_observation.py` fournit préparation, accord exact, deux captures
 avant, rapport d'un appui court puis deux captures après. Plafonds : un appui,
@@ -1708,5 +1708,41 @@ métier et QA sont favorables. Source finale SHA256
 plan de revue
 `5a5e18f26dfe68cbd5334133d7dfc367d232335150c3cc5788b12be424512276`,
 dans `output/headrush-workbench/continuation-20261019/scene6-observation/review-v1/`.
-L'accord final et la sauvegarde/export de Test nam restent à confirmer ensemble.
-J6/J7 ne sont pas déclarés clos par cette préparation ; aucun appui réel exécuté.
+L'utilisateur confirme ensuite « Test nam sauvegardé/exporté ; j'autorise ce plan ».
+L'accord regroupe la sauvegarde et un seul appui guidé, sans nouvelle série de
+confirmations. La version testée est enregistrée au commit `7e3e278d`.
+
+### Résultat réel : SCENE 6 corroborée dans ce montage
+
+Deux captures initiales à 18:11:50–51 UTC admettent le départ. Après l'unique
+consigne, l'utilisateur rapporte « fait relaché son changé car il a actvé NAM
+aussi ». Les deux captures finales de 18:13:48–49 UTC sont stables hors
+dirty/date/CPU. Le journal termine **complete**, quatre captures et **80 GET**,
+un appui déclaré, zéro mutation logicielle, chargement ou sauvegarde.
+
+NAM Fender8 et Cab2 passent ON. Amp6 et Cab7 restent OFF ; NAM EVH2 et IR3 restent
+ON. Tous les autres paramètres, presets, références de fichiers, routage et
+assignations restent identiques. `LastScene=5`, `LastSceneState=0` et
+`SceneActive6=true` corroborent le rappel ; `FootSwitchOn6=false` confirme qu'il
+ne faut pas traiter ce voyant comme synonyme de scène active. Les quatre
+observations `dirty=true` ne prouvent aucune sauvegarde. CPU ponctuelle :
+43/41 % avant et 60/68 % après, sans budget soutenu ni coût NAM isolé déduits.
+
+`parametersObserved=true` et `sceneAttributionCorroborated=true` concernent ce
+seul essai. Les quatre qualifications globales restent fausses. Le son changé
+est rapporté ; absence de clic, coupure, retard ou inconfort non établie.
+Aucun retour ni appui supplémentaire n'est demandé. Le Core reste dans le
+montage final observé, sans sauvegarde par l'agent.
+
+Le rapport local `scene6-observation/result.json` conserve treize preuves et
+leurs empreintes, hash
+`87af06ba19cae2b75f40a90da9aa480de6fddc18f58b355729bbbe96ac03e38a`.
+Cette expérience renforce J6 et la lecture de variantes NAM pour J7 ; elle ne
+clôt ni la transaction RAM nouvelle, ni groupes à deux états, presets, chargement
+NAM/Doubling ou persistance. J3 reste clos dans sa portée d'inventaire ; J6/J7
+restent partiels avec une preuve matérielle supplémentaire précisément bornée.
+L'audit QA indépendant des fichiers locaux confirme les scellés, les captures,
+les marqueurs d'appui et les seuls deltas admis. Journal SHA256
+`84e1f01359c30107436bae0599bba9ea9c6b82fb871789a0cb15d8b685968d3d`.
+Le bilan utilisateur est `scene6-observation/result.md` ; aucun test logiciel
+n'est présenté comme preuve audio ou matérielle universelle.

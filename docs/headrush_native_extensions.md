@@ -144,6 +144,12 @@ seconde instance résolue ni sa sélection par Doubling. Le navigateur de fichie
 de l'éditeur peut modifier un bloc à la sélection : ce n'est pas un lecteur
 passif de contenu.
 
+Les métadonnées réelles 5.2 des deux instances ont depuis été archivées dans les
+[observations NAM](headrush_nam_observations.md). L'essai SCENE 6 du 19 octobre
+corrobore l'activation d'une instance existante, avec l'autre NAM et l'IR conservés.
+Deux instances Lite sont ON, Doubling reste false ; aucun chargement de fichier,
+changement Full/Lite, calibration ou mode Doubling n'a été exécuté.
+
 Prochaine action utile seulement si une variante musicale choisie l'exige :
 identifier un fichier local exact, établir empreinte, format et calibration
 connue/inconnue, puis le relier à la configuration demandée. La présence d'un
@@ -172,9 +178,11 @@ demande de changement pendant le jeu, aucun déploiement ni sélecteur n'est ajo
 ## Statut de sortie J7
 
 **Contrats, résolution et simulation livrés ; applications natives des extensions
-ci-dessus partielles ou absentes selon le tableau.** Depuis les observations du
-19 octobre, la prochaine expérience proposée concerne une scène existante sans
-rappel de preset, sous réserve de sauvegarde et repérage humain. L'étude de
-création dual-scene ci-dessus reste archivée, sans autorisation d'exécution.
+ci-dessus partielles ou absentes selon le tableau.** L'expérience SCENE 6 sur
+Test nam est maintenant terminée : un appui humain, quatre captures et 80 GET,
+quatre cibles de bypass corroborées, deux transitions réelles, autres paramètres
+conservés. Aucun preset n'est rappelé. Cette preuve limitée ne qualifie pas les
+applications des extensions. L'étude de création dual-scene ci-dessus reste
+archivée, sans autorisation d'exécution.
 Aucun `nativeReady`, résultat audio, sauvegarde persistante
 ou qualification matérielle globale n'est produit par ce document.
