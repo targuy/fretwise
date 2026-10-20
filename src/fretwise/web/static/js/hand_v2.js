@@ -5,6 +5,7 @@ import * as THREE from "./vendor/three.module.min.js";
 import {sampleMotion, MOTION_CAPABILITIES} from "./hand_motion.js";
 import {HandPlanCompiler} from "./hand_compiler.js";
 import {createReferenceRig} from "./hand_reference_rig.js";
+import {compileOpenStringVibrations, vibrateOpenStringPath} from "./hand_strings.js";
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const toInternal = p => V(p[0] * 1000, p[2] * 1000, p[1] * 1000);
@@ -221,6 +222,7 @@ export class HandV2View {
     }
     if (this.disposed || generation !== this.generation) return null;
     this.plan = plan; this.rig.clearCaches(); this.rig.hand.visible = true;
+    this.openStringVibrations = compileOpenStringVibrations(performance, plan.clock);
     this.rig.setDiagnostics(Boolean(this.diagnosticsEnabled));
     this.diagnostics = [...plan.diagnostics, {code: "REFERENCE_ASSET_ILLUSTRATIVE", severity: "info",
       message: "Modèle de référence : pouce, collisions globales et barrés non qualifiés.", noteIds: []}];
@@ -234,6 +236,11 @@ export class HandV2View {
     if (this.disposed) return;
     this.generation++; this.compiler.cancel(); this.rig.clearCaches();
     this.performance = null; this.plan = null; this.metrics = []; this.lastSample = null;
+    this.openStringVibrations = [];
+    if (this.strings.length) {
+      // A cleared/failed score must not leave a frozen vibration or old pins.
+      disposeTree(this.instrumentGroup); this.instrumentGroup.clear(); this.strings = [];
+    }
     this.topFocus = null;
     this.diagnostics = []; this.poseDiagnostics = []; this.rig.hand.visible = false;
     this.rig.setDiagnostics(false);
@@ -309,7 +316,9 @@ export class HandV2View {
     this.lastSample = sample; this.metrics = measurements;
     for (let s = 1; s <= this.strings.length; s++) {
       const contacts = Object.values(sample.fingers).filter(f => f.stringNo === s && f.pressure01 > 0);
-      this.strings[s - 1].update(makeStringPath(this.plan.geometry, s, contacts));
+      const path = makeStringPath(this.plan.geometry, s, contacts);
+      this.strings[s - 1].update(contacts.length ? path : vibrateOpenStringPath(
+        path, this.openStringVibrations[s - 1], sample.nominalScoreSec));
     }
     this.world.updateMatrixWorld(true);
     const active = measurements.filter(m => m.active);
