@@ -84,6 +84,24 @@ en position et suivent une quintique à vitesse/accélération nulles aux extré
 Les conflits de maintien ne réaffectent pas les doigts et ne coupent pas les notes.
 Une recherche temporelle ne dépend pas des images précédemment affichées.
 
+Le maintien couvre aussi les intervalles entre deux attaques séparées au même
+doigt, sur la même corde et la même case, y compris dans un arpège. Cette
+prolongation est géométrique : les durées sonores et les attaques restent
+inchangées. Elle cesse d'être proposée si une autre note exige cette corde,
+si un démanché intervient ou si une articulation impose un autre mouvement.
+La libération planifiée d'une note « let ring » reste également prioritaire.
+Les contraintes de contact explicites et les diagnostics restent prioritaires.
+Ce comportement applique la section 19.6 de la spécification de remplacement.
+
+`hand_strings.js` anime les cordes à vide pendant leur intervalle sonore,
+jusqu'à l'étouffement ou la prochaine action sur la même corde. Le sillet
+(ou capodastre) et le chevalet restent fixes. Les attaques répétées relancent
+l'oscillation ; une continuation liée conserve sa phase. L'amplitude dépend
+de la vélocité et décroît avec le temps. La fréquence visible est illustrative,
+sans synthèse audio ni simulation physique de tension. Le temps nominal partagé
+rend pause, changement de vitesse et recherche temporelle déterministes.
+Une piste de guitare entièrement à vide reste affichable.
+
 Pour plusieurs doigts simultanés sur des cordes différentes d'une même frette,
 les contacts sont décalés dans l'axe du manche : auriculaire près de la couronne,
 puis annulaire, majeur et index vers le sillet, avec 7,5 mm entre centres de
@@ -132,3 +150,7 @@ réels dans Node : carte de tempo, vitesse, maintien, conflits, seeks, raccords,
 pull-off/bend, annulation Worker, profils et contacts de peau Am/C/position V.
 Les tests de contact exigent un résidu inférieur à 0,5 mm et des longueurs d'os
 invariantes à 1e-10 mm. Ce corpus ne certifie pas toutes les prises de guitare.
+
+`tests/test_web_hand_stationary_contacts.py` couvre les appuis entre attaques,
+les arpèges, démanchés et conflits de corde. `tests/test_web_open_string_vibration.py`
+couvre les intervalles sonores, liaisons, capodastre et recherches temporelles.

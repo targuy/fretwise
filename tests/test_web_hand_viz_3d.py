@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -60,6 +61,115 @@ def test_top_projection_control_is_retained_for_3d_renderer() -> None:
     assert 'aria-pressed="false"' in html
     assert "camera = 'top'" in html
     assert "renderer?.setCameraView(camera)" in html
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_host_installs_open_string_performances_and_clears_empty_payloads() -> None:
+    """Both input contracts render open strings; loading cannot retain an old track."""
+    html = _HAND_VIZ.read_text(encoding="utf-8")
+    functions = html[
+        html.index("    function legacyMidi("):
+        html.index("    async function updatePlaybackRate(")
+    ]
+    script = """
+const LEGACY_TUNING = ['E2','A2','D3','G3','B3','E4'];
+const LEGACY_NOTE_BASE = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
+let loadRevision=0,currentPerformance=null,playbackRate=1,camera='fingers';
+let installed=null,cleared=0;
+const renderer={
+ async setPerformance(p){installed=p;},
+ async setPlaybackRate(){},
+ setCameraView(){},
+ getDiagnostics(){return [];},
+ clearPerformance(){installed=null;cleared++;}
+};
+function handStatus(){}
+""" + functions + """
+const legacy={frames:[{note_id:'open',string:2,fret:0,finger:'open',
+ onset_sec:0,duration_sec:1}],fretboard:{capo:0}};
+await installData(legacy);
+const legacyInstalled=installed?.notes[0]?.fingering;
+const canonical={handPerformance:adaptLegacyFrames(legacy)};
+await installData(canonical);
+const canonicalInstalled=installed===canonical.handPerformance;
+const capo={frames:[{note_id:'capo',string:2,fret:3,finger:'open',
+ onset_sec:0,duration_sec:1}],fretboard:{capo:3}};
+await installData(capo);
+const capoInstalled=installed?.notes[0]?.fingering;
+const emptyStates=[];
+for(const empty_reason of ['loading','load-failed','staff-only']){
+ await installData({meta:{fingered:false,empty_reason},frames:[]});
+ emptyStates.push(installed===null);
+}
+await installData({handPerformance:{notes:[]}});
+console.log(JSON.stringify({legacyInstalled,canonicalInstalled,capoInstalled,
+ emptyStates,cleared,emptyCanonical:installed===null}));
+"""
+    result = subprocess.run(
+        [shutil.which("node") or "node", "--input-type=module", "-e", script],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data["legacyInstalled"]["finger"] == "open"
+    assert data["legacyInstalled"]["fretAbs"] == 0
+    assert data["canonicalInstalled"] is True
+    assert data["capoInstalled"]["finger"] == "open"
+    assert data["capoInstalled"]["fretAbs"] == 3
+    assert data["emptyStates"] == [True, True, True]
+    assert data["cleared"] == 4
+    assert data["emptyCanonical"] is True
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_parent_sends_open_string_guitar_and_preserves_non_guitar_empty_state() -> None:
+    """Open-only and capo guitar payloads reach the iframe with their source timings."""
+    source = (_STATIC_DIR / "js" / "main.js").read_text(encoding="utf-8")
+    functions = source[
+        source.index("function _emptyHandVizPayload("):
+        source.index("\nconst _handSessionId")
+    ]
+    script = """
+let guitar=true;
+let _handVizLoadState='';
+const _isCurrentTrackGuitar=()=>guitar;
+const playback=null,currentTracks=[],currentTrackId=1;
+const hp={notes:[{occurrenceId:'open'}]};
+let renderer={data:{fingered:true,tempo:120,hand_performance:hp,
+ results:[{note_id:1,onset:0,duration:2,finger:'Finger.OPEN',
+ string:2,fret:0,hand_position:0,pitch:59}]}};
+""" + functions + """
+const open=_buildHandVizPayload();
+renderer.data.capo=3;renderer.data.results[0].fret=3;
+const capo=_buildHandVizPayload();
+guitar=false;const nonGuitar=_buildHandVizPayload();
+guitar=true;renderer.data.fingered=false;
+const unFingered=_buildHandVizPayload();
+renderer.data.fingered=true;renderer.data.results=[];
+const empty=_buildHandVizPayload();
+_handVizLoadState='loading';const loading=_buildHandVizPayload();
+_handVizLoadState='load-failed';const failed=_buildHandVizPayload();
+console.log(JSON.stringify({open,capo,nonGuitar,unFingered,empty,loading,failed}));
+"""
+    result = subprocess.run(
+        [shutil.which("node") or "node", "--input-type=module", "-e", script],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    for label, fret in (("open", 0), ("capo", 3)):
+        assert data[label]["handPerformance"]["notes"] == [{"occurrenceId": "open"}]
+        assert data[label]["frames"][0]["finger"] == "open"
+        assert data[label]["frames"][0]["fret"] == fret
+        assert data[label]["frames"][0]["duration_sec"] == 1
+        assert data[label]["fretboard"]["capo"] == fret
+    for label, reason in (
+        ("nonGuitar", "staff-only"), ("unFingered", "staff-only"), ("empty", "empty-track"),
+        ("loading", "loading"), ("failed", "load-failed"),
+    ):
+        assert data[label]["frames"] == []
+        assert data[label]["meta"]["fingered"] is False
+        assert data[label]["meta"]["empty_reason"] == reason
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")

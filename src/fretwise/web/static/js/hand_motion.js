@@ -180,6 +180,30 @@ function spreadSameFretContacts(byFinger, geometry, fail) {
   }
 }
 
+function canKeepStationaryContact(previous, next, occupied, releaseNoteIds, rootFrames, fallbackX) {
+  // The gap is a geometric hold only. Note/execution timestamps and attacks
+  // remain authoritative for sound, including a computed dampingAtTick.
+  if (!previous.noteIds.length || !next.noteIds.length
+      || previous.noteIds.some(id => releaseNoteIds.has(id))
+      || ["hammer_on", "pull_off", "tapping"].includes(next.attackKind)) return false;
+  const gap = {on: previous.end, end: next.on};
+  // A stationary preference must not force an old fret under a shifting hand.
+  // Mandatory sustains still retain their normal contact/rig diagnostics.
+  const anchorX = rootAt(rootFrames, previous.on, fallbackX);
+  const rootTimes = [previous.end, next.on,
+    ...rootFrames.filter(frame => frame.on > previous.on && frame.on < next.on)
+      .map(frame => frame.on)];
+  if (rootTimes.some(sec => Math.abs(rootAt(rootFrames, sec, fallbackX) - anchorX) > 1e-9)) {
+    return false;
+  }
+  return !occupied.some(other => overlapping(gap, other)
+    && !other.noteIds.some(id => previous.noteIds.includes(id) || next.noteIds.includes(id))
+    && (other.stringNo === previous.stringNo || other.finger === previous.finger
+      // Do not add optional contacts to an already occupied same-fret row.
+      // Required simultaneous contacts still use the regular spacing checks.
+      || other.fretAbs === previous.fretAbs));
+}
+
 /** Linear, clamped absolute-tick expression curve, without spline overshoot. */
 export function sampleCurve(curve, tick) {
   const points = curve?.points;
@@ -280,11 +304,11 @@ export function compilePerformance(performance, {playbackRate = 1, rigRevision =
     }
     const contact = {id: `contact:${note.occurrenceId}`, noteIds: [note.occurrenceId],
       finger: f.finger, stringNo: f.stringNo, fretAbs: f.fretAbs, on, end,
-      target: geometry.target(f), expressionIds: note.expressionIds || [],
+      target: geometry.target(f), expressionIds: [...(note.expressionIds || [])],
       attackKind: execution?.attackKind || "pick", execution};
     byFinger[f.finger].push(contact);
-    events.push({kind: "pressReady", sec: on, noteIds: contact.noteIds, contactId: contact.id},
-      {kind: "contactEnd", sec: end, noteIds: contact.noteIds, contactId: contact.id});
+    events.push({kind: "pressReady", sec: on, noteIds: [...contact.noteIds], contactId: contact.id},
+      {kind: "contactEnd", sec: end, noteIds: [...contact.noteIds], contactId: contact.id});
   }
   // Holds are explicit constraints; they never silently rewrite a fingering.
   for (const hold of performance.holds || []) {
@@ -343,12 +367,53 @@ export function compilePerformance(performance, {playbackRate = 1, rigRevision =
       contact.supportUntil = clock.tickToSeconds(to.onTick);
     }
   }
+  // Check optional stationary contacts against the requested hand positions
+  // before they can extend holds. The final palm trajectory below remains
+  // constrained by every retained contact and reports late shifts.
+  const stationaryRoots = [];
+  for (const onTick of [...new Set(notes.map(n => n.onTick))].sort((a, b) => a - b)) {
+    const group = notes.filter(n => n.onTick === onTick && FINGERS.includes(n.fingering.finger)
+      && !deadNoteIds.has(n.occurrenceId));
+    if (!group.length) continue;
+    const implied = group.map(n => Math.max(geometry.capo + 1,
+      n.fingering.fretAbs - FINGERS.indexOf(n.fingering.finger))).sort((a, b) => a - b);
+    const hints = group.map(n => n.fingering.handPositionHint).filter(finite).sort((a, b) => a - b);
+    // Imported source annotations may label every finger with its own fret.
+    // A hand-position hint is a preference, never a rigid translation: the
+    // complete chord must first fit the relative placement of all four fingers.
+    const preferred = hints.length ? hints[Math.floor(hints.length / 2)]
+      : implied[Math.floor(implied.length / 2)];
+    const position = clamp(preferred, implied[0], implied.at(-1));
+    const x = geometry.target({fretAbs: position, stringNo: 3})[0];
+    const on = clock.tickToSeconds(onTick);
+    if (stationaryRoots.at(-1)?.x === x) continue;
+    const previous = stationaryRoots.at(-1);
+    stationaryRoots.push({on, start: Math.max(startSec, previous?.on ?? startSec,
+      on - (0.10 + Math.abs(x - (previous?.x ?? x)) / .5) * playbackRate), x});
+  }
+  // Keep source intervals separate from the optional geometric bridges below.
+  // Open/dead notes also reserve their string although they have no press.
+  const occupied = [
+    ...notes.map(note => ({...note.fingering, noteIds: [note.occurrenceId],
+      on: clock.tickToSeconds(note.onTick),
+      end: clock.tickToSeconds(note.fingering.finger === "open" ? note.soundEndTick
+        : executions.get(note.occurrenceId)?.sustainRequiredUntilTick ?? note.soundEndTick)})),
+    ...FINGERS.flatMap(finger => byFinger[finger].map(contact => ({...contact}))),
+  ];
+  const releaseNoteIds = new Set(expressions.flatMap(expression =>
+    ["staccato", "bend", "vibrato", "slide"].includes(expression.kind)
+      ? expression.noteIds || []
+      : expression.kind === "let_ring"
+        ? (expression.noteIds || []).filter(id => finite(executions.get(id)?.dampingAtTick))
+      : expression.kind === "pull_off" ? [expression.fromId] : []));
   for (const finger of FINGERS) {
     const sorted = byFinger[finger].sort((a, b) => a.on - b.on || a.id.localeCompare(b.id));
     const merged = [];
     for (const contact of sorted) {
       const prev = merged.at(-1);
-      if (prev && sameContact(prev, contact) && contact.on <= prev.end + 1e-7) {
+      if (prev && sameContact(prev, contact) && (contact.on <= prev.end + 1e-7
+          || canKeepStationaryContact(prev, contact, occupied, releaseNoteIds,
+            stationaryRoots, geometry.fretX(3)))) {
         prev.end = Math.max(prev.end, contact.end);
         prev.noteIds.push(...contact.noteIds); prev.expressionIds.push(...contact.expressionIds);
       } else merged.push(contact);
@@ -437,7 +502,7 @@ export function compilePerformance(performance, {playbackRate = 1, rigRevision =
   if ((performance.barres || []).length) {
     diagnostics.push(diagnostic("BARRE_SURFACE_UNQUALIFIED", "Barrés conservés ; contact surfacique complet non qualifié."));
   }
-  const key = stableKey({performance, playbackRate, rigRevision, planner: 3});
+  const key = stableKey({performance, playbackRate, rigRevision, planner: 4});
   return {schemaVersion: "1.0", key, performance, playbackRate, clock, geometry,
     byFinger, expressions, details, diagnostics, invalid, events: events.sort((a, b) => a.sec - b.sec),
     rootFrames, startSec, endSec, status: invalid.length ? "partial" : "illustrative"};

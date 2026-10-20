@@ -103,10 +103,12 @@
         ? data.handPerformance : adaptLegacyFrames(data);
     }
 
-    function hasNoFingering(data, performanceData) {
+    function hasNoPlayableNotes(data, performanceData) {
       if (data?.meta?.fingered === false) return true;
       const notes = performanceData?.notes || [];
-      return !notes.some((note) => note?.fingering?.finger !== 'open' && note?.fingering?.fretAbs > 0);
+      // Open strings still carry playable notes and visible string motion.
+      // Empty/loading payloads keep clearing the previous performance.
+      return notes.length === 0;
     }
 
     async function installData(data) {
@@ -126,7 +128,7 @@
       }
       const performanceData = handPerformanceFor(data);
       currentPerformance = performanceData;
-      if (!performanceData || hasNoFingering(data, performanceData)) {
+      if (!performanceData || hasNoPlayableNotes(data, performanceData)) {
         renderer.clearPerformance('Aucun doigté pour cette piste');
         handStatus('Aucun doigté pour cette piste.');
         return;

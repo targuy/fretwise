@@ -113,7 +113,8 @@ def test_repeated_contact_after_rest_gets_full_approach_window() -> None:
     """Same fret after a gap still moves from rest; do not cram it into 65 ms."""
     result = run_js("""
 const plan=compilePerformance(performance([
-  note('first','pinky',2,5,0,960),note('again','pinky',2,5,2880,3840)]));
+  note('first','pinky',2,5,0,960),note('again','pinky',2,5,2880,3840)],
+  [{id:'release',kind:'staccato',noteIds:['first'],startTick:0,endTick:960}]));
 const second=plan.byFinger.pinky[1];
 const length=Math.hypot(...second.from.map((x,i)=>x-second.target[i]));
 console.log(JSON.stringify({duration:second.on-second.prepareStart,length,

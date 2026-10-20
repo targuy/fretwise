@@ -4796,16 +4796,9 @@ function _buildHandVizPayload() {
   }
   const results = renderer.data.results;
   if (results.length === 0) return _emptyHandVizPayload('empty-track');
-  // Staff-only / vocal tracks carry note results but no fretted fingering
-  // (every result is an open string or has no finger / non-positive fret).
-  // Treat that as "no fingering" so the hand panel degrades gracefully.
-  const hasFretted = results.some((r) => {
-    const finger = String(r.finger || 'open');
-    const fret = Number.parseInt(r.fret, 10);
-    return finger !== 'open' && !finger.endsWith('OPEN')
-      && Number.isFinite(fret) && fret > 0;
-  });
-  if (!hasFretted || renderer.data.fingered === false) {
+  // Track metadata distinguishes staff-only parts from playable guitar parts.
+  // A guitar passage made entirely of open strings still needs its 3D payload.
+  if (!_isCurrentTrackGuitar() || renderer.data.fingered === false) {
     return _emptyHandVizPayload('staff-only');
   }
   const tempo = renderer.data.tempo || 120;
