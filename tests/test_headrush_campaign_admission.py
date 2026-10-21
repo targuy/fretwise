@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import pytest
 
+from fretwise.rig_research import campaign_admission
 from fretwise.rig_research.campaign_admission import (
     ADMISSIONS_PATH,
     CAMPAIGN_SCHEMA,
@@ -452,6 +453,145 @@ def test_campaign_snapshot_unlisted_state_refuses(
         campaign_snapshot(record, archive, "#t A", suffix="-saved.json")
 
 
+@pytest.mark.parametrize("name", ["blocks-api.json", "T01-result.json", "T02-result.json"])
+def test_campaign_snapshot_changed_dependency_refuses_before_replay(
+    admitted: tuple[Path, Path], archive: Path, name: str
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+    target = archive / name
+    # Same size: SHA256 must be checked independently of byte length.
+    original = target.read_bytes()
+    target.write_bytes(original.replace(b"Amp", b"Xmp") if b"Amp" in original else
+                       original.replace(b"guid-", b"evil-"))
+    assert target.stat().st_size == len(original)
+    assert target.read_bytes() != original
+
+    with pytest.raises(CampaignError, match="modifié depuis l'admission"):
+        campaign_snapshot(record, archive, "#t A")
+
+
+@pytest.mark.parametrize(
+    "name", ["blocks-api.json", "T01-result.json", "T02-result.json", "T01-reloaded.json"]
+)
+def test_campaign_snapshot_missing_dependency_refuses(
+    admitted: tuple[Path, Path], archive: Path, name: str
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+    (archive / name).unlink()
+
+    with pytest.raises(CampaignError, match="de campagne absent"):
+        campaign_snapshot(record, archive, "#t A")
+
+
+@pytest.mark.parametrize("name", ["blocks-api.json", "T01-result.json", "T01-reloaded.json"])
+def test_campaign_snapshot_unlisted_dependency_refuses(
+    admitted: tuple[Path, Path], archive: Path, name: str
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+    record["files"] = [row for row in cast(list[dict[str, object]], record["files"])
+                       if row["name"] != name]
+
+    with pytest.raises(CampaignError, match="non listé dans l'admission"):
+        campaign_snapshot(record, archive, "#t A")
+
+
+def test_campaign_snapshot_added_result_cannot_redirect_mapping(
+    admitted: tuple[Path, Path], archive: Path
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+    _write(archive / "A00-result.json", {"id": "guid-a"})
+    _write(archive / "A00-reloaded.json", _state("guid-a", "wrong", 99))
+
+    with pytest.raises(CampaignError, match="Résultat non listé dans l'admission"):
+        campaign_snapshot(record, archive, "#t A")
+
+
+@pytest.mark.parametrize("dependency", ["blocks-api.json", "T01-reloaded.json"])
+def test_campaign_snapshot_authenticates_size_as_well_as_hash(
+    admitted: tuple[Path, Path], archive: Path, dependency: str
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+    entry = next(row for row in cast(list[dict[str, object]], record["files"])
+                 if row["name"] == dependency)
+    entry["bytes"] = int(cast(int, entry["bytes"])) + 1
+
+    with pytest.raises(CampaignError, match="modifié depuis l'admission"):
+        campaign_snapshot(record, archive, "#t A")
+
+
+@pytest.mark.parametrize("selector", ["../outside.json", "/outside.json", "C:/outside.json",
+                                     "C:outside.json", "sub/../blocks-api.json",
+                                     "./blocks-api.json", "sub//blocks-api.json",
+                                     "sub\\blocks-api.json", "sub/.. /blocks-api.json",
+                                     "sub./blocks-api.json", "blocks-api.json ", "x\x00.json"])
+def test_campaign_snapshot_catalog_path_escape_refuses(
+    admitted: tuple[Path, Path], archive: Path, selector: str
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+
+    with pytest.raises(CampaignError, match="Chemin d'archive"):
+        campaign_snapshot(record, archive, "#t A", blocks=selector)
+
+
+@pytest.mark.parametrize("suffix", ["/../../outside.json", "\\outside.json", ":outside.json", ""])
+def test_campaign_snapshot_state_suffix_cannot_choose_another_directory(
+    admitted: tuple[Path, Path], archive: Path, suffix: str
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+
+    with pytest.raises(CampaignError, match="Suffixe d'état"):
+        campaign_snapshot(record, archive, "#t A", suffix=suffix)
+
+
+def test_campaign_snapshot_decodes_the_authenticated_bytes_without_reopening(
+    admitted: tuple[Path, Path], archive: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+    original_read = campaign_admission.read_bounded
+    catalog_reads = 0
+
+    def read_then_replace(target: Path, limit: int) -> bytes:
+        nonlocal catalog_reads
+        raw = original_read(target, limit)
+        if target == archive / "blocks-api.json":
+            catalog_reads += 1
+            _write(target, {"ModuleTypes": ["", "Amp", "Wrong IR", "Wrong NAM"]})
+        return raw
+
+    monkeypatch.setattr(campaign_admission, "read_bounded", read_then_replace)
+
+    snapshot = campaign_snapshot(record, archive, "#t A")
+
+    assert catalog_reads == 1
+    assert [row.module_name for row in snapshot.occupied_slots] == ["Neural Amp Modeler", "IR"]
+
+
+def test_campaign_snapshot_catalog_symlink_refuses(
+    admitted: tuple[Path, Path], archive: Path, tmp_path: Path
+) -> None:
+    path, admissions = admitted
+    record = load_campaign(path, admissions_path=admissions)
+    target = archive / "blocks-api.json"
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(target.read_bytes())
+    target.unlink()
+    try:
+        target.symlink_to(outside)
+    except OSError:
+        pytest.skip("création de lien symbolique non autorisée sur cet hôte")
+
+    with pytest.raises(CampaignError, match="Chemin hors de l'archive"):
+        campaign_snapshot(record, archive, "#t A")
+
+
 def test_campaign_snapshot_duplicate_json_key_refuses(
     admitted: tuple[Path, Path], archive: Path
 ) -> None:
@@ -571,9 +711,12 @@ def test_validate_campaign_record_rejects_a_reversed_window(archive: Path) -> No
     assert validate_campaign_record(record) == ["window : fin antérieure au début"]
 
 
-def test_validate_campaign_record_rejects_an_absolute_file_path(archive: Path) -> None:
+@pytest.mark.parametrize("name", ["/etc/passwd", "C:/outside.json", "C:outside.json", "../x.json",
+                                "./x.json", "sub//x.json", "sub/../x.json", "x\\y.json",
+                                "sub/.. /x.json", "sub./x.json", " x.json ", "x\x00.json"])
+def test_validate_campaign_record_rejects_an_unsafe_file_path(archive: Path, name: str) -> None:
     record = build_campaign_record(archive, campaign_id="t-20261020")
-    cast(list[dict[str, object]], record["files"])[0]["name"] = "/etc/passwd"
+    cast(list[dict[str, object]], record["files"])[0]["name"] = name
 
     assert validate_campaign_record(record) == [
         "files[0].name : chemin répété ou non relatif"

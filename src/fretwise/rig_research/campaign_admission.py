@@ -30,7 +30,7 @@ import json
 import re
 from copy import deepcopy
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, cast
 
 from fretwise.devices.headrush_core.snapshot import RigSnapshot, capture_rig
@@ -103,7 +103,11 @@ def _integer(value: object, path: str, low: int, high: int) -> int:
 def _decode_state(path: Path) -> dict[str, object]:
     """Decode one archived whole-subtree dump with the strict document guards."""
     _safe(path)
-    raw = read_bounded(path, MAX_STATE_BYTES)
+    return _decode_state_bytes(read_bounded(path, MAX_STATE_BYTES), path.name)
+
+
+def _decode_state_bytes(raw: bytes, name: str) -> dict[str, object]:
+    """Decode the exact bytes just authenticated, without reopening the file."""
     try:
         value: object = json.loads(
             raw.decode("utf-8"),
@@ -111,9 +115,9 @@ def _decode_state(path: Path) -> dict[str, object]:
             parse_constant=_reject_constant,
         )
     except (ValueError, UnicodeError, RecursionError) as exc:
-        raise CampaignError(f"{path.name} : JSON invalide : {exc}") from exc
+        raise CampaignError(f"{name} : JSON invalide : {exc}") from exc
     if not isinstance(value, dict):
-        raise CampaignError(f"{path.name} : objet JSON attendu")
+        raise CampaignError(f"{name} : objet JSON attendu")
     return cast(dict[str, object], value)
 
 
@@ -140,6 +144,7 @@ def _archive_files(root: Path) -> list[Path]:
             continue
         if path.is_symlink():
             raise CampaignError(f"Lien symbolique dans l'archive : {path.name}")
+        _safe(path)
         if path.is_file():
             found.append(path)
     if not found:
@@ -157,8 +162,39 @@ def _digest(path: Path) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
-def _document(root: Path, name: str) -> dict[str, object]:
+def _relative_name(name: str) -> bool:
+    """Accept canonical archive paths on both Windows and POSIX hosts."""
+    return (
+        bool(name)
+        and not PureWindowsPath(name).drive
+        and "\\" not in name
+        and ":" not in name
+        and not any(ord(char) < 32 for char in name)
+        and all(
+            part not in ("", ".", "..")
+            and part == part.strip()
+            and not part.endswith(".")
+            for part in name.split("/")
+        )
+    )
+
+
+def _archive_path(root: Path, name: str) -> Path:
+    """Keep every dependency inside the archive, without links or reparse points."""
+    if not _relative_name(name):
+        raise CampaignError(f"Chemin d'archive non relatif ou non canonique : {name}")
     path = root / name
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise CampaignError(f"Chemin hors de l'archive : {name}")
+    try:
+        _safe(path)
+    except ValueError as exc:
+        raise CampaignError(f"Chemin d'archive refusé : {name} : {exc}") from exc
+    return path
+
+
+def _document(root: Path, name: str) -> dict[str, object]:
+    path = _archive_path(root, name)
     if not path.is_file():
         raise CampaignError(f"Fichier de campagne absent : {name}")
     _safe(path)
@@ -365,7 +401,7 @@ def validate_campaign_record(document: object) -> list[str]:
         for index, raw in enumerate(cast(list[object], files)):
             entry = object_fields(raw, "name bytes sha256", f"files[{index}]")
             name = _text(entry["name"], f"files[{index}].name", 400)
-            if name in seen or name.startswith("/") or ".." in name.split("/") or "\\" in name:
+            if name in seen or name != entry["name"] or not _relative_name(name):
                 raise CampaignError(f"files[{index}].name : chemin répété ou non relatif")
             seen.add(name)
             _integer(entry["bytes"], f"files[{index}].bytes", 0, 1 << 34)
@@ -436,6 +472,9 @@ def verify_campaign_archive(record: dict[str, object], root: Path) -> dict[str, 
         byte and the archive holds nothing else. ``absent``, ``incomplete`` and
         ``mismatched`` are distinct outcomes, never merged into a failure flag.
     """
+    errors = validate_campaign_record(record)
+    if errors:
+        raise CampaignError("\n".join(errors))
     files = cast(list[dict[str, object]], record["files"])
     report: dict[str, object] = {
         "schemaVersion": "headrush.device-campaign-verification.v1",
@@ -454,7 +493,7 @@ def verify_campaign_archive(record: dict[str, object], root: Path) -> dict[str, 
     matched = cast(list[str], report["matched"])
     for entry in files:
         name = str(entry["name"])
-        path = root / name
+        path = _archive_path(root, name)
         if not path.is_file():
             cast(list[str], report["missing"]).append(name)
             continue
@@ -544,26 +583,29 @@ def campaign_snapshot(
     invented for an observation that happened in the past.
 
     Raises:
-        CampaignError: The named rig is absent from the record, or its archived
-            state file is missing or not listed in the admitted file table.
+        CampaignError: The named rig is absent, or a consumed result, state or
+            block catalog is missing, unlisted, changed or outside the archive.
+
+    The record must first be admitted with :func:`load_campaign`. Every consumed
+    dependency is then authenticated against its file table before decoding.
     """
+    errors = validate_campaign_record(record)
+    if errors:
+        raise CampaignError("\n".join(errors))
+    if not suffix or any(part in suffix for part in ("/", "\\", ":")):
+        raise CampaignError("Suffixe d'état : nom de fichier sans chemin requis")
     rows = {
         str(row["name"]): row for row in cast(list[dict[str, object]], record["rigs"])
     }
     if rig_name not in rows:
         raise CampaignError(f"Rig absent de la campagne : {rig_name}")
     listed = {str(entry["name"]): entry for entry in cast(list[dict[str, object]], record["files"])}
-    tag = _state_tag(root, rows[rig_name], suffix)
-    if tag not in listed:
-        raise CampaignError(f"État non listé dans l'admission : {tag}")
-    size, digest = _digest(root / tag)
-    if size != listed[tag]["bytes"] or digest != listed[tag]["sha256"]:
-        raise CampaignError(f"État modifié depuis l'admission : {tag}")
-    state = _decode_state(root / tag)
+    tag = _state_tag(root, listed, rows[rig_name], suffix)
+    state = _admitted_document(root, listed, tag, kind="État")
     device = cast(dict[str, object], record["device"])
     transport = ArchiveTransport(
         state,
-        blocks=_document(root, blocks) if blocks and (root / blocks).is_file() else None,
+        blocks=_admitted_document(root, listed, blocks) if blocks is not None else None,
         gui={
             "AppVersion": device["appVersion"],
             "DeviceName": device["deviceName"],
@@ -573,13 +615,47 @@ def campaign_snapshot(
     return capture_rig(transport, now=datetime.fromisoformat(str(window["completedAt"])))
 
 
-def _state_tag(root: Path, row: dict[str, object], suffix: str) -> str:
+def _admitted_document(
+    root: Path,
+    listed: dict[str, dict[str, object]],
+    name: str,
+    *,
+    kind: str = "Fichier",
+) -> dict[str, object]:
+    """Read once, authenticate size and SHA256, then decode those same bytes."""
+    path = _archive_path(root, name)
+    entry = listed.get(name)
+    if entry is None:
+        raise CampaignError(f"{kind} non listé dans l'admission : {name}")
+    if not path.is_file():
+        raise CampaignError(f"{kind} de campagne absent : {name}")
+    try:
+        raw = read_bounded(path, MAX_STATE_BYTES)
+    except (OSError, DossierError) as exc:
+        raise CampaignError(f"{kind} de campagne illisible : {name} : {exc}") from exc
+    if len(raw) != entry["bytes"] or hashlib.sha256(raw).hexdigest() != entry["sha256"]:
+        raise CampaignError(f"{kind} modifié depuis l'admission : {name}")
+    return _decode_state_bytes(raw, name)
+
+
+def _state_tag(
+    root: Path, listed: dict[str, dict[str, object]], row: dict[str, object], suffix: str
+) -> str:
     """Return the archived state file of one rig, matched through its result file."""
     identifier = str(row["rigId"])
-    for path in sorted(root.glob("*-result.json")):
-        result = _document(root, path.name)
+    names = sorted(name for name in listed if "/" not in name and name.endswith("-result.json"))
+    unlisted = {path.name for path in root.glob("*-result.json")} - set(names)
+    if unlisted:
+        raise CampaignError(f"Résultat non listé dans l'admission : {', '.join(sorted(unlisted))}")
+    matches: list[str] = []
+    for name in names:
+        result = _admitted_document(root, listed, name, kind="Résultat")
         if result.get("id") == identifier:
-            return path.name[: -len("-result.json")] + suffix
+            matches.append(name[: -len("-result.json")] + suffix)
+    if len(matches) > 1:
+        raise CampaignError(f"Résultat archivé ambigu pour le rig {identifier}")
+    if matches:
+        return matches[0]
     raise CampaignError(f"Aucun résultat archivé pour le rig {identifier}")
 
 
