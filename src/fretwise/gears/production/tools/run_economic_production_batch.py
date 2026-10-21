@@ -541,7 +541,7 @@ def parse_ollama_worker_pool(value, default_url, jobs, default_num_ctx):
         raise ValueError("--jobs must be 1 or greater.")
     spec = str(value or "").strip()
     default_url = normalize_ollama_generate_url(default_url)
-    if not spec:
+    if not any(part.strip() for part in spec.split(",")):
         return [
             OllamaWorkerSpec(
                 url=default_url,
@@ -578,9 +578,6 @@ def parse_ollama_worker_pool(value, default_url, jobs, default_num_ctx):
         return weighted
     if weighted:
         return weighted
-    if not unweighted:
-        return [default_url] * jobs
-
     return [copy.copy(unweighted[index % len(unweighted)]) for index in range(jobs)]
 
 
