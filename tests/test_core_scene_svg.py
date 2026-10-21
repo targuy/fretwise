@@ -2106,9 +2106,18 @@ def test_percussion_clef_collapses_drum_notes_into_staff_band() -> None:
     staff = scene.document_scene.pages[0].systems[0].staves[0]
     ys = _notehead_ys(staff)
     assert len(ys) == len(drum_keys)
-    # Heads must collapse into a tight band (no ledger-line explosion).  With an
-    # 8px staff spacing the staff is ~32px tall; allow a small margin for ledgers.
-    assert max(ys) - min(ys) <= 5 * 8.0
+    # Express the bound in the rendered staff's spaces: layout zoom changes
+    # pixels per space without changing the percussion instrument lanes.
+    lines = next(
+        recipe for recipe in staff.layer_groups[0].recipe_instances
+        if recipe.recipe_id == "staff_lines"
+    )
+    spacing = float(lines.params["spacing"])
+    staff_top = float(lines.params["y"])
+    assert spacing > 0
+    assert max(ys) - min(ys) <= 5 * spacing
+    assert min(ys) >= staff_top - spacing
+    assert max(ys) <= staff_top + 5 * spacing
 
 
 def test_percussion_clef_uses_x_noteheads_for_cymbals() -> None:

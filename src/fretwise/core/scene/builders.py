@@ -647,7 +647,9 @@ def layout_to_render_scene(
                                 diatonic_step=diatonic_step,
                                 key_altered=key_altered,
                             )
-                            if "muted" in techniques:
+                            # GM percussion numbers identify instruments, not pitches.
+                            # Their chromatic remainders must not create accidentals.
+                            if is_percussion or "muted" in techniques:
                                 accidental = None
                             elif (
                                 accidental is None
