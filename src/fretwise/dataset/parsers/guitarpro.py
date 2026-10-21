@@ -217,7 +217,9 @@ def _walk_legacy_measures(song: Any, track: Any) -> list[dict[str, Any]]:
 
                 normal_notes = [
                     n for n in notes_in_beat
-                    if getattr(n.type, "value", int(n.type)) == _NOTE_TYPE_NORMAL
+                    # PyGuitarPro NoteType is an Enum, not an int. A getattr
+                    # default is evaluated eagerly even when .value exists.
+                    if getattr(n.type, "value", n.type) == _NOTE_TYPE_NORMAL
                 ]
                 if not normal_notes:
                     beat_onset += beat_duration
