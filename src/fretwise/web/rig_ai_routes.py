@@ -78,7 +78,11 @@ def _generate_and_save(artist: str, title: str, guidance: str) -> dict[str, obje
         target = devices._rig_file(artist, title)
         before = _fingerprint(target)
         existing, _ = devices._read_rig(artist, title)
-        prompt = build_rig_prompt(artist, title, catalog, existing=existing, guidance=guidance)
+        inventory = devices._load_file_inventory(catalog)
+        prompt = build_rig_prompt(
+            artist, title, catalog, existing=existing, guidance=guidance,
+            file_inventory=inventory,
+        )
         result = generate(prompt)
         repaired = False
         for attempt in range(2):
@@ -88,6 +92,7 @@ def _generate_and_save(artist: str, title: str, guidance: str) -> dict[str, obje
                     catalog,
                     artist=artist,
                     title=title,
+                    file_inventory=inventory,
                 )
                 break
             except PromptError as exc:
@@ -132,8 +137,12 @@ def _generate_and_save(artist: str, title: str, guidance: str) -> dict[str, obje
             warnings.append(
                 "Aucune source vérifiée par la recherche API ; confiance documentaire inconnue."
             )
-        view = devices._rig_view(binding, catalog)
+        view = devices._rig_view(binding, catalog, file_inventory=inventory)
         with devices._rig_store_lock:
+            if devices._load_file_inventory(catalog) != inventory:
+                raise HTTPException(
+                    409, "Bibliothèque modifiée pendant la génération ; aucun rig enregistré."
+                )
             if _fingerprint(target) != before:
                 raise HTTPException(
                     409,
