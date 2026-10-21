@@ -1,5 +1,101 @@
 # HeadRush — suivi de réalisation et preuves
 
+## Suite de l'audit — rendu et couverture globale, 21 octobre 2026
+
+Branche `codex/fix-graphics-coverage-80`, issue de `cd13bb60`. Code et tests figés
+à `38b668dd` pour une nouvelle validation globale sous Pixi `dev`. Les seuils,
+les exclusions et le périmètre de mesure restent ceux de `pyproject.toml` ;
+aucune donnée de couverture de l'exécution précédente n'entre dans le résultat
+final de cette suite.
+
+### Corrections et nouveaux contrats vérifiés
+
+- Les deux échecs graphiques venaient d'oracles antérieurs au zoom central
+  ×1,25 : limite de percussion calculée avec 8 px fixes, référence multiline
+  à cinq systèmes au lieu de sept. Le zoom est déjà explicite dans
+  [defaults.yaml](../src/fretwise/config/defaults.yaml) (`standard_staff_spacing=10`),
+  introduit par `ccfb7753` ; cette configuration n'est pas modifiée. La borne
+  utilise maintenant l'espacement
+  réel de la portée. La référence multiline seule est actualisée après
+  comparaison visuelle : les vingt mesures restent présentes. De nouveaux
+  invariants vérifient positions relatives, absence de chevauchement et
+  conservation des notes/silences pour plusieurs espacements et largeurs.
+- Le rendu des percussions avait aussi un défaut réel : les identifiants GM
+  des cymbales produisaient des dièses chromatiques. Le correctif retire ces
+  accidentels uniquement en clé de percussion ; comparaison SVG avant/après :
+  deux glyphes retirés, notes, positions et durées conservées.
+- Les exports PDF sont ouverts et rasterisés dans les tests : dimensions et
+  pagination, silences, têtes ouvertes/pleines, points, articulations et
+  techniques guitare sont vérifiés sur de vrais documents locaux.
+- L'ingestion dataset GP3/4/5 évaluait `int(NoteType)` dans la valeur par défaut
+  de `getattr`, même lorsque `.value` existait. Suppression de cette évaluation
+  invalide ; des fichiers synthétiques réellement écrits puis relus vérifient
+  notes, accords et durées en GP3/4/5, ainsi que les doigtés en GP4/5. Le producteur
+  PyGuitarPro GP3 utilisé pour les tests ne sérialise pas ce dernier champ.
+  Autres formats et bridges sont couverts
+  par des invariants musicaux. La préservation PIMA depuis MusicXML n'est pas
+  annoncée : l'import music21 ne restitue pas ce texte dans les objets utilisés.
+- L'import de plusieurs versions d'une partition conservait en mémoire le
+  chemin déjà archivé après remplacement. L'index est maintenant actualisé ;
+  les deux ordres d'arrivée conservent la version la plus grande et archivent
+  les autres. L'import Markdown retire seulement les paires `**`, en préservant
+  les noms littéraux tels que `*NSYNC` et les astérisques terminaux.
+- Un pool de workers Ollama composé uniquement de séparateurs produisait des
+  chaînes au lieu de `OllamaWorkerSpec`. Cette entrée suit désormais la branche
+  par défaut typée. Les tests couvrent également décisions musicales, erreurs
+  fournisseur, reprise/checkpoints et artefacts persistés ; les fournisseurs
+  et Notion sont intégralement simulés, sans appel extérieur.
+
+**195 nouveaux cas de test** complètent le corpus. Les tests utilisent des
+partitions synthétiques, des répertoires temporaires et des frontières réseau
+factices. Les originaux personnels restent intacts. Aucun changement de
+l'interface M5, aucun accès HeadRush ni déploiement.
+
+Exemples de contrats : [géométrie du rendu](../tests/test_core_rendering_policy_regressions.py),
+[PDF vectoriel](../tests/test_core_pdf_contract_e2e.py),
+[export PDF guitare](../tests/test_export_pdf_performance_e2e.py),
+[round-trip Guitar Pro](../tests/test_dataset_guitarpro_coverage_contracts.py),
+[bibliothèque locale](../tests/test_partitions_workflow_contracts.py),
+[production avec fournisseurs factices](../tests/test_gears_production_workflows.py).
+
+### Validation globale de cette suite
+
+Préflight local sur application ASGI complète en profil serveur, modèles
+obligatoires : `/health/live`, `/health/ready` et `/api/runtime` répondent 200 ;
+ONNX Runtime CPU disponible, sorties MIDI désactivées, aucune connexion
+extérieure détectée. Dockerfile et Compose inspectés, aucun conteneur construit
+ou déployé. Ce contrôle local ne qualifie pas la configuration de production.
+
+**Suite et couverture globales conformes.** Exécution complète et indépendante
+sur `38b668dd` : **5 420 identités uniques, 5 404 réussis, 16 ignorés, aucun
+échec ni erreur**. Les résultats des quatre lots correspondent exactement au
+corpus collecté (214 fichiers), sans doublon ni omission. Les deux échecs
+graphiques historiques passent désormais dans cette suite complète.
+
+Couverture fraîche : **33 867 / 41 244 lignes, soit 82,113762 %**, sur les mêmes
+**287 fichiers source**. Le seuil de **80 % est conservé** ; combinaison, rapport
+JSON et contrôle du seuil terminent tous avec un code de sortie nul. Les
+configurations `pixi.toml`, `pixi.lock` et `pyproject.toml` sont identiques à
+`cd13bb60` : aucune exclusion ou réduction de périmètre ajoutée. Durée murale :
+1 032,281 s (environ 17 min 12 s).
+
+Les 699 fichiers d'entrée source/tests/configuration gardent leurs empreintes
+pendant l'exécution, ainsi que les 16 actifs locaux et leurs originaux. Aucune
+tentative de connexion extérieure détectée. Les 16 tests ignorés restent liés
+aux fixtures/corpus absents, au paramétrage vide et au privilège de lien
+symbolique indisponible ; ils ne sont pas présentés comme exécutés.
+
+Ruff conforme sur les nouveaux tests et correctifs vérifiés, mypy strict conforme
+sur les modules de bibliothèque modifiés. Comparaison statique globale avec
+`cd13bb60` : dette inchangée, **121 diagnostics Ruff et 1 416 diagnostics mypy**,
+aucun ajouté ni retiré. La conformité de la suite et de sa couverture ne signifie
+pas que cette dette statique globale est résolue.
+
+Preuves locales : `output/coverage-80-qa/final-execution.json`,
+`coverage-final.json`, `full-suite-final.xml`, `static-comparison.json` et
+`local-preflight.json`. Comparaisons visuelles :
+`output/graphics-fixes-20261021/`. Aucun accès au HeadRush, aucun déploiement.
+
 ## Corrections de l'audit du 21 octobre 2026 — logiciel uniquement
 
 Branche isolée `codex/fix-headrush-scenes-and-files`. L'état de travail antérieur
