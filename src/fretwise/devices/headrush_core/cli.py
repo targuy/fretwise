@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from fretwise.devices.headrush_core.bindings import (
     BindingStore,
@@ -68,6 +69,29 @@ def _configure_stdout() -> None:
             reconfigure(encoding="utf-8", errors="replace")
         except (ValueError, OSError):  # already detached, or not a real console
             pass
+
+
+def _add_inventory_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--file-inventory",
+        type=Path,
+        default=None,
+        metavar="FICHIER",
+        help=(
+            "inventaire headrush.file-inventory.v1 de cet appareil ; exige des que "
+            "des blocs selectionnent une capture NAM, un clone ou une IR"
+        ),
+    )
+
+
+def _load_inventory(path: Path | None) -> dict[str, Any] | None:
+    """Read a file inventory, or return None when the caller supplied none."""
+    if path is None:
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"{path} ne contient pas un objet JSON")
+    return payload
 
 
 def _add_host_argument(parser: argparse.ArgumentParser) -> None:
@@ -337,6 +361,7 @@ def plan_main(argv: list[str] | None = None) -> int:
         help="catalogue à utiliser (défaut : le plus récent sous data/devices/headrush-core)",
     )
     parser.add_argument("--json", action="store_true", help="émettre le plan en JSON")
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
@@ -351,11 +376,12 @@ def plan_main(argv: list[str] | None = None) -> int:
     catalog = load_catalog(catalog_file)
     try:
         binding = load_binding(args.binding)
+        inventory = _load_inventory(args.file_inventory)
     except (PlanError, OSError, ValueError) as exc:
         print(f"erreur : {exc}")
         return 1
 
-    plan = build_plan(binding, catalog)
+    plan = build_plan(binding, catalog, file_inventory=inventory)
     if args.json:
         print(
             json.dumps(
@@ -409,6 +435,7 @@ def push_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--confirm", action="store_true", help="confirmation explicite (2/3)")
     parser.add_argument("--token", default=None, help="jeton du plan relu (verrou anti-course)")
     parser.add_argument("--save", action="store_true", help="appeler saveRig apres verification")
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
@@ -422,7 +449,10 @@ def push_main(argv: list[str] | None = None) -> int:
 
     catalog = load_catalog(catalog_file)
     try:
-        plan = build_plan(load_binding(args.binding), catalog)
+        plan = build_plan(
+            load_binding(args.binding), catalog,
+            file_inventory=_load_inventory(args.file_inventory),
+        )
     except (PlanError, OSError, ValueError) as exc:
         print(f"erreur : {exc}")
         return 1
@@ -494,6 +524,7 @@ def prompt_main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--existing", type=Path, default=None, help="binding a corriger plutot qu'a recreer"
     )
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
@@ -512,7 +543,8 @@ def prompt_main(argv: list[str] | None = None) -> int:
             existing = json.loads(args.existing.read_text(encoding="utf-8"))
         print(
             build_rig_prompt(
-                args.artist, args.title, catalog, existing=existing, guidance=args.guidance
+                args.artist, args.title, catalog, existing=existing, guidance=args.guidance,
+                file_inventory=_load_inventory(args.file_inventory),
             )
         )
         return 0
@@ -520,7 +552,8 @@ def prompt_main(argv: list[str] | None = None) -> int:
     raw = sys.stdin.read() if str(args.ingest) == "-" else args.ingest.read_text(encoding="utf-8")
     try:
         binding, warnings = parse_rig_response(
-            raw, catalog, artist=args.artist, title=args.title
+            raw, catalog, artist=args.artist, title=args.title,
+            file_inventory=_load_inventory(args.file_inventory),
         )
     except PromptError as exc:
         print(f"refuse : {exc}")
@@ -576,6 +609,7 @@ def provision_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--confirm", action="store_true", help="confirmation explicite")
     parser.add_argument("--pc", type=int, default=None, help="Program Change a assigner")
     parser.add_argument("--colour", type=int, default=-1, help="couleur du rig sur l'ecran")
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
@@ -590,10 +624,11 @@ def provision_main(argv: list[str] | None = None) -> int:
 
     try:
         document = load_binding(args.binding)
+        inventory = _load_inventory(args.file_inventory)
     except (PlanError, OSError, ValueError) as exc:
         print(f"erreur : {exc}")
         return 1
-    plan = build_plan(document, catalog)
+    plan = build_plan(document, catalog, file_inventory=inventory)
     if not plan.is_applicable:
         print(plan.render())
         return 2
@@ -639,6 +674,7 @@ def provision_main(argv: list[str] | None = None) -> int:
             confirm=args.confirm,
             program_change=args.pc,
             colour=args.colour,
+            file_inventory=inventory,
         )
     except DeviceError as exc:
         print(f"refuse : {exc}")

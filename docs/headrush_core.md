@@ -955,6 +955,19 @@ Le rig de production n'est créé qu'à la fin par `saveRigAs`, après validatio
 `FileMissing` + relecture des paramètres. Le CPU n'est mesurable qu'**après**
 chargement de la chaîne : la validation ne peut donc pas être un pré-vol.
 
+**FAIT — Sélection des captures NAM et des IR implémentée (21 octobre 2026).**
+Un sélecteur est un paramètre `object-meta` de `type: "string"` portant
+`x-options.fileType` et `x-options.startPath` — **le même `fileType` que
+`FileAccess.ls`**, donc l'inventaire et le sélecteur désignent les mêmes fichiers
+(9 : captures NAM ; 2 : réponses impulsionnelles ; 10 : clones d'ampli). La valeur
+écrite est relative à la racine : `"Impulse Responses/User/FenderTwin212.wav"`.
+Le binding `fretwise.device.binding.v2` les porte dans `blocks[].files`, séparé de
+`params` ; le fichier est écrit **avant** les réglages du bloc, puis
+`FileMissing` vidé par l'appareil sert de confirmation de chargement. Le niveau du
+rig est mis en sourdine pendant la séquence et rétabli à sa valeur exacte ensuite.
+Un chemin absent de l'inventaire fourni fait échouer le plan hors ligne.
+Contrat et limites : [plan de création de rigs](headrush_rig_creation_plan.md) §L2.
+
 **RECO — Trois verrous d'écriture indépendants**, chacun couvrant un mode d'échec
 distinct :
 1. variable d'environnement `FRETWISE_HEADRUSH_ALLOW_WRITE` — le script lancé par erreur ;

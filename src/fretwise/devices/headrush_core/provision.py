@@ -161,6 +161,7 @@ def provision_rig(
     program_change: int | None = None,
     colour: int = -1,
     write_enabled: bool | None = None,
+    file_inventory: dict[str, Any] | None = None,
     sandbox_name: str = SANDBOX_NAME,
     settle_s: float = 1.2,
     load_wait_s: float = 3.0,
@@ -178,6 +179,8 @@ def provision_rig(
         program_change: Program Change to assign, or ``None`` to leave it.
         colour: Rig colour on the screen, ``-1`` to keep the sandbox's.
         write_enabled: Lock 1 as an installation setting.
+        file_inventory: ``headrush.file-inventory.v1`` document of this device,
+            required as soon as a block selects a NAM, clone or IR file.
         sandbox_name: Rig a creation starts from.
         settle_s: Pause after each chain edit.
         load_wait_s: Pause after a rig load.
@@ -195,7 +198,7 @@ def provision_rig(
     if program_change is not None and not 0 <= program_change <= 127:
         raise WriteRefused(f"Program Change hors 0..127 : {program_change}")
 
-    plan: Plan = build_plan(document, catalog)
+    plan: Plan = build_plan(document, catalog, file_inventory=file_inventory)
     if not plan.is_applicable:
         raise WriteRefused("le plan porte des erreurs : " + " · ".join(plan.errors))
     # The cheap locks first: a refusal here must leave the loaded rig untouched.

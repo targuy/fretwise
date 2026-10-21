@@ -22,6 +22,10 @@ def _same_encoding(saved: ParamSchema, live: ParamSchema) -> bool:
         and saved.grid == live.grid
         and saved.unit_format == live.unit_format
         and saved.read_only == live.read_only
+        # A selector's browser filter and root decide which library a path names:
+        # a firmware that moved either one would select from somewhere else.
+        and saved.file_type == live.file_type
+        and saved.start_path == live.start_path
     )
 
 
@@ -32,8 +36,10 @@ def catalog_compatibility_errors(
 
     Check the product and every existing positional module id. New ids appended
     to the table are harmless. When a plan is supplied, also check the encoding
-    of each block parameter it will write. No firmware equality shortcut or
-    persistent compatibility cache is used: each application checks afresh.
+    of each block parameter it will write, file selectors included: their browser
+    filter and root must still match the catalog the paths were resolved against.
+    No firmware equality shortcut or persistent compatibility cache is used: each
+    application checks afresh.
     """
     try:
         product = transport.properties("/Evil/API/Rigs").get("product")
@@ -55,7 +61,7 @@ def catalog_compatibility_errors(
 
         errors: list[str] = []
         for step in plan.steps:
-            if step.kind != "put" or not step.path.startswith("/Evil/Engine/Patch/"):
+            if step.kind not in {"put", "file"} or not step.path.startswith("/Evil/Engine/Patch/"):
                 continue
             saved_block = catalog.block(step.path.rsplit("/", 1)[-1])
             meta = transport.meta(step.path)

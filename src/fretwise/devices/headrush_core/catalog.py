@@ -59,11 +59,28 @@ class ParamSchema:
     #: Enumeration labels, when the parameter is a named choice.
     options: tuple[str, ...] = ()
     read_only: bool = False
+    #: File-browser filter of a selector parameter (``x-options.fileType``), and
+    #: the library root its values are relative to (``x-options.startPath``).
+    #: The same filter number addresses ``FileAccess.ls``, so an inventory and a
+    #: selector speak of the same files: 9 is a NAM capture, 2 an impulse
+    #: response, 10 an amp clone.
+    file_type: int | None = None
+    start_path: str | None = None
 
     @property
     def is_enum(self) -> bool:
         """Return True when this parameter takes one of a fixed set of labels."""
         return bool(self.options)
+
+    @property
+    def is_file(self) -> bool:
+        """Return True when this parameter selects a file from the device library.
+
+        A selector is a ``string`` property whose ``x-options`` declare both the
+        browser filter and the root. Guessing from the name instead would let a
+        firmware rename point a write at the wrong property.
+        """
+        return self.type == "string" and self.file_type is not None and bool(self.start_path)
 
     @property
     def is_writable_safely(self) -> bool:
@@ -204,6 +221,8 @@ def _parse_param(name: str, schema: dict[str, Any], value: Any) -> ParamSchema:
         normalize_algo=_as_int(options.get("normalizeAlgo")),
         options=tuple(str(s) for s in strings) if isinstance(strings, list) else (),
         read_only=bool(schema.get("readOnly", False)),
+        file_type=_as_int(options.get("fileType")),
+        start_path=_as_str(options.get("startPath")),
     )
 
 
@@ -358,6 +377,8 @@ def load_catalog(path: Path) -> Catalog:
                 normalize_algo=p.get("normalize_algo"),
                 options=tuple(p.get("options", ())),
                 read_only=bool(p.get("read_only", False)),
+                file_type=_as_int(p.get("file_type")),
+                start_path=_as_str(p.get("start_path")),
             )
             for p in entry.get("params", [])
         )

@@ -270,15 +270,62 @@ def enum_label(param: ParamSchema, index: int) -> str:
     return param.options[index]
 
 
+#: Characters a library path may never carry. ``\\`` and the URL metacharacters
+#: would change which object a quoted request addresses; ``..`` is handled apart.
+_FORBIDDEN_IN_PATH = "\\%?#"
+
+#: Longest selector value accepted. Observed values are far shorter; the bound
+#: exists so a plan cannot carry an unbounded string to the device.
+MAX_FILE_PATH = 400
+
+
+def file_value(param: ParamSchema, value: Any) -> str:
+    """Validate a library path for a file selector and return it unchanged.
+
+    The device takes the path **relative to the selector's own root**, as in
+    ``"Impulse Responses/User/FenderTwin212.wav"``. Nothing here checks that the
+    file exists: presence is an inventory question, answered before a plan is
+    built, not a string-shape question.
+
+    Raises:
+        ParamError: The parameter is not a selector, or the path is not a bounded
+            relative path under the selector's declared root.
+    """
+    if not param.is_file:
+        raise ParamError(f"{param.name} is not a file selector")
+    if not isinstance(value, str) or not value.strip():
+        raise ParamError(f"{param.name} expects a library path, got {value!r}")
+    if len(value) > MAX_FILE_PATH:
+        raise ParamError(f"{param.name}: path longer than {MAX_FILE_PATH} characters")
+    if value != value.strip() or any(ord(c) < 32 for c in value):
+        raise ParamError(f"{param.name}: path carries padding or control characters")
+    if any(c in value for c in _FORBIDDEN_IN_PATH):
+        raise ParamError(
+            f"{param.name}: path may not contain any of {_FORBIDDEN_IN_PATH!r}"
+        )
+    segments = value.split("/")
+    if any(segment in {"", ".", ".."} for segment in segments):
+        raise ParamError(f"{param.name}: path has an empty or relative segment")
+    root = str(param.start_path)
+    if not value.startswith(root + "/"):
+        raise ParamError(
+            f"{param.name}: {value!r} is outside the selector's root {root!r}"
+        )
+    return value
+
+
 def device_value(param: ParamSchema, value: Any) -> Any:
     """Convert a sheet-level value into what a PUT body should carry.
 
-    Accepts a label for an enumerated parameter, a bool for a switch, and a
-    display-unit number for a continuous one.
+    Accepts a label for an enumerated parameter, a bool for a switch, a
+    display-unit number for a continuous one, and a library path for a file
+    selector.
 
     Raises:
         ParamError: The value does not fit the parameter's type.
     """
+    if param.is_file:
+        return file_value(param, value)
     if param.type == "boolean":
         if not isinstance(value, bool):
             raise ParamError(f"{param.name} expects a boolean, got {value!r}")

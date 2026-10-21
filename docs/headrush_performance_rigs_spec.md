@@ -73,11 +73,21 @@ Sources : [manuel 5.2, pp.11–14](https://cdn.inmusicbrands.com/Software/SGEE/5
 [p.63](https://cdn.inmusicbrands.com/Software/SGEE/52/HeadRush%20Core%20-%20User%20Guide%20-%20v5.2.0.pdf#page=63),
 [pp.71–72](https://cdn.inmusicbrands.com/Software/SGEE/52/HeadRush%20Core%20-%20User%20Guide%20-%20v5.2.0.pdf#page=71).
 
-**Limites de preuve.** Une scène momentanée, le rappel direct du deuxième état,
-la mémoire de l'alternance après un autre rappel et la portée exacte du contrôle
-Doubling avec plusieurs blocs restent à qualifier. Deux états par switch ne
-prouvent pas vingt scènes indépendamment adressables. Une queue préservée lors
-d'un bypass ne prouve rien pour un changement de preset ou de rig.
+**Limites de preuve.** Deux états par switch ne prouvent pas vingt scènes
+indépendamment adressables. Une queue préservée lors d'un bypass ne prouve rien
+pour un changement de preset ou de rig.
+
+**Mise à jour du 21 octobre 2026 — manuel v5.2.0 lu page par page.**
+La [fiche de faits](headrush_manual_5_2.md) remplace trois de ces inconnues par
+du texte constructeur daté, et en laisse les autres entières :
+
+| Point | État après lecture |
+|---|---|
+| Portée du Doubling avec plusieurs blocs | **Documenté**, p. 12 : `Doubling: A <Switch> B` pour un bloc doublé ; `Both: A-B-C-D` pour deux blocs sur voies scindées, en round-robin |
+| Second état d'une assignation | **Fonction officielle**, p. 33 (« + » à côté de `Switch State 1`), avec sa propre couleur de LED — mais son initialisation par l'API reste inconnue |
+| Scène momentanée | **Tranché autrement**, p. 32 : les trois réglages sont `Latch`, `Momnt` et `Scene` ; `Momnt` vise un paramètre, pas une scène, et désactive la fonction de maintien du bouton |
+| Rappel direct de l'état 2, mémoire de l'alternance | **Toujours inconnus** : le manuel décrit l'écran tactile, pas l'API |
+| Queues et NAM | **Durci**, p. 24 : les queues sont indisponibles au changement de rig dès qu'un bloc NAM, de quelque type, est présent ; le constructeur recommande lui-même le Switch Doubling pour les conserver entre deux captures |
 
 Le [playbook utilisateur](https://app.notion.com/p/HeadRush-Core-Playbook-son-monitoring-rigs-3ccd399a325b815fb32ad25d7b117140)
 sert de contexte d'usage. Le manuel versionné prime sur les formulations

@@ -7,7 +7,10 @@ from copy import deepcopy
 from dataclasses import asdict
 from typing import cast
 
-from fretwise.devices.headrush_core.binding_contract import validate_binding_document
+from fretwise.devices.headrush_core.binding_contract import (
+    BINDING_SCHEMA_VERSION,
+    validate_binding_document,
+)
 from fretwise.devices.headrush_core.catalog import Catalog, ParamSchema
 from fretwise.devices.headrush_core.params import ParamError, device_value, to_display
 from fretwise.devices.headrush_core.plan import Plan, build_plan
@@ -353,7 +356,7 @@ def _binding(
         entries.append({"module": module, "params": params})
     return (
         {
-            "schemaVersion": "fretwise.device.binding.v1",
+            "schemaVersion": BINDING_SCHEMA_VERSION,
             "device": {"deviceId": "headrush-core", "appVersion": catalog.app_version},
             "rig": {"name": name},
             "blocks": entries,

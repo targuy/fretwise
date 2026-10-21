@@ -118,7 +118,11 @@ def test_unwriteable_file_and_reversed_bound_controls_are_explained_not_offered(
     assert "ReverbFile" not in _module_line(prompt, "C-Verb")
     assert "Proximity" not in _module_line(prompt, "ReValver Cab")
     assert "`ReValver Cab.Proximity` (bornes inversées" in prompt
-    assert "ne charge pas de chemin de fichier" in prompt
+    # This catalog predates the selector metadata, so the prompt says so plainly
+    # instead of offering a file: the 5.1 artifact carries no fileType/startPath.
+    assert "`Neural Amp Modeler.LoadedClone` (chaîne non prise en charge" in prompt
+    assert "Aucun sélecteur de fichier n'est décrit par ce catalogue" in prompt
+    assert "Ne déclare pas de champ `files`" in prompt
     block = catalog.block("ReValver Cab")
     assert block is not None
     proximity = block.param("Proximity")
@@ -133,8 +137,10 @@ def test_example_preserves_binding_contract_and_imports_without_repair(
     example = json.loads(prompt.split("```json\n", 1)[1].split("\n```", 1)[0])
     assert set(example) == {
         "schemaVersion", "device", "rig", "song", "tone", "confidence", "sources", "blocks",
+        "scenes",
     }
     assert set(example["blocks"][0]) == {"module", "why", "params"}
+    assert set(example["scenes"][0]) == {"name", "why", "on", "off"}
     parsed, warnings = parse_rig_response(json.dumps(example), catalog)
     assert parsed == example
     assert warnings == []

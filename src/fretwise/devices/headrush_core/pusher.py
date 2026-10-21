@@ -41,13 +41,37 @@ from fretwise.devices.headrush_core.catalog import Catalog
 from fretwise.devices.headrush_core.client import DeviceError, DeviceWriteTransport
 from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.params import round_trip_error, to_display, within_grid
-from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan
+from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan, Step
+from fretwise.devices.headrush_core.scenes import (
+    FOOTSWITCH_PATH,
+    derived_properties,
+    unused_assignment_errors,
+)
 
 #: Environment variable that must be set for any write to happen.
 WRITE_ENV_VAR = "FRETWISE_HEADRUSH_ALLOW_WRITE"
 
 #: Objects the applier is allowed to write to. Anything else is a bug in a plan.
-_WRITABLE_ROOTS = ("/Evil/Engine/Patch/", "/Evil/API/Rigs", "/Evil/Engine/Tempo")
+#: ``FootSwitch`` holds the whole scene model and is part of the rig, so writing
+#: it needs the same locks as a parameter — and the neutrality check below, since
+#: a footswitch a musician assigned by hand must never be overwritten in silence.
+_WRITABLE_ROOTS = (
+    "/Evil/Engine/Patch/",
+    "/Evil/API/Rigs",
+    "/Evil/Engine/Tempo",
+    FOOTSWITCH_PATH,
+)
+
+#: Rig output object, muted while files load so a half-built chain never reaches
+#: a speaker at full level.
+_OUTPUT_PATH = "/Evil/Engine/Patch/Output"
+_RIG_VOLUME = "RigVolume"
+
+#: How long a file selection may take to load before the result is called
+#: uncertain. The device clears ``FileMissing`` when it has the file; observed
+#: loads settle in about two seconds.
+FILE_LOAD_TIMEOUT_S = 10.0
+FILE_POLL_S = 0.5
 
 
 class WriteRefused(DeviceError):
@@ -60,6 +84,10 @@ class DeviceBusy(DeviceError):
 
 class VerificationFailed(DeviceError):
     """A value read back does not match what was written."""
+
+
+class FileNotLoaded(DeviceError):
+    """A selected library file never reported as loaded; the result is uncertain."""
 
 
 @dataclass
@@ -237,6 +265,134 @@ def _verify_params(transport: DeviceWriteTransport, plan: Plan, catalog: Catalog
     return verified, mismatches
 
 
+def missing_property(selector: str) -> str:
+    """Return the ``FileMissing`` property that reports on one selector.
+
+    The device pairs the second channel's selector with the second flag:
+    ``LoadedClone`` with ``FileMissing``, ``LoadedClone2`` with ``FileMissing2``,
+    and the same for ``IR``/``IR2``.
+    """
+    return "FileMissing2" if selector.endswith("2") else "FileMissing"
+
+
+def _load_file(
+    transport: DeviceWriteTransport,
+    step: Step,
+    *,
+    timeout_s: float,
+    poll_s: float,
+) -> str:
+    """Write one selector and wait for the device to report the file as loaded.
+
+    Returns:
+        A description of the confirmed load.
+
+    Raises:
+        FileNotLoaded: The flag never cleared. The selector was written, so the
+            rig's state is uncertain: no retry is attempted here.
+    """
+    selector, path = next(iter(step.payload.items()))
+    flag = missing_property(selector)
+    transport.set_properties(step.path, {selector: path})
+    deadline = time.monotonic() + timeout_s
+    seen: object = None
+    while time.monotonic() < deadline:
+        time.sleep(poll_s)
+        current = transport.properties(step.path)
+        seen = current.get(flag)
+        if current.get(selector) == path and seen == "":
+            return f"{step.path.rsplit('/', 1)[-1]}.{selector} chargé : {path}"
+    raise FileNotLoaded(
+        f"{step.path.rsplit('/', 1)[-1]}.{selector} : {path!r} écrit, mais {flag} vaut "
+        f"{seen!r} après {timeout_s:g} s — fichier non chargé, état du rig incertain"
+    )
+
+
+def _check_scene_targets(transport: DeviceWriteTransport, plan: Plan) -> None:
+    """Refuse unless every footswitch a scene targets is free, or already itself.
+
+    The device offers no rollback and a hand-made assignment is real work, so an
+    occupied footswitch stops the write instead of being replaced. A re-push of
+    the same scene is not an overwrite: the properties already equal what the
+    plan would send, so it passes.
+
+    Raises:
+        WriteRefused: One target is in use by something else.
+    """
+    if not plan.scenes:
+        return
+    observed = transport.properties(FOOTSWITCH_PATH)
+    for scene in plan.scenes:
+        if all(observed.get(key) == value for key, value in scene.properties.items()):
+            continue
+        problems = unused_assignment_errors(scene.index, observed)
+        if problems:
+            raise WriteRefused(
+                f"bouton {scene.button} de la banque {scene.bank} (assignation "
+                f"{scene.index}) déjà occupé, scène {scene.label!r} non écrite : "
+                + " · ".join(problems)
+            )
+
+
+def _verify_scenes(transport: DeviceWriteTransport, plan: Plan) -> tuple[list[str], list[str]]:
+    """Read back every scene, comparing only what was written.
+
+    The device maintains three things by itself — the displayed label copied from
+    the user label, the colour it moves off ``-1``, and the per-slot effect names
+    mirroring the chain. They are reported as observations. Treating them as
+    expectations is exactly what made the 14 October trial call a successful write
+    a failure (docs/headrush_http_api.md §4.2).
+    """
+    if not plan.scenes:
+        return [], []
+    observed = transport.properties(FOOTSWITCH_PATH)
+    verified: list[str] = []
+    mismatches: list[str] = []
+    for scene in plan.scenes:
+        wrong = {
+            key: observed.get(key)
+            for key, value in scene.properties.items()
+            if observed.get(key) != value
+        }
+        if wrong:
+            mismatches.append(
+                f"scène {scene.index} {scene.label!r} : relu "
+                + ", ".join(f"{k}={v!r}" for k, v in sorted(wrong.items()))
+            )
+            continue
+        derived = {
+            key: observed[key] for key in sorted(derived_properties(scene.index)) if key in observed
+        }
+        label = derived.get(f"FootSwitchText{scene.index}")
+        colour = derived.get(f"FootSwitchColour{scene.index}")
+        verified.append(
+            f"scène {scene.index} {scene.label!r} (affiché {label!r}, couleur {colour!r})"
+        )
+    return verified, mismatches
+
+
+def _verify_files(transport: DeviceWriteTransport, plan: Plan) -> tuple[list[str], list[str]]:
+    """Read every selector back, including its loaded flag."""
+    verified: list[str] = []
+    mismatches: list[str] = []
+    for step in plan.steps:
+        if step.kind != "file":
+            continue
+        selector, path = next(iter(step.payload.items()))
+        actual = transport.properties(step.path)
+        block = step.path.rsplit("/", 1)[-1]
+        flag = missing_property(selector)
+        if actual.get(selector) != path:
+            mismatches.append(
+                f"{block}.{selector} : écrit {path!r}, relu {actual.get(selector)!r}"
+            )
+        elif actual.get(flag) != "":
+            mismatches.append(f"{block}.{selector} : {flag} vaut {actual.get(flag)!r}")
+        else:
+            verified.append(f"{block}.{selector}")
+    return verified, mismatches
+
+
 def apply_plan(
     plan: Plan,
     catalog: Catalog,
@@ -247,6 +403,8 @@ def apply_plan(
     confirm_token: str | None = None,
     save: bool = False,
     settle_s: float = 1.2,
+    file_timeout_s: float = FILE_LOAD_TIMEOUT_S,
+    file_poll_s: float = FILE_POLL_S,
     write_enabled: bool | None = None,
 ) -> ApplyReport:
     """Apply a plan to the device, or simulate it.
@@ -263,6 +421,8 @@ def apply_plan(
             not persist, so leaving this False means the change is live but
             temporary.
         settle_s: Pause after each chain edit, letting the engine rebuild.
+        file_timeout_s: How long one library selection may take to report loaded.
+        file_poll_s: Interval between reads of that flag.
         write_enabled: First lock as an installation setting; see
             :func:`write_allowed`.
 
@@ -272,6 +432,7 @@ def apply_plan(
     Raises:
         WriteRefused: A safety gate rejected the write.
         DeviceBusy: The instrument moved between planning and applying.
+        FileNotLoaded: A selected NAM, clone or IR never reported as loaded.
     """
     report = ApplyReport(dry_run=dry_run, rig_name=plan.rig_name)
 
@@ -288,6 +449,7 @@ def apply_plan(
         confirm_token=confirm_token,
         write_enabled=write_enabled,
     )
+    _check_scene_targets(transport, plan)
     before = device_token(transport)
 
     for step in plan.steps:
@@ -297,16 +459,44 @@ def apply_plan(
     if device_token(transport) != before:
         raise DeviceBusy("l'état de l'appareil a changé pendant les contrôles")
 
-    for step in plan.steps:
-        if step.kind == "method" and step.method:
-            transport.invoke(step.path, step.method, list(step.payload["arguments"]))
-            time.sleep(settle_s)
-        else:
-            transport.set_properties(step.path, step.payload)
-        report.applied.append(step.describe)
+    # Loading a capture rebuilds the chain under the musician's ears. Mute the rig
+    # output first and restore the exact previous level afterwards, whatever happens.
+    muted: float | None = None
+    if any(step.kind == "file" for step in plan.steps):
+        previous = transport.properties(_OUTPUT_PATH).get(_RIG_VOLUME)
+        if isinstance(previous, (int, float)) and not isinstance(previous, bool):
+            muted = float(previous)
+            transport.set_properties(_OUTPUT_PATH, {_RIG_VOLUME: 0.0})
+            report.applied.append(f"sourdine du rig (RigVolume {muted:.6f} -> 0)")
+
+    try:
+        for step in plan.steps:
+            if step.kind == "method" and step.method:
+                transport.invoke(step.path, step.method, list(step.payload["arguments"]))
+                time.sleep(settle_s)
+            elif step.kind == "file":
+                report.applied.append(
+                    _load_file(
+                        transport, step, timeout_s=file_timeout_s, poll_s=file_poll_s
+                    )
+                )
+                continue
+            else:
+                transport.set_properties(step.path, step.payload)
+            report.applied.append(step.describe)
+    finally:
+        if muted is not None:
+            transport.set_properties(_OUTPUT_PATH, {_RIG_VOLUME: muted})
+            report.applied.append(f"niveau du rig rétabli (RigVolume {muted:.6f})")
 
     report.mismatches.extend(_verify_chain(transport, plan, catalog))
     verified, mismatches = _verify_params(transport, plan, catalog)
+    report.verified.extend(verified)
+    report.mismatches.extend(mismatches)
+    verified, mismatches = _verify_files(transport, plan)
+    report.verified.extend(verified)
+    report.mismatches.extend(mismatches)
+    verified, mismatches = _verify_scenes(transport, plan)
     report.verified.extend(verified)
     report.mismatches.extend(mismatches)
 

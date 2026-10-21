@@ -440,3 +440,49 @@ L'API Python correspondante est `Workbench.import_tone3000_assets`. Elle n'est
 pas exposée par le dispatch HTTP : les chemins locaux ne deviennent pas un
 moyen de lire des fichiers à distance. Aucune installation NAM ni programmation
 de scène n'est ajoutée par cet import.
+
+### Admission d'une campagne d'écriture archivée
+
+`campaign-record` dérive le descripteur admissible d'un répertoire d'archive
+produit par des scripts d'opérateur, puis `campaign-verify` relit ce descripteur
+et réhache l'archive quand elle est encore là. Aucune des deux commandes ne
+contacte le Core.
+
+```powershell
+pixi run -e dev fretwise rig-workbench campaign-record --archive output/headrush-foot-bank-20261020 --id foot-bank-20261020 --output data/devices/headrush-core/campaigns/foot-bank-20261020.json
+pixi run -e dev fretwise rig-workbench campaign-verify --record data/devices/headrush-core/campaigns/foot-bank-20261020.json --archive output/headrush-foot-bank-20261020
+```
+
+`campaign-record` affiche l'empreinte **du fichier écrit**. Celle-ci doit être
+inscrite dans `src/fretwise/rig_research/campaign_admissions.json` après revue :
+`load_campaign` refuse tout descripteur dont les octets ne sont pas admis, et une
+réécriture équivalente mais réindentée est donc refusée aussi. Une archive ne peut
+pas s'admettre elle-même, puisque modifier un de ses octets change le descripteur.
+
+Le descripteur contient l'identité d'appareil et la fenêtre lues dans l'archive,
+un enregistrement par rig (nom, GUID, emplacement, Program Change, CPU relevée,
+sauvegarde, rechargement vérifié, NAM et IR sélectionnés), la carte du contrôleur
+externe, la taille et le SHA256 de **chaque** fichier de l'archive, les quatre
+drapeaux de qualification à faux et les limites obligatoires de la campagne.
+Les drapeaux et les limites ne peuvent pas être retirés : `validate_campaign_record`
+refuse un descripteur qui les modifie.
+
+`campaign-verify` distingue quatre résultats : `verified` (tous les octets
+concordent et l'archive ne contient rien d'autre), `mismatched`, `incomplete`
+(fichier manquant ou fichier ajouté) et `absent`. Une archive élaguée n'est jamais
+`verified` ; le descripteur reste admis, mais sa relecture d'octets devient
+impossible et doit être annoncée comme telle.
+
+`ArchiveTransport` rejoue un état archivé derrière le contrat lecture seule
+`DeviceTransport`, si bien que `capture_rig` reconstruit les instantanés avec le
+code déjà testé plutôt qu'un second interpréteur des mêmes octets. Un chemin absent
+rend une table vide, exactement comme un objet manquant : l'instantané obtenu est
+alors marqué `partial` au lieu d'être complété par des valeurs inventées. Toute
+méthode est refusée. `campaign_snapshot` horodate l'instantané avec le
+`completedAt` de la campagne, jamais avec la date du jour, et refuse un état qui
+n'est pas listé dans l'admission ou qui a changé depuis.
+
+`campaign_rig_resources` transforme ces instantanés en ressources `rigs` de
+provenance `device_read`, référencées `campaign:<id>:<nom du rig>`. Un rig décrit
+ainsi a été observé sur l'appareil : son résultat sonore, son comportement au pied
+et sa persistance au-delà du rechargement archivé restent non qualifiés.

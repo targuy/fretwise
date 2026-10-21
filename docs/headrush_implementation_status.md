@@ -1746,3 +1746,181 @@ les marqueurs d'appui et les seuls deltas admis. Journal SHA256
 `84e1f01359c30107436bae0599bba9ea9c6b82fb871789a0cb15d8b685968d3d`.
 Le bilan utilisateur est `scene6-observation/result.md` ; aucun test logiciel
 n'est présenté comme preuve audio ou matérielle universelle.
+
+## 9. Reprise du 21 octobre 2026
+
+### L1 — campagne du 20 octobre admise par ses octets
+
+Le journal s'arrêtait au 19 octobre alors qu'une campagne d'écriture réelle a eu
+lieu le 20. Ses artefacts vivent dans `output/headrush-foot-bank-20261020/`,
+répertoire **non versionné** : rien dans le dépôt n'en prouvait le contenu.
+Le lot L1 du [plan de création de rigs](headrush_rig_creation_plan.md) ferme cet
+écart sans rien revendiquer de plus.
+
+Ce que l'archive montre, désormais citable :
+**16 rigs `#foot …` créés, réglés, sauvegardés et vérifiés après rechargement**,
+dont **15 avec un NAM et un IR choisis parmi les fichiers déjà présents sur le
+Core**, Program Change 33–48 relus dans un M-Wave Chocolate (4 banques × 4 boutons).
+Appareil `HeadRush Core_3570`, produit `HV01`, firmware **5.2.0.2a405ee**.
+Fenêtre du 20 octobre 2026, 14:15:11 à 14:45:58 UTC. CPU ponctuelle de **20 % à
+70 %** selon le rig. `physicalFootswitchTested=false`, `audioQualified=false`
+dans le rapport de la campagne elle-même.
+
+Nouveau module [campaign_admission.py](../src/fretwise/rig_research/campaign_admission.py)
+et commandes `rig-workbench campaign-record` / `campaign-verify`, décrites dans le
+[guide de l'atelier](headrush_workbench.md#admission-dune-campagne-décriture-archivée).
+Descripteur : `data/devices/headrush-core/campaigns/foot-bank-20261020.json`,
+**147 fichiers** listés avec taille et SHA256, empreinte de fichier
+`2eeb361fde12e9b3005e73f4ea9242bf2fa2f3cca3fd14ba7dbbb240825448a1`, admise le
+21 octobre dans `campaign_admissions.json`. Vérification exécutée le même jour :
+**147/147 octets concordants**, zéro fichier manquant, modifié ou non listé.
+
+L'archive ne s'admet pas elle-même : son descripteur est épinglé dans une source
+revue, donc un octet modifié produit un descripteur qui n'est plus admis. Une
+réécriture équivalente mais réindentée est refusée au même titre.
+
+Les 16 états rechargés sont rejoués derrière le contrat lecture seule
+`DeviceTransport`, donc `capture_rig` les reconstruit avec le code déjà testé :
+**16 ressources `rigs` de capture `complete`**, provenance `device_read`,
+horodatées par le `completedAt` de la campagne et non par la date du jour.
+Exemple relu : `#foot Clean`, GUID `b5ee8593-08d6-4fbd-9254-62ac6695b2b2`, PC 33,
+chaîne `DynIII Comp` / `Neural Amp Modeler` / `IR` / `Spring Reverb`, CPU 61 %.
+Un état absent de l'admission, ou modifié depuis, est refusé avant tout usage.
+
+Les 16 rigs **ne sont pas** injectés dans `bindings.json` : ils ne viennent pas du
+chemin binding et leur nom n'a pas le préfixe `#FW - `, que `pusher` exige.
+Ils restent des ressources d'inventaire portant leur GUID.
+
+Validation : **37 tests** du module, Ruff et mypy strict conformes, **233 tests**
+avec les suites atelier/ressources/appareil adjacentes. Aucun accès réseau, aucune
+écriture, aucun chargement : les quatre drapeaux restent faux et le descripteur
+refuse de les lever. Admettre des archives ne qualifie rien — ni le pied, ni
+l'écoute, ni la persistance après redémarrage, ni l'origine des captures.
+
+La recette d'écriture que portent ces scripts jetables est reproduite au §1.1 du
+plan ; son portage dans `src/` est le lot L2, pas un acquis de cette admission.
+
+### L2 — sélecteurs NAM/IR dans le chemin de production
+
+Le lot L2 porte la recette admise au §9 précédent dans `src/`, sans l'élargir.
+**Logiciel livré, étape matérielle non autorisée et non exécutée.**
+
+Contrat de détection, pas de devinette de nom : un sélecteur est un paramètre
+`object-meta` de `type: "string"` portant `x-options.fileType` et
+`x-options.startPath`. `ParamSchema` les conserve (`file_type`, `start_path`,
+`is_file`) et le catalogue les sérialise ; un catalogue généré avant cette lecture
+n'expose donc aucun sélecteur et le plan le dit explicitement, en nommant
+`device_catalog_dump` comme correction.
+
+Chemin d'écriture :
+
+| Étape | Mécanisme livré |
+| --- | --- |
+| Déclaration | `fretwise.device.binding.v2`, nouveau champ `blocks[].files` ; v1 reste lisible mais refuse `files` plutôt que de les ignorer |
+| Valeur | `params.file_value` : seule porte par laquelle une chaîne devient écrivable ; racine du sélecteur obligatoire, segments vides/relatifs, `\`, `%`, `?`, `#`, caractères de contrôle et dépassement de 400 caractères refusés |
+| Présence | `plan.file_inventory_index` : le chemin doit figurer dans un inventaire `headrush.file-inventory.v1` **du même firmware**, sous le `fileType` du sélecteur ; sans inventaire, aucune sélection n'est planifiée |
+| Ordre | `Step(kind="file")` émis avant le PUT des paramètres du même bloc |
+| Confirmation | `pusher` écrit le sélecteur puis attend `FileMissing == ""` (10 s, sondage 0,5 s) ; un délai dépassé lève `FileNotLoaded` et déclare l'état incertain, sans réessai |
+| Sécurité d'écoute | `Output.RigVolume` mis à 0 avant la séquence et rétabli à sa valeur exacte dans un `finally`, y compris sur échec |
+| Relecture | chaque sélecteur est relu avec son indicateur ; `catalog_compatibility_errors` couvre désormais les pas `file` et compare `fileType`/`startPath` avant toute écriture |
+
+Côté prompt, `library_section` n'offre que les fichiers réellement listés par
+l'inventaire fourni, groupés par filtre, avec le nom exact de chaque sélecteur.
+Sans inventaire, le prompt interdit explicitement le champ `files`. Au-delà de
+500 chemins l'offre est **retirée** plutôt que tronquée : une liste coupée se lit
+comme une permission de deviner un nom. Les listes ne disent rien du rôle, de la
+qualité, de la calibration ni du coût de calcul d'une capture.
+
+Portée : `device_plan`, `device_push`, `device_provision` et `device_prompt`
+acceptent `--file-inventory`. L'interface web ne l'expose pas encore : un binding
+v2 qui sélectionne un fichier y est refusé avec le motif exact, en attendant que
+L3 fasse de l'inventaire une ressource stockée.
+
+Validation : **63 tests** du lot, **208** avec la suite appareil, Ruff et mypy
+strict conformes. Deux attentes de tests existants ont été corrigées par le
+changement de version (message de refus de `load_binding`, `sheet_schema` du
+sélecteur d'appareil, désormais lié à la constante). Les documents v1 des suites
+web/API restent valides tels quels et prouvent la compatibilité descendante.
+
+Rien de ce lot n'a touché un appareil. L'étape matérielle de sortie reste à
+autoriser séparément : régénérer le catalogue 5.2 par `device_catalog_dump`
+(lecture seule), relever un inventaire, puis créer un rig `#FW - ` avec une
+capture et une IR du Core, sauvegarder, recharger et mesurer la CPU.
+
+### Manuel v5.2.0 lu page par page — 21 octobre 2026
+
+Le musicien a fourni la [fiche Notion du manuel](https://app.notion.com/p/Manuel-headrush-3c6d399a325b81d68931ef179bd6a8df),
+qui pointe le guide officiel v5.2.0 et archive le 5.1.0. Le PDF est désormais
+versionné : `docs/HeadRush_Core_User_Guide_v5.2.0.pdf`, 12 468 324 octets,
+SHA256 `15ef7bcb8a5c60485c5fc63db6eb5db51536d748022cd2d6960225356fa0d206`,
+81 pages. Les citations des spécifications deviennent vérifiables hors ligne.
+Relevé complet : [faits et pages](headrush_manual_5_2.md).
+
+Ce que la lecture change, par ordre d'importance pour les lots restants :
+
+| Fait, avec sa page | Effet |
+| --- | --- |
+| Queues indisponibles au changement de rig dès qu'un bloc NAM est présent, quel qu'en soit le type (p. 24) | Les 15 rigs `#foot` à NAM coupent leurs queues à chaque appui du Chocolate. Rester dans le rig devient l'argument central des scènes |
+| Scènes 1–10 adressables en CC 21–30, banque A/B en CC 20 (pp. 71–72) | Le Chocolate peut rappeler des scènes sans changer de rig. L5 n'est plus « PC seulement » |
+| Une scène porte aussi un preset par bloc, `Doubling Switch`, `Path Switch`, 5 messages MIDI Out, couleur et nom (p. 33) | La surface réelle dépasse le bypass ; le schéma L4 doit nommer ces champs comme non compilés plutôt qu'inexistants |
+| Les dix cases d'assignation sont les **deux banques** de cinq boutons (p. 32) | Ancre l'adressage `N = 1..10` au couple (banque, bouton) ; cohérent avec SCENE 6 relevée en banque B |
+| Second état : fonction officielle, bouton « + » à côté de `Switch State 1` (p. 33) | La bascule à deux états cesse d'être une hypothèse ; son initialisation par l'API reste inconnue |
+| `Doubling: A <Switch> B` et `Both: A-B-C-D` en round-robin (p. 12) | Règle l'inconnue « portée du Doubling avec plusieurs blocs » de la spécification |
+| Budget NAM : 2 A2 Full, 4 A2 Lite par Doubling sur 2 blocs, 1 A1 ; bascule Lite forcée au-delà de 2 captures ou si un effet stéréo précède 2 blocs NAM séparés (p. 24) | Le contrôle L3 compte les captures chargées, pas les blocs, et doit regarder l'ordre de la chaîne |
+| Chaque bloc expose `Output Gain` −12 à +12 dB sur sa seconde page (p. 28) | Donne au « solo plus fort » son levier documenté, distinct du drive |
+| Les cinq appuis simples sont libres ; ce sont les maintiens et les paires qui sont réservés (pp. 29, 32) | La réservation du bouton 5 par `design.py` n'est pas une contrainte matérielle |
+| Hardware Assign fait partie du rig et exige une sauvegarde (p. 31) | Confirme le `scope: "rig"` du compilateur |
+| Blocs 1–14 en CC 75–88 (pp. 71–72) | Confirme `CC_BYPASS_BASE = 74` sur le firmware courant, et non plus seulement sur le 5.1 |
+
+Ce que la lecture ne change pas : le manuel décrit l'écran tactile, pas l'API
+HTTP locale. `createNewSceneState`, le rappel direct de l'état 2, la mémoire de
+l'alternance, la correspondance exacte des index 1..10 avec les banques, la
+charge DSP et les transitions audio restent à qualifier sur l'appareil. Aucune
+capacité n'est déclarée acquise par cette lecture, et les quatre drapeaux restent
+faux. Aucun appareil n'a été contacté : un téléchargement et une lecture locale.
+
+### Correction : l'API HTTP n'est pas une inconnue — 21 octobre 2026
+
+Le musicien a relevé que l'API HTTP est déjà utilisée par le code. Exploration
+faite, et elle corrige une prudence excessive de la section précédente. Carte
+complète : [surface HTTP exercée](headrush_http_api.md).
+
+Ce qui est **réellement exercé**, journaux d'opérations à l'appui :
+
+- six points d'entrée : `subtree`, `object-meta`, `object-properties` en GET et en
+  **PUT**, `object-method` en POST, et `/files/` ; aucune authentification, aucun
+  WebSocket dans le code ;
+- méthodes acquittées : `loadRigConfirm`, `saveRig`, `saveRigAs`,
+  **`makeNewRigConfirm(-1)`**, `setModuleTypeInternal`,
+  **`loadBlockPreset(["Amp", "+64 Black Lux Vib", 0])`** et `FileAccess.ls` ;
+- **902 mutations réelles** sur les trois campagnes d'opérateur
+  (344 + 333 + 225), chacune suivie d'une relecture des clés écrites.
+
+Le point décisif pour le lot L4 : **les écritures `/Evil/Engine/FootSwitch` sont
+déjà faites, des deux manières.**
+
+1. **102 écritures Latch vérifiées** le 20 octobre, campagne `mam-bank` :
+   `Module{N}` par nom de bloc, `Operation{N}`, `ModeNew{N}=0`, pour 34 assignations
+   sur 11 rigs. 102 intentions, 102 retours, zéro échec.
+2. **Une écriture de scènes réussie** le 14 octobre, essai v2. Le diff des deux
+   relectures qui l'encadrent montre `ModeNew1/2 = 2` (mode `Scene`),
+   `Scene1_3_Mode = 2`, `Scene2_3_Mode = 1`, et les deux libellés `FW QA OFF` /
+   `FW QA ON` posés sur les assignations **1 et 2**.
+
+L'essai v2 a pourtant conclu `configuration_or_readback_failed` et `unknown`. La
+cause est son **contrat de relecture**, pas l'appareil : l'état attendu ignorait
+ce que l'appareil dérive seul — `FootSwitchText{N}` recopié depuis
+`UserFootSwitchText{N}`, la couleur passée de `-1` à `1`, plus `dirty` et la CPU
+(33 → 38 %). `core_ops.put`, qui ne compare que les clés écrites, a réussi 102 fois
+là où le moteur strict s'est arrêté. `native_application.py` encode déjà la leçon.
+
+Conséquences portées dans le plan : L4 devient un travail de contrat de relecture
+et non une expérience d'écriture à inventer ; L6 se réduit, le chargement de
+preset étant acquis et seul `Scene{N}Slot{M}Preset` restant inconnu ; L1 gagne un
+prolongement, l'admission des archives `mam-bank-20261020` et `nam-bank-20261019`,
+d'où viennent ces preuves et qui ne sont **pas encore scellées**.
+
+Restent inconnus, et la liste est maintenant courte : `createNewSceneState`,
+`Scene{N}Slot{M}Preset`, le Doubling et le Path d'une scène, le rappel direct de
+l'état 2, la mémoire de l'alternance, la correspondance exacte des index 1..10
+avec les banques, la charge DSP soutenue et les transitions audio mesurées.
