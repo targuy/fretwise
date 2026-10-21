@@ -87,9 +87,11 @@ def _scene_rules() -> str:
     """Describe what a scene is on this device and what FretWise compiles of it."""
     return f"""### Scènes au pied
 
-Une scène, c'est **un appui qui met plusieurs blocs dans l'état voulu**. Elle sert
-à tenir un couplet, un refrain et un solo dans le même rig, sans changer de rig —
-donc sans couper les queues de delay et de réverbération.
+Une scène décrit **l'état visé de plusieurs blocs pour un rappel au pied**. Elle
+sert à tenir un couplet, un refrain et un solo dans le même rig. Le rappel
+physique répété reste à qualifier sur l'appareil. La continuité des
+queues de delay et de réverbération reste à qualifier à l'écoute sur l'appareil ;
+ne promets aucune transition sans coupure sur la seule base de ces états.
 
 Déclare-les dans `scenes`, à la racine du document :
 
@@ -108,18 +110,24 @@ Règles de compilation :
 2. **Un module non listé n'est pas touché** par la scène : c'est le `No Change` de
    l'appareil. Conséquence à ne pas rater — **tout module qu'une scène modifie doit
    apparaître dans toutes les autres**, sinon le retour au couplet laisse traîner le
-   delay du solo. Inutile en revanche de lister les blocs qu'aucune scène ne touche
-   (ampli, baffle, réverbération de fond).
+   delay du solo. Une omission de ce type fait rejeter le document : aucun état
+   n'est complété silencieusement. Inutile en revanche de lister les blocs
+   qu'aucune scène ne touche (ampli, baffle, réverbération de fond).
 3. Un même module ne peut pas être à la fois dans `on` et dans `off`.
 4. Une scène doit changer au moins un bloc.
 5. `name` est le texte lu sur la bande de boutons : au plus {MAX_LABEL} caractères,
    et viser court (« Couplet », « Solo », « Clean »).
-6. Au plus {MAX_SCENES} scènes. Les cinq premières tiennent sur la banque A ;
-   au-delà il faut maintenir le bouton 1 pour changer de banque en pleine chanson,
-   ce qui est un geste de plus. **Reste à cinq** sauf raison musicale explicite.
-7. L'état de départ du rig reste celui des `params` (`On` de chaque bloc) : la
-   première scène doit correspondre à ce son de base, pour qu'un retour au couplet
-   soit possible.
+6. Au plus {MAX_SCENES} scènes. La proposition de disposition suppose **Stomp** :
+   cinq accès par banque, maintien du bouton 1 pour changer de banque. L'ordre
+   exact assignation/banque/bouton reste **non qualifié**, pas une consigne d'appui.
+   En **Hybrid**, seuls les trois boutons centraux sont disponibles : ne présente
+   pas cette disposition Stomp comme directement jouable en Hybrid. FretWise ne
+   vérifie ni ne change le mode global. **Reste à cinq** sauf raison musicale.
+7. Déclare un booléen `params.On` **explicite pour chaque module piloté par les
+   scènes**. La première scène doit correspondre exactement à ces états de
+   départ : toute omission ou contradiction fait rejeter le document. Les
+   paramètres omis conservent leur état courant ; aucun défaut catalogue n'est
+   supposé pour inventer le son de base.
 
 Conception musicale attendue :
 
@@ -212,9 +220,10 @@ def build_rig_prompt(
         "3. Respecte le profil de placement ci-dessous et les limites de l'importeur. "
         "Les captures NAM et les IR se déclarent dans `files`, et uniquement parmi les "
         "chemins énumérés plus bas : sans cet inventaire, aucun fichier ne peut être choisi. "
-        "Les scènes et le routage parallèle ne sont pas décrits par ce binding. Scènes, "
-        "passages, groupes, footswitches, presets, routage et slots explicites ne sont "
-        "pas compilés : n'ajoute aucun champ pour les demander. Tout champ inconnu, "
+        "Les scènes de bypass sont compilées uniquement via `scenes`, selon les règles "
+        "ci-dessous. Passages, groupes, footswitches libres, presets, routage parallèle "
+        "et slots explicites ne sont pas compilés : n'ajoute aucun champ pour les "
+        "demander. Tout champ inconnu, "
         "même vide, fait refuser le document.",
         "4. Garde uniquement les blocs utiles, sans minimum. Vise au plus 9 blocs "
         "par sobriété, pas comme limite matérielle. Le CPU doit être mesuré sur le "
@@ -250,7 +259,7 @@ def build_rig_prompt(
                         "module": example_module,
                         "why": "FAIT SOURCÉ : à documenter; ADAPTATION : à expliquer; "
                         "À TESTER : réglages initiaux à comparer à niveau égal",
-                        "params": example_params(catalog, example_module),
+                        "params": {**example_params(catalog, example_module), "On": True},
                     }
                 ],
                 "scenes": [

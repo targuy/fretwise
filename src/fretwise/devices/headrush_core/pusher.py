@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -42,6 +43,16 @@ from fretwise.devices.headrush_core.client import DeviceError, DeviceWriteTransp
 from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.params import round_trip_error, to_display, within_grid
 from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan, Step
+from fretwise.devices.headrush_core.scene_ownership import (
+    SceneManifest,
+    assignment_keys,
+    assignment_properties,
+    neutral_assignment,
+    observational_properties,
+    safe_assignment_errors,
+    scene_manifest,
+    validate_scene_manifest,
+)
 from fretwise.devices.headrush_core.scenes import (
     FOOTSWITCH_PATH,
     derived_properties,
@@ -90,6 +101,71 @@ class FileNotLoaded(DeviceError):
     """A selected library file never reported as loaded; the result is uncertain."""
 
 
+def _check_rig_identity(transport: DeviceWriteTransport, expected_rig_id: str) -> None:
+    actual = transport.properties("/Evil/API/Rigs").get("loadedID")
+    if actual != expected_rig_id:
+        raise DeviceBusy(
+            f"GUID chargé {actual!r}, attendu {expected_rig_id!r} : opération refusée"
+        )
+
+
+@dataclass(frozen=True)
+class _RigScopedTransport:
+    """Check the target GUID at every transport boundary; never switch back or retry.
+
+    The device has no transaction: these checks detect observable changes, but
+    cannot make the separate identity read and native mutation atomic.
+    """
+
+    transport: DeviceWriteTransport
+    rig_id: str
+
+    # Any follows the native transport's heterogeneous JSON boundary unchanged.
+    def subtree(self, path: str) -> dict[str, Any]:
+        _check_rig_identity(self.transport, self.rig_id)
+        return self.transport.subtree(path)
+
+    def meta(self, path: str) -> dict[str, Any]:
+        _check_rig_identity(self.transport, self.rig_id)
+        return self.transport.meta(path)
+
+    def properties(self, path: str) -> dict[str, Any]:
+        if path == "/Evil/API/Rigs":
+            values = self.transport.properties(path)
+            if values.get("loadedID") != self.rig_id:
+                raise DeviceBusy(
+                    f"GUID chargé {values.get('loadedID')!r}, attendu {self.rig_id!r}"
+                )
+            return values
+        _check_rig_identity(self.transport, self.rig_id)
+        return self.transport.properties(path)
+
+    def query(self, path: str, method: str, arguments: list[Any]) -> Any:
+        _check_rig_identity(self.transport, self.rig_id)
+        return self.transport.query(path, method, arguments)
+
+    def set_properties(self, path: str, values: dict[str, Any]) -> None:
+        _check_rig_identity(self.transport, self.rig_id)
+        self.transport.set_properties(path, values)
+
+    def invoke(self, path: str, method: str, arguments: list[Any]) -> Any:
+        _check_rig_identity(self.transport, self.rig_id)
+        if method == "loadRigConfirm" and arguments != [self.rig_id, ""]:
+            raise DeviceBusy("rechargement d'un autre GUID refusé dans une écriture ciblée")
+        return self.transport.invoke(path, method, arguments)
+
+
+def rig_scoped_transport(
+    transport: DeviceWriteTransport, expected_rig_id: str | None
+) -> DeviceWriteTransport:
+    """Restrict an operation to its reviewed GUID when the caller knows its target."""
+    if expected_rig_id is None:
+        return transport
+    if not expected_rig_id:
+        raise WriteRefused("GUID cible vide : écriture refusée")
+    return _RigScopedTransport(transport, expected_rig_id)
+
+
 @dataclass
 class ApplyReport:
     """What an apply run did, and what it checked."""
@@ -100,6 +176,9 @@ class ApplyReport:
     verified: list[str] = field(default_factory=list)
     mismatches: list[str] = field(default_factory=list)
     saved: bool = False
+    scene_properties: SceneManifest = field(default_factory=dict)
+    footswitch_before: dict[str, object] = field(default_factory=dict, repr=False)
+    owned_scene_indices: set[int] = field(default_factory=set, repr=False)
 
     @property
     def ok(self) -> bool:
@@ -134,7 +213,11 @@ def write_allowed(write_enabled: bool | None = None) -> bool:
 def plan_token(plan: Plan) -> str:
     """Return a digest of a plan's steps, used to detect a stale plan."""
     payload = json.dumps(
-        [[s.kind, s.path, s.method, s.payload] for s in plan.steps],
+        {
+            "steps": [[s.kind, s.path, s.method, s.payload] for s in plan.steps],
+            "previousScenes": plan.previous_scenes,
+            "inventoryDevice": plan.inventory_device,
+        },
         sort_keys=True,
         ensure_ascii=False,
     )
@@ -156,6 +239,20 @@ def device_token(transport: DeviceWriteTransport) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def check_inventory_device(transport: DeviceWriteTransport, plan: Plan) -> None:
+    """Reject another Core's file inventory before any load or mutation."""
+    if not plan.inventory_device:
+        return
+    gui = transport.properties("/Evil/Gui")
+    rigs = transport.properties("/Evil/API/Rigs")
+    for key, actual in (
+        ("device_name", gui.get("DeviceName")),
+        ("product", rigs.get("product")),
+    ):
+        if actual != plan.inventory_device.get(key):
+            raise WriteRefused(f"inventaire d'un autre appareil : {key}={actual!r}")
+
+
 def _check_gates(
     transport: DeviceWriteTransport,
     plan: Plan,
@@ -164,6 +261,7 @@ def _check_gates(
     confirm: bool,
     confirm_token: str | None,
     write_enabled: bool | None = None,
+    expected_rig_id: str | None = None,
 ) -> None:
     """Raise unless every safety gate is satisfied."""
     if not plan.is_applicable:
@@ -177,6 +275,8 @@ def _check_gates(
         )
     if not confirm:
         raise WriteRefused("confirm=False — verrou 2/3, aucune écriture")
+    if expected_rig_id is not None:
+        _check_rig_identity(transport, expected_rig_id)
 
     expected = plan_token(plan)
     if confirm_token is not None and confirm_token != expected:
@@ -197,6 +297,7 @@ def _check_gates(
         )
 
     rigs = transport.properties("/Evil/API/Rigs")
+    check_inventory_device(transport, plan)
     loaded = str(rigs.get("loadedName", ""))
     if not loaded.startswith(GENERATED_PREFIX):
         raise WriteRefused(
@@ -308,30 +409,56 @@ def _load_file(
     )
 
 
-def _check_scene_targets(transport: DeviceWriteTransport, plan: Plan) -> None:
-    """Refuse unless every footswitch a scene targets is free, or already itself.
+def _check_scene_targets(
+    transport: DeviceWriteTransport, plan: Plan
+) -> tuple[dict[str, object], set[int], set[int]]:
+    """Check complete native invariants and compare owned scenes to their baseline.
 
-    The device offers no rollback and a hand-made assignment is real work, so an
-    occupied footswitch stops the write instead of being replaced. A re-push of
-    the same scene is not an overwrite: the properties already equal what the
-    plan would send, so it passes.
-
-    Raises:
-        WriteRefused: One target is in use by something else.
+    Exact legacy matches may be left untouched, but are never adopted. Editing
+    or releasing a scene requires the persisted manifest of the previous write.
     """
-    if not plan.scenes:
-        return
     observed = transport.properties(FOOTSWITCH_PATH)
-    for scene in plan.scenes:
-        if all(observed.get(key) == value for key, value in scene.properties.items()):
-            continue
-        problems = unused_assignment_errors(scene.index, observed)
+    manifest_errors = validate_scene_manifest(plan.previous_scenes)
+    if manifest_errors:
+        raise WriteRefused(" · ".join(manifest_errors))
+    current = {scene.index: scene for scene in plan.scenes}
+    indices = set(current) | {int(index) for index in plan.previous_scenes}
+    declared = transport.meta(FOOTSWITCH_PATH).get("properties")
+    if indices and (not isinstance(declared, dict) or not declared):
+        raise WriteRefused("métadonnées FootSwitch absentes : contrat de scène non vérifiable")
+    if not isinstance(declared, dict):
+        declared = {}
+    owned: set[int] = set()
+    untouched: set[int] = set()
+    for index in sorted(indices):
+        problems = safe_assignment_errors(index, observed)
+        for key, value in neutral_assignment(index).items():
+            schema = declared.get(key)
+            expected_type = {str: "string", int: "integer", bool: "boolean"}[type(value)]
+            if not isinstance(schema, dict) or schema.get("type") != expected_type:
+                problems.append(f"{key} : métadonnées absentes ou type incompatible")
+        missing = (
+            assignment_keys(index, declared) - observational_properties(index) - set(observed)
+        )
+        problems.extend(f"{key} absent : métadonnées incomplètes" for key in sorted(missing))
+        previous = plan.previous_scenes.get(str(index))
+        if previous is not None:
+            if assignment_properties(index, observed) != previous:
+                problems.append("configuration différente de la dernière écriture FretWise")
+            owned.add(index)
+        elif index in current:
+            scene = current[index]
+            if all(observed.get(key) == value for key, value in scene.properties.items()):
+                untouched.add(index)
+            else:
+                problems.extend(unused_assignment_errors(index, observed))
+                owned.add(index)
         if problems:
             raise WriteRefused(
-                f"bouton {scene.button} de la banque {scene.bank} (assignation "
-                f"{scene.index}) déjà occupé, scène {scene.label!r} non écrite : "
+                f"assignation {index} déjà occupé ou état non sûr, scène non écrite : "
                 + " · ".join(problems)
             )
+    return observed, owned & set(current), untouched
 
 
 def _verify_scenes(transport: DeviceWriteTransport, plan: Plan) -> tuple[list[str], list[str]]:
@@ -343,22 +470,27 @@ def _verify_scenes(transport: DeviceWriteTransport, plan: Plan) -> tuple[list[st
     expectations is exactly what made the 14 October trial call a successful write
     a failure (docs/headrush_http_api.md §4.2).
     """
-    if not plan.scenes:
+    steps = [step for step in plan.steps if step.path == FOOTSWITCH_PATH]
+    if not steps:
         return [], []
     observed = transport.properties(FOOTSWITCH_PATH)
     verified: list[str] = []
     mismatches: list[str] = []
-    for scene in plan.scenes:
+    for step in steps:
         wrong = {
             key: observed.get(key)
-            for key, value in scene.properties.items()
+            for key, value in step.payload.items()
             if observed.get(key) != value
         }
         if wrong:
             mismatches.append(
-                f"scène {scene.index} {scene.label!r} : relu "
+                f"{step.describe} : relu "
                 + ", ".join(f"{k}={v!r}" for k, v in sorted(wrong.items()))
             )
+            continue
+        scene = next((s for s in plan.scenes if f"ModeNew{s.index}" in step.payload), None)
+        if scene is None:
+            verified.append(step.describe)
             continue
         derived = {
             key: observed[key] for key in sorted(derived_properties(scene.index)) if key in observed
@@ -369,6 +501,72 @@ def _verify_scenes(transport: DeviceWriteTransport, plan: Plan) -> tuple[list[st
             f"scène {scene.index} {scene.label!r} (affiché {label!r}, couleur {colour!r})"
         )
     return verified, mismatches
+
+
+def _verify_footswitch_preserved(
+    transport: DeviceWriteTransport, plan: Plan, before: dict[str, object]
+) -> list[str]:
+    """Reject every unexplained configuration mutation, including other assignments."""
+    after = transport.properties(FOOTSWITCH_PATH)
+    allowed = {key for step in plan.steps if step.path == FOOTSWITCH_PATH for key in step.payload}
+    for index in range(1, 11):
+        allowed.update(observational_properties(index))
+    return [
+        f"FootSwitch.{key} modifié hors plan : {before.get(key)!r} -> {after.get(key)!r}"
+        for key in sorted((set(before) | set(after)) - allowed)
+        if (key in before) != (key in after) or before.get(key) != after.get(key)
+    ]
+
+
+def _verify_plan(
+    transport: DeviceWriteTransport, plan: Plan, catalog: Catalog, report: ApplyReport
+) -> None:
+    report.mismatches.extend(_verify_chain(transport, plan, catalog))
+    for verified, mismatches in (
+        _verify_params(transport, plan, catalog),
+        _verify_files(transport, plan),
+        _verify_scenes(transport, plan),
+    ):
+        report.verified.extend(verified)
+        report.mismatches.extend(mismatches)
+    report.mismatches.extend(
+        _verify_footswitch_preserved(transport, plan, report.footswitch_before)
+    )
+
+
+def reload_loaded_rig(transport: DeviceWriteTransport, *, wait_s: float = 0.0) -> None:
+    """Explicitly reload the saved GUID, even when it is already selected."""
+    rigs = transport.properties("/Evil/API/Rigs")
+    rig_id = str(rigs.get("loadedID") or "")
+    if not rig_id:
+        raise VerificationFailed("GUID absent : persistance impossible à vérifier")
+    if transport.invoke("/Evil/API/Rigs", "loadRigConfirm", [rig_id, ""]) is not True:
+        raise VerificationFailed("rechargement refusé : persistance non vérifiée")
+    time.sleep(wait_s)
+    actual = transport.properties("/Evil/API/Rigs")
+    if actual.get("loadedID") != rig_id or actual.get("loadedName") != rigs.get("loadedName"):
+        raise VerificationFailed("identité du rig différente après rechargement")
+
+
+def verify_persisted_plan(
+    transport: DeviceWriteTransport,
+    plan: Plan,
+    catalog: Catalog,
+    report: ApplyReport,
+    *,
+    wait_s: float = 0.0,
+) -> None:
+    """Reload and validate all requested state before claiming persistence."""
+    reload_loaded_rig(transport, wait_s=wait_s)
+    _verify_plan(transport, plan, catalog, report)
+    if report.ok:
+        report.scene_properties = scene_manifest(
+            transport.properties(FOOTSWITCH_PATH), report.owned_scene_indices
+        )
+        report.saved = True
+    else:
+        report.saved = False
+        report.scene_properties = {}
 
 
 def _verify_files(transport: DeviceWriteTransport, plan: Plan) -> tuple[list[str], list[str]]:
@@ -406,6 +604,7 @@ def apply_plan(
     file_timeout_s: float = FILE_LOAD_TIMEOUT_S,
     file_poll_s: float = FILE_POLL_S,
     write_enabled: bool | None = None,
+    expected_rig_id: str | None = None,
 ) -> ApplyReport:
     """Apply a plan to the device, or simulate it.
 
@@ -425,6 +624,8 @@ def apply_plan(
         file_poll_s: Interval between reads of that flag.
         write_enabled: First lock as an installation setting; see
             :func:`write_allowed`.
+        expected_rig_id: GUID admitted by the caller. When supplied, every
+            transport boundary rechecks it; observable changes stop the write.
 
     Returns:
         An :class:`ApplyReport`.
@@ -441,6 +642,8 @@ def apply_plan(
             report.applied.append(f"[simulé] {step.describe}")
         return report
 
+    transport = rig_scoped_transport(transport, expected_rig_id)
+    before = device_token(transport)
     _check_gates(
         transport,
         plan,
@@ -448,9 +651,11 @@ def apply_plan(
         confirm=confirm,
         confirm_token=confirm_token,
         write_enabled=write_enabled,
+        expected_rig_id=expected_rig_id,
     )
-    _check_scene_targets(transport, plan)
-    before = device_token(transport)
+    observed, owned, untouched = _check_scene_targets(transport, plan)
+    report.footswitch_before = observed
+    report.owned_scene_indices = owned
 
     for step in plan.steps:
         if not any(step.path.startswith(root) for root in _WRITABLE_ROOTS):
@@ -458,19 +663,37 @@ def apply_plan(
 
     if device_token(transport) != before:
         raise DeviceBusy("l'état de l'appareil a changé pendant les contrôles")
+    latest = transport.properties(FOOTSWITCH_PATH)
+    if any(
+        assignment_properties(index, latest) != assignment_properties(index, observed)
+        for index in range(1, 11)
+    ):
+        raise DeviceBusy("les assignations ont changé pendant les contrôles")
 
     # Loading a capture rebuilds the chain under the musician's ears. Mute the rig
     # output first and restore the exact previous level afterwards, whatever happens.
     muted: float | None = None
     if any(step.kind == "file" for step in plan.steps):
         previous = transport.properties(_OUTPUT_PATH).get(_RIG_VOLUME)
-        if isinstance(previous, (int, float)) and not isinstance(previous, bool):
-            muted = float(previous)
-            transport.set_properties(_OUTPUT_PATH, {_RIG_VOLUME: 0.0})
-            report.applied.append(f"sourdine du rig (RigVolume {muted:.6f} -> 0)")
+        if (
+            not isinstance(previous, (int, float)) or isinstance(previous, bool)
+            or not math.isfinite(float(previous))
+        ):
+            raise WriteRefused("RigVolume absent ou invalide : chargement sans sourdine refusé")
+        muted = float(previous)
 
     try:
+        if muted is not None:
+            transport.set_properties(_OUTPUT_PATH, {_RIG_VOLUME: 0.0})
+            if transport.properties(_OUTPUT_PATH).get(_RIG_VOLUME) != 0.0:
+                raise VerificationFailed("sourdine non confirmée : aucun fichier chargé")
+            report.applied.append(f"sourdine du rig (RigVolume {muted:.6f} -> 0)")
         for step in plan.steps:
+            if step.path == FOOTSWITCH_PATH and any(
+                f"ModeNew{index}" in step.payload for index in untouched
+            ):
+                report.applied.append(f"[identique, propriété non acquise] {step.describe}")
+                continue
             if step.kind == "method" and step.method:
                 transport.invoke(step.path, step.method, list(step.payload["arguments"]))
                 time.sleep(settle_s)
@@ -487,22 +710,17 @@ def apply_plan(
     finally:
         if muted is not None:
             transport.set_properties(_OUTPUT_PATH, {_RIG_VOLUME: muted})
+            if transport.properties(_OUTPUT_PATH).get(_RIG_VOLUME) != muted:
+                raise VerificationFailed("niveau du rig non rétabli : sauvegarde refusée")
             report.applied.append(f"niveau du rig rétabli (RigVolume {muted:.6f})")
 
-    report.mismatches.extend(_verify_chain(transport, plan, catalog))
-    verified, mismatches = _verify_params(transport, plan, catalog)
-    report.verified.extend(verified)
-    report.mismatches.extend(mismatches)
-    verified, mismatches = _verify_files(transport, plan)
-    report.verified.extend(verified)
-    report.mismatches.extend(mismatches)
-    verified, mismatches = _verify_scenes(transport, plan)
-    report.verified.extend(verified)
-    report.mismatches.extend(mismatches)
+    _verify_plan(transport, plan, catalog, report)
 
     if save and report.ok:
-        transport.invoke("/Evil/API/Rigs", "saveRig", [])
-        report.saved = True
+        if transport.invoke("/Evil/API/Rigs", "saveRig", []) is not True:
+            report.mismatches.append("saveRig refusé : aucune persistance confirmée")
+        else:
+            verify_persisted_plan(transport, plan, catalog, report, wait_s=settle_s)
     return report
 
 
@@ -524,6 +742,7 @@ def promote_loaded_rig(
     *,
     colour: int = -1,
     wait_s: float = 2.0,
+    expected_rig_id: str | None = None,
 ) -> str:
     """Save the loaded rig under a new name and return the GUID it was given.
 
@@ -552,7 +771,8 @@ def promote_loaded_rig(
             f"un rig promu doit être nommé {GENERATED_PREFIX!r}… — reçu {name!r}"
         )
     before = str(transport.properties("/Evil/API/Rigs").get("loadedID", ""))
-    if transport.invoke("/Evil/API/Rigs", "saveRigAs", [name, colour]) is False:
+    scoped = rig_scoped_transport(transport, expected_rig_id)
+    if scoped.invoke("/Evil/API/Rigs", "saveRigAs", [name, colour]) is not True:
         raise WriteRefused(f"l'appareil a refusé saveRigAs({name!r})")
     time.sleep(wait_s)
     rigs = transport.properties("/Evil/API/Rigs")
@@ -581,4 +801,11 @@ def set_program_change(transport: DeviceWriteTransport, program_change: int) -> 
     if not 0 <= program_change <= 127:
         raise WriteRefused(f"Program Change hors 0..127 : {program_change}")
     transport.set_properties("/Evil/API/Rigs", {"loadedProgMIDICC": program_change})
-    transport.invoke("/Evil/API/Rigs", "saveRig", [])
+    if transport.invoke("/Evil/API/Rigs", "saveRig", []) is not True:
+        raise VerificationFailed("saveRig refusé après Program Change")
+    reload_loaded_rig(transport)
+    actual = transport.properties("/Evil/API/Rigs").get("loadedProgMIDICC")
+    if actual != program_change:
+        raise VerificationFailed(
+            f"Program Change non persisté : attendu {program_change}, relu {actual!r}"
+        )

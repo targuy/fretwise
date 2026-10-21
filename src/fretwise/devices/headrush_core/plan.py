@@ -19,6 +19,7 @@ decision, taken after the read-back check.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,10 @@ from fretwise.devices.headrush_core.params import (
     device_value,
     file_value,
     format_display,
+)
+from fretwise.devices.headrush_core.scene_ownership import (
+    reset_scene_properties,
+    validate_scene_manifest,
 )
 from fretwise.devices.headrush_core.scenes import (
     FOOTSWITCH_PATH,
@@ -92,6 +97,10 @@ class Plan:
     #: Compiled scenes, in assignment order. The applier needs them to check
     #: that each target footswitch is free before writing anything.
     scenes: list[SceneWrite] = field(default_factory=list)
+    #: Last verified assignments owned by FretWise, included in the reviewed plan.
+    previous_scenes: dict[str, dict[str, object]] = field(default_factory=dict)
+    #: Identity advertised by the file inventory used to admit library selections.
+    inventory_device: dict[str, str] = field(default_factory=dict)
 
     @property
     def is_applicable(self) -> bool:
@@ -172,7 +181,23 @@ def file_inventory_index(document: object, catalog: Catalog) -> tuple[frozenset[
     if document.get("schemaVersion") != FILE_INVENTORY_SCHEMA:
         errors.append(f"l'inventaire doit être un document {FILE_INVENTORY_SCHEMA}")
     device = document.get("device")
-    declared = str((device or {}).get("app_version", "")) if isinstance(device, dict) else ""
+    expected_identity = {
+        "app_version": catalog.app_version,
+        "device_name": catalog.device_name,
+        "product": catalog.product,
+    }
+    if not isinstance(device, dict):
+        errors.append("l'inventaire ne contient aucune identité d'appareil")
+        device = {}
+    for key, expected in expected_identity.items():
+        actual = device.get(key)
+        if not isinstance(actual, str) or not actual.strip():
+            errors.append(f"l'inventaire doit identifier device.{key}")
+        elif actual != expected:
+            errors.append(
+                f"l'inventaire vise device.{key}={actual!r}, le catalogue {expected!r}"
+            )
+    declared = str(device.get("app_version", ""))
     if declared and declared != catalog.app_version:
         errors.append(
             f"l'inventaire a été relevé sur le firmware {declared}, le catalogue est "
@@ -259,6 +284,7 @@ def build_plan(
     catalog: Catalog,
     *,
     file_inventory: dict[str, Any] | None = None,
+    previous_scenes: dict[str, dict[str, object]] | None = None,
 ) -> Plan:
     """Turn a binding document into a validated write plan.
 
@@ -269,6 +295,8 @@ def build_plan(
         file_inventory: ``headrush.file-inventory.v1`` document listing the NAM,
             clone and IR files present on that device. Required as soon as a
             block selects a file, and unused otherwise.
+        previous_scenes: Previously verified, persisted FretWise assignments.
+            An occupied assignment is never adopted without this baseline.
 
     Returns:
         A :class:`Plan`; inspect ``errors`` before applying it.
@@ -285,7 +313,9 @@ def build_plan(
         rig_name=name,
         program_change=rig.get("programChange"),
         app_version=catalog.app_version,
+        previous_scenes=deepcopy(previous_scenes or {}),
     )
+    plan.errors.extend(validate_scene_manifest(plan.previous_scenes))
 
     if not name.startswith(GENERATED_PREFIX):
         plan.errors.append(
@@ -358,6 +388,11 @@ def build_plan(
             plan.errors.extend(inventory_errors)
             if inventory_errors:
                 index = None
+            else:
+                plan.inventory_device = {
+                    key: str(file_inventory["device"][key])
+                    for key in ("app_version", "device_name", "product")
+                }
     for placement in plan.placements:
         block = catalog.block(placement.module)
         if block is None:
@@ -409,7 +444,16 @@ def build_plan(
     # laid out and settled before a footswitch can point at one.
     wanted_scenes = binding.get("scenes") or []
     if wanted_scenes:
-        writes, scene_errors, scene_warnings = compile_scenes(wanted_scenes, plan.placements)
+        # Omitted parameters preserve the loaded rig's state, so catalog defaults
+        # cannot establish the initial sound. Require explicit On values instead.
+        initial_states = {
+            module: params["On"]
+            for module, params in params_by_module.items()
+            if isinstance(params.get("On"), bool)
+        }
+        writes, scene_errors, scene_warnings = compile_scenes(
+            wanted_scenes, plan.placements, initial_states=initial_states
+        )
         plan.errors.extend(scene_errors)
         plan.warnings.extend(scene_warnings)
         plan.scenes = writes
@@ -421,6 +465,19 @@ def build_plan(
                     method=None,
                     payload=scene.properties,
                     describe=scene.describe(plan.placements),
+                )
+            )
+    if not validate_scene_manifest(plan.previous_scenes):
+        retained = {str(scene.index) for scene in plan.scenes}
+        for assignment_index in sorted(set(plan.previous_scenes) - retained, key=int):
+            plan.steps.append(
+                Step(
+                    kind="scene_reset",
+                    path=FOOTSWITCH_PATH,
+                    method=None,
+                    payload=reset_scene_properties(int(assignment_index)),
+                    describe="retirer l'ancienne scène FretWise de l'assignation "
+                    + assignment_index,
                 )
             )
     return plan
@@ -451,6 +508,12 @@ def _param_body(
         param = block.param(key)
         if param is None:
             errors.append(f"{block.name} n'a pas de paramètre {key!r}{_did_you_mean(block, key)}")
+            continue
+        if param.is_file:
+            errors.append(
+                f"{block.name}.{key} : un sélecteur de fichier doit être déclaré dans files, "
+                "jamais dans params"
+            )
             continue
         try:
             body[key] = device_value(param, value)

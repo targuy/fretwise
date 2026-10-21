@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from fretwise.devices.headrush_core.scene_ownership import SceneManifest, validate_scene_manifest
 from fretwise.gears.naming import gears_key
 
 #: Schema id of the store document.
@@ -44,6 +45,7 @@ class RigBinding:
     binding_hash: str = ""
     app_version: str = ""
     updated_at: str = ""
+    scene_properties: SceneManifest = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
         """Return the entry as a JSON-serializable dict."""
@@ -70,6 +72,10 @@ class BindingStore:
                 f"(found {payload.get('schemaVersion')!r})"
             )
         for raw in payload.get("rigs", []):
+            scene_properties = raw.get("sceneProperties", {})
+            errors = validate_scene_manifest(scene_properties)
+            if errors:
+                raise ValueError("invalid scene ownership manifest: " + " · ".join(errors))
             entry = RigBinding(
                 key=str(raw["key"]),
                 artist=str(raw.get("artist", "")),
@@ -80,12 +86,17 @@ class BindingStore:
                 binding_hash=str(raw.get("bindingHash", "")),
                 app_version=str(raw.get("appVersion", "")),
                 updated_at=str(raw.get("updatedAt", "")),
+                scene_properties=scene_properties,
             )
             store.entries[entry.key] = entry
         return store
 
     def save(self) -> Path:
         """Write the store, sorted by song key so the file diffs cleanly."""
+        for entry in self.entries.values():
+            errors = validate_scene_manifest(entry.scene_properties)
+            if errors:
+                raise ValueError("invalid scene ownership manifest: " + " · ".join(errors))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schemaVersion": BINDINGS_SCHEMA_VERSION,
@@ -100,6 +111,7 @@ class BindingStore:
                     "bindingHash": e.binding_hash,
                     "appVersion": e.app_version,
                     "updatedAt": e.updated_at,
+                    "sceneProperties": e.scene_properties,
                 }
                 for e in sorted(self.entries.values(), key=lambda x: x.key)
             ],
@@ -124,6 +136,7 @@ class BindingStore:
         app_version: str,
         program_change: int | None = None,
         now: datetime | None = None,
+        scene_properties: SceneManifest | None = None,
     ) -> RigBinding:
         """Insert or update a song's entry.
 
@@ -142,6 +155,12 @@ class BindingStore:
         """
         key = gears_key(artist, title)
         existing = self.entries.get(key)
+        manifest = scene_properties if scene_properties is not None else (
+            existing.scene_properties if existing is not None and existing.rig_id == rig_id else {}
+        )
+        errors = validate_scene_manifest(manifest)
+        if errors:
+            raise ValueError("invalid scene ownership manifest: " + " · ".join(errors))
         entry = RigBinding(
             key=key,
             artist=artist,
@@ -155,6 +174,7 @@ class BindingStore:
             binding_hash=binding_hash,
             app_version=app_version,
             updated_at=(now or datetime.now(UTC)).isoformat(timespec="seconds"),
+            scene_properties=json.loads(json.dumps(manifest)),
         )
         self.entries[key] = entry
         return entry

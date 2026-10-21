@@ -31,6 +31,7 @@ per-scene MIDI Out command, and the scene colour.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -76,12 +77,12 @@ class SceneWrite:
 
     @property
     def bank(self) -> str:
-        """Return the footswitch bank this assignment lives in."""
+        """Return the proposed Stomp bank, whose physical mapping is unqualified."""
         return "A" if self.index <= ASSIGNMENTS_PER_BANK else "B"
 
     @property
     def button(self) -> int:
-        """Return the physical footswitch number inside its bank."""
+        """Return the proposed Stomp button, not a qualified physical address."""
         return (self.index - 1) % ASSIGNMENTS_PER_BANK + 1
 
     @property
@@ -117,7 +118,8 @@ class SceneWrite:
         if off:
             parts.append("OFF " + ", ".join(off))
         return (
-            f"scène {self.index} (banque {self.bank}, bouton {self.button}, CC{self.recall_cc}) "
+            f"scène {self.index} (CC{self.recall_cc}; hypothèse Stomp : "
+            f"banque {self.bank}, bouton {self.button}, accès physique non qualifié) "
             f"{self.label!r} : {' · '.join(parts) or 'aucun changement'}"
         )
 
@@ -176,18 +178,25 @@ def _names(value: object, path: str) -> list[str]:
 
 
 def compile_scenes(
-    scenes: list[dict[str, Any]], placements: list[Placement]
+    scenes: list[dict[str, Any]],
+    placements: list[Placement],
+    *,
+    initial_states: Mapping[str, bool] | None = None,
 ) -> tuple[list[SceneWrite], list[str], list[str]]:
     """Turn the binding's named scenes into writes against this rig's own chain.
 
     Scenes name **modules**, never slots: the layout is FretWise's decision, so a
-    sheet that named a slot would break the moment the chain changed. A module
-    left out of both lists keeps its current state, which is the device's own No
-    Change and the only honest reading of an omission.
+    sheet that named a slot would break the moment the chain changed. Every
+    scene must explicitly cover the union of bypass controls owned by scenes;
+    otherwise a return could preserve a previous scene's unintended state.
+    Modules outside that union remain under the device's No Change policy.
 
     Args:
         scenes: The binding's ``scenes`` entries, already shape-checked.
         placements: The laid-out chain, giving each module its slot.
+        initial_states: Explicit block ``params.On`` values supplied by the
+            planner. The first scene must match them for every owned control.
+            ``None`` allows isolated compiler tests without an initial rig.
 
     Returns:
         ``(writes, errors, warnings)``. Errors make the plan inapplicable;
@@ -259,26 +268,28 @@ def compile_scenes(
             continue
         writes.append(SceneWrite(index=index, label=label, targets=targets))
 
+    errors.extend(_coverage_errors(writes, placements))
+    if writes and initial_states is not None:
+        errors.extend(_initial_state_errors(writes[0], placements, initial_states))
+    if writes:
+        warnings.append(
+            "note: accès au pied proposé sous hypothèse Stomp ; correspondance "
+            "assignation/banque/bouton non qualifiée, aucune consigne d'appui. "
+            "Hybrid ne rend disponibles que les trois boutons centraux ; "
+            "le mode global n'est ni vérifié ni modifié"
+        )
     spill = [write for write in writes if write.bank != "A"]
     if spill:
         warnings.append(
-            f"note: {len(spill)} scène(s) en banque B "
+            f"note: sous hypothèse Stomp, {len(spill)} scène(s) en banque B "
             f"({', '.join(repr(w.label) for w in spill)}) : y accéder demande de "
             "maintenir le bouton 1 pour changer de banque, un geste de plus en jeu"
         )
-    warnings.extend(_return_warnings(writes, placements))
     return writes, errors, warnings
 
 
-def _return_warnings(writes: list[SceneWrite], placements: list[Placement]) -> list[str]:
-    """Warn when returning to a scene would leave another scene's change behind.
-
-    A slot one scene drives but another leaves at No Change is the classic solo
-    residue: verse → solo → verse does not restore the verse, because the delay
-    the solo switched on is simply not mentioned on the way back. The device is
-    behaving exactly as asked, so this is a warning about the intention, not a
-    repair — silently filling the gap would decide for the musician.
-    """
+def _coverage_errors(writes: list[SceneWrite], placements: list[Placement]) -> list[str]:
+    """Reject ambiguous omissions without choosing a state for the musician."""
     if len(writes) < 2:
         return []
     driven = {slot for write in writes for slot in write.targets}
@@ -289,8 +300,32 @@ def _return_warnings(writes: list[SceneWrite], placements: list[Placement]) -> l
         if missing:
             names = ", ".join(module_of.get(slot, f"slot {slot}") for slot in missing)
             notes.append(
-                f"note: la scène {write.label!r} ne dit rien de {names}, qu'une autre "
-                "scène modifie : après cette autre scène, le retour ne les remettra pas "
-                "dans l'état du départ"
+                f"la scène {write.label!r} ne dit rien de {names}, qu'une autre "
+                "scène modifie : déclarer explicitement on ou off dans chaque scène ; "
+                "sinon le retour dépend de la scène précédente"
             )
     return notes
+
+
+def _initial_state_errors(
+    first: SceneWrite,
+    placements: list[Placement],
+    initial_states: Mapping[str, bool],
+) -> list[str]:
+    """Check the initial rig against its first scene without inventing defaults."""
+    module_of = {placement.slot: placement.module for placement in placements}
+    errors: list[str] = []
+    for slot, target in first.targets.items():
+        module = module_of[slot]
+        initial = initial_states.get(module)
+        if not isinstance(initial, bool):
+            errors.append(
+                f"{module}.params.On : état initial booléen explicite requis pour "
+                f"la première scène {first.label!r} ; aucun état courant n'est supposé"
+            )
+        elif initial != (target == MODE_ON):
+            errors.append(
+                f"{module}.params.On = {initial!r} ne correspond pas à la première "
+                f"scène {first.label!r} ({'ON' if target == MODE_ON else 'OFF'})"
+            )
+    return errors

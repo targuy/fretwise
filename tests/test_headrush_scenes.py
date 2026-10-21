@@ -28,6 +28,7 @@ from fretwise.devices.headrush_core.pusher import (
     apply_plan,
     plan_token,
 )
+from fretwise.devices.headrush_core.scene_ownership import neutral_assignment
 from fretwise.devices.headrush_core.scenes import (
     CHAIN_SLOTS,
     FOOTSWITCH_PATH,
@@ -87,6 +88,11 @@ def _binding(*scenes: dict[str, Any], modules: tuple[str, ...] = (
     }
     if scenes:
         document["scenes"] = list(scenes)
+        # Fixtures state their initial sound explicitly instead of relying on
+        # a catalogue default, which the device would not write automatically.
+        initially_off = scenes[0].get("off", [])
+        for block in document["blocks"]:
+            block["params"]["On"] = block["module"] not in initially_off
     return document
 
 
@@ -101,6 +107,7 @@ def _unused_footswitch() -> dict[str, Any]:
     """Return the native state of ten free assignments, as observed on hardware."""
     values: dict[str, Any] = {}
     for index in range(1, 11):
+        values.update(neutral_assignment(index))
         values.update(
             {
                 f"ModeNew{index}": 0,
@@ -144,6 +151,13 @@ class WriteTransport:
         return {k: v for k, v in _PATCH.items() if k.startswith(path)}
 
     def meta(self, path: str) -> dict[str, Any]:
+        if path == FOOTSWITCH_PATH:
+            types = {bool: "boolean", int: "integer", str: "string"}
+            return {"properties": {
+                key: {"type": types[type(value)]}
+                for index in range(1, 11)
+                for key, value in neutral_assignment(index).items()
+            }}
         return dict((_PATCH.get(path) or {}).get("meta") or {})
 
     def properties(self, path: str) -> dict[str, Any]:
@@ -316,8 +330,8 @@ def test_compile_scenes_refuses_an_unreadable_label() -> None:
     assert any("dépasse" in error for error in errors)
 
 
-def test_compile_scenes_warns_when_a_return_would_leave_a_residue() -> None:
-    """Verse → solo → verse must restore the verse, or the player is told why not."""
+def test_compile_scenes_refuses_when_a_return_would_leave_a_residue() -> None:
+    """Verse → solo → verse requires total explicit states for owned bypasses."""
     writes, errors, warnings = compile_scenes(
         [
             {"name": "Couplet", "off": ["Anxiety OD V2"]},
@@ -326,13 +340,14 @@ def test_compile_scenes_warns_when_a_return_would_leave_a_residue() -> None:
         _placements(),
     )
 
-    assert errors == [] and len(writes) == 2
-    residue = [note for note in warnings if "ne dit rien de" in note]
+    assert len(writes) == 2
+    residue = [note for note in errors if "ne dit rien de" in note]
     assert len(residue) == 1
     assert "'Couplet'" in residue[0] and "BBD Delay" in residue[0]
+    assert not any("ne dit rien de" in note for note in warnings)
 
 
-def test_compile_scenes_is_silent_when_every_scene_covers_the_same_slots() -> None:
+def test_compile_scenes_accepts_when_every_scene_covers_the_same_slots() -> None:
     _, errors, warnings = compile_scenes(
         [
             {"name": "Couplet", "off": ["Anxiety OD V2", "BBD Delay"]},
@@ -373,6 +388,8 @@ def test_plan_renders_scenes_for_review_by_module_name() -> None:
     assert "Scènes au pied :" in rendered
     assert "'Solo'" in rendered and "ON BBD Delay" in rendered and "OFF Gate" in rendered
     assert "CC21" in rendered
+    assert "hypothèse Stomp" in rendered and "accès physique non qualifié" in rendered
+    assert "Hybrid" in rendered and "trois boutons centraux" in rendered
 
 
 def test_plan_refuses_scenes_naming_a_block_outside_the_chain() -> None:
@@ -535,6 +552,7 @@ def test_prompt_asks_for_scenes_and_states_the_return_rule() -> None:
     assert '"scenes"' in text
     assert "apparaître dans toutes les autres" in text
     assert "variations" in text and "No Change" in text
+    assert "omission ou contradiction fait rejeter" in text
 
 
 def test_prompt_lists_what_scenes_do_not_compile() -> None:
@@ -566,9 +584,9 @@ def test_ingested_response_naming_an_absent_block_is_refused() -> None:
 
 def test_ingested_response_keeps_the_scene_order_it_declared(tmp_path: Path) -> None:
     document = _binding(
-        {"name": "A", "on": ["Gate"]},
-        {"name": "B", "on": ["BBD Delay"]},
-        {"name": "C", "on": ["AIR Reverb"]},
+        {"name": "A", "on": ["Gate"], "off": ["BBD Delay", "AIR Reverb"]},
+        {"name": "B", "on": ["BBD Delay"], "off": ["Gate", "AIR Reverb"]},
+        {"name": "C", "on": ["AIR Reverb"], "off": ["Gate", "BBD Delay"]},
     )
     path = tmp_path / "rig.json"
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -577,3 +595,86 @@ def test_ingested_response_keeps_the_scene_order_it_declared(tmp_path: Path) -> 
 
     assert [scene.label for scene in plan.scenes] == ["A", "B", "C"]
     assert [scene.index for scene in plan.scenes] == [1, 2, 3]
+
+
+def test_scene_recall_restores_owned_controls_in_any_order() -> None:
+    """Software H02/H03: owned states converge; unrelated manual state persists."""
+    placements = _placements()
+    writes, errors, _ = compile_scenes(
+        [
+            {"name": "Couplet", "off": ["Anxiety OD V2", "BBD Delay"]},
+            {"name": "Refrain", "on": ["Anxiety OD V2"], "off": ["BBD Delay"]},
+            {"name": "Solo", "on": ["Anxiety OD V2", "BBD Delay"]},
+        ],
+        placements,
+    )
+    assert errors == []
+    slots = {placement.module: placement.slot for placement in placements}
+    untouched = slots["AIR Reverb"]
+    for order in ((0, 2, 0), (2,), (1, 0), (0, 0), (2, 1, 2)):
+        state = {placement.slot: False for placement in placements}
+        state[untouched] = True  # A control no scene owns stays untouched.
+        for index in order:
+            for slot, mode in writes[index].targets.items():
+                state[slot] = mode == MODE_ON
+        expected = writes[order[-1]].targets
+        assert {slot: state[slot] for slot in expected} == {
+            slot: mode == MODE_ON for slot, mode in expected.items()
+        }
+        assert state[untouched] is True
+
+
+def test_plan_refuses_scene_coverage_omission_without_silent_completion() -> None:
+    document = _binding(
+        {"name": "Couplet", "off": ["Anxiety OD V2"]},
+        {"name": "Solo", "on": ["Anxiety OD V2", "BBD Delay"]},
+    )
+    before = json.dumps(document, sort_keys=True)
+
+    plan = build_plan(document, _catalog())
+
+    assert not plan.is_applicable
+    assert any("ne dit rien de BBD Delay" in error for error in plan.errors)
+    assert json.dumps(document, sort_keys=True) == before
+
+
+@pytest.mark.parametrize("initial", [None, True])
+def test_plan_refuses_missing_or_conflicting_initial_scene_state(initial: bool | None) -> None:
+    document = _binding({"name": "Couplet", "off": ["BBD Delay"]})
+    delay = next(block for block in document["blocks"] if block["module"] == "BBD Delay")
+    if initial is None:
+        del delay["params"]["On"]
+    else:
+        delay["params"]["On"] = initial
+
+    plan = build_plan(document, _catalog())
+
+    assert not plan.is_applicable
+    assert any("BBD Delay.params.On" in error for error in plan.errors)
+
+
+def test_compile_refuses_unknown_initial_state_without_using_catalog_defaults() -> None:
+    _, errors, _ = compile_scenes(
+        [{"name": "Couplet", "off": ["BBD Delay"]}], _placements(), initial_states={}
+    )
+
+    assert any("état initial booléen explicite requis" in error for error in errors)
+
+
+def test_compile_accepts_initial_state_matching_first_scene() -> None:
+    _, errors, _ = compile_scenes(
+        [{"name": "Couplet", "off": ["BBD Delay"]}],
+        _placements(),
+        initial_states={"BBD Delay": False},
+    )
+
+    assert errors == []
+
+
+def test_prompt_declares_stomp_assumption_and_audio_qualification_limits() -> None:
+    text = build_rig_prompt("Artist", "Song", _catalog())
+
+    assert "exact assignation/banque/bouton reste **non qualifié**" in text
+    assert "trois boutons centraux" in text and "**Hybrid**" in text
+    assert "ne promets aucune transition sans coupure" in text
+    assert "donc sans couper" not in text

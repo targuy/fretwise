@@ -143,8 +143,17 @@ def test_example_preserves_binding_contract_and_imports_without_repair(
     assert set(example["scenes"][0]) == {"name", "why", "on", "off"}
     parsed, warnings = parse_rig_response(json.dumps(example), catalog)
     assert parsed == example
-    assert warnings == []
+    assert len(warnings) == 1 and "hypothèse Stomp" in warnings[0]
     assert build_plan(parsed, catalog).is_applicable
+
+
+def test_prompt_supports_bypass_scenes_without_its_previous_absolute_prohibition(
+    prompt: str,
+) -> None:
+    assert "Les scènes de bypass sont compilées uniquement via `scenes`" in prompt
+    assert "Les scènes et le routage parallèle ne sont pas décrits" not in prompt
+    assert "Scènes, passages, groupes, footswitches, presets" not in prompt
+    assert "booléen `params.On` **explicite pour chaque module piloté" in prompt
 
 
 def test_context_and_proof_hierarchy_use_existing_guidance_and_fields(catalog: Catalog) -> None:

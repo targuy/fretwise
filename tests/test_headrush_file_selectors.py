@@ -171,6 +171,9 @@ class WriteTransport:
                 "loadedProgMIDICC": -1, "availableProgMIDICC": list(range(128)),
             },
             "/Evil/API/Blocks": {"ModuleTypes": list(_MODULE_TYPES)},
+            "/Evil/Gui": {
+                "DeviceName": "HeadRush Core_3570", "AppVersion": "5.2.0.2a405ee",
+            },
             "/Evil/API/RigSaveDialog": {"displayDialog": False},
             "/Evil/Engine/Patch/Chain": {
                 "ModuleType1": 4, "ModuleType2": 3,

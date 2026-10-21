@@ -39,9 +39,12 @@ from fretwise.devices.headrush_core.pusher import (
     DeviceBusy,
     WriteRefused,
     apply_plan,
+    check_inventory_device,
     plan_token,
     promote_loaded_rig,
+    rig_scoped_transport,
     set_program_change,
+    verify_persisted_plan,
     write_allowed,
 )
 
@@ -139,7 +142,10 @@ def load_rig(transport: DeviceWriteTransport, rig_id: str, *, wait_s: float) -> 
     """Make ``rig_id`` the loaded rig, or raise."""
     if str(transport.properties("/Evil/API/Rigs").get("loadedID", "")) == rig_id:
         return
-    transport.invoke("/Evil/API/Rigs", "loadRigConfirm", [rig_id, ""])
+    if transport.invoke("/Evil/API/Rigs", "loadRigConfirm", [rig_id, ""]) is not True:
+        raise DeviceBusy(
+            "chargement non confirmé : état du rig incertain, aucune nouvelle écriture"
+        )
     time.sleep(wait_s)
     loaded = str(transport.properties("/Evil/API/Rigs").get("loadedID", ""))
     if loaded != rig_id:
@@ -198,7 +204,10 @@ def provision_rig(
     if program_change is not None and not 0 <= program_change <= 127:
         raise WriteRefused(f"Program Change hors 0..127 : {program_change}")
 
-    plan: Plan = build_plan(document, catalog, file_inventory=file_inventory)
+    plan: Plan = build_plan(
+        document, catalog, file_inventory=file_inventory,
+        previous_scenes=known.scene_properties if known else None,
+    )
     if not plan.is_applicable:
         raise WriteRefused("le plan porte des erreurs : " + " · ".join(plan.errors))
     # The cheap locks first: a refusal here must leave the loaded rig untouched.
@@ -217,6 +226,7 @@ def provision_rig(
     compatibility_errors = catalog_compatibility_errors(transport, catalog, plan)
     if compatibility_errors:
         raise WriteRefused(" · ".join(compatibility_errors))
+    check_inventory_device(transport, plan)
     app_version = str(transport.properties("/Evil/Gui").get("AppVersion") or "")
 
     digest = binding_hash(document)
@@ -225,7 +235,7 @@ def provision_rig(
     if known is not None and mode in ("unchanged", "program_change"):
         if mode == "program_change" and program_change is not None:
             load_rig(transport, known.rig_id, wait_s=load_wait_s)
-            set_program_change(transport, program_change)
+            set_program_change(rig_scoped_transport(transport, known.rig_id), program_change)
             store.record(
                 artist, title,
                 rig_id=known.rig_id, rig_name=known.rig_name, binding_hash=digest,
@@ -264,6 +274,7 @@ def provision_rig(
         save=known is not None,
         settle_s=settle_s,
         write_enabled=write_enabled,
+        expected_rig_id=target,
     )
     if not report.ok:
         # Created rigs are never promoted half-verified; the sandbox stays unsaved.
@@ -277,10 +288,19 @@ def provision_rig(
         )
 
     rig_id = known.rig_id if known else promote_loaded_rig(
-        transport, plan.rig_name, colour=colour, wait_s=load_wait_s
+        transport, plan.rig_name, colour=colour, wait_s=load_wait_s, expected_rig_id=target,
     )
+    scoped = rig_scoped_transport(transport, rig_id)
+    if known is None:
+        verify_persisted_plan(scoped, plan, catalog, report, wait_s=load_wait_s)
     if program_change is not None:
-        set_program_change(transport, program_change)
+        set_program_change(scoped, program_change)
+        verify_persisted_plan(scoped, plan, catalog, report, wait_s=load_wait_s)
+    if not report.ok:
+        return ProvisionResult(
+            mode=mode, rig_id=rig_id, rig_name=plan.rig_name, program_change=None,
+            report=report, notes=["persistance non vérifiée : table locale non modifiée"],
+        )
     entry = store.record(
         artist,
         title,
@@ -289,6 +309,7 @@ def provision_rig(
         binding_hash=digest,
         app_version=app_version,
         program_change=program_change,
+        scene_properties=report.scene_properties,
     )
     store.save()
     return ProvisionResult(
