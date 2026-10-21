@@ -43,7 +43,7 @@ fiche gears     ┘         │                 aucun nom de modèle, aucune val
                     compilateur          (déterministe : catalogue live du device)
                           │
                           ▼
-                device.binding.v1        (L2 : 14 slots, params en unités d'affichage,
+                device.binding.v2        (L2 : 14 slots, params en unités d'affichage,
                           │                   scènes, MIDI PROG)
                           ▼
                      push HTTP            (PUT/POST sur /api/v1, rig bac à sable)

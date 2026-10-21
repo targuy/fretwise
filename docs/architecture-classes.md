@@ -258,7 +258,11 @@ de chaque changement de mode. `playback.usesSvgCursor = !!_svgDriver` arbitre le
 ### 9.6 Rigs HeadRush et fournisseurs IA
 
 [`headrush.js`](../src/fretwise/web/static/js/headrush.js) partage réglages et génération
-entre FretWise web et HeadRush Studio. Le binding reste `fretwise.device.binding.v1`.
+entre FretWise web et HeadRush Studio. Les nouveaux documents utilisent
+`fretwise.device.binding.v2` (`blocks[].files` et scènes de bypass compilées).
+La lecture v1 reste acceptée pour la chaîne seule et refuse ces extensions.
+Le manifeste `sceneProperties` de `BindingStore` autorise la réconciliation des
+seules assignations précédemment écrites et vérifiées par FretWise.
 
 | Module | Responsabilité |
 |---|---|

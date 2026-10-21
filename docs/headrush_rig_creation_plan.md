@@ -136,7 +136,8 @@ Déverrouille l'usage des NAM et IR **déjà présents** dans le Core.
 > étendue aux sélecteurs, offre de bibliothèque dans le prompt et option
 > `--file-inventory` sur les quatre commandes. 63 tests du lot, 208 avec la suite
 > appareil ; Ruff et mypy strict conformes. v1 reste lisible et refuse `files`
-> plutôt que de les ignorer. L'interface web ne l'expose pas encore (voir L3).
+> plutôt que de les ignorer. Depuis la correction de l'audit, le web expose aussi
+> l'import local d'inventaire et l'utilise dans ses flux de génération/application.
 > Détail : [journal §9](headrush_implementation_status.md).
 
 1. `catalog.py` — `_parse_param` lit `x-options.fileType` et `x-options.startPath` ;
@@ -155,7 +156,9 @@ Déverrouille l'usage des NAM et IR **déjà présents** dans le Core.
 5. `pusher.py` — exécution d'un pas `file` : PUT du sélecteur, puis attente de
    `FileMissing == ""` (sondage borné, délai total 10 s), puis relecture du sélecteur.
    Dépassement = **état incertain terminal**, pas de nouvelle tentative.
-   Sourdine `Output.RigVolume = 0` avant la séquence, restauration après vérification.
+   Sourdine `Output.RigVolume = 0` avant la séquence, vérifiée avant chargement.
+   Restauration contrôlée dans `finally`, après les contrôles propres au chargement
+   et avant la relecture globale du plan ; valeur initiale inconnue ou invalide refusée.
    CPU lue après chargement, jamais prédite.
 6. `prompt_catalog.py` / `prompt.py` — proposer les fichiers disponibles comme
    énumération bornée issue de l'inventaire, en conservant la règle « n'invente aucun nom ».
@@ -198,15 +201,47 @@ paramètres relus, sauvegardé, rechargé, CPU mesurée.
 
 ### L4 — Compilateur de scènes (L, cœur de la demande)
 
-C'est le `scenes.py` prévu par le plan §5.4 de [headrush_core.md](headrush_core.md)
-et jamais écrit. Il généralise le couple 7/8 déjà écrit en RAM.
+> **Correction logicielle après audit, 21 octobre 2026.** Le binding v2 compile
+> les scènes de bypass. Chaque scène couvre explicitement chaque bloc piloté ;
+> `params.On` initial est explicite et cohérent avec la première scène.
+> Aucun résidu de solo n'est accepté comme simple avertissement. Configuration
+> native incomplète, second état et actions de scène hors périmètre sont refusés.
+>
+> Mise à jour et suppression utilisent `sceneProperties` de la table locale :
+> manifeste des assignations réellement écrites puis relues après sauvegarde et
+> rechargement. Une divergence refuse l'écriture ; une scène manuelle ou ancienne
+> n'est jamais adoptée par son nom. Suppressions et manifeste figurent dans le plan
+> et son jeton. Les différences de pédalier ni écrites ni dérivées sont refusées.
+> Un retour `saveRig=false` ne produit plus de succès.
+> `device_plan` et `device_push` lisent le même manifeste depuis `--data-root`,
+> par artiste/titre. `device_push --save` refuse les scènes sans GUID et propriété
+> locale vérifiée : utiliser `device_provision` pour leur première création.
+> Les contrôles de GUID sont répétés aux frontières d'accès ; l'API du Core ne
+> fournit aucune transaction atomique entre une lecture et une mutation.
+>
+> **Raccord web NAM/IR livré côté logiciel.** Import local d'un inventaire JSON
+> dans « Bibliothèque NAM/IR », réservé administrateurs, sans collecte appareil.
+> Même inventaire pour prompt, réponse manuelle/API, vue et aperçu. Identité du
+> listing confrontée au catalogue puis à l'appareil avant application ; présence
+> actuelle des fichiers confirmée seulement lors d'un chargement autorisé.
+> Sélecteurs admis exclusivement dans `files`, jamais dans `params`.
+>
+> Ces contrôles sont testés sur transports factices. Aucun essai Core n'a été
+> exécuté pour cette correction. Correspondance physique Stomp et limites Hybrid
+> restent explicites ; rappel au pied, persistance réelle, transitions et son
+> restent à qualifier. Niveau de solo par scène non compilé.
+
+Le `scenes.py` prévu par le plan §5.4 de [headrush_core.md](headrush_core.md)
+est maintenant implémenté. Il généralise le couple 7/8 observé en RAM ; cette
+généralisation est validée hors appareil. Périmètre et suite du lot :
 
 1. `src/fretwise/devices/headrush_core/scenes.py` — table native explicite
    (propriété → sens → preuve), compilation d'une scène de bypass vers :
    `ModeNew{N} = 2` (Scene), `UserFootSwitchText{N} = libellé`,
    `Scene{N}_{slot}_Mode = 1|2` pour chaque contrôle possédé,
-   `0` pour **tout** ce que la scène conserve (le `keep` de `performance.intent.v1` est
-   déjà explicite et total), `SceneNumberOfStates{N} = 1`.
+   `0` pour chaque slot non piloté. `SceneNumberOfStates{N} = 1` est une précondition
+   native contrôlée avant application, pas une propriété écrite lors de la création ;
+   les remises à zéro d'assignations possédées la réécrivent explicitement.
 2. Refus nets, pas de contournement : `State2…` et toute assignation à deux états
    (initialisation par `createNewSceneState` inconnue) ; `Scene{N}Slot{slot}Preset`
    (rappel de preset non qualifié) ; les groupes à bascule ; `Hold` et le momentané.
@@ -216,31 +251,33 @@ et jamais écrit. Il généralise le couple 7/8 déjà écrit en RAM.
    propriété diffère ; les trois verrous et le `confirm_token` inchangés ; préfixe
    `#FW - ` exigé, donc `Test nam` et les 16 `#foot …` sont hors d'atteinte.
 
-   **L'écriture elle-même est déjà prouvée**, des deux manières, et ce lot n'a donc
-   pas à la découvrir ([surface HTTP](headrush_http_api.md) §4) :
+   **Observations historiques d'écriture**, détaillées avec leur limite d'admission
+   dans la [surface HTTP](headrush_http_api.md) §4 et §6 :
    - **102 écritures vérifiées** de `Module{N}` / `Operation{N}` / `ModeNew{N}` en
-     mode Latch, 34 assignations sur 11 rigs, campagne `mam-bank` du 20 octobre ;
+     mode Latch, 34 assignations sur 11 rigs, campagne `mam-bank` du 20 octobre
+     (archive non encore admise) ;
    - **une écriture de scènes réussie** le 14 octobre : `ModeNew1/2 = 2`,
      `Scene1_3_Mode = 2`, `Scene2_3_Mode = 1`, deux libellés — relus dans la capture
      qui suit.
 
-   Le vrai travail est le **contrat de relecture**. L'essai du 14 octobre a conclu
+   Le **contrat de relecture** corrige le piège de l'essai du 14 octobre, qui a conclu
    `unknown` sur un succès, parce que son état attendu ignorait ce que l'appareil
    dérive seul : `FootSwitchText{N}` recopié depuis `UserFootSwitchText{N}`, la
-   couleur passée de `-1` à `1`, plus `dirty` et la CPU. Le compilateur doit donc
+   couleur passée de `-1` à `1`, plus `dirty` et la CPU. Le chemin actuel doit donc
    comparer les clés écrites, classer ces propriétés comme **observées et non
    écrites**, et refuser sur toute autre différence.
-4. `design.py` — ajouter les contrôles `parameter` déjà exprimables par
+4. **Reste à développer** dans `design.py` : contrôles `parameter` déjà exprimables par
    `performance.intent.v1` et aujourd'hui non générés, pour que « solo plus fort » cesse
    d'être traduit en « plus de gain » : niveau séparé de la saturation, conformément à
    §3.3 de la spécification.
-5. Tests du harnais, transport factice d'abord :
+5. Contrôles logiciels du harnais, sur transport factice :
    **H02** résidu de solo (couplet → solo → couplet restaure tous les contrôles),
    **H03** ordre libre, **H06** double propriétaire refusé, **H08** adressage
    bouton/banque/slot, **H10** jeton invalidé après modification, **H11** panne partielle,
    **H12** persistance après sauvegarde et rechargement.
 
-**Sortie :** un rig à trois scènes (couplet / refrain / solo) programmé par FretWise,
+**Sortie matérielle cible, non exécutée ici :** un rig à trois scènes
+(couplet / refrain / solo) programmé par FretWise,
 sauvegardé, rechargé, rappelable au pied. Le jugement sonore reste une écoute du
 musicien, consignée séparément. **Autorisation matérielle distincte requise.**
 
@@ -253,8 +290,10 @@ musicien, consignée séparément. **Autorisation matérielle distincte requise.
   précédent/suivant) qui sont réservés. La réservation du bouton 5 par `design.py`
   n'est donc pas une contrainte matérielle : à revoir en gestes réservés, pas en
   boutons perdus.
-- **Les dix assignations sont deux banques de cinq** (p. 32), ce qui ancre
-  l'adressage `N = 1..10` au couple (banque, bouton) au lieu d'un index nu.
+- **Deux banques de cinq sont documentées en Stomp** (p. 32). La traduction
+  séquentielle `N = 1..10` vers (banque, bouton) reste une hypothèse affichée ;
+  l'ordre exact n'est pas qualifié. Hybrid ne donne accès qu'aux trois boutons
+  centraux ; le logiciel ne change pas le mode global.
 - **`Momnt` n'est pas une scène momentanée** : les trois réglages sont `Latch`,
   `Momnt`, `Scene`, et `Momnt` vise un paramètre à deux états. Le refus du
   momentané dans le compilateur reste correct, mais son motif change.
@@ -281,8 +320,9 @@ musicien, consignée séparément. **Autorisation matérielle distincte requise.
    adressables directement en **CC 21–30**, et la banque A/B en **CC 20**
    (pp. 71–72). Le pédalier n'a donc pas à dépenser ses 4 × 4 assignations
    uniquement en Program Change : une partie peut rappeler des scènes **dans le rig
-   courant**, sans changement de rig et donc sans coupure de queues. À arbitrer par
-   morceau, et à écrire dans la fiche avec le coût en boutons.
+   courant**, sans changement de rig. La conservation des queues dépend aussi des
+   effets et des transitions ; elle reste à qualifier. À arbitrer par morceau,
+   et à écrire dans la fiche avec le coût en boutons.
 4. Exposer ce choix dans la fiche et dans l'inventaire du rig.
 
 ### L6 — Presets de blocs et variantes NAM multiples (L, après L3/L4)
@@ -306,7 +346,8 @@ déjà la matrice scène × contrôle, les transitions avec la liste des contrô
 modifiés, les assignations et l'état initial. Il manque un rendu papier : chaîne,
 matrice, boutons/banques/gestes, geste d'initialisation, retour après solo, réservations,
 inconnues. Utile immédiatement : il permet de **programmer les scènes à la main** sur le
-Core en attendant L4, sans aucune qualification matérielle.
+Core pour les contrôles de performance non compilés et avant qualification
+matérielle de L4.
 
 ## 3. Ordonnancement
 

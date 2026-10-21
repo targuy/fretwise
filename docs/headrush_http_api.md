@@ -131,6 +131,26 @@ C'est précisément l'enveloppe que `native_application` applique déjà au coup
 7/8. Le généraliser à un N quelconque et à des slots quelconques devient un
 travail de contrat, pas une expérience matérielle à inventer.
 
+### 4.4 État logiciel après correction de l'audit du 21 octobre 2026
+
+Le chemin courant `plan` → `pusher` généralise désormais ce contrat aux scènes
+de bypass à un état. Il valide la configuration native complète, compare les
+assignations existantes au manifeste local `sceneProperties` pour les modifier
+ou les supprimer, puis refuse toute différence hors écritures prévues et
+observations explicitement admises. Une scène manuelle identique n'est pas
+adoptée comme propriété de FretWise.
+
+`saveRig`, `saveRigAs` et `loadRigConfirm` doivent acquitter strictement `true`.
+Après sauvegarde, le code demande un rechargement du même GUID puis contrôle
+chaîne, paramètres, fichiers, scènes et assignations préservées. Le GUID attendu
+est revérifié aux frontières des opérations ; lecture et mutation restent deux
+appels distincts, sans garantie de transaction dans cette API.
+
+Ces contrôles ont été exercés sur transports factices. Ils n'ajoutent aucune
+preuve matérielle à celles citées plus haut : persistance réelle après
+rechargement, rappel au pied, ordre des banques et résultat audio restent à
+qualifier. Détail : [journal de l'audit](headrush_implementation_status.md).
+
 ## 5. Ce qui reste réellement inconnu
 
 Court, maintenant que la surface est cartographiée :

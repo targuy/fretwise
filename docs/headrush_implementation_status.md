@@ -1,5 +1,91 @@
 # HeadRush — suivi de réalisation et preuves
 
+## Corrections de l'audit du 21 octobre 2026 — logiciel uniquement
+
+Branche isolée `codex/fix-headrush-scenes-and-files`. L'état de travail antérieur
+est conservé séparément ; aucune écriture HeadRush, aucun déploiement.
+
+- Sélecteurs NAM/IR interdits dans `params`, y compris binding v1 ; admission par
+  inventaire et chargement contrôlé exigés via `files`.
+- Scènes : couverture totale des blocs pilotés, `On` initial explicite, cohérence
+  avec la première scène ; omission ambiguë et second état refusés.
+- Assignations : contrôle de configuration native complète et des actions cachées,
+  puis comparaison au manifeste local avant toute mise à jour ou suppression.
+  Aucun transfert implicite de propriété d'une scène manuelle ou ancienne.
+- Relecture : différences hors plan refusées, dérivés et observations classés
+  explicitement ; acquittement de sauvegarde et état après rechargement exigés.
+- Archives : chaque état, résultat de correspondance et catalogue consommé est lu
+  depuis des octets authentifiés ; dépendance manquante ou altérée refusée.
+- Web : import local d'inventaire NAM/IR avec contrôle administrateur, puis même
+  liste utilisée par prompt, validation, génération et aperçu. Fichiers/scènes
+  visibles ; hypothèse Stomp et qualification physique absente restent explicites.
+
+Les validations et reproductions sont hors matériel, sur fixtures et transports
+factices. Elles ne qualifient ni comportement au pied, ni qualité sonore, ni
+persistance réelle sur le Core. Le pont complet des assets de performance (L3),
+les presets et le niveau de solo par scène restent hors de ce correctif.
+
+### Vérifications de l'audit
+
+Tests adverses : [admission des fichiers](../tests/test_headrush_plan_safety.py),
+[application et persistance des scènes](../tests/test_headrush_scene_application_regressions.py),
+[cycle CLI](../tests/test_headrush_scene_cli.py),
+[inventaire web](../tests/test_headrush_library_web.py),
+[archives authentifiées](../tests/test_headrush_campaign_admission.py).
+
+- Préflight local : `/health/live` et `/health/ready` répondent 200 en profil
+  serveur, avec modèles ML facultatifs absents et moteur de règles. Ce contrôle
+  ne qualifie pas la configuration de production.
+- Navigateur local sur données synthétiques : import JSON de bibliothèque,
+  affichage NAM/IR et scènes, écriture appareil désactivée. Aucun défaut JavaScript
+  observé ; images et favicon absents produisent des 404 attendus dans ce harnais.
+  À 390 px, largeur du document et fenêtre toutes deux de 390 px.
+- Archive réelle `foot-bank-20261020` relue sans appareil après correction :
+  147/147 empreintes conformes, 16 ressources reconstruites. Aucune admission
+  supplémentaire ni modification d'archive.
+- Ruff et mypy strict : périmètre corrigé conforme ; comparaison globale avec
+  `b83f2d5e` retrouve exactement les 121 diagnostics Ruff et 1 416 diagnostics
+  mypy préexistants, sans ajout ni retrait.
+- Les deux régressions de gravure déjà signalées ont été reproduites : bande de
+  percussion trop haute (`45 > 40`) et image standard/tab de dimensions différentes
+  de l'instantané (`1600×2078` contre `1600×1387`). Aucun instantané régénéré.
+
+### Bilan final de validation — 21 octobre 2026
+
+Code produit figé à `84b4ee61`, validé sous Pixi, environnement `dev`. Quatre lots
+ont exécuté les 5 217 tests initiaux ; huit compléments sur les frontières de
+persistance, les archives et l'inventaire concurrent ont ensuite été exécutés
+sans modification du produit. L'union des résultats correspond exactement au
+corpus final collecté : **5 225 identités uniques, aucun doublon ni cas omis**.
+
+- **5 207 réussis, 16 ignorés, 2 échecs, aucune erreur d'exécution.** Les seuls
+  échecs sont les deux défauts graphiques préexistants décrits ci-dessus ; aucun
+  nouvel échec fonctionnel observé. Quinze ignorés dépendent de fixtures/corpus
+  GP absents ou d'un paramétrage vide ; un dépend du privilège de lien symbolique
+  indisponible sur cet hôte Windows.
+- Couverture combinée : **29 311 / 41 241 lignes, soit 71,0725 %**. Le seuil
+  global de **80 % reste inchangé et échoue**. Les lignes exécutables ajoutées
+  par les correctifs sont couvertes à **426 / 467, soit 91,22 %** ; ce taux ne
+  remplace pas le critère global. La validation globale reste **non conforme**.
+- Ruff conforme sur les fichiers corrigés et nouveaux tests ; mypy strict
+  conforme sur les modules corrigés. La dette globale reste celle constatée
+  face à `b83f2d5e` : 121 diagnostics Ruff, 1 416 diagnostics mypy, aucun ajout.
+- Les 550 fichiers source/tests/configuration présents au début de la validation
+  gardent leur empreinte ; seuls trois nouveaux fichiers de tests s'ajoutent. Les 16 actifs
+  locaux nécessaires aux tests, hors Git, sont identiques aux originaux. Aucune
+  tentative de connexion extérieure détectée dans les cinq exécutions gardées.
+
+Compléments : [persistance et restauration du niveau](../tests/test_headrush_persistence_boundary_regressions.py),
+[inventaire remplacé pendant l'import manuel](../tests/test_headrush_manual_inventory_race.py),
+[ambiguïté et lecture impossible des archives](../tests/test_headrush_campaign_boundary_regressions.py).
+Preuves locales conservées dans `output/headrush-audit-qa/` :
+`suite-summary-final.json`, `full-suite-final.xml`, `coverage-final.json`,
+`changed-line-coverage.json` et `final-execution.json`.
+
+Aucune écriture ni lecture en direct du Core, aucun appel de fournisseur IA,
+aucun déploiement. Les essais matériels et l'écoute restent à autoriser et
+réaliser séparément ; ces tests logiciels ne les remplacent pas.
+
 > État initial audité le 13 octobre 2026, checkout `9bef4c41`.
 > P0 / jalon 1 : réalisé et validé localement le 13 octobre 2026.
 > Branche d'intégration : `codex/headrush-performance-p0`, issue de `9bef4c41`.
@@ -1831,10 +1917,11 @@ Sans inventaire, le prompt interdit explicitement le champ `files`. Au-delà de
 comme une permission de deviner un nom. Les listes ne disent rien du rôle, de la
 qualité, de la calibration ni du coût de calcul d'une capture.
 
-Portée : `device_plan`, `device_push`, `device_provision` et `device_prompt`
-acceptent `--file-inventory`. L'interface web ne l'expose pas encore : un binding
-v2 qui sélectionne un fichier y est refusé avec le motif exact, en attendant que
-L3 fasse de l'inventaire une ressource stockée.
+Portée initiale : `device_plan`, `device_push`, `device_provision` et `device_prompt`
+acceptent `--file-inventory`. Depuis la correction de l'audit décrite en tête de
+ce journal, l'interface web permet aussi l'import local d'un inventaire JSON,
+puis partage cet inventaire entre prompt, génération, validation, aperçu et
+application. Le pont complet des assets de performance L3 reste distinct.
 
 Validation : **63 tests** du lot, **208** avec la suite appareil, Ruff et mypy
 strict conformes. Deux attentes de tests existants ont été corrigées par le

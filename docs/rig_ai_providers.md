@@ -1,7 +1,8 @@
 # Création de rigs : texte manuel, Claude et OpenAI
 
 Implémentation du 20 septembre 2026, commune à FretWise web et HeadRush Studio.
-Elle conserve le binding `fretwise.device.binding.v1` et le validateur HeadRush.
+Elle utilise le binding `fretwise.device.binding.v2` et le validateur HeadRush.
+La lecture v1 reste disponible pour la chaîne seule, sans fichiers ni scènes.
 Voir [conception HeadRush](headrush_core.md) et [qualité du prompt](headrush_prompt_quality.md).
 Cette documentation décrit le code ; elle ne prouve pas son déploiement en production.
 
@@ -31,6 +32,14 @@ peuvent préciser version studio/live, partie, guitare, micros, niveau d'entrée
 La réponse conforme **est enregistrée dans FretWise**, puis affichée pour examen.
 Aucun transfert au HeadRush ne découle de cette action : l'envoi à l'instrument reste
 une opération distincte avec son aperçu et sa confirmation existants.
+
+La section **Bibliothèque NAM/IR** importe localement un inventaire JSON déjà
+relevé sur le Core (administrateur, 4 Mio maximum). Aucun accès matériel n'est
+déclenché par l'import. Prompt, validation et aperçu partagent le même inventaire ;
+un changement de bibliothèque pendant une génération refuse l'enregistrement.
+La date du relevé reste visible : la liste ne prouve ni présence actuelle ni
+qualité sonore. Les scènes exigent un `On` initial explicite et cohérent, et ne
+compilent que le bypass des blocs ; les presets et niveaux par scène sont refusés.
 
 ## Préférences et secrets hors Git
 
@@ -130,7 +139,8 @@ placements avec `parse_rig_response` / `build_plan`. Artiste et titre restent ce
 de la demande. Un premier rejet par ce validateur peut déclencher **une seule correction
 technique automatique**, chez le même fournisseur et avec le même modèle, sans nouvelle
 recherche web. Cette correction vise les modules, paramètres et valeurs. Un champ
-inconnu ou non compilé (scène, assignation, preset, slot imposé…) ou une clé JSON
+inconnu ou non compilé (second état de scène, assignation libre, preset, slot imposé…)
+ou une clé JSON
 dupliquée entraîne un refus immédiat `422 rig_refused`, sans second appel : retirer
 une intention ne constitue pas une correction technique. Un clic entraîne donc au
 maximum deux appels fournisseur, potentiellement facturés. Si la correction reste

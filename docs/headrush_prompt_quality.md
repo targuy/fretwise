@@ -4,10 +4,11 @@
 
 Amélioration du workflow décrit dans [HeadRush Core](headrush_core.md), conforme
 à la séparation des responsabilités de [l'architecture](fretwise_architecture.md).
-La signature de `build_rig_prompt` et `parse_rig_response`, les routes et le
-binding `fretwise.device.binding.v1` restent inchangés. Aucun nouveau champ de
-contexte ou d'audit n'est ajouté : `guidance`, `tone.summary`, `why`, `sources`
-et `confidence` portent les précisions.
+Actualisation du 21 octobre 2026 : `build_rig_prompt` et `parse_rig_response`
+acceptent un inventaire de fichiers optionnel ; les nouveaux documents utilisent
+`fretwise.device.binding.v2`, avec `blocks[].files` et scènes de bypass.
+La lecture v1 conserve son contrat de chaîne seule. `guidance`, `tone.summary`,
+`why`, `sources` et `confidence` portent toujours les précisions de contexte.
 
 Sources de vérité examinées :
 
@@ -28,7 +29,7 @@ Sources de vérité examinées :
 | Version, partie, guitare/micros et écoute absents | Exploitation du contexte libre; hypothèse de travail explicitée si contexte incomplet | Adaptation acoustique sans essai |
 | 4 enums complètes, autres réduites à un nombre de choix | Toutes les enums proposées complètes, listes identiques dédupliquées | Applicabilité d'un contrôle à chaque modèle d'ampli |
 | Paramètres booléens parfois accompagnés d'enums | `true/false`, conformément à la priorité de `device_value` | État initial du rig de départ |
-| Filtre suffixe `2` cachant des contrôles réels | Seul le deuxième canal des blocs doublables est masqué; `8-Bit Crush.Bit2` reste visible | Gestion des scènes ou doublement dans ce binding |
+| Filtre suffixe `2` cachant des contrôles réels | Seul le deuxième canal des blocs doublables est masqué; `8-Bit Crush.Bit2` reste visible | Qualification du doublement sur l'appareil |
 | Formats `% .1f dB` ou `%.3f` mal nettoyés | Unités extraites sans inventer une unité absente | Interprétation perceptive du réglage |
 | Consigne minimale de cinq blocs et extrapolation CPU | Chaîne utile sans minimum; neuf blocs reste une préférence explicite | Coût CPU d'un rig non mesuré |
 | Profil de slots décrit comme propriété universelle du Core | Limite de l'importeur explicitée | Autres chaînes matériel impossibles |
@@ -39,10 +40,10 @@ et désigne la solidité documentaire, pas une note de ressemblance sonore.
 
 ## Limites techniques toujours présentes
 
-- Les sélecteurs de fichiers (`LoadedClone`, `IR`, `ReverbFile`, etc.) sont des
-  chaînes non énumérées. `device_value` ne sait pas les écrire. Le catalogue
-  n'inventorie pas les fichiers effectivement chargés. Le prompt explique cette
-  limite et ne propose pas ces paramètres comme réglages importables.
+- Les sélecteurs déclarant `fileType` et `startPath` peuvent être proposés dans
+  `files`, exclusivement parmi les chemins d'un inventaire importé et compatible.
+  Le catalogue seul n'inventorie pas les fichiers du Core ; sans inventaire,
+  aucune sélection n'est admise. Un sélecteur dans `params` est toujours refusé.
 - `ReValver Cab.Proximity` publie minimum `3`, maximum `-3` en pouces. Le
   convertisseur actuel refuse toutes les valeurs de cette plage inversée.
   Ce contrôle est signalé comme indisponible dans le prompt, sans modifier le
@@ -64,17 +65,20 @@ liste non vide `blocks`, modules textuels, paramètres scalaires finis, listes
 textuelles de sources/intention, confiance autorisée et Program Change entier
 0–127. Les identifiants de schéma/appareil/firmware fournis doivent correspondre.
 Les champs facultatifs absents conservent leurs réparations historiques.
-Le contrat partagé refuse aussi les champs inconnus à chaque niveau : scènes,
-assignations, passages, presets ou slots imposés ne sont pas pris en charge par
-`fretwise.device.binding.v1`. Le refus indique le chemin concerné ; il ne retire
+Le contrat partagé refuse les champs inconnus à chaque niveau. v1 refuse fichiers
+et scènes ; v2 compile les seuls champs `files` et `scenes` décrits par son contrat.
+Assignations explicites, passages, presets et slots imposés restent refusés.
+Le refus indique le chemin concerné ; il ne retire
 pas la demande pour produire artificiellement un rig valide. Les métadonnées
 documentaires historiques (`sources`, `confidence`, `tone`, `why`) restent conservées.
 Les erreurs d'import deviennent `PromptError`. Le chargement CLI et `build_plan`
 appliquent également le contrat, avant de construire des opérations matérielles.
 Un import refusé ne remplace pas le rig déjà enregistré.
 
-Le [suivi de réalisation](headrush_implementation_status.md) distingue ce premier
-incrément des futurs contrats musicaux, scènes, inventaires et essais matériels.
+Les scènes exigent couverture explicite de chaque bloc piloté dans chaque scène,
+et `params.On` cohérent avec la première. Le
+[suivi de réalisation](headrush_implementation_status.md) distingue cette
+validation logicielle de la qualification matérielle et des contrats de performance.
 
 Les [tests dédiés](../tests/test_headrush_prompt_quality.py) confrontent les
 listes et bornes imprimées au catalogue et au convertisseur réels, importent
