@@ -28,3 +28,13 @@ Use this manifest, its lockfile and the parent Git repository; never create a ne
   test slot, followed by restoration. It does not expand authorization to firmware,
   resets, arbitrary USB/MIDI traffic, or changes to unrelated presets.
 - Prefix shell commands with `rtk`; use `rtk proxy` when raw output is required.
+
+## Standalone Studio extension
+
+The user subsequently requested a Valeton mode in the existing HeadRush Studio,
+reusing its AI credentials and editing copies of full native preset exports.
+This authorizes the standalone integration and an offline donor-based rig composer.
+The laboratory engine remains independent of FretWise; its Pixi environment is
+called through a bounded JSON bridge. Native source files remain immutable.
+Composed files are candidates with provenance, not automatically device-qualified.
+The Studio must not access the GP-150 or launch Suite; import is a separate user action.

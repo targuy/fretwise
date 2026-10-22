@@ -129,6 +129,9 @@ def create_studio_app(*, allowed_hosts: set[str] | frozenset[str] | None = None)
         return await call_next(request)
 
     device_routes.register_device_routes(app, _local_operator)
+    from fretwise.devices.valeton_gp150.routes import register_valeton_routes
+
+    register_valeton_routes(app)
 
     @app.get("/api/studio/settings")
     async def get_settings() -> JSONResponse:
@@ -220,6 +223,7 @@ def main(argv: list[str] | None = None) -> int:
         help="nom ou IP supplémentaire par lequel ouvrir l'app (avec --host 0.0.0.0)",
     )
     parser.add_argument("--no-browser", action="store_true", help="ne pas ouvrir le navigateur")
+    parser.add_argument("--mode", choices=("headrush", "valeton"), default="headrush")
     args = parser.parse_args(argv)
 
     import uvicorn
@@ -235,7 +239,9 @@ def main(argv: list[str] | None = None) -> int:
         )
     shown = "127.0.0.1" if args.host in _WILDCARD_BINDS else args.host
     url = f"http://{shown}:{args.port}/"
-    print(f"HeadRush Studio : {url}   (Ctrl+C pour arrêter)")
+    if args.mode == "valeton":
+        url += "?mode=valeton"
+    print(f"Rig Studio : {url}   (Ctrl+C pour arrêter)")
     if not args.no_browser:
         threading.Timer(1.2, webbrowser.open, args=(url,)).start()
     uvicorn.run(

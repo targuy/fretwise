@@ -7,6 +7,7 @@
 import {
   fetchRigView, renderRigView, setSettingsLabel, initRigAiSettings, rigAiProviderName,
 } from '/shared/headrush.js';
+import { initValetonStudio } from '/static/valeton.js';
 
 setSettingsLabel('Réglages');
 
@@ -49,9 +50,15 @@ function setStatus(el, text, kind = '') {
 const state = { songs: [], current: null, device: null, settings: null };
 let songEpoch = 0;
 let designBusy = false;
+let activeView = new URLSearchParams(location.search).get('mode') === 'valeton' ? 'valeton' : 'songs';
+let valetonStudio = null;
 const aiSettings = initRigAiSettings({ container: $('st-rig-ai-settings'), onChange: applyAiMode });
+valetonStudio = initValetonStudio({
+  container: $('view-valeton'), getAiSettings: () => aiSettings.get(), openSettings,
+});
 
 function applyAiMode() {
+  valetonStudio?.refreshAiMode();
   const settings = aiSettings.get();
   const manual = (settings?.mode || 'manual') === 'manual';
   document.querySelectorAll('[data-st-manual]').forEach((el) => {
@@ -84,6 +91,7 @@ function setDesignBusy(value) {
 // ── Device status pill ────────────────────────────────────────────────────
 
 async function refreshStatus() {
+  if (activeView === 'valeton') return;
   const pill = $('st-device-pill');
   try {
     const { res, data } = await getJson('/api/devices/headrush/status');
@@ -391,12 +399,19 @@ $('st-device-rigs').addEventListener('click', async (event) => {
 // ── Views ────────────────────────────────────────────────────────────────
 
 function switchView(name) {
+  if (!['songs', 'device', 'valeton'].includes(name)) return;
+  activeView = name;
   document.querySelectorAll('.st-nav-btn').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.view === name);
   });
   $('view-songs').hidden = name !== 'songs';
   $('view-device').hidden = name !== 'device';
+  $('view-valeton').hidden = name !== 'valeton';
+  $('st-device-pill').hidden = name === 'valeton';
+  document.title = name === 'valeton' ? 'Valeton GP-150 · Rig Studio' : 'HeadRush Studio';
+  if (name === 'valeton') valetonStudio.activate();
   if (name === 'device') loadDevice();
+  if (name === 'songs') { loadSongs(); refreshStatus(); }
 }
 
 document.querySelectorAll('.st-nav-btn').forEach((b) => {
@@ -407,6 +422,12 @@ document.querySelectorAll('.st-nav-btn').forEach((b) => {
 
 async function openSettings() {
   await aiSettings.refresh();
+  const valetonMode = activeView === 'valeton';
+  $('st-headrush-settings').hidden = valetonMode;
+  $('st-settings-save').hidden = valetonMode;
+  const aiHeading = $('st-rig-ai-settings').querySelector('h3');
+  if (aiHeading) aiHeading.textContent = 'Génération IA des rigs';
+  if (valetonMode) { $('st-settings').showModal(); return; }
   const { res, data } = await getJson('/api/studio/settings');
   const status = $('st-settings-status');
   setStatus(status, '');
@@ -468,7 +489,6 @@ $('st-test').addEventListener('click', async () => {
 
 // ── Start ────────────────────────────────────────────────────────────────
 
-refreshStatus();
 aiSettings.refresh();
-loadSongs();
+switchView(activeView);
 setInterval(() => { if (!document.hidden) refreshStatus(); }, 30000);
