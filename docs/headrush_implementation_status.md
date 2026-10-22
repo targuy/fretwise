@@ -2228,5 +2228,7 @@ restent inchangés.
 La suite complète collecte 5 480 cas après suppression de trois tests
 strictement dupliqués de reconnaissance d'accord, déjà exercés dans
 `test_patterns.py`. Résultat : 5 464 réussis, 16 ignorés, couverture 82,40 %.
-Le build Linux et le déploiement restent à valider sur cette révision; aucune
-écriture sur le HeadRush n'a eu lieu.
+Build Docker Linux/amd64 réussi sur `mblanche`, puis release `20261022-115731-90066998`
+promue. `/health/ready` répond `ready` en local et sur le LAN; rollback conservé
+sur `/volume2/docker/fretwise/releases/20261022-093251-c3c12aca`. Aucun write
+HeadRush n'a eu lieu.
