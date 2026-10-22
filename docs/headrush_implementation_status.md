@@ -1,5 +1,114 @@
 # HeadRush — suivi de réalisation et preuves
 
+## Réintégration de production et livraison web — 22 octobre 2026
+
+La branche isolée `codex/integrate-production-headrush-20261022` réintègre la
+production réelle `96629a27` dans le candidat `892a807e` par le merge `3b2b0f2d`.
+La révision produit finale, testée et déployée, est
+**`c3c12aca59ccc7e9cacba92f8e67504dc9d243ac`**. Le checkout initial et les données
+personnelles restent séparés. L'interface publique M5 ne change pas.
+
+Les cinq régressions bloquant la livraison sont corrigées : ligatures des
+croches polyphoniques au-dessus d'une basse tenue ; annotations dégagées des
+ligatures et des marges ; libération facultative du `let ring` respectant la
+durée écrite ; déplacement de paume après libération avec main opaque ;
+diagnostic de répétition sans transparence de la main. Leurs cinq fonctions
+de test couvrent huit cas paramétrés, tous réussis. Caméras, maintien des
+contacts, cordes ouvertes et absence de calcul des morceaux non sélectionnés
+restent également conservés.
+
+Le parcours navigateur a révélé trois lectures incompatibles avec les vrais
+objets PyGuitarPro 0.11 : `Duration.isDoubleDotted`, conversion anticipée de
+`NoteType` par `int`, et `NoteEffect.pullOff`. Le parseur principal est corrigé,
+puis un P1 musical a été reproduit et corrigé : les notes liées GP5 étaient
+supprimées sans prolonger la tenue. Les continuations sont maintenant des
+`NoteEvent` distincts avec `is_tie_dest=True` et leur propre durée écrite ;
+l'origine doit être contiguë sur la même voix et la même corde. Les liaisons
+orphelines ou interrompues produisent une `ParseError` explicite. Quinze tests
+sur de vrais GP5 synthétiques écrits puis relus couvrent rythmes, tuplets,
+liaisons entre mesures, unissons sur deux cordes et origines invalides. La tenue
+complète est vérifiée jusqu'à la biomécanique et au document `HandPerformance`.
+
+### Validation finale de la révision produit
+
+Exécution complète fraîche sous Pixi `dev`, sur le code figé : **5 472 identités
+uniques, 5 456 réussies, 16 ignorées, aucun échec ni erreur**. L'union des quatre
+lots correspond exactement aux 218 fichiers collectés, sans doublon ni omission.
+Les tests graphiques historiques passent. La matrice critique contient
+16 groupes et 30 cas, tous exécutés et réussis, dont les quinze GP5 réels.
+
+Couverture : **34 144 / 41 471 lignes, soit 82,332232 %**, sur **288 fichiers
+source**, avec `sustain.py` ajouté au périmètre mesuré de l'ancien candidat.
+Le seuil de 80 %, les 107 lignes exclues existantes et les configurations Pixi
+et pytest-cov restent inchangés. Les trois contrôles de combinaison et de
+rapport de couverture terminent à zéro. Durée : 1 264,438 s. Les 709 empreintes
+source/tests/configuration/Docker et les 16 actifs locaux avec leurs originaux
+restent identiques pendant la validation. Aucune tentative de socket extérieur
+dans cette suite. Les 16 cas ignorés concernent les fixtures/corpus absents,
+un paramétrage vide et le privilège de lien symbolique indisponible sur cet hôte.
+
+Comparaison statique globale contre les deux parents : **109 diagnostics Ruff,
+1 418 mypy, aucun nouveau par rapport à leur union**. Deux diagnostics mypy de
+`builders.py` proviennent de la production NAS ; ils étaient absents de l'ancien
+candidat. Cette dette antérieure n'est pas déclarée résolue. Les correctifs
+PyGuitarPro n'ajoutent aucun diagnostic.
+
+Neuf scénarios navigateur locaux passent sur données synthétiques : main
+visible et opaque, cinq caméras, contacts stationnaires, vibration et arrêt des
+cordes ouvertes, changement de morceau et lecture GP5 réelle. Aucun calcul
+pour les morceaux non sélectionnés, aucune erreur JavaScript ou WebGL non gérée.
+Les polices volontairement bloquées et un inventaire interdit par le harnais
+restent distingués des erreurs du produit. Serveur et navigateur locaux arrêtés.
+La relecture de sidecars de doigtés reste limitée au format moderne `.gp` dans
+l'API actuelle ; le succès de lecture GP5 ne prétend pas lever cette limite.
+
+### Build Linux et production observée
+
+Image **Linux/amd64** construite depuis `git archive` de la révision figée,
+avec Pixi `server --locked` et l'image de modèles existante
+`fretwise-models:20260820-181822`. Le canary utilise l'identifiant exact de l'image,
+un système de fichiers en lecture seule, `--network none`, `/tmp` temporaire et
+aucun montage NAS. Démarrage, modèles ONNX CPU obligatoires, authentification
+(inventaire anonyme 401 puis administrateur éphémère 200), vrais GP5 et liaisons
+passent. Aucun client HeadRush construit, même avec le drapeau d'écriture activé
+dans cet environnement isolé ; aucune connexion extérieure.
+
+Version promue : **`20261022-093251-c3c12aca`**, sous
+`/volume2/docker/fretwise/releases/20261022-093251-c3c12aca`.
+Image : `fretwise-web:20261022-093251-c3c12aca`, identifiant
+`sha256:1a3125c144a792ae5b0f0d6c5812ff21f7b1b25e53c9a0388fe1c3bfa03e16d2`.
+Les 464 fichiers source dans l'image puis dans le conteneur actif correspondent
+aux octets archivés du commit ; empreinte du manifeste :
+`d0850cc3d4eb5a7c3ea61fd393906dcd3e7fccc0ca643ed07ce9243f05874d79`.
+Conteneur `healthy`, `/health/ready` à 200 avec `onnxruntime-cpu` disponible,
+y compris depuis [l'URL LAN](https://fretwise.mblanche.direct.ug.link/health/ready).
+Quatre fichiers servis (`main.js`, `hand_v2.js`, `headrush.js`, `hand_viz.html`)
+correspondent exactement au commit. Sept montages persistants conservés avec
+leurs champs et leurs droits ; tunnel Cloudflare non recréé. `current` est
+promu atomiquement après ces contrôles, puis revérifié indépendamment.
+Le navigateur LAN observe aussi la santé et la page de connexion à 200,
+sans erreur JavaScript ni WebGL. Ce contrôle reste anonyme et en lecture seule :
+aucune ouverture de partition, aucun calcul ni appel appareil.
+
+La première tentative avait déclenché un retour arrière sain avant promotion :
+le contrôle comparait l'ordre non stable de la liste de montages Docker.
+Le helper compare désormais les listes triées sans retirer de champ ni de
+doublon. Dix simulations du contrôle des montages et six du retour arrière
+passent ; la seconde tentative utilise la même image et le même code produit.
+Les preuves de la première tentative sont conservées séparément.
+
+Retour arrière conservé :
+`/volume2/docker/fretwise/releases/20261020-200305-96629a27`.
+**Aucun accès ni aucune écriture HeadRush dans ces opérations.** Cette livraison
+web ne qualifie ni comportement au pied, ni persistance matérielle, ni son.
+
+Preuves locales : `output/production-integration-qa-20261022/`, notamment
+`final-execution.json`, `coverage-final.json`, `full-suite-final.xml`,
+`static-parent-comparison.json`, `browser-final.json`, `linux-build.log`,
+`linux-canary.log`, `production-final.json`, `production-runtime-final.json`,
+`lan-browser-final.json`, `mount-guard-simulation.json`, `rollback-simulation.json`
+et `deployment-attempt-1/`.
+
 ## Suite de l'audit — rendu et couverture globale, 21 octobre 2026
 
 Branche `codex/fix-graphics-coverage-80`, issue de `cd13bb60`. Code et tests figés
