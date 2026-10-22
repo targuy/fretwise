@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from valeton_gp150_lab.cli import main
-from valeton_gp150_lab.prst import crc16_modbus, inspect_prst, validate_prst
+from valeton_gp150_lab.prst import crc16_modbus, inspect_prst, patch_identity, validate_prst
 
 
 def _synthetic_prst() -> bytes:
@@ -160,3 +160,24 @@ def test_cli_refuses_to_replace_source_or_existing_report(tmp_path: Path) -> Non
     assert output.read_bytes() == original_report
     assert main(["prst", str(source), "--output", str(source)]) == 2
     assert source.read_bytes() == original
+
+
+def test_patch_identity_changes_slot_name_and_recomputes_crc() -> None:
+    source = _synthetic_prst()
+    patched = patch_identity(source, slot=199, name="AI RIG FINAL")
+    assert int.from_bytes(patched[4:6], "little") == 199
+    assert patched[44:60].split(b"\0", 1)[0] == b"AI RIG FINAL"
+    assert patched[14:16] != source[14:16]
+    assert validate_prst(patched)["valid"] is True
+
+
+@pytest.mark.parametrize("slot", [-1, 200, True])
+def test_patch_identity_rejects_invalid_slot(slot: object) -> None:
+    with pytest.raises(ValueError, match="slot"):
+        patch_identity(_synthetic_prst(), slot=slot, name="RIG")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["", "12345678901234567", "bad\nname"])
+def test_patch_identity_rejects_invalid_name(name: str) -> None:
+    with pytest.raises(ValueError, match="name"):
+        patch_identity(_synthetic_prst(), slot=0, name=name)

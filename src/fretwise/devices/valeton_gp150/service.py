@@ -56,6 +56,11 @@ def _document(response: str | dict[str, Any]) -> dict[str, Any]:
             raise ValetonError("invalid_document", "Chaque preset exige label et plan.", 422)
         if not _text(preset["label"], 120, "label") or not isinstance(preset["plan"], dict):
             raise ValetonError("invalid_document", "Nom de section et plan requis.", 422)
+        plan = preset["plan"]
+        if "slot" in plan and (
+            type(plan["slot"]) is not int or not 0 <= plan["slot"] <= 199
+        ):
+            raise ValetonError("invalid_document", "Le slot PRST doit être compris entre 0 et 199.", 422)
     if "notes" in document:
         _text(document["notes"], 10000, "notes")
     if "sources" in document:
@@ -225,6 +230,7 @@ class ValetonService:
             "Recopie resourceRevision à la racine depuis l'exemple ; elle fige la correspondance "
             "entre noms et slots. Chaque plan peut contenir name (ASCII imprimable, "
             "1 à 8 caractères), "
+            "slot (entier GP-150 zéro-based 0..199), "
             "order (permutation "
             "des indices 0..11) et modules (une entrée maximum par module). Chaque entrée contient "
             "module_index, éventuellement fx_uid, donor_id, enabled (booléen), parameters "

@@ -500,7 +500,7 @@ class RigBank:
     def compile(self, base: bytes, plan: Mapping[str, object]) -> RigResult:
         """Compile strict explicit edits into a new candidate, preserving the base.
 
-        Plan keys: ``name`` (ASCII 1..8), ``order`` (permutation 0..11), and
+        Plan keys: ``name`` (ASCII 1..8), ``slot`` (0..199), ``order`` (permutation 0..11), and
         ``modules`` (unique module edits). An edit accepts ``module_index``,
         optional ``fx_uid``, ``donor_id``, ``enabled`` and ``parameters`` mapping
         canonical decimal algId strings to finite numeric raw file values.
@@ -510,11 +510,13 @@ class RigBank:
         """
         _check_source(base, "base")
         request = _mapping(plan, "plan")
-        if request.keys() - {"name", "order", "modules"}:
+        if request.keys() - {"name", "slot", "order", "modules"}:
             raise ValueError("Unknown rig plan field")
         result = bytearray(base)
         if "name" in request:
             _patch_name(result, request["name"])
+        if "slot" in request:
+            _patch_slot(result, request["slot"])
         if "order" in request:
             order = request["order"]
             if not isinstance(order, list) or len(order) != _COUNT:
@@ -546,7 +548,7 @@ class RigBank:
         _check_source(candidate, "candidate")
         changed = [offset for offset, pair in enumerate(zip(base, candidate, strict=True))
                    if pair[0] != pair[1]]
-        allowed = set(range(14, 16)) | set(range(44, 60)) | set(range(120, 132))
+        allowed = set(range(4, 6)) | set(range(14, 16)) | set(range(44, 60)) | set(range(120, 132))
         allowed |= set(range(1092, 1096))
         for module in seen:
             allowed.update(range(_START + _SIZE * module, _START + _SIZE * (module + 1)))
@@ -660,6 +662,13 @@ def _patch_name(data: bytearray, value: object) -> None:
     # Static info-block decoding identifies this complete 16-byte name field.
     # Newly generated names remain inside the exercised ASCII capacity.
     data[44:60] = value.encode("ascii").ljust(16, b"\0")
+
+
+def _patch_slot(data: bytearray, value: object) -> None:
+    """Write GP-150 bank slot as zero-based uint16 (0..199)."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 199:
+        raise ValueError("slot must be an integer from 0 to 199")
+    data[4:6] = value.to_bytes(2, "little")
 
 
 def _patch_parameters(

@@ -71,6 +71,33 @@ def crc16_modbus(data: bytes) -> int:
     return value
 
 
+def patch_identity(data: bytes, *, slot: int, name: str) -> bytes:
+    """Return PRST bytes with 0-based bank slot and display name replaced.
+
+    Slot is the GP-150 header value (0..199); UI labels can present it as
+    1..200.  Name occupies measured 16-byte info field and is ASCII only.
+    CRC is recomputed after both edits.  Input must already be a valid native
+    capture profile, so unknown payload bytes remain untouched.
+    """
+    if validate_prst(data)["valid"] is not True:
+        raise ValueError("Identity patch requires a valid native PRST and CRC")
+    if isinstance(slot, bool) or not isinstance(slot, int) or not 0 <= slot <= 199:
+        raise ValueError("slot must be an integer between 0 and 199")
+    if not isinstance(name, str) or not 1 <= len(name) <= 16:
+        raise ValueError("name must contain 1..16 printable ASCII characters")
+    if not name.strip() or any(not 32 <= ord(char) <= 126 for char in name):
+        raise ValueError("name must contain 1..16 printable ASCII characters")
+    result = bytearray(data)
+    result[4:6] = slot.to_bytes(2, "little")
+    result[44:60] = name.encode("ascii").ljust(16, b"\0")
+    covered = bytearray(result[12:1124])
+    covered[2:4] = b"\0\0"
+    result[14:16] = crc16_modbus(bytes(covered)).to_bytes(2, "big")
+    if validate_prst(bytes(result))["valid"] is not True:
+        raise ValueError("Identity patch failed native validation")
+    return bytes(result)
+
+
 def validate_prst(data: bytes) -> dict[str, object]:
     """Check measured native structure and integrity, preserving every input byte.
 

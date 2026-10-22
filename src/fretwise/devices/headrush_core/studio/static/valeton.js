@@ -61,7 +61,7 @@ function shell() {
           <label>Exports de Valeton Suite
             <input data-vt="files" class="vt-file" type="file" accept=".prst,.zip" multiple>
           </label>
-          <p class="vt-hint">Sélectionnez plusieurs fichiers .prst ou le ZIP de votre banque.</p>
+          <p class="vt-hint">Sélectionnez un fichier .prst pour travailler sur un rig, plusieurs .prst ou le ZIP de votre banque.</p>
           <div class="st-row"><button class="st-btn st-primary" type="submit">Importer la banque</button>
             <button data-vt="reload" class="st-btn st-small" type="button">Actualiser</button></div>
         </form>
@@ -677,15 +677,24 @@ export function initValetonStudio({ container, getAiSettings = () => null, openS
       if (name.value) entry.plan.name = name.value; else delete entry.plan.name;
       changed();
     });
+    const slot = element('input', { type: 'number', min: 0, max: 199, step: 1,
+      value: entry.plan.slot ?? '', placeholder: 'Source', inputMode: 'numeric',
+      'aria-label': `Slot GP-150 de la partie ${index + 1}` });
+    slot.addEventListener('input', () => {
+      if (slot.value === '') delete entry.plan.slot;
+      else if (slot.validity.valid) entry.plan.slot = slot.valueAsNumber;
+      changed();
+    });
     const order = element('div', { className: 'vt-order' });
     renderOrder(order, entry.plan);
     card.append(
       element('div', { className: 'vt-plan-head' }, [element('strong', { text: `Partie ${index + 1}` }), duplicate, remove]),
       element('div', { className: 'vt-plan-fields' }, [
         element('label', { text: 'Nom PRST (1 à 8 caractères ASCII)' }, [name]),
+        element('label', { text: 'Slot GP-150 (0 à 199)' }, [slot]),
         element('label', { text: 'Partie / intention' }, [label]),
       ]),
-      element('p', { className: 'vt-hint', text: 'Nom vide : conserver le nom source. Seules les valeurs modifiées sont écrites.' }),
+      element('p', { className: 'vt-hint', text: 'Nom ou slot vide : conserver la valeur source. Le slot est zéro-based (0 à 199) ; choisissez-le avant export pour éviter un écrasement dans Suite.' }),
       element('details', {}, [element('summary', { text: 'Ordre des effets' }), order]),
       ...state.source.modules.map((mod) => renderModule(entry.plan, mod)),
     );
