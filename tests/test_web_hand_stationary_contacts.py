@@ -62,9 +62,9 @@ def test_optional_hold_releases_before_intervening_hand_position_shift() -> None
     result = run_js(f"""
 const T=await import({json.dumps((JS / 'vendor/three.module.min.js').as_uri())});
 const {{createReferenceRig}}=await import({json.dumps((JS / 'hand_reference_rig.js').as_uri())});
-const p=performance([note('a','index',2,1,0,720),note('shift','ring',4,12,960,1680),
- note('b','index',2,1,1920,2640)]);
-const plan=compilePerformance(p),sample=sampleMotion(plan,.65);
+const p=performance([note('a','index',2,1,0,720),note('shift','ring',4,12,960,2400),
+ note('b','index',2,1,3840,4560)]);
+const plan=compilePerformance(p),sample=sampleMotion(plan,1);
 const rig=createReferenceRig(new T.Group());
 console.log(JSON.stringify({{count:plan.byFinger.index.length,index:sample.fingers.index,
  contacts:rig.pose(sample,plan.geometry).filter(contact=>contact.active)}}));
@@ -75,6 +75,26 @@ console.log(JSON.stringify({{count:plan.byFinger.index.length,index:sample.finge
     assert [contact["finger"] for contact in result["contacts"]] == ["ring"]
     assert all(contact["valid"] and contact["errorMm"] < 0.5
                for contact in result["contacts"])
+
+
+def test_explicit_let_ring_damping_is_not_extended_by_stationary_preference() -> None:
+    """Keep the planner's let-ring release while allowing ordinary audio damping."""
+    result = run_js("""
+const p=performance([note('a','index',2,1,0,720),note('b','index',2,1,1920,2640)],
+ [{id:'ring',kind:'let_ring',noteIds:['a'],startTick:0,endTick:720}]);
+p.notes[0].notatedEndTick=480;
+p.notes[0].expressionIds=['ring'];
+p.noteExecution[0].dampingAtTick=720;
+p.noteExecution[0].timingProvenance='computed';
+const source=JSON.stringify(p),plan=compilePerformance(p);
+console.log(JSON.stringify({unchanged:source===JSON.stringify(p),
+ contacts:plan.byFinger.index.length,firstEnd:plan.byFinger.index[0].end,
+ pressure:sampleMotion(plan,.65).fingers.index.pressure01}));
+""")
+    assert result["unchanged"] is True
+    assert result["contacts"] == 2
+    assert result["firstEnd"] == 0.375
+    assert result["pressure"] == 0
 
 
 @pytest.mark.parametrize("finger,fret", [("open", 0), ("middle", 1), ("ring", 3)])
