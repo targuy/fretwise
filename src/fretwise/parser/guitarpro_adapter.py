@@ -35,8 +35,10 @@ _STANDARD_TUNING: list[int] = [64, 59, 55, 50, 45, 40]
 # Maximum fret number on a standard guitar neck (22 frets).
 MAX_FRET: int = 22
 
-# guitarpro.NoteType.normal has integer value 1.
+# PyGuitarPro normal and tied-note enum values.
 _NOTE_TYPE_NORMAL: int = 1
+_NOTE_TYPE_TIE: int = 2
+_TIE_ONSET_TOLERANCE: float = 1e-7
 
 
 class GuitarProAdapter(BaseParser):
@@ -44,7 +46,7 @@ class GuitarProAdapter(BaseParser):
 
     Uses PyGuitarPro to read the proprietary GP binary format.  The adapter
     processes the first non-percussion guitar track and converts each normal
-    note (pitch, rhythm, articulation) into a NoteEvent.
+    or tied note (pitch, rhythm, articulation) into a NoteEvent.
 
     After a successful call to :meth:`parse`, the :attr:`track_name` attribute
     holds the name of the selected guitar track (e.g. ``"E. Guitar"``).
@@ -88,7 +90,7 @@ class GuitarProAdapter(BaseParser):
 
         Raises:
             UnsupportedFormatError: If the suffix is not .gp3/.gp4/.gp5.
-            ParseError: If the file is missing or PyGuitarPro cannot read it.
+            ParseError: If the file is missing, unreadable, or contains an invalid tie.
         """
         if not self.supports(path):
             suffix = path.suffix.lower()
@@ -178,6 +180,7 @@ def _extract_note_events(
     current_tempo = float(song.tempo)
     onset = 0.0
     events: list[NoteEvent] = []
+    previous_by_voice_string: dict[tuple[int, int], NoteEvent] = {}
 
     for measure_number, measure in enumerate(track.measures, start=1):
         current_tempo = _measure_tempo(measure, current_tempo)
@@ -199,13 +202,35 @@ def _extract_note_events(
                 strum_direction = _beat_strum_direction(beat)
 
                 for note in beat.notes:
-                    # Skip rests (0) and tied notes (2); process only normal notes (1).
-                    if getattr(note.type, "value", note.type) != _NOTE_TYPE_NORMAL:
+                    string_num: int = note.string
+                    key = (voice_idx, string_num)
+                    note_type = getattr(note.type, "value", note.type)
+                    if note_type not in (_NOTE_TYPE_NORMAL, _NOTE_TYPE_TIE):
+                        previous_by_voice_string.pop(key, None)
                         continue
 
-                    string_num: int = note.string
                     fret: int = note.value
                     pitch = open_pitches[string_num - 1] + fret
+                    is_tie_dest = note_type == _NOTE_TYPE_TIE
+                    if is_tie_dest:
+                        previous = previous_by_voice_string.get(key)
+                        # PyGuitarPro resolves tied frets by scanning backwards,
+                        # even across rests, and substitutes fret 0 for an orphan.
+                        # Require a real, contiguous origin on this voice/string.
+                        if (
+                            previous is None
+                            or abs(previous.onset + previous.duration - beat_onset)
+                            > _TIE_ONSET_TOLERANCE
+                            or previous.pitch != pitch
+                            or previous.fret_hint != fret
+                        ):
+                            message = (
+                                f"Invalid tied continuation in measure {measure_number}, "
+                                f"voice {voice_idx}, string {string_num}: "
+                                "no contiguous same-pitch origin on this voice and string."
+                            )
+                            logger.error(message)
+                            raise ParseError(message)
 
                     events.append(
                         NoteEvent(
@@ -214,6 +239,7 @@ def _extract_note_events(
                             duration=beat_duration,
                             tempo=current_tempo,
                             articulation=_get_articulation(note),
+                            is_tie_dest=is_tie_dest,
                             dynamic=Dynamic.MF,  # GP velocity → Phase 2
                             string_hint=string_num,
                             fret_hint=fret,
@@ -225,6 +251,7 @@ def _extract_note_events(
                             measure_index=measure_number,
                         )
                     )
+                    previous_by_voice_string[key] = events[-1]
 
                 beat_onset += beat_duration
 
