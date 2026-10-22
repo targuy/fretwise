@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .binary import diff_files, inspect_file
 from .catalog import analyze_catalog
+from .prst import inspect_prst
 from .suite import inventory_suite
 
 
@@ -28,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Offline GP-150 file research; no hardware access")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("inspect", "catalog"):
+    for name in ("inspect", "catalog", "prst"):
         command = commands.add_parser(name)
         command.add_argument("path", type=Path)
         command.add_argument("--output", type=Path)
@@ -47,10 +48,12 @@ def main(argv: list[str] | None = None) -> int:
             report = diff_files(args.left, args.right)
         elif args.command == "catalog":
             report = analyze_catalog(args.path)
+        elif args.command == "prst":
+            report = inspect_prst(args.path)
         else:
             report = inventory_suite(args.suite_root)
         write_report(report, args.output)
     except (OSError, ValueError, RecursionError) as error:
         print(f"valeton-lab: {error}", file=sys.stderr)
         return 2
-    return 0
+    return 1 if args.command == "prst" and report["valid"] is not True else 0

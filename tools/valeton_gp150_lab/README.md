@@ -4,9 +4,14 @@ Laboratoire autonome pour comprendre les exports du GP-150 et préparer, à term
 des rigs sous forme de fichiers. Première version : catalogue, inspection/diff
 binaire, inventaire de Valeton Suite et analyse statique Dart.
 
-**Aucune connexion au pédalier.** Les commandes ne lancent pas Valeton Suite,
+**Commandes du labo hors ligne côté pédalier.** Elles ne lancent pas Valeton Suite,
 ne chargent pas ses DLL et ne réalisent aucune opération USB/MIDI. L'accès
 Internet sert uniquement à installer les dépendances et AOTopsy.
+
+La campagne native du 22 octobre 2026 utilise séparément l'interface officielle
+de Valeton Suite, avec autorisation utilisateur : 200 presets sauvegardés,
+17 exports contrôlés et un export de restauration. Le slot 200 est restauré
+octet par octet et le preset initial 001 réactivé. Voir [bilan](CAPTURE_RESULTS.md).
 
 ## Installation et lancement
 
@@ -48,6 +53,9 @@ rtk proxy pixi run lab catalog 'C:\Program Files\Valeton Suite\Valeton Suite\dat
 # Inspection générique : pas de format PRST supposé.
 rtk proxy pixi run lab inspect samples/base.prst --output reports/base-inspect.json
 
+# Validation du profil PRST natif GP-150 de 1128 octets, structure et CRC.
+rtk proxy pixi run lab prst samples/base.prst --output reports/base-prst.json
+
 # Comparaison par positions ; tailles différentes signalées explicitement.
 rtk proxy pixi run lab diff samples/base.prst samples/gain-plus-one.prst --output reports/gain-diff.json
 
@@ -67,6 +75,25 @@ Les totaux restent explicites lorsque l'affichage est tronqué. L'inventaire Sui
 couvre neuf artefacts nommés, pas toute l'installation. Les types des paramètres
 et conversions d'affichage ne sont jamais assimilés à leur représentation PRST.
 
+`prst` vérifie le profil mesuré sur les 200 exports de `capture_01` : taille,
+marqueurs, longueurs, slot 0 à 199, produit `0x1500`, sept sous-blocs et CRC.
+Le CRC-16/MODBUS couvre `[12:1124]`, avec les octets 14 et 15 mis à zéro dans
+une copie en mémoire ; sa valeur est stockée en big-endian dans `[14:16]`.
+La longueur native interne est **1112**, sans normalisation en 1116.
+
+Le rapport conserve tous les octets en `raw_hex` et les charges utiles des blocs
+en hexadécimal, sans interpréter les paramètres inconnus. Les octets réservés
+à l'offset 6 et les quatre derniers octets sont hors CRC : une différence avec
+la capture fait échouer un contrôle de constante observée, même si le CRC passe.
+`valid: true` signifie uniquement que le profil mesuré et son CRC correspondent ;
+cela ne valide ni les paramètres, ni un import éditeur, ni le fonctionnement du
+pédalier. Un écart au profil peut désigner une variante encore inconnue.
+
+Codes retour de `prst` : `0` contrôles réussis, `1` profil ou CRC non conforme,
+`2` erreur de lecture/sortie ou taille supérieure aux 1128 octets pris en charge.
+Les fichiers tronqués produisent un rapport non conforme sans décodage partiel.
+La commande n'écrit aucun preset et ne corrige jamais l'entrée.
+
 ## Résultats de cette première analyse
 
 - [Catalogue local](CATALOG_FINDINGS.md) : 12 modules, 348 variantes et 1 701
@@ -76,6 +103,8 @@ et conversions d'affichage ne sont jamais assimilés à leur représentation PRS
 - [Contrat de recherche du format](FORMAT.md) : faits, hypothèses et conditions
   nécessaires avant de produire un fichier rig.
 - [Validation exécutée](VALIDATION.md) : tests, revue croisée et limites.
+- [Captures natives et restauration](CAPTURE_RESULTS.md) : 218 fichiers,
+  recette CRC corroborée, champs contrôlés et preuve de restauration.
 
 Rapports locaux reproductibles dans `reports/` : inventaire Suite, catalogue,
 inspection du snapshot et dossiers AOTopsy contenant commande, hashes, sortie et
@@ -93,24 +122,22 @@ reports/                sources copiées et analyses locales, ignorées par Git
 .tools/                 outil portable vérifié, ignoré par Git
 ```
 
-## Prochaine expérience sur exports natifs
+## Corpus natif et suites de recherche
 
-Conserver les originaux dans `samples/` avec un relevé du modèle, firmware,
-version d'éditeur et opération réalisée. Préparer :
+Les originaux de cette campagne se trouvent dans `samples/capture_01/backup/`
+et `samples/capture_01/native/`. `manifest.json`, `notes.txt` et
+`capture_journal.md` consignent identités, versions et opérations. Les exports
+répétés, noms, Gain/Tone, bypass AMP et Time du delay ont été comparés.
 
-1. Deux exports identiques du même preset pour repérer les octets instables.
-2. Une variante avec seulement un nom changé.
-3. Une variante avec un seul paramètre changé d'un incrément, puis min/milieu/max.
-4. Une sauvegarde complète native, étudiée séparément du preset individuel.
-
-Tester ensuite bypass, modèle, ordre des blocs, tempo, EXP et footswitchs.
+Étendre ensuite aux modèles, ordre des blocs, tempo, EXP et footswitchs.
 IR/NAM peuvent être référencés par un emplacement externe au preset : ne pas
 considérer un preset comme un paquet autonome avant vérification.
 
 Le futur writer devra conserver les champs inconnus et expliquer chaque octet
 modifié, y compris longueurs et intégrité. L'acceptation par l'éditeur, la
 persistance matérielle et la qualité sonore exigent des validations distinctes.
-Le présent incrément n'effectue aucune de ces opérations matérielles.
+La campagne a réimporté des exports natifs intacts ; aucun fichier généré par
+le labo n'a été importé, aucun test audio ni redémarrage électrique effectué.
 
 ## Sources et traçabilité
 

@@ -4,8 +4,14 @@ This subtree is an independent utility explicitly requested by the user. Its own
 Pixi manifest and package are intentional exceptions to FretWise CLI placement.
 Use this manifest, its lockfile and the parent Git repository; never create a nested Git repo.
 
-- No USB, MIDI, pedal network connection, firmware update or device write.
-- Do not launch Valeton Suite or load its DLLs into a process. Analyze files as data.
+- Laboratory code must not access USB, MIDI, pedal networks or write to the device.
+- Native capture exception: on 2026-10-22 the user explicitly authorized operating the
+  already open Valeton Suite with the connected GP-150 to create backups and controlled
+  exports. Use the official UI only; preserve original presets before changes, restore
+  the test slot afterward, and record actual observations separately from planned values.
+  This does not authorize firmware updates, resets or direct device/protocol experiments.
+- Outside that authorized UI capture, do not launch Valeton Suite or load its DLLs into
+  a process. Analyze files as data.
 - Internet access is permitted for documented tool downloads and source research.
 - Do not import FretWise or change its dependencies, web/backend, M5 or HeadRush files.
 - Preserve original samples and installed software. Outputs must be new files.

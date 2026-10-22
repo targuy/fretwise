@@ -1,7 +1,9 @@
 # Recherche du format GP-150
 
-État du 22 octobre 2026 : exploration statique et analyse de métadonnées.
-**Aucun export GP-150 natif utilisateur analysé ; aucun writer qualifié.**
+État du 22 octobre 2026 : analyse statique confrontée à **218 fichiers GP-150
+natifs** : 200 exports de sauvegarde, 17 captures contrôlées et un réexport
+après restauration du slot d'essai.
+**Lecture et contrôle offline uniquement ; aucun writer qualifié.**
 
 ## Niveaux de preuve
 
@@ -10,6 +12,7 @@
 | Observation locale | Valeur lue dans un artefact identifié par hash ou instruction localisée. |
 | Source externe | Résultat publié par un tiers, non reproduit sur nos exports. |
 | Hypothèse | Interprétation à confronter à un corpus indépendant. |
+| Règle corroborée sur corpus | Règle reproduite sur les fichiers identifiés ; portée limitée à leurs variantes et versions. |
 | Format confirmé | Règle prédisant des exports natifs réservés à la validation. |
 
 Une décompilation approximative n'est jamais promue seule au rang de format
@@ -19,18 +22,137 @@ confirmé. Les adresses concernent uniquement le hash du snapshot analysé.
 
 | Sujet | État et limite |
 | --- | --- |
-| Suite locale | Version PE 2.1.0 ; snapshot `data/app.so` présent et hashé. |
+| Suite locale | Version PE 2.1.0 et écran About `V2.1.0` observé par le chef de capture ; snapshot `data/app.so` présent et hashé. |
 | Catalogue | 12 modules / 348 variantes / 1 701 paramètres observés localement. |
-| Modèle | GP-150 confirmé par l'utilisateur ; firmware appareil non interrogé. |
+| Modèle | GP-150 identifié sur la page Device par le chef de capture ; champ produit `0x1500` corroboré par `getProductName` dans le snapshot. |
+| Firmware capturé | Écran Current firmware `V1.1.1` observé par le chef de capture. Aucun essai d'une autre version. |
 | GP-180 | Parenté publiée et code apparent commun ; compatibilité complète non prouvée. |
-| Extension `.prst` | Publications externes et références dans les méthodes GP-150 du snapshot. |
-| Taille 1 128 octets | Observation publiée sur des exemples ; pas une validation locale. |
-| Structures de sérialisation | Méthodes et constantes candidates détaillées dans `STATIC_FINDINGS.md`. |
-| Checksum PRST | Non résolu ; ne pas l'effacer ou l'inventer pour déclarer un fichier valide. |
+| Extension `.prst` | 200 fichiers natifs de sauvegarde et premiers exports contrôlés lus localement. |
+| Taille 1 128 octets | Mesurée sur les 200 exports de sauvegarde et les premières captures contrôlées ; autres variantes non couvertes. |
+| Structures de sérialisation | Marqueurs et sept sous-blocs corroborés par le corpus ; divergence de longueur interne entre export et sérialiseur documentée ci-dessous. |
+| Checksum PRST | Recette CRC-16/MODBUS concordante sur 218/218 fichiers ; découverte sur les 200 sauvegardes, soit 103 blocs internes distincts. Fonction propriétaire de calcul non identifiée. |
 | Compression | Bibliothèque LZO présente ; aucune déduction automatique de compression PRST. |
-| Sauvegarde complète | Conteneur et lien avec les presets individuels inconnus. |
-| IR/NAM | Autonomie du preset et correspondance des emplacements à vérifier. |
-| EXP/footswitchs | Champs et différences GP-150/180 à prouver séparément. |
+| Sauvegarde complète | L'opération observée produit 200 fichiers individuels ; aucun conteneur de banque qualifié. |
+| IR/SnapTone | La Suite avertit que les ressources tierces ne sont pas incluses dans les patches ; sauvegarde de presets distincte de sauvegarde des ressources. Correspondance des emplacements à vérifier. |
+| EXP/footswitchs | Masque corrélé aux 12 activations à l'offset 1092 ; scènes, autres champs et différences GP-150/180 non qualifiés. |
+
+## Profil natif observé et limites de validation
+
+Offsets absolus, origine zéro. Ce profil décrit les fichiers de 1128 octets de
+`samples/capture_01/backup/`, pas une grammaire universelle des fichiers Valeton.
+
+| Offset | Encodage | Observation |
+| ---: | --- | --- |
+| 0 | uint16 LE | Marqueur `0x3011`. |
+| 2 | uint16 LE | 1124, soit taille du fichier moins 4. |
+| 4 | uint16 LE | Slot 0 à 199, corrélé aux numéros externes 001 à 200. |
+| 6 | 2 octets | Zéro dans le corpus et dans le sérialiseur observé. |
+| 8 | uint16 LE | Marqueur interne `0x3010`. |
+| 10 | uint16 LE | 1112, soit taille du bloc interne moins 8. |
+| 12 | uint16 LE | Produit `0x1500`, associé à GP-150 par le code analysé. |
+| 14 | 2 octets BE | Valeur du CRC décrit ci-dessous. |
+
+Le bloc interne occupe `[8:1128]`, soit 1120 octets. **Le champ natif 1112 à
+l'offset 10 diffère du calcul observé dans `DataCommPreset.toBytes`**, qui écrit
+la taille interne moins 4, soit 1116 pour cette taille. Le validateur doit
+conserver cette différence et reconnaître le profil natif effectivement observé.
+Ni réparation automatique ni acceptation d'une seconde convention non capturée.
+
+Recette concordante : CRC-16/MODBUS, polynôme réfléchi `0xA001`, initialisation
+`0xFFFF`, XOR final nul, sur une copie de `[12:1124]` dont les octets absolus
+14 et 15 sont remplacés par zéro. Comparer le résultat sur deux octets
+**big-endian** à `[14:16]`. Le parseur et le sérialiseur recopient ce champ
+comme un mot little-endian ; cela ne change pas l'ordre des octets du résultat
+CRC utilisé dans cette comparaison.
+
+Les quatre derniers octets `[1124:1128]`, tous nuls dans les fichiers de
+sauvegarde, sont hors de cette recette. Un CRC concordant ne valide donc pas
+ces octets ni les douze premiers. La relation `12 + 1112 = 1124` ne suffit pas
+à extrapoler la couverture à des fichiers de taille différente. Une autre
+valeur de longueur, un autre produit ou une fin de fichier inconnue doivent
+rester hors du profil corroboré, même si un calcul CRC concorde.
+
+Les 200 fichiers de sauvegarde ne représentent que 103 blocs internes
+distincts ; les copies de presets sur plusieurs slots ne sont pas autant de
+preuves indépendantes. Les captures `01_base`, `02_base_repeat`,
+`03_base_reopen` et le retour final `17_base_final` sont byte-identiques : SHA-256
+`5e2a1d108a579f92e02fd61ed6f4f0957992c3a709a2b01a920b80702bf67744`,
+CRC `0x1245`. Les changements de nom, gain et délai doivent être documentés
+séparément avec les valeurs effectivement observées, pas les seules consignes
+de capture. Captures et rapports restent ignorés par Git.
+
+La capture `18_slot_restored` est comparée à la sauvegarde initiale du slot 200,
+pas à la base de travail LAB. Son fichier `200-Its GP150.prst` est strictement
+identique à cette sauvegarde, SHA-256
+`f364651f7f5257c2b742d3d3e1e983a61cb72b771b10e3e06a4ef8028f2d512a`.
+Le chef de capture a ensuite observé le retour au slot `001 New GEN`, sans
+astérisque. Cette restauration d'un preset natif ne valide pas l'import d'un
+fichier généré par le labo ni une qualification sonore.
+
+Preuves locales : `reports/capture_01_initial_analysis.md`,
+`reports/capture_01_checksum_static.md` et journal de capture sous
+`samples/capture_01/`. Les hashes et scripts de reproduction permettent de
+retrouver le périmètre exact. La validation structurelle et le CRC ne prouvent
+ni l'acceptation d'un fichier créé par le labo ni sa persistance matérielle.
+
+## Champs corroborés par les captures contrôlées
+
+Référence : AMP Tweedy et DLY Digital Delay S. Les offsets ci-dessous concernent
+ce profil et ces modèles ; ils ne définissent pas une conversion universelle
+pour les paramètres du catalogue.
+
+| Champ | Offset et encodage observés | Variations natives |
+| --- | --- | --- |
+| Nom | Octets ASCII à partir de 44 | `LABXAAAA`, `LABXbAAA`, `LABXAbAA`, puis `LABXAAA` ; dernier `A` remplacé par NUL à 51 pour le nom court. Capacité maximale et autres caractères non établis. |
+| AMP Gain | 412, float32 LE | 0, 1, 49, 50, 51 et 100 ; capture de validation séparée à 73. Seul ce flottant et le CRC changent. |
+| AMP Tone | 416, float32 LE | 50 puis 51 ; seul ce flottant et le CRC changent. |
+| DLY Time | 756, float32 LE | 500, 255 et 256 ms dans les captures 01, 13 et 14. |
+| AMP actif | 404, uint32 LE | 1 puis 0 dans la capture 12 ; le masque à 1092 change aussi. |
+
+Les dossiers `04_name_BAAA` et `05_name_ABAA` portent les noms du plan, mais
+les noms réellement saisis contiennent un `b` minuscule. Les deux variantes ont
+même longueur et même somme ASCII, mais des CRC distincts ; les octets natifs
+font foi. La valeur VOL à 888 vaut `99.46805572509766` dans la base et reste
+une observation distincte de toute consigne d'arrondi à 100.
+
+La capture `16_validation_gain_073`, réservée après fixation des offsets et
+du CRC, contient bien 73 en float32 LE à 412. Elle ne diffère de la base qu'aux
+octets 14, 15 et 414 ; CRC `0x7B06`, SHA-256
+`7038ee52404d0959b0d25567cf9b9f76beb763911d3ce3148f408c6aabccbcc8`.
+Cette prédiction correcte qualifie ce champ pour le modèle testé ; elle ne
+qualifie ni les autres AMP ni la génération d'un fichier importable.
+
+### Activation AMP et masque associé
+
+La capture `12_amp_disabled`, SHA-256
+`463aa0badf20153467ba2dc3a2720e99a51a734459a400279a2ccf2e7114b2d4`,
+ne diffère de la base qu'aux octets 14, 15, 404 et 1092 : CRC, état AMP et
+masque. Le uint32 LE à 404 passe de 1 à 0 ; celui à 1092 passe de `0x0A10`
+à `0x0A00`, soit suppression du bit 4. Gain, Tone et délai restent inchangés.
+
+Sur les **200 sauvegardes et les captures 01 à 18**, soit 218 fichiers,
+les 12 uint32 LE aux offsets `132 + 68*i`, pour `i` de 0 à 11, valent chacun
+0 ou 1. Leur relation avec le uint32 LE à 1092 est exacte :
+
+```text
+activation[i] = uint32_le(file, 132 + 68*i)
+uint32_le(file, 1092) = somme(activation[i] << i, i = 0..11)
+```
+
+Le corpus présente 41 masques distincts. L'indice `i` désigne l'entrée du tableau
+observé, sans preuve concernant une permutation de chaîne. La désactivation
+contrôlée établit le lien AMP/bit 4 ; les autres bits sont corrélés au corpus,
+sans manipulation contrôlée individuelle. Le mot à 1092 appartient au sous-bloc
+`0x3080`, nommé `DataCommPresetFsSetting` dans le snapshot. Cette correspondance
+ne démontre pas le comportement après changement de scène ou reconfiguration
+des footswitchs, ni quel champ ferait autorité en cas de désaccord.
+
+Conséquence pour un futur writer : une modification d'activation ne peut pas
+être réduite au seul champ 404. Le masque associé et le CRC constituent des
+dépendances observées ; la règle de mise à jour générale reste à qualifier.
+Le validateur actuel de structure/CRC ne revendique pas cette validation
+sémantique. Détails, valeurs réellement observées et identités des variantes :
+`reports/capture_01_variants_qa.md`.
 
 ## Corpus et expériences
 
