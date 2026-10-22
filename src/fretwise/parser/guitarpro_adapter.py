@@ -200,7 +200,7 @@ def _extract_note_events(
 
                 for note in beat.notes:
                     # Skip rests (0) and tied notes (2); process only normal notes (1).
-                    if getattr(note.type, "value", int(note.type)) != _NOTE_TYPE_NORMAL:
+                    if getattr(note.type, "value", note.type) != _NOTE_TYPE_NORMAL:
                         continue
 
                     string_num: int = note.string
@@ -283,7 +283,8 @@ def _duration_in_beats(duration: guitarpro.Duration) -> float:  # type: ignore[n
 
     Args:
         duration: A guitarpro.Duration with .value (1=whole, 2=half, 4=quarter…),
-            .isDotted, .isDoubleDotted, and .tuplet (.enters / .times).
+            .isDotted and .tuplet (.enters / .times). Optional .isDoubleDotted
+            is supported when exposed by the duration model.
 
     Returns:
         Duration expressed in quarter-note beats (e.g. 1.0 for a quarter note).
@@ -291,7 +292,7 @@ def _duration_in_beats(duration: guitarpro.Duration) -> float:  # type: ignore[n
     beats = 4.0 / duration.value
     if duration.isDotted:
         beats *= 1.5
-    elif duration.isDoubleDotted:
+    elif getattr(duration, "isDoubleDotted", False):
         beats *= 1.75
     tuplet = duration.tuplet
     if tuplet.enters != tuplet.times:
@@ -426,7 +427,7 @@ def _get_articulation(note: guitarpro.Note) -> Articulation:  # type: ignore[nam
     effect = note.effect
     if effect.hammer:
         return Articulation.HAMMER_ON
-    if effect.pullOff:
+    if getattr(effect, "pullOff", False):
         return Articulation.PULL_OFF
     if effect.slides:
         return Articulation.SLIDE
