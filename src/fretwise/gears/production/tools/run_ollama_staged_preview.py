@@ -6,7 +6,9 @@ import re
 import sys
 import time
 import unicodedata
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import Any, TypeAlias, cast
 
 from fretwise.gears.production.env import load_project_env
 from fretwise.gears.production.llm import build_stage_prompt, request_json, stage_schema
@@ -37,8 +39,12 @@ Use an empty proposals array if no clear upgrade is needed.
 Return only the requested stage JSON.""",
 }
 
+# JSON rows cross CSV, provider, and persisted-artifact boundaries; runtime schema
+# validation remains responsible for narrowing these dynamic external values.
+JSONRecord: TypeAlias = dict[str, Any]
 
-def main(argv=None):
+
+def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):
@@ -91,8 +97,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     base_dir = Path.cwd()
-    load_project_env(base_dir, (base_dir / args.config).parent)
-    config = load_json(str(base_dir / args.config))
+    load_env = cast(Callable[[Path, Path], None], load_project_env)
+    load_env(base_dir, (base_dir / args.config).parent)
+    load_config = cast(Callable[[str], JSONRecord], load_json)
+    config = load_config(str(base_dir / args.config))
     if args.max_tokens:
         config.setdefault("llm", {})["max_tokens"] = args.max_tokens
     provider = args.provider or default_provider(config)
@@ -148,15 +156,15 @@ def main(argv=None):
     return 0
 
 
-def default_provider(config):
+def default_provider(config: JSONRecord) -> str:
     provider = str(config.get("llm", {}).get("provider", "")).lower()
     return provider if provider in ("ollama", "openai", "claude") else "ollama"
 
 
-def default_model(config, provider):
+def default_model(config: JSONRecord, provider: str) -> str:
     configured = config.get("llm", {}).get("model", "")
     if configured and default_provider(config) == provider:
-        return configured
+        return cast(str, configured)
     defaults = {
         "ollama": "gemma4:latest",
         "openai": "gpt-4.1-mini",
@@ -165,7 +173,7 @@ def default_model(config, provider):
     return defaults[provider]
 
 
-def provider_display_name(provider):
+def provider_display_name(provider: str) -> str:
     return {
         "ollama": "Ollama",
         "openai": "ChatGPT",
@@ -173,12 +181,19 @@ def provider_display_name(provider):
     }[provider]
 
 
-def provider_output_dir(base_dir, output_root, provider):
+def provider_output_dir(base_dir: Path, output_root: str, provider: str) -> Path:
     return base_dir / output_root / provider_display_name(provider)
 
 
-def run_stages(request, config, provider, model, reference_limits, num_ctx):
-    timings = []
+def run_stages(
+    request: JSONRecord,
+    config: JSONRecord,
+    provider: str,
+    model: str,
+    reference_limits: dict[str, int],
+    num_ctx: int | None,
+) -> tuple[JSONRecord, list[JSONRecord]]:
+    timings: list[JSONRecord] = []
     general_prompt = build_stage_prompt(
         "general",
         request,
@@ -215,8 +230,15 @@ def run_stages(request, config, provider, model, reference_limits, num_ctx):
     return rig, timings
 
 
-def ask_llm(stage, prompt, provider, model, config, num_ctx=None):
-    ollama_options = None
+def ask_llm(
+    stage: str,
+    prompt: str,
+    provider: str,
+    model: str,
+    config: JSONRecord,
+    num_ctx: int | None = None,
+) -> tuple[JSONRecord, JSONRecord]:
+    ollama_options: dict[str, object] | None = None
     if num_ctx:
         ollama_options = {"num_ctx": num_ctx}
     started = time.perf_counter()
@@ -242,18 +264,18 @@ def ask_llm(stage, prompt, provider, model, config, num_ctx=None):
 
 
 class TimingStats:
-    def __init__(self):
-        self.by_stage = {}
-        self.all_seconds = []
+    def __init__(self) -> None:
+        self.by_stage: dict[str, list[float]] = {}
+        self.all_seconds: list[float] = []
 
-    def add_many(self, timings):
+    def add_many(self, timings: list[JSONRecord]) -> None:
         for timing in timings:
             seconds = float(timing["seconds"])
             self.all_seconds.append(seconds)
             self.by_stage.setdefault(timing["stage"], []).append(seconds)
 
-    def summary(self):
-        stages = {}
+    def summary(self) -> JSONRecord:
+        stages: dict[str, JSONRecord] = {}
         for stage, values in self.by_stage.items():
             stages[stage] = {
                 "count": len(values),
@@ -271,7 +293,7 @@ class TimingStats:
             "stages": stages,
         }
 
-    def format_summary(self):
+    def format_summary(self) -> str:
         summary = self.summary()
         parts = [
             f"Timing avg all: {summary['all']['avg_seconds']:.1f}s over {summary['all']['count']} request(s)"
@@ -283,7 +305,12 @@ class TimingStats:
         return " | ".join(parts)
 
 
-def assemble_rig(request, general_result, gp180_result, improvements_result):
+def assemble_rig(
+    request: JSONRecord,
+    general_result: JSONRecord,
+    gp180_result: JSONRecord,
+    improvements_result: JSONRecord,
+) -> JSONRecord:
     general = general_result.get("general", general_result)
     gp180 = gp180_result.get("gp180", gp180_result)
     improvements = improvements_result.get("improvements", improvements_result)
@@ -321,12 +348,20 @@ def assemble_rig(request, general_result, gp180_result, improvements_result):
         "createdFrom": "generated",
         "needsReview": True,
     }
-    return validate_rig(normalize_rig(rig))
+    validate = cast(Callable[[JSONRecord], JSONRecord], validate_rig)
+    return validate(normalize_rig(rig))
 
 
 def build_output_record(
-    rig, timings, timing_summary, provider, model, input_path, source_index, num_ctx=None
-):
+    rig: JSONRecord,
+    timings: list[JSONRecord],
+    timing_summary: JSONRecord,
+    provider: str,
+    model: str,
+    input_path: str,
+    source_index: int,
+    num_ctx: int | None = None,
+) -> JSONRecord:
     return {
         "metadata": {
             "provider": provider_display_name(provider),
@@ -364,7 +399,7 @@ def build_output_record(
     }
 
 
-def run_preview(rig, output_path=None):
+def run_preview(rig: JSONRecord, output_path: Path | None = None) -> str:
     blocks = rig.get("blocks", [])
     lines = []
     if output_path is not None:
@@ -379,7 +414,7 @@ def run_preview(rig, output_path=None):
     return "\n".join(lines)
 
 
-def load_songs(path):
+def load_songs(path: Path) -> Iterator[dict[str, str]]:
     with open(path, encoding="utf-8-sig", newline="") as handle:
         sample = handle.read(4096)
         handle.seek(0)
@@ -399,7 +434,7 @@ def load_songs(path):
             yield cleaned
 
 
-def request_from_row(row):
+def request_from_row(row: dict[str, str]) -> JSONRecord:
     return {
         "artist": row.get("artist", ""),
         "title": row.get("title", "") or row.get("song", ""),
@@ -413,7 +448,7 @@ def request_from_row(row):
     }
 
 
-def stage_reference(config, stage, max_chars):
+def stage_reference(config: JSONRecord, stage: str, max_chars: int) -> str:
     stage_ids = {
         "general": "general_rig",
         "gp180": "gp180_translation",
@@ -427,7 +462,7 @@ def stage_reference(config, stage, max_chars):
     return bounded_reference(stage, reference, max_chars)
 
 
-def bounded_reference(stage, reference, max_chars):
+def bounded_reference(stage: str, reference: str, max_chars: int) -> str:
     if not max_chars or max_chars <= 0:
         return reference
     if len(reference) <= max_chars:
@@ -445,8 +480,8 @@ def bounded_reference(stage, reference, max_chars):
     )
 
 
-def normalize_blocks(blocks):
-    normalized = []
+def normalize_blocks(blocks: Any) -> list[JSONRecord]:
+    normalized: list[JSONRecord] = []
     for index, raw_block in enumerate(blocks or [], start=1):
         block = dict(raw_block) if isinstance(raw_block, dict) else {}
         block.setdefault("order", index)
@@ -465,7 +500,7 @@ def normalize_blocks(blocks):
     return normalized
 
 
-def gp180_allowed_catalog(config):
+def gp180_allowed_catalog(config: JSONRecord) -> str:
     catalog = load_gp180_allowed_catalog(str(Path.cwd()), config).strip()
     if catalog:
         return catalog
@@ -490,16 +525,16 @@ None; Guitar EQ 1; Guitar EQ 2; Chorus; O-Phase; Digital Delay; Tape; Plate; Roo
 """
 
 
-def write_json(path, data):
+def write_json(path: Path, data: JSONRecord) -> Path:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
 
 
-def clean(value):
+def clean(value: str | None) -> str:
     return "" if value is None else value.strip()
 
 
-def safe_int(value):
+def safe_int(value: Any) -> int | None:
     try:
         if value in (None, ""):
             return None
@@ -508,19 +543,19 @@ def safe_int(value):
         return None
 
 
-def lowest_confidence(values):
+def lowest_confidence(values: Sequence[Any]) -> str:
     order = {"unknown": 0, "low": 1, "medium": 2, "medium/high": 3, "high": 4}
     normalized = [str(value).lower() for value in values if value]
     return min(normalized, key=lambda value: order.get(value, 0)) if normalized else "unknown"
 
 
-def song_output_filename(song):
+def song_output_filename(song: JSONRecord) -> str:
     artist = filename_token(song.get("artist"), "unknown_artist")
     title = filename_token(song.get("title"), "unknown_title")
     return f"{artist}__{title}.json"
 
 
-def filename_token(value, fallback):
+def filename_token(value: Any, fallback: str) -> str:
     text = unicodedata.normalize("NFKD", str(value or "")).encode("ascii", "ignore").decode("ascii")
     text = re.sub(r"[^A-Za-z0-9]+", "_", text).strip("_")
     text = re.sub(r"_+", "_", text)

@@ -14,37 +14,38 @@ so columns are perfectly aligned vertically.
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
-from reportlab.pdfgen import canvas as rl_canvas  # type: ignore[import-untyped]
+from reportlab.pdfgen import canvas as rl_canvas
 
 from fretwise.export.pdf_tab import (
+    _INTER_SYSTEM_GAP,
     _MARGIN,
     _PAGE_H,
     _PAGE_W,
     _STRINGS_HEIGHT,
     _STRINGS_X0,
-    _SYSTEM_H as _TAB_SYSTEM_H,
-    _INTER_SYSTEM_GAP,
-    _TAB_LABEL_W,
-    _STRING_SPACING,
-    _NUM_STRINGS,
-    _STRING_NAMES,
-    _build_systems as _tab_build_systems,
-    _group_by_measure as _tab_group_by_measure,
-    _draw_system as _tab_draw_system,
     _system_tempo,
 )
+from fretwise.export.pdf_tab import (
+    _SYSTEM_H as _TAB_SYSTEM_H,
+)
+from fretwise.export.pdf_tab import (
+    _build_systems as _tab_build_systems,
+)
+from fretwise.export.pdf_tab import (
+    _draw_system as _tab_draw_system,
+)
+from fretwise.export.pdf_tab import (
+    _group_by_measure as _tab_group_by_measure,
+)
 from fretwise.export.staff_renderer import (
-    _STAFF_HEIGHT,
-    _STAFF_SPACING,
-    _ABOVE_STAFF,
-    _BELOW_STAFF,
     _ABOVE_STAFF_BASE,
     _BELOW_STAFF_BASE,
-    _NOTES_X0,
+    _STAFF_HEIGHT,
     _compute_system_extents,
+)
+from fretwise.export.staff_renderer import (
     _draw_system as _staff_draw_system,
 )
 from fretwise.models import ChordDiagram, FingeringResult
@@ -122,7 +123,7 @@ def render_combined_pdf(
     available_w = _PAGE_W - _MARGIN - _STRINGS_X0
     first_song_measure = int(results[0].note_event.onset / beats_per_measure) + 1
 
-    from fretwise.export.pdf_tab import _MPS_MIN, _MPS_MAX
+    from fretwise.export.pdf_tab import _MPS_MAX, _MPS_MIN
 
     forced_mps: int | None = None
     if measures_per_system is not None:

@@ -13,6 +13,8 @@ Saves to shared dir as transition_cost_v2_calibration.json
 
 import json
 import math
+from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 
@@ -26,7 +28,7 @@ DROP_FEATURES = {"curr_finger", "position_inferred"}
 FINGER_NAMES = {0: "open", 1: "index", 2: "middle", 3: "ring", 4: "pinky"}
 
 
-def load_data():
+def load_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
     X_raw = np.load(PHASE3_DIR / "X_transitions.npy")
     y_raw = np.load(PHASE3_DIR / "y_transitions.npy")
     sources_raw = np.load(PHASE3_DIR / "sources.npy")
@@ -53,11 +55,17 @@ def load_data():
     return X_clean, y_filt, sources_filt, clean_names
 
 
-def row_to_dict(row, feature_names):
+def row_to_dict(row: np.ndarray, feature_names: list[str]) -> dict[str, float]:
     return {name: round(float(row[j]), 4) for j, name in enumerate(feature_names)}
 
 
-def find_example(X, y, feature_names, condition_fn, label):
+def find_example(
+    X: np.ndarray,
+    y: np.ndarray,
+    feature_names: list[str],
+    condition_fn: Callable[[dict[str, float]], bool],
+    label: str,
+) -> tuple[int, dict[str, float], int]:
     """Find first row matching condition_fn(feature_dict)."""
     for i in range(len(y)):
         fdict = row_to_dict(X[i], feature_names)
@@ -66,7 +74,17 @@ def find_example(X, y, feature_names, condition_fn, label):
     raise ValueError(f"No example found for: {label}")
 
 
-def build_example(label, description, idx, fdict, y_true, model, feature_names, X, source):
+def build_example(
+    label: str,
+    description: str,
+    idx: int,
+    fdict: dict[str, float],
+    y_true: int,
+    model: Any,
+    feature_names: list[str],
+    X: np.ndarray,
+    source: int,
+) -> dict[str, Any]:
     """Build one calibration example with model predictions."""
     row = X[idx:idx+1].astype(np.float32)
     dmat = xgb.DMatrix(row, feature_names=feature_names)
@@ -108,7 +126,7 @@ def build_example(label, description, idx, fdict, y_true, model, feature_names, 
     }
 
 
-def main():
+def main() -> None:
     X, y, sources, feature_names = load_data()
     print(f"Loaded {len(y)} transitions, {len(feature_names)} features")
 

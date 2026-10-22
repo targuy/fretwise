@@ -8,6 +8,7 @@ Changes from v2:
 """
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -24,7 +25,7 @@ FINGER_NAMES = {0: "open/thumb", 1: "index", 2: "middle", 3: "ring", 4: "pinky"}
 DROP_FEATURES = {"curr_finger", "position_inferred"}
 
 
-def load_data():
+def load_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
     X = np.load(PHASE3_DIR / "X_transitions.npy")
     y = np.load(PHASE3_DIR / "y_transitions.npy")
     sources = np.load(PHASE3_DIR / "sources.npy")
@@ -33,7 +34,9 @@ def load_data():
     return X, y, sources, feature_names
 
 
-def filter_invalid_rows(X, y, sources, feature_names):
+def filter_invalid_rows(
+    X: np.ndarray, y: np.ndarray, sources: np.ndarray, feature_names: list[str]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """Remove rows where any string or fret column is negative or NaN."""
     position_cols = ["prev_string", "curr_string", "prev_fret", "curr_fret"]
     col_indices = [feature_names.index(c) for c in position_cols]
@@ -49,7 +52,7 @@ def filter_invalid_rows(X, y, sources, feature_names):
     return X[valid_mask], y[valid_mask], sources[valid_mask], n_filtered
 
 
-def drop_features(X, feature_names):
+def drop_features(X: np.ndarray, feature_names: list[str]) -> tuple[np.ndarray, list[str]]:
     """Remove position_inferred and curr_finger from features."""
     keep_cols = [i for i, name in enumerate(feature_names)
                  if name not in DROP_FEATURES]
@@ -58,7 +61,7 @@ def drop_features(X, feature_names):
     return X_clean, clean_names
 
 
-def make_params(objective="multi:softmax"):
+def make_params(objective: str = "multi:softmax") -> dict[str, Any]:
     return {
         "objective": objective,
         "num_class": 5,
@@ -74,8 +77,15 @@ def make_params(objective="multi:softmax"):
     }
 
 
-def train_model(X_train, y_train, X_val, y_val, feature_names,
-                num_boost_round=500, early_stopping_rounds=30):
+def train_model(
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    X_val: np.ndarray,
+    y_val: np.ndarray,
+    feature_names: list[str],
+    num_boost_round: int = 500,
+    early_stopping_rounds: int = 30,
+) -> tuple[Any, float]:
     """Train XGBoost with early stopping, return (model, val_accuracy)."""
     dtrain = xgb.DMatrix(X_train, label=y_train, feature_names=feature_names)
     dval = xgb.DMatrix(X_val, label=y_val, feature_names=feature_names)
@@ -93,7 +103,9 @@ def train_model(X_train, y_train, X_val, y_val, feature_names,
     return model, acc
 
 
-def evaluate_holdout(model, X_test, y_test, feature_names):
+def evaluate_holdout(
+    model: Any, X_test: np.ndarray, y_test: np.ndarray, feature_names: list[str]
+) -> tuple[float, str]:
     """Evaluate model on a holdout set, return (accuracy, classification_report_str)."""
     dtest = xgb.DMatrix(X_test, label=y_test, feature_names=feature_names)
     y_pred = model.predict(dtest).astype(int)
@@ -106,7 +118,7 @@ def evaluate_holdout(model, X_test, y_test, feature_names):
     return acc, report
 
 
-def main():
+def main() -> None:
     # ── Load ────────────────────────────────────────────────────────
     X_raw, y_raw, sources_raw, feature_names_raw = load_data()
     n_raw = X_raw.shape[0]

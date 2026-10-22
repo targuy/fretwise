@@ -13,6 +13,7 @@ proxy (= 1 if the anchor matches the ground-truth `position_anchor`, else 0).
 """
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -43,29 +44,33 @@ FINGER_TO_INT = {
 }
 
 
-def to_finger_int(value) -> int | None:
+def to_finger_int(value: Any) -> int | None:
     if value is None:
         return None
     return FINGER_TO_INT.get(value, None)
 
 
-def infer_window_anchor(window: list[dict]) -> int:
+def infer_window_anchor(window: list[dict[str, Any]]) -> int:
     """Heuristic ground-truth anchor: fret of the lowest INDEX note in the window.
 
     Falls back to (min_fret) when there is no index. Pinky never anchors.
     """
     index_frets = [
-        n.get("fret", 0)
+        fret
         for n in window
-        if to_finger_int(n.get("finger")) == 1 and (n.get("fret") or 0) > 0
+        if to_finger_int(n.get("finger")) == 1
+        and isinstance((fret := n.get("fret")), int)
+        and fret > 0
     ]
     if index_frets:
         return min(index_frets)
-    fretted = [n.get("fret", 0) for n in window if (n.get("fret") or 0) > 0]
+    fretted = [
+        fret for n in window if isinstance((fret := n.get("fret")), int) and fret > 0
+    ]
     return min(fretted) if fretted else 1
 
 
-def main():
+def main() -> None:
     PHASE4_DIR.mkdir(exist_ok=True, parents=True)
 
     input_path = PROCESSED_DIR / "sequential_fingering_training.json"
@@ -106,7 +111,7 @@ def main():
             for cand in cands:
                 feats = build_window_feature_vector(window, cand, WINDOW_SIZE)
                 rows_X.append([feats[k] for k in feat_names])
-                rows_y.append(fingers)
+                rows_y.append([finger for finger in fingers if finger is not None])
                 rows_y_anchor.append(int(cand == gt_anchor))
                 rows_source.append(source_int)
                 windows_total += 1

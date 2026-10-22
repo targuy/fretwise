@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fretwise.models import Articulation, Dynamic, NoteEvent
 
@@ -123,18 +123,18 @@ def unified_to_noteevents(record: dict[str, Any]) -> dict[int, list[Any]]:
 
 def _serialize_noteevent(ev: Any) -> dict[str, Any]:
     if isinstance(ev, dict):
-        return ev
+        return cast(dict[str, Any], ev)
     try:
         from dataclasses import asdict, is_dataclass
-        if is_dataclass(ev):
-            return _enums_to_strings(asdict(ev))
+        if is_dataclass(ev) and not isinstance(ev, type):
+            return cast(dict[str, Any], _enums_to_strings(asdict(ev)))
     except Exception:
         pass
-    return _enums_to_strings({
+    return cast(dict[str, Any], _enums_to_strings({
         k: getattr(ev, k)
         for k in dir(ev)
         if not k.startswith("_") and not callable(getattr(ev, k))
-    })
+    }))
 
 
 def _enums_to_strings(d: Any) -> Any:

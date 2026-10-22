@@ -29,6 +29,7 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any, cast
 
 from fretwise.partitions import paths
 from fretwise.partitions.console import ensure_printable_output
@@ -67,7 +68,7 @@ ARTIST_ALIASES = {
 # ─── HELPERS ──────────────────────────────────────────────────────────────────
 
 
-def notion_headers(token: str) -> dict:
+def notion_headers(token: str) -> dict[str, str]:
     """En-têtes HTTP pour l'API Notion."""
     return {
         "Authorization": f"Bearer {token}",
@@ -76,7 +77,7 @@ def notion_headers(token: str) -> dict:
     }
 
 
-def parse_gp_filename(filename: str):
+def parse_gp_filename(filename: str) -> tuple[str | None, str | None]:
     """
     Extrait (artist, title) depuis un nom de fichier comme :
       AC_DC-Back In Black-12-05-2025.gp
@@ -107,7 +108,9 @@ def normalize_artist(artist_raw: str) -> str:
     return ARTIST_ALIASES.get(artist_raw, artist_raw)
 
 
-def search_song_in_db(token: str, artist: str, title: str) -> list:
+def search_song_in_db(
+    token: str, artist: str, title: str
+) -> list[dict[str, Any]]:
     """Cherche une page dans Songs Library par titre. Retourne la liste des pages trouvées."""
     url = f"{API_BASE}/databases/{DATABASE_ID}/query"
     payload = {
@@ -116,11 +119,11 @@ def search_song_in_db(token: str, artist: str, title: str) -> list:
             "title": {"equals": title}
         }
     }
-    r = requests.post(url, headers=notion_headers(token), json=payload)
+    r = requests.post(url, headers=notion_headers(token), json=cast(Any, payload))
     if r.status_code != 200:
         print(f"  ⚠ Erreur API query: {r.status_code} {r.text[:200]}")
         return []
-    results = r.json().get("results", [])
+    results = cast(list[dict[str, Any]], r.json().get("results", []))
     # Filtre par artiste si plusieurs résultats
     if len(results) > 1:
         filtered = []
@@ -152,7 +155,9 @@ def has_partition_callout(token: str, page_id: str) -> bool:
     return False
 
 
-def append_partition_callout(token: str, page_id: str, filenames: list, dry_run: bool) -> bool:
+def append_partition_callout(
+    token: str, page_id: str, filenames: list[str], dry_run: bool
+) -> bool:
     """Ajoute un callout Partition à la fin de la page."""
     files_text = "\n".join(filenames)
     callout_block = {
@@ -171,7 +176,7 @@ def append_partition_callout(token: str, page_id: str, filenames: list, dry_run:
         return True
     url = f"{API_BASE}/blocks/{page_id}/children"
     payload = {"children": [callout_block]}
-    r = requests.patch(url, headers=notion_headers(token), json=payload)
+    r = requests.patch(url, headers=notion_headers(token), json=cast(Any, payload))
     if r.status_code in (200, 201):
         return True
     print(f"    ⚠ Erreur lors de l'ajout du callout: {r.status_code} {r.text[:300]}")
@@ -179,7 +184,7 @@ def append_partition_callout(token: str, page_id: str, filenames: list, dry_run:
 
 
 def create_song_page(
-    token: str, artist: str, title: str, filenames: list, dry_run: bool
+    token: str, artist: str, title: str, filenames: list[str], dry_run: bool
 ) -> str | None:
     """Crée une nouvelle page dans Songs Library avec le callout Partition."""
     files_text = "\n".join(filenames)
@@ -211,9 +216,11 @@ def create_song_page(
     if dry_run:
         print(f"    [DRY-RUN] Créerait page : {artist} - {title} avec {filenames}")
         return "dry-run-id"
-    r = requests.post(f"{API_BASE}/pages", headers=notion_headers(token), json=payload)
+    r = requests.post(
+        f"{API_BASE}/pages", headers=notion_headers(token), json=cast(Any, payload)
+    )
     if r.status_code in (200, 201):
-        return r.json().get("id")
+        return cast(str | None, r.json().get("id"))
     print(f"    ⚠ Erreur création page: {r.status_code} {r.text[:300]}")
     return None
 
@@ -250,11 +257,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"{'='*60}\n")
 
     # Regrouper les fichiers par (artist_raw, title_raw)
-    groups: dict[tuple, list] = {}
-    skipped = []
+    groups: dict[tuple[str, str], list[str]] = {}
+    skipped: list[str] = []
     for gp in gp_files:
         artist_raw, title_raw = parse_gp_filename(gp.name)
-        if not artist_raw:
+        if artist_raw is None or title_raw is None:
             skipped.append(gp.name)
             continue
         key = (artist_raw, title_raw)

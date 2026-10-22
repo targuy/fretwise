@@ -23,13 +23,12 @@ from __future__ import annotations
 
 import pytest
 
+from fretwise.core.canonical.mappers import completed_to_canonical_score
 from fretwise.core.canonical.models import (
     RestEvent as CanonicalRestEvent,
 )
-from fretwise.core.canonical.mappers import completed_to_canonical_score
 from fretwise.core.ingest.models import CompletedScore
 from fretwise.models import Articulation, Dynamic, NoteEvent
-
 
 # ---------------------------------------------------------------------------
 # Factory helpers

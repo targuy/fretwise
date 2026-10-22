@@ -226,7 +226,7 @@ def validate_against_palette(rig: Mapping[str, object], guitar: str | None = Non
     return flags
 
 
-def apply_facts_override(raw: dict, facts: SongFacts) -> dict:
+def apply_facts_override(raw: dict[str, object], facts: SongFacts) -> dict[str, object]:
     """Deterministically write the verified hard facts onto a generated rig dict.
 
     ``raw`` is the wrapper's ``codex_output_schema_v1`` object. Returns a new dict
@@ -234,7 +234,8 @@ def apply_facts_override(raw: dict, facts: SongFacts) -> dict:
     keeping the model's numeric params, ``pre``/``cab``/``eq`` slots and comments.
     """
     out = dict(raw)
-    rig = dict(out.get("rig", {}))
+    raw_rig = out.get("rig")
+    rig = dict(raw_rig) if isinstance(raw_rig, Mapping) else {}
     out["accordage"] = facts.tuning
     out["capo"] = facts.capo
     out["recommended_guitar"] = _force_guitar(str(out.get("recommended_guitar", "")), facts.guitar)
@@ -253,7 +254,7 @@ def apply_facts_override(raw: dict, facts: SongFacts) -> dict:
 class GroundedResult:
     """A produced rig view plus provenance/quality metadata."""
 
-    view: dict
+    view: dict[str, object]
     grounded: bool
     reliability: str
     flags: tuple[str, ...]

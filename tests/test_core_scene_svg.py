@@ -36,6 +36,7 @@ from fretwise.core.scene import (
     SystemScene,
     canonical_to_render_scene,
 )
+from fretwise.core.scene.render_helpers import safe_float, safe_int, safe_integer, string_set
 from fretwise.models import Articulation, Dynamic, NoteEvent
 
 
@@ -2311,3 +2312,25 @@ def test_percussion_clef_uses_x_noteheads_for_cymbals() -> None:
     # Two cymbals get the x-shaped (muted) head, the kick keeps a normal head.
     assert glyph_ids.count("notehead_muted") == 2
     assert glyph_ids.count("notehead") == 1
+@pytest.mark.parametrize(
+    ("value", "default", "expected"),
+    [(2, 0.0, 2.0), ("2.5", 0.0, 2.5), ("bad", 3.0, 3.0), (None, 4.0, 4.0)],
+)
+def test_safe_float_handles_numeric_and_invalid_metadata(
+    value: object, default: float, expected: float
+) -> None:
+    assert safe_float(value, default) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("12", 12), (12.0, 12), ("bad", None), ([], None)]
+)
+def test_safe_int_handles_integer_like_metadata(value: object, expected: int | None) -> None:
+    assert safe_int(value) == expected
+    assert safe_integer(value, default=7) == (expected if expected is not None else 7)
+
+
+def test_string_set_filters_non_string_metadata() -> None:
+    assert string_set(["slide", 3, None, "legato"]) == {"slide", "legato"}
+    assert string_set("slide") == {"slide"}
+    assert string_set(None) == set()

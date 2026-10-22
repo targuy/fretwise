@@ -30,7 +30,7 @@ try:
     # defusedxml neutralises entity-expansion ("billion laughs") and external
     # entity attacks that stdlib ElementTree is vulnerable to. Preferred for
     # parsing the untrusted .gp upload.
-    from defusedxml.ElementTree import parse as _defused_parse  # type: ignore[import-untyped]
+    from defusedxml.ElementTree import parse as _defused_parse
 
     _HAVE_DEFUSEDXML = True
 except ImportError:  # pragma: no cover - exercised only without the extra dep
@@ -674,13 +674,13 @@ def _build_performance_tempo_map(root: ET.Element) -> tuple[tuple[float, float],
     for auto in root.findall("MasterTrack/Automations/Automation"):
         if auto.findtext("Type") != "Tempo":
             continue
-        bar = int(auto.findtext("Bar") or "0")
-        if not 0 <= bar < len(bars):
+        bar_index = int(auto.findtext("Bar") or "0")
+        if not 0 <= bar_index < len(bars):
             continue
         position = float(auto.findtext("Position") or "0")
         if not 0 <= position <= 1:
             raise ParseError("GPIF tempo automation position outside measure")
-        beat = starts[bar] + position * _measure_beats(bars[bar])
+        beat = starts[bar_index] + position * _measure_beats(bars[bar_index])
         entries[beat] = float((auto.findtext("Value") or "120").split()[0])
     return tuple(sorted(entries.items()))
 
@@ -972,7 +972,10 @@ def _parse_note_articulation(props: dict[str, ET.Element]) -> Articulation:
 
     Backward-compatible wrapper around :func:`_parse_note_properties`.
     """
-    return _parse_note_properties(props)["articulation"]  # type: ignore[return-value]
+    articulation = _parse_note_properties(props)["articulation"]
+    if isinstance(articulation, Articulation):
+        return articulation
+    raise ParseError("Invalid articulation value in GPIF note properties")
 
 
 def _parse_note_properties(props: dict[str, ET.Element]) -> dict:  # type: ignore[type-arg]

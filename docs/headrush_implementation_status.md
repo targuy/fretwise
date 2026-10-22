@@ -2129,6 +2129,7 @@ puis partage cet inventaire entre prompt, génération, validation, aperçu et
 application. Le pont complet des assets de performance L3 reste distinct.
 
 Validation : **63 tests** du lot, **208** avec la suite appareil, Ruff et mypy
+
 strict conformes. Deux attentes de tests existants ont été corrigées par le
 changement de version (message de refus de `load_binding`, `sheet_schema` du
 sélecteur d'appareil, désormais lié à la constante). Les documents v1 des suites
@@ -2216,3 +2217,16 @@ Restent inconnus, et la liste est maintenant courte : `createNewSceneState`,
 `Scene{N}Slot{M}Preset`, le Doubling et le Path d'une scène, le rappel direct de
 l'état 2, la mémoire de l'alternance, la correspondance exacte des index 1..10
 avec les banques, la charge DSP soutenue et les transitions audio mesurées.
+
+## Dette Ruff/mypy et validation complète — 22 octobre 2026
+
+La dette statique a été corrigée sans modifier les seuils ni les règles de
+configuration. `ruff check src/ tests/` passe; `mypy src/fretwise` passe en
+strict sur 289 fichiers. Les seuils `coverage.fail_under = 80` et mypy strict
+restent inchangés.
+
+La suite complète collecte 5 480 cas après suppression de trois tests
+strictement dupliqués de reconnaissance d'accord, déjà exercés dans
+`test_patterns.py`. Résultat : 5 464 réussis, 16 ignorés, couverture 82,40 %.
+Le build Linux et le déploiement restent à valider sur cette révision; aucune
+écriture sur le HeadRush n'a eu lieu.

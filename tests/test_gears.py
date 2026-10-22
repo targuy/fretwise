@@ -10,7 +10,6 @@ from fretwise.gears import (
     song_output_to_view,
 )
 
-
 # --- naming -----------------------------------------------------------------
 
 def test_slugify_strips_accents_and_punctuation():
@@ -63,23 +62,38 @@ def _v1(confidence: str = "high") -> dict:
             "toneProfile": "Medium gain crunch.",
             "signalChainSummary": "UK SLP into UK Vintage 4x12.",
             "blocks": [
-                {"order": 6, "role": "Amplifier", "module": "AMP", "model": "UK SLP", "active": True,
-                 "settings": {"gain": 42, "bass": 44, "middle": 66}, "purpose": "Plexi.",
-                 "matchQuality": "exact", "gap": "", "alternatives": []},
+                {
+                    "order": 6,
+                    "role": "Amplifier",
+                    "module": "AMP",
+                    "model": "UK SLP",
+                    "active": True,
+                    "settings": {"gain": 42, "bass": 44, "middle": 66},
+                    "purpose": "Plexi.",
+                    "matchQuality": "exact",
+                    "gap": "",
+                    "alternatives": [],
+                },
                 {"order": 7, "role": "Cabinet", "module": "CAB/IR", "model": "UK Vintage 4x12",
-                 "active": True, "settings": {"mic": "SM57"}, "purpose": "", "matchQuality": "close",
-                 "gap": "Speaker not exact.", "alternatives": [{"model": "US 4x12", "reason": "alt"}]},
+                 "active": True, "settings": {"mic": "SM57"}, "purpose": "",
+                 "matchQuality": "close",
+                 "gap": "Speaker not exact.", "alternatives": [
+                     {"model": "US 4x12", "reason": "alt"}
+                 ]},
                 {"order": 5, "role": "Capture", "module": "N->S", "model": "None", "active": False,
-                 "settings": {}, "purpose": "", "matchQuality": "acceptable", "gap": "", "alternatives": []},
+                 "settings": {}, "purpose": "", "matchQuality": "acceptable", "gap": "",
+                 "alternatives": []},
             ],
         },
         "musicalVerdict": {"targetTone": "Classic AC/DC crunch.", "mustHave": ["Power-amp drive"],
-                           "avoid": ["High gain"], "gearClues": ["Marshall Plexi"], "corrections": [],
+                           "avoid": ["High gain"], "gearClues": ["Marshall Plexi"],
+                           "corrections": [],
                            "confidence": "high", "needsManualReview": False},
         "musicalContext": {"primaryGenre": "hard rock", "styleTags": ["classic rock"],
                            "targetTone": "Crunch", "confidence": "high"},
         "improvements": {"summary": "Strong match.", "proposals": [
-            {"priority": "P1", "type": "IR", "target": "Cabinet", "recommendedAsset": "Greenback IR",
+            {"priority": "P1", "type": "IR", "target": "Cabinet",
+             "recommendedAsset": "Greenback IR",
              "reason": "Best gain.", "replacesBlockOrder": 7, "whenToUse": "always",
              "expectedGain": "high", "requiredIfGp180Gap": True}]},
         "validation": {"ok": True, "errors": [], "warnings": ["Multi-track studio."]},
@@ -173,9 +187,18 @@ def test_compact_v2_maps_to_same_render_view():
             "recommendedGuitar": "Default electric guitar",
             "output": "FRFR / headphones",
             "blocks": [
-                {"order": 6, "role": "Amplifier", "module": "AMP", "model": "UK SLP", "active": True,
-                 "settings": {"gain": 42}, "purpose": "Plexi.", "matchQuality": "exact", "gap": "",
-                 "alternatives": []},
+                {
+                    "order": 6,
+                    "role": "Amplifier",
+                    "module": "AMP",
+                    "model": "UK SLP",
+                    "active": True,
+                    "settings": {"gain": 42},
+                    "purpose": "Plexi.",
+                    "matchQuality": "exact",
+                    "gap": "",
+                    "alternatives": [],
+                },
             ],
         },
         "improvements": {"summary": "Strong match.", "proposals": []},
@@ -189,7 +212,10 @@ def test_compact_v2_maps_to_same_render_view():
     assert view["reglages"]["AMP"]["preset"] == "UK SLP"
     assert "À garder : Power-amp drive" in view["notes"]
     assert "Multi-track studio." in view["limites"]
-    assert view["guitare_originale"] == "Gibson SG (Angus) / Gretsch Jet Firebird (Malcolm) (Angus Young / Malcolm Young)"
+    assert view["guitare_originale"] == (
+        "Gibson SG (Angus) / Gretsch Jet Firebird (Malcolm) "
+        "(Angus Young / Malcolm Young)"
+    )
 
 
 # --- adapter: legacy assembled-rig shape (back-compat) ----------------------
@@ -198,8 +224,13 @@ def test_legacy_gp180_shape_still_supported():
     doc = {
         "song": {"artist": "AC/DC", "title": "Highway to Hell"},
         "confidence": "medium",
-        "general": {"toneProfile": "Crunch.", "idealSignalChain": "SG -> Plexi.",
-                    "bestPossibleEquipment": [{"role": "Guitar", "model": "Gibson SG Standard", "reason": "x"}]},
+        "general": {
+            "toneProfile": "Crunch.",
+            "idealSignalChain": "SG -> Plexi.",
+            "bestPossibleEquipment": [
+                {"role": "Guitar", "model": "Gibson SG Standard", "reason": "x"}
+            ],
+        },
         "gp180": {"equipment": {"model": "Valeton GP-180"}, "guitar": "Gibson SG",
                   "choicePolicy": "Factory.",
                   "blocks": [{"order": 6, "role": "Amplifier", "module": "AMP", "model": "UK SLP",

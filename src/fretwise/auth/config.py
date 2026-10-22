@@ -183,8 +183,10 @@ def load_auth_config() -> AuthConfig:
         admin_emails=frozenset(admin_emails),
         admin_email=admin_email,
         admin_password_hash=admin_password_hash,
-        session_cookie_name=os.environ.get("FRETWISE_SESSION_COOKIE_NAME", "fretwise-session").strip()
-        or "fretwise-session",
+        session_cookie_name=(
+            os.environ.get("FRETWISE_SESSION_COOKIE_NAME", "fretwise-session").strip()
+            or "fretwise-session"
+        ),
         session_max_age_seconds=_env_int(
             "FRETWISE_AUTH_SESSION_MAX_AGE_SECONDS", 12 * 60 * 60,
         ),

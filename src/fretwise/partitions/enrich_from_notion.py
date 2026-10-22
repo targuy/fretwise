@@ -74,7 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if in_flight_path.exists():
         in_flight = json.loads(in_flight_path.read_text(encoding="utf-8"))
 
-    pending_lookups = []   # songs à chercher dans Notion Songs Library
+    pending_lookups: list[dict[str, str]] = []  # songs à chercher dans Notion Songs Library
     pending_todos: list[dict[str, str]] = []  # songs absentes de Notion → todo
     completed = []         # songs déjà enrichies, info uniquement
 

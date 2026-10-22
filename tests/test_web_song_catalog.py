@@ -14,15 +14,13 @@ backend, and ``/api/files`` sources its metadata from that stored catalog.
 from __future__ import annotations
 
 from pathlib import Path
-
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
 from fretwise.storage import CATALOG_NAME
 from fretwise.storage.base import StorageNotFoundError
-from fretwise.web.app import _load_catalog
-from fretwise.web.app import create_app
+from fretwise.web.app import _load_catalog, create_app
 from fretwise.web.songs_index import load_index_from_text
 
 

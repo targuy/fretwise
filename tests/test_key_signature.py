@@ -24,7 +24,6 @@ from fretwise.core.ingest import legacy_parse_to_raw_score
 from fretwise.core.normalize import normalize_raw_score
 from fretwise.models import Articulation, Dynamic, NoteEvent
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -57,7 +56,9 @@ def _pipeline(fifths: int, notes: list[NoteEvent] | None = None):
 
 def _key_sig_glyphs(result, glyph_id: str):
     staff = result.render_scene.document_scene.pages[0].systems[0].staves[0]
-    return [g for layer in staff.layer_groups for g in layer.glyph_instances if g.glyph_id == glyph_id]
+    return [
+        g for layer in staff.layer_groups for g in layer.glyph_instances if g.glyph_id == glyph_id
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -172,10 +173,16 @@ def test_key_sig_glyphs_are_left_of_time_sig() -> None:
     result = _pipeline(3)  # 3 sharps
     staff = result.render_scene.document_scene.pages[0].systems[0].staves[0]
     time_sig_glyphs = [
-        g for layer in staff.layer_groups for g in layer.glyph_instances if g.glyph_id == "time_signature"
+        g
+        for layer in staff.layer_groups
+        for g in layer.glyph_instances
+        if g.glyph_id == "time_signature"
     ]
     key_sig_glyphs = [
-        g for layer in staff.layer_groups for g in layer.glyph_instances if g.glyph_id == "key_sig_sharp"
+        g
+        for layer in staff.layer_groups
+        for g in layer.glyph_instances
+        if g.glyph_id == "key_sig_sharp"
     ]
     assert time_sig_glyphs, "No time_signature glyph found"
     ts_x = time_sig_glyphs[0].x
@@ -186,9 +193,13 @@ def test_key_sig_glyphs_are_left_of_time_sig() -> None:
 def test_key_sig_glyphs_x_positions_are_spaced(  ) -> None:
     """Consecutive key sig glyphs must have strictly increasing x positions."""
     result = _pipeline(4)  # E major: 4 sharps
-    glyphs = sorted(_key_sig_glyphs(result, "key_sig_sharp"), key=lambda g: int(g.metadata["index"]))
+    glyphs = sorted(
+        _key_sig_glyphs(result, "key_sig_sharp"), key=lambda g: int(g.metadata["index"])
+    )
     xs = [g.x for g in glyphs]
-    assert all(xs[i] < xs[i + 1] for i in range(len(xs) - 1)), f"Non-monotonic x positions: {xs}"
+    assert all(xs[i] < xs[i + 1] for i in range(len(xs) - 1)), (
+        f"Non-monotonic x positions: {xs}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -290,5 +301,10 @@ def test_standard_tab_mode_shows_key_sig_glyphs() -> None:
     raw = _make_raw_score(2)
     result = run_core_pipeline_from_raw(raw, representation_mode=RepresentationMode.STANDARD_TAB)
     staff = result.render_scene.document_scene.pages[0].systems[0].staves[0]
-    glyphs = [g for layer in staff.layer_groups for g in layer.glyph_instances if g.glyph_id == "key_sig_sharp"]
+    glyphs = [
+        g
+        for layer in staff.layer_groups
+        for g in layer.glyph_instances
+        if g.glyph_id == "key_sig_sharp"
+    ]
     assert len(glyphs) == 2

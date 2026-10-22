@@ -55,7 +55,10 @@ def get_adapter(path: Path) -> BaseParser:
         if adapter.supports(path):
             return adapter
 
-    supported = ".gp3, .gp4, .gp5 (GuitarPro), .gp (GP7/8), .xml, .mxl, .musicxml (MusicXML), .mid, .midi (MIDI)"
+    supported = (
+        ".gp3, .gp4, .gp5 (GuitarPro), .gp (GP7/8), .xml, .mxl, .musicxml "
+        "(MusicXML), .mid, .midi (MIDI)"
+    )
     raise UnsupportedFormatError(
         f"No parser adapter found for '{path.suffix}'. Supported: {supported}."
     )

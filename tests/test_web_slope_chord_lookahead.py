@@ -161,7 +161,10 @@ def test_band_shows_twenty_groups() -> None:
 const f = frame(1.0);
 console.log(JSON.stringify({ shapeCount: f.shapes.length }));
 """)
-    assert out["shapeCount"] == 120, f"expected 20 cards x 6 strings = 120 shapes, got {out['shapeCount']}"
+    assert out["shapeCount"] == 120, (
+        "expected 20 cards x 6 strings = 120 shapes, "
+        f"got {out['shapeCount']}"
+    )
 
 
 def test_muted_occurrence_is_x_instead_of_an_open_or_fretted_digit() -> None:

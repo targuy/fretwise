@@ -20,6 +20,7 @@ Output: golden_set_v1_raw_vs_pinky_demotion_report.json in the handoff dir.
 """
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -41,8 +42,8 @@ PINKY_IDX = 4
 RING_IDX = 3
 
 
-def load_models():
-    models = {}
+def load_models() -> dict[str, Any]:
+    models: dict[str, Any] = {}
     for slot in range(WINDOW_SIZE):
         m = xgb.Booster()
         m.load_model(str(PHASE4_DIR / f"xgb_slot{slot}_finger_v1.json"))
@@ -53,7 +54,12 @@ def load_models():
     return models
 
 
-def predict_window(models, feat_names, f_names, feats_dict):
+def predict_window(
+    models: dict[str, Any],
+    feat_names: list[str],
+    f_names: list[str],
+    feats_dict: dict[str, float],
+) -> tuple[float, list[np.ndarray]]:
     x = np.array([[feats_dict[n] for n in feat_names]], dtype=np.float32)
     dm = xgb.DMatrix(x, feature_names=f_names)
     anchor_p = float(models["anchor"].predict(dm)[0])
@@ -64,7 +70,12 @@ def predict_window(models, feat_names, f_names, feats_dict):
     return anchor_p, slot_probs
 
 
-def apply_pinky_demotion(slot_probs, window_notes, candidate_anchor, feats_dict):
+def apply_pinky_demotion(
+    slot_probs: list[np.ndarray],
+    window_notes: list[dict[str, Any]],
+    candidate_anchor: int,
+    feats_dict: dict[str, float],
+) -> tuple[list[int], list[int], list[int]]:
     """Apply the demotion rule slot-by-slot."""
     raw_preds = [int(np.argmax(p)) for p in slot_probs]
     final_preds = list(raw_preds)
@@ -114,12 +125,12 @@ def apply_pinky_demotion(slot_probs, window_notes, candidate_anchor, feats_dict)
     return raw_preds, final_preds, demoted_slots
 
 
-def fretwise_string_to_internal(s):
+def fretwise_string_to_internal(s: int) -> int:
     return s - 1
 
 
-def load_golden_set():
-    cases = []
+def load_golden_set() -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
     with open(HANDOFF_DIR / "golden_set_v1.jsonl", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
@@ -128,10 +139,13 @@ def load_golden_set():
     return cases
 
 
-def select_best_candidate(models, feat_names, f_names, window_notes):
+def select_best_candidate(
+    models: dict[str, Any], feat_names: list[str], f_names: list[str],
+    window_notes: list[dict[str, Any]],
+) -> dict[str, Any] | None:
     """Pick best candidate anchor per anchor-head probability."""
     cands = candidate_anchors(window_notes)
-    best = None
+    best: dict[str, Any] | None = None
     for cand in cands:
         feats = build_window_feature_vector(window_notes, cand, WINDOW_SIZE)
         anchor_p, slot_probs = predict_window(models, feat_names, f_names, feats)
@@ -145,13 +159,13 @@ def select_best_candidate(models, feat_names, f_names, window_notes):
     return best
 
 
-def main():
+def main() -> None:
     feat_names = feature_names(WINDOW_SIZE)
     f_names = [f"f{i}" for i in range(len(feat_names))]
     models = load_models()
     cases = load_golden_set()
 
-    report_cases = []
+    report_cases: list[dict[str, Any]] = []
     raw_pinky_fp = 0
     raw_pinky_tn = 0
     demoted_pinky_fp = 0
@@ -173,7 +187,7 @@ def main():
             continue
 
         window_notes = gt_notes[:WINDOW_SIZE]
-        notes_internal = []
+        notes_internal: list[dict[str, Any]] = []
         for n in window_notes:
             notes_internal.append({
                 "string": fretwise_string_to_internal(n["string_num"]),
@@ -186,6 +200,8 @@ def main():
             })
 
         best = select_best_candidate(models, feat_names, f_names, notes_internal)
+        if best is None:
+            continue
         raw_preds, demoted_preds, demoted_slots = apply_pinky_demotion(
             best["slot_probs"], notes_internal, best["cand"], best["feats"]
         )

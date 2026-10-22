@@ -15,8 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from reportlab.lib.units import mm  # type: ignore[import-untyped]
-from reportlab.pdfgen import canvas as rl_canvas  # type: ignore[import-untyped]
+from reportlab.pdfgen import canvas as rl_canvas
 
 from fretwise.config import config
 from fretwise.models import Finger, FingeringResult
@@ -233,7 +232,6 @@ def _compute_system_extents(
             for r in group:
                 ne = r.note_event
                 pos, _ = _midi_to_staff_pos(ne.pitch)
-                note_y = _staff_pos_to_y(staff_y, pos)
 
                 # Ledger-line extent
                 if pos < 2:

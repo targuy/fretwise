@@ -1,8 +1,9 @@
 import re
+from collections.abc import Mapping
 
 SECTION_RE = re.compile(r"- \*\*🟢\s*(?P<module>.*?)\s+—")
 
-CATALOG_MODULES = {
+CATALOG_MODULES: set[str] = {
     "NR",
     "PRE",
     "WAH",
@@ -17,10 +18,10 @@ CATALOG_MODULES = {
 }
 
 
-def build_gp180_allowed_catalog(markdown_text):
-    items = {module: [] for module in CATALOG_MODULES}
-    current_module = None
-    table_header = []
+def build_gp180_allowed_catalog(markdown_text: str) -> str:
+    items: dict[str, list[str]] = {module: [] for module in CATALOG_MODULES}
+    current_module: str | None = None
+    table_header: list[str] = []
     for raw_line in markdown_text.splitlines():
         line = raw_line.strip()
         section = SECTION_RE.search(line)
@@ -62,7 +63,7 @@ def build_gp180_allowed_catalog(markdown_text):
     return _format_catalog(items)
 
 
-def _clean_module(module):
+def _clean_module(module: str) -> str:
     module = module.strip()
     if module.startswith("N"):
         return "N→S"
@@ -71,21 +72,21 @@ def _clean_module(module):
     return module.split()[0] if module.split()[0] in CATALOG_MODULES else module
 
 
-def _table_cells(line):
+def _table_cells(line: str) -> list[str]:
     return [cell.strip().strip("*") for cell in line.strip("|").split("|")]
 
 
-def _is_header(cells):
+def _is_header(cells: list[str]) -> bool:
     first = cells[0].lower()
     return first in {"modèle", "bloc", "#", "usage", "contexte", "test", "paramètre", "position"}
 
 
-def _is_separator(cells):
+def _is_separator(cells: list[str]) -> bool:
     first = cells[0].lower()
     return not first or set(first.replace(" ", "")) <= {"-"}
 
 
-def _is_model_table(module, header):
+def _is_model_table(module: str, header: list[str]) -> bool:
     if not header:
         return False
     first = header[0].lower()
@@ -94,9 +95,9 @@ def _is_model_table(module, header):
     return first == "modèle"
 
 
-def _unique(values):
-    seen = set()
-    result = []
+def _unique(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
     for value in values:
         value = value.strip()
         if not value or value in seen:
@@ -106,8 +107,8 @@ def _unique(values):
     return result
 
 
-def _missing_cab_names(existing):
-    names = []
+def _missing_cab_names(existing: list[str]) -> list[str]:
+    names: list[str] = []
     for name in ["AC", "OM", "JUMBO", "Bird", "GA"]:
         if name not in existing:
             names.append(name)
@@ -116,7 +117,7 @@ def _missing_cab_names(existing):
     return names
 
 
-def _format_catalog(items):
+def _format_catalog(items: Mapping[str, list[str]]) -> str:
     sections = [
         "# GP-180 ALLOWED MODEL CATALOG (STRICT)",
         "",
@@ -126,7 +127,20 @@ def _format_catalog(items):
         "set `matchQuality`, and document `gap`.",
         "",
     ]
-    order = ["NR", "PRE", "WAH", "DST", "N→S", "AMP", "CAB / IR", "EQ", "MOD", "DLY", "RVB", "VOL"]
+    order = [
+        "NR",
+        "PRE",
+        "WAH",
+        "DST",
+        "N→S",
+        "AMP",
+        "CAB / IR",
+        "EQ",
+        "MOD",
+        "DLY",
+        "RVB",
+        "VOL",
+    ]
     for module in order:
         values = ["None", *items.get(module, [])]
         sections.append(f"## {module}")

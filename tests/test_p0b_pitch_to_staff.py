@@ -27,7 +27,6 @@ import pytest
 # ---------------------------------------------------------------------------
 from fretwise.core.layout.rules import pitch_to_staff_y  # type: ignore[attr-defined]
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -91,7 +90,9 @@ def test_pitch_to_staff_y_line_anchors(pitch_midi: int, expected_offset_in_spaci
     ],
     ids=["A4_2nd_space", "E5_space_above_4th", "F4_1st_space", "D4_below_bottom"],
 )
-def test_pitch_to_staff_y_space_positions(pitch_midi: int, expected_offset_in_spacings: float) -> None:
+def test_pitch_to_staff_y_space_positions(
+    pitch_midi: int, expected_offset_in_spacings: float
+) -> None:
     """Notes in spaces sit at half-integer multiples of staff_spacing."""
     expected_y = ORIGIN + expected_offset_in_spacings * SPACING
     assert _y(pitch_midi) == pytest.approx(expected_y, abs=1e-9)

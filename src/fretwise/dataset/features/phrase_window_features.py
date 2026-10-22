@@ -14,6 +14,7 @@ string convention when writing the _spec.json file.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from typing import Any
 
 STANDARD_TUNING_HIGH_TO_LOW = [64, 59, 55, 50, 45, 40]  # E4, B3, G3, D3, A2, E2
 
@@ -30,14 +31,27 @@ FINGER_OFFSET = {
     FINGER_PINKY: 3,
 }
 
+# Annotation datasets use multiple row shapes; this alias marks their JSON boundary.
+_DatasetRecord = dict[str, Any]
 
-def candidate_anchors(notes: Sequence[dict], max_candidates: int = 4) -> list[int]:
+
+def _fretted_frets(notes: Sequence[_DatasetRecord]) -> list[int]:
+    """Return positive integral fret values from validated note rows."""
+    frets: list[int] = []
+    for note in notes:
+        fret = note.get("fret", 0)
+        if isinstance(fret, int) and fret > 0:
+            frets.append(fret)
+    return frets
+
+
+def candidate_anchors(notes: Sequence[_DatasetRecord], max_candidates: int = 4) -> list[int]:
     """Generate candidate anchor frets for a window.
 
     Strategy: every fretted note's fret minus an offset in {0, 1, 2, 3}
     yields a candidate anchor. Filter to {>=1, <=22} and dedupe.
     """
-    fretted = [n.get("fret", 0) for n in notes if (n.get("fret") or 0) > 0]
+    fretted = _fretted_frets(notes)
     if not fretted:
         return [1]  # default for all-open windows
     cands = set()
@@ -55,7 +69,7 @@ def candidate_anchors(notes: Sequence[dict], max_candidates: int = 4) -> list[in
     return sorted_cands or [1]
 
 
-def is_repeated_position(notes: Sequence[dict], idx: int) -> int:
+def is_repeated_position(notes: Sequence[_DatasetRecord], idx: int) -> int:
     """Whether note at idx repeats an earlier (string, fret) position in the window."""
     s = notes[idx].get("string")
     f = notes[idx].get("fret")
@@ -66,7 +80,7 @@ def is_repeated_position(notes: Sequence[dict], idx: int) -> int:
 
 
 def per_note_features(
-    notes: Sequence[dict],
+    notes: Sequence[_DatasetRecord],
     idx: int,
     candidate_anchor: int,
     window_min_fret: int,
@@ -106,14 +120,18 @@ def per_note_features(
 
 
 def window_level_features(
-    notes: Sequence[dict],
+    notes: Sequence[_DatasetRecord],
     candidate_anchor: int,
 ) -> dict[str, float]:
-    fretted_frets = [n.get("fret", 0) for n in notes if (n.get("fret") or 0) > 0]
+    fretted_frets = _fretted_frets(notes)
     min_fret = min(fretted_frets) if fretted_frets else 0
     max_fret = max(fretted_frets) if fretted_frets else 0
     fret_span = max_fret - min_fret
-    strings = {n.get("string") for n in notes if n.get("string") is not None}
+    strings = {
+        string
+        for note in notes
+        if isinstance((string := note.get("string")), int)
+    }
     string_span = (max(strings) - min(strings)) if strings else 0
     contains_open = int(any((n.get("fret") or 0) == 0 for n in notes))
     contains_chord = int(any(n.get("is_chord_member", False) for n in notes))
@@ -177,7 +195,7 @@ def per_note_pad_features(slot: int) -> dict[str, float]:
 
 
 def build_window_feature_vector(
-    notes: Sequence[dict],
+    notes: Sequence[_DatasetRecord],
     candidate_anchor: int,
     window_size: int = WINDOW_SIZE,
 ) -> dict[str, float]:
@@ -187,7 +205,7 @@ def build_window_feature_vector(
     Notes shorter than `window_size` are right-padded with PAD_VALUE.
     """
     notes = list(notes)[:window_size]
-    fretted_frets = [n.get("fret", 0) for n in notes if (n.get("fret") or 0) > 0]
+    fretted_frets = _fretted_frets(notes)
     window_min_fret = min(fretted_frets) if fretted_frets else 0
 
     feats: dict[str, float] = {}
@@ -229,10 +247,10 @@ def feature_names(window_size: int = WINDOW_SIZE) -> list[str]:
 
 
 def iter_windows(
-    sequence: Iterable[dict],
+    sequence: Iterable[_DatasetRecord],
     window_size: int = WINDOW_SIZE,
     stride: int = 1,
-) -> Iterable[list[dict]]:
+) -> Iterable[list[_DatasetRecord]]:
     """Slide a window of `window_size` notes across the sequence."""
     notes = [n for n in sequence if not n.get("is_chord", False)]
     if len(notes) < window_size:

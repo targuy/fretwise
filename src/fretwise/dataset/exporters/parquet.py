@@ -8,8 +8,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from fretwise.dataset.types import JSONRecord
 
-def _flatten(records: Iterable[dict]) -> Iterator[dict]:
+
+def _flatten(records: Iterable[JSONRecord]) -> Iterator[JSONRecord]:
     for rec in records:
         md = rec.get("metadata", {}) or {}
         sid = rec.get("song_id")
@@ -58,7 +60,7 @@ def _flatten(records: Iterable[dict]) -> Iterator[dict]:
                            "velocity": note.get("velocity")}
 
 
-def export(records: Iterable[dict], output_path: Path) -> int:
+def export(records: Iterable[JSONRecord], output_path: Path) -> int:
     """Write records to Parquet. Returns number of rows written."""
     try:
         import pyarrow as pa

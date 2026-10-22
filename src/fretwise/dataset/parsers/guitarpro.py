@@ -335,7 +335,7 @@ def _legacy_beat_chord_name(beat: Any) -> str | None:
 
 
 def _legacy_duration_in_beats(duration: Any) -> float:
-    beats = 4.0 / duration.value
+    beats = 4.0 / float(duration.value)
     if getattr(duration, "isDotted", False):
         beats *= 1.5
     elif getattr(duration, "isDoubleDotted", False):
@@ -448,7 +448,7 @@ class _BitStream:
                 ret_val |= powers_rev[x]
         return ret_val
 
-    def skip_bytes(self, n: int):
+    def skip_bytes(self, n: int) -> None:
         self.pointer += n
         if self.pointer >= len(self.data):
             self.finished = True

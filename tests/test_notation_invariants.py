@@ -14,19 +14,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from fretwise.core import run_core_pipeline_from_raw
 from fretwise.core.backends import render_scene_to_svg
 from fretwise.core.graphics import RepresentationMode
 from fretwise.core.ingest import legacy_parse_to_raw_score
-from fretwise.core.scene import canonical_to_render_scene
 from fretwise.core.scene.builders import _resolve_beam_crossing
-from fretwise.core.canonical import completed_to_canonical_score
-from fretwise.core.complete import complete_normalized_score
-from fretwise.core.normalize import normalize_raw_score
 from fretwise.models import Articulation, Dynamic, NoteEvent
-
 
 # ---------------------------------------------------------------------------
 # Shared helpers

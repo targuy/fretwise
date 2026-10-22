@@ -174,9 +174,13 @@ def _check_hybrid_alignment(scene: RenderScene) -> list[ConformanceIssue]:
                             )
                         )
 
-                tab_positions: dict[str, tuple[float, float, int | None, float | None, int | None]] = {}
+                tab_positions: dict[
+                    str, tuple[float, float, int | None, float | None, int | None]
+                ] = {}
                 standard_positions: dict[str, tuple[float, float, bool, float]] = {}
-                standard_by_signature: dict[tuple[float, int], tuple[float, float, bool, float]] = {}
+                standard_by_signature: dict[
+                    tuple[float, int], tuple[float, float, bool, float]
+                ] = {}
 
                 for layer in staff.layer_groups:
                     for text in layer.text_instances:
@@ -228,10 +232,18 @@ def _check_hybrid_alignment(scene: RenderScene) -> list[ConformanceIssue]:
                         )
                         continue
                     tab_x, tab_y, tab_string, tab_onset, tab_pitch = tab_positions[event_id]
-                    standard_entry = standard_positions.get(event_id)
-                    if standard_entry is None and tab_onset is not None and tab_pitch is not None:
-                        standard_entry = standard_by_signature.get((round(tab_onset, 6), tab_pitch))
-                    if standard_entry is None:
+                    matched_standard_entry: tuple[float, float, bool, float] | None = (
+                        standard_positions.get(event_id)
+                    )
+                    if (
+                        matched_standard_entry is None
+                        and tab_onset is not None
+                        and tab_pitch is not None
+                    ):
+                        matched_standard_entry = standard_by_signature.get(
+                            (round(tab_onset, 6), tab_pitch)
+                        )
+                    if matched_standard_entry is None:
                         issues.append(
                             ConformanceIssue(
                                 code="CONF-102",
@@ -248,7 +260,7 @@ def _check_hybrid_alignment(scene: RenderScene) -> list[ConformanceIssue]:
                         )
                         continue
 
-                    standard_x, standard_y, head_displaced, head_dx = standard_entry
+                    standard_x, standard_y, head_displaced, head_dx = matched_standard_entry
                     delta = abs(tab_x - standard_x)
                     x_tolerance = _HYBRID_ALIGNMENT_X_TOLERANCE
                     if head_displaced:

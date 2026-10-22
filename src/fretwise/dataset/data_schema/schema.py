@@ -3,6 +3,8 @@ import json
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 
+from fretwise.dataset.types import JSONRecord
+
 
 class Finger(IntEnum):
     NONE = 0
@@ -35,7 +37,7 @@ class FingeredNote:
     technique: Technique = Technique.NORMAL
     is_rest: bool = False
 
-    def to_dict(self):
+    def to_dict(self) -> JSONRecord:
         d = asdict(self)
         d["finger"] = self.finger.value
         d["technique"] = self.technique.value
@@ -51,7 +53,7 @@ class FingeredChord:
     is_barre: bool = False
     source: str = ""
 
-    def to_dict(self):
+    def to_dict(self) -> JSONRecord:
         d = asdict(self)
         d["fingers"] = [f.value if f is not None else None for f in self.fingers]
         return d
@@ -77,7 +79,7 @@ class NoteSequence:
             return 0.0
         return sum(1 for n in playable if n.finger != Finger.NONE) / len(playable)
 
-    def to_dict(self):
+    def to_dict(self) -> JSONRecord:
         return {
             "notes": [n.to_dict() for n in self.notes],
             "tempo": self.tempo,
@@ -87,7 +89,7 @@ class NoteSequence:
             "fingering_coverage": self.fingering_coverage,
         }
 
-    def to_transitions(self) -> list[dict]:
+    def to_transitions(self) -> list[JSONRecord]:
         """Extract note-to-note transitions with fingering — the core ML training unit."""
         playable = [n for n in self.notes if not n.is_rest]
         transitions = []
@@ -108,13 +110,13 @@ class NoteSequence:
         return transitions
 
 
-def save_sequences(sequences: list[NoteSequence], path: str):
+def save_sequences(sequences: list[NoteSequence], path: str) -> None:
     data = [s.to_dict() for s in sequences]
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-def save_chords(chords: list[FingeredChord], path: str):
+def save_chords(chords: list[FingeredChord], path: str) -> None:
     data = [c.to_dict() for c in chords]
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)

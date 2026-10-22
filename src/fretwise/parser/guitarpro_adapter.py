@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import guitarpro  # type: ignore[import-untyped]
+import guitarpro
 
 from fretwise.models import Articulation, Dynamic, NoteEvent
 from fretwise.parser.base import BaseParser, ParseError, UnsupportedFormatError
@@ -133,7 +133,7 @@ class GuitarProAdapter(BaseParser):
 # ---------------------------------------------------------------------------
 
 
-def _find_guitar_track(song: guitarpro.Song) -> guitarpro.Track | None:  # type: ignore[name-defined]
+def _find_guitar_track(song: guitarpro.Song) -> guitarpro.Track | None:
     """Return the best guitar track, preferring guitar MIDI programs (24-31).
 
     Selection order:
@@ -167,8 +167,8 @@ def _find_guitar_track(song: guitarpro.Song) -> guitarpro.Track | None:  # type:
 
 
 def _extract_note_events(
-    song: guitarpro.Song,  # type: ignore[name-defined]
-    track: guitarpro.Track,  # type: ignore[name-defined]
+    song: guitarpro.Song,
+    track: guitarpro.Track,
 ) -> list[NoteEvent]:
     """Walk the track measure-by-measure and collect NoteEvents from all voices.
 
@@ -264,7 +264,7 @@ def _extract_note_events(
     return sorted(events, key=lambda e: (e.onset, e.voice_hint or 0))
 
 
-def _open_string_pitches(track: guitarpro.Track) -> list[int]:  # type: ignore[name-defined]
+def _open_string_pitches(track: guitarpro.Track) -> list[int]:
     """Return open-string MIDI pitches ordered by string number (index 0 = string 1).
 
     Falls back to standard EADGBE tuning when the track carries no string data.
@@ -276,7 +276,7 @@ def _open_string_pitches(track: guitarpro.Track) -> list[int]:  # type: ignore[n
 
 
 def _measure_tempo(
-    measure: guitarpro.Measure,  # type: ignore[name-defined]
+    measure: guitarpro.Measure,
     current_tempo: float,
 ) -> float:
     """Extract the tempo from a measure header, falling back to the current tempo."""
@@ -286,7 +286,7 @@ def _measure_tempo(
         return current_tempo
 
 
-def _extract_key_signature_fifths(track: guitarpro.Track) -> int:  # type: ignore[name-defined]
+def _extract_key_signature_fifths(track: guitarpro.Track) -> int:
     """Return the key signature as fifths from the first measure header.
 
     ``MeasureHeader.keySignature`` is a ``KeySignature`` enum whose ``.value``
@@ -303,7 +303,7 @@ def _extract_key_signature_fifths(track: guitarpro.Track) -> int:  # type: ignor
         return 0
 
 
-def _duration_in_beats(duration: guitarpro.Duration) -> float:  # type: ignore[name-defined]
+def _duration_in_beats(duration: guitarpro.Duration) -> float:
     """Convert a PyGuitarPro Duration to a float number of quarter-note beats.
 
     Handles dotted notes and tuplets.
@@ -316,7 +316,7 @@ def _duration_in_beats(duration: guitarpro.Duration) -> float:  # type: ignore[n
     Returns:
         Duration expressed in quarter-note beats (e.g. 1.0 for a quarter note).
     """
-    beats = 4.0 / duration.value
+    beats = 4.0 / float(duration.value)
     if duration.isDotted:
         beats *= 1.5
     elif getattr(duration, "isDoubleDotted", False):
@@ -328,8 +328,8 @@ def _duration_in_beats(duration: guitarpro.Duration) -> float:  # type: ignore[n
 
 
 def _extract_beat_chord_markers(
-    song: guitarpro.Song,  # type: ignore[name-defined]
-    track: guitarpro.Track,  # type: ignore[name-defined]
+    song: guitarpro.Song,
+    track: guitarpro.Track,
 ) -> dict[str, str]:
     """Return {onset_str → chord_name} from beat-level chord annotations (voice 0 only)."""
     markers: dict[str, str] = {}
@@ -357,7 +357,7 @@ def _extract_beat_chord_markers(
 
 
 def _measure_nominal_duration_in_beats(
-    measure: guitarpro.Measure,  # type: ignore[name-defined]
+    measure: guitarpro.Measure,
 ) -> float:
     """Return nominal measure duration from the time signature (quarter-note beats)."""
     try:
@@ -373,7 +373,7 @@ def _measure_nominal_duration_in_beats(
 
 
 def _beat_strum_direction(
-    beat: guitarpro.Beat,  # type: ignore[name-defined]
+    beat: guitarpro.Beat,
 ) -> str | None:
     """Extract strum direction from beat-level stroke metadata when present."""
     effect = getattr(beat, "effect", None)
@@ -401,7 +401,7 @@ def _beat_strum_direction(
 
 
 def _extract_section_markers(
-    track: guitarpro.Track,  # type: ignore[name-defined]
+    track: guitarpro.Track,
 ) -> dict[int, str]:
     """Return {1-based measure number → section title} from rehearsal markers.
 
@@ -425,7 +425,7 @@ def _extract_section_markers(
 
 
 def _extract_measure_time_signatures(
-    track: guitarpro.Track,  # type: ignore[name-defined]
+    track: guitarpro.Track,
 ) -> dict[int, tuple[int, int]]:
     """Return {1-based measure number → (numerator, denominator)} for every measure.
 
@@ -445,7 +445,7 @@ def _extract_measure_time_signatures(
     return result
 
 
-def _get_articulation(note: guitarpro.Note) -> Articulation:  # type: ignore[name-defined]
+def _get_articulation(note: guitarpro.Note) -> Articulation:
     """Map PyGuitarPro note effects to a single Articulation value.
 
     Priority order (highest to lowest): hammer-on, pull-off, slide,

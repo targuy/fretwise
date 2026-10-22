@@ -257,4 +257,6 @@ console.log(JSON.stringify(rows));
 """)
     for row in out:
         assert row["radius"] >= 12, f"disc radius {row['radius']} too small to hold the digit"
-        assert row["fretCss"] >= 14, f"fret digit {row['fretCss']}css px at dpr={row['dpr']} too small"
+        assert row["fretCss"] >= 14, (
+            f"fret digit {row['fretCss']}css px at dpr={row['dpr']} too small"
+        )

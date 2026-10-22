@@ -5,7 +5,21 @@ from __future__ import annotations
 from html import escape
 
 from fretwise.core.graphics.reference_glyph_set import default_reference_glyph_set
-from fretwise.core.scene import RenderScene
+from fretwise.core.scene import RenderScene, TextInstance
+
+
+def _as_float(value: object) -> float:
+    """Convert supported render parameter values to float."""
+    if isinstance(value, (int, float, str)):
+        return float(value)
+    raise TypeError(f"Expected numeric render parameter, got {type(value).__name__}")
+
+
+def _as_int(value: object) -> int:
+    """Convert supported render parameter values to int."""
+    if isinstance(value, (int, float, str)):
+        return int(value)
+    raise TypeError(f"Expected integer render parameter, got {type(value).__name__}")
 
 
 _REFERENCE_GLYPHS = default_reference_glyph_set()
@@ -105,10 +119,10 @@ def render_scene_to_svg(scene: RenderScene) -> str:
                             )
                         )
                     elif recipe.recipe_id == "tab_slide_line":
-                        x0 = float(recipe.params.get("x0", 0.0))
-                        y0 = float(recipe.params.get("y0", 0.0))
-                        x1 = float(recipe.params.get("x1", x0))
-                        y1 = float(recipe.params.get("y1", y0))
+                        x0 = _as_float(recipe.params.get("x0", 0.0))
+                        y0 = _as_float(recipe.params.get("y0", 0.0))
+                        x1 = _as_float(recipe.params.get("x1", x0))
+                        y1 = _as_float(recipe.params.get("y1", y0))
                         if x1 > x0:
                             out.append(
                                 f'<line x1="{x0:.2f}" y1="{y0:.2f}" '
@@ -118,9 +132,9 @@ def render_scene_to_svg(scene: RenderScene) -> str:
                     elif recipe.recipe_id == "tuplet_bracket":
                         out.extend(_render_tuplet_bracket(recipe.params, recipe.metadata))
                     elif recipe.recipe_id == "filled_circle":
-                        cx = float(recipe.params.get("cx", 0.0))
-                        cy = float(recipe.params.get("cy", 0.0))
-                        r = float(recipe.params.get("r", 1.0))
+                        cx = _as_float(recipe.params.get("cx", 0.0))
+                        cy = _as_float(recipe.params.get("cy", 0.0))
+                        r = _as_float(recipe.params.get("r", 1.0))
                         out.append(
                             f'<circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r:.2f}" '
                             f'fill="black" stroke="none"/>'
@@ -143,11 +157,11 @@ def render_scene_to_svg(scene: RenderScene) -> str:
 
 
 def _render_lines(params: dict[str, object], *, stroke: str) -> list[str]:
-    x = float(params.get("x", 0.0))
-    y = float(params.get("y", 0.0))
-    width = float(params.get("width", 100.0))
-    count = int(params.get("count", 6))
-    spacing = float(params.get("spacing", 16.0))
+    x = _as_float(params.get("x", 0.0))
+    y = _as_float(params.get("y", 0.0))
+    width = _as_float(params.get("width", 100.0))
+    count = _as_int(params.get("count", 6))
+    spacing = _as_float(params.get("spacing", 16.0))
     lines: list[str] = []
     for idx in range(count):
         line_y = y + idx * spacing
@@ -159,10 +173,10 @@ def _render_lines(params: dict[str, object], *, stroke: str) -> list[str]:
 
 
 def _render_stem_line(params: dict[str, object]) -> str:
-    x = float(params.get("x", 0.0))
-    y0 = float(params.get("y0", 0.0))
-    y1 = float(params.get("y1", 0.0))
-    width = float(params.get("width", 0.8))
+    x = _as_float(params.get("x", 0.0))
+    y0 = _as_float(params.get("y0", 0.0))
+    y1 = _as_float(params.get("y1", 0.0))
+    width = _as_float(params.get("width", 0.8))
     return (
         f'<line x1="{x:.2f}" y1="{y0:.2f}" x2="{x:.2f}" y2="{y1:.2f}" '
         f'stroke="black" stroke-width="{max(0.5, width):.2f}"/>'
@@ -170,10 +184,10 @@ def _render_stem_line(params: dict[str, object]) -> str:
 
 
 def _render_barline(params: dict[str, object]) -> str:
-    x = float(params.get("x", 0.0))
-    y0 = float(params.get("y0", 0.0))
-    y1 = float(params.get("y1", y0))
-    width = float(params.get("width", 0.8))
+    x = _as_float(params.get("x", 0.0))
+    y0 = _as_float(params.get("y0", 0.0))
+    y1 = _as_float(params.get("y1", y0))
+    width = _as_float(params.get("width", 0.8))
     return (
         f'<line x1="{x:.2f}" y1="{y0:.2f}" x2="{x:.2f}" y2="{y1:.2f}" '
         f'stroke="black" stroke-width="{max(0.6, width):.2f}"/>'
@@ -181,10 +195,10 @@ def _render_barline(params: dict[str, object]) -> str:
 
 
 def _render_ledger_line(params: dict[str, object]) -> str:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y = float(params.get("y", 0.0))
-    width = float(params.get("width", 1.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y = _as_float(params.get("y", 0.0))
+    width = _as_float(params.get("width", 1.0))
     return (
         f'<line x1="{x0:.2f}" y1="{y:.2f}" x2="{x1:.2f}" y2="{y:.2f}" '
         f'stroke="black" stroke-width="{max(0.8, width):.2f}"/>'
@@ -192,11 +206,11 @@ def _render_ledger_line(params: dict[str, object]) -> str:
 
 
 def _render_flag_stack(params: dict[str, object]) -> list[str]:
-    x = float(params.get("x", 0.0))
-    y = float(params.get("y", 0.0))
-    count = int(params.get("count", 0))
-    spacing = float(params.get("spacing", 4.0))
-    width = float(params.get("width", 0.75))
+    x = _as_float(params.get("x", 0.0))
+    y = _as_float(params.get("y", 0.0))
+    count = _as_int(params.get("count", 0))
+    spacing = _as_float(params.get("spacing", 4.0))
+    width = _as_float(params.get("width", 0.75))
     direction = str(params.get("direction", "up"))
     if count <= 0:
         return []
@@ -232,14 +246,14 @@ def _render_flag_stack(params: dict[str, object]) -> list[str]:
 
 
 def _render_beam_group(params: dict[str, object]) -> str:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    base_y = float(params.get("y", 0.0))
-    y0 = float(params.get("y0", base_y))
-    y1 = float(params.get("y1", y0))
-    level = int(params.get("level", 1))
-    thickness = float(params.get("thickness", 2.5))
-    gap = float(params.get("gap", 3.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    base_y = _as_float(params.get("y", 0.0))
+    y0 = _as_float(params.get("y0", base_y))
+    y1 = _as_float(params.get("y1", y0))
+    level = _as_int(params.get("level", 1))
+    thickness = _as_float(params.get("thickness", 2.5))
+    gap = _as_float(params.get("gap", 3.0))
     direction = str(params.get("direction", "up"))
     if x1 <= x0:
         return ""
@@ -263,11 +277,11 @@ def _render_beam_group(params: dict[str, object]) -> str:
 
 
 def _render_arc(params: dict[str, object], *, stroke: str) -> str:
-    x0 = float(params.get("x0", 0.0))
-    y0 = float(params.get("y0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y1 = float(params.get("y1", y0))
-    curvature = float(params.get("curvature", 8.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    y0 = _as_float(params.get("y0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y1 = _as_float(params.get("y1", y0))
+    curvature = _as_float(params.get("curvature", 8.0))
     if x1 <= x0:
         return ""
     cx = (x0 + x1) / 2.0
@@ -285,9 +299,9 @@ def _render_tab_span(
     stroke: str,
     dy: float,
 ) -> list[str]:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y = float(params.get("y", 0.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y = _as_float(params.get("y", 0.0))
     if x1 <= x0:
         return []
     line = (
@@ -308,10 +322,10 @@ def _render_tab_span(
 def _render_tuplet_bracket(
     params: dict[str, object], metadata: dict[str, object] | None = None
 ) -> list[str]:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y = float(params.get("y", 0.0))
-    number = int(params.get("number", 3))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y = _as_float(params.get("y", 0.0))
+    number = _as_int(params.get("number", 3))
     direction = str(params.get("direction", "up"))
     tuplet_style = str((metadata or {}).get("style") or params.get("style") or "standard")
 
@@ -358,11 +372,17 @@ def _render_tablature_rhythm_tuplet_bracket(
     # Left horizontal arm (bx0 to xmid - text_half_w)
     left_arm_end = xmid - text_half_w
     if left_arm_end > bx0 + 0.5:
-        out.append(f'<line x1="{bx0:.2f}" y1="{y:.2f}" x2="{left_arm_end:.2f}" y2="{y:.2f}" {stroke}/>')
+        out.append(
+            f'<line x1="{bx0:.2f}" y1="{y:.2f}" '
+            f'x2="{left_arm_end:.2f}" y2="{y:.2f}" {stroke}/>'
+        )
     # Right horizontal arm (xmid + text_half_w to bx1)
     right_arm_start = xmid + text_half_w
     if right_arm_start < bx1 - 0.5:
-        out.append(f'<line x1="{right_arm_start:.2f}" y1="{y:.2f}" x2="{bx1:.2f}" y2="{y:.2f}" {stroke}/>')
+        out.append(
+            f'<line x1="{right_arm_start:.2f}" y1="{y:.2f}" '
+            f'x2="{bx1:.2f}" y2="{y:.2f}" {stroke}/>'
+        )
     # Right vertical tick
     out.append(f'<line x1="{bx1:.2f}" y1="{y:.2f}" x2="{bx1:.2f}" y2="{tick_y1:.2f}" {stroke}/>')
     # Centered italic bold number, vertically centered on the arm line.
@@ -396,10 +416,16 @@ def _render_standard_tuplet_bracket(
     out.append(f'<line x1="{bx0:.2f}" y1="{y:.2f}" x2="{bx0:.2f}" y2="{hook_y1:.2f}" {stroke}/>')
     left_arm_end = xmid - text_half_w
     if left_arm_end > bx0 + 0.5:
-        out.append(f'<line x1="{bx0:.2f}" y1="{y:.2f}" x2="{left_arm_end:.2f}" y2="{y:.2f}" {stroke}/>')
+        out.append(
+            f'<line x1="{bx0:.2f}" y1="{y:.2f}" '
+            f'x2="{left_arm_end:.2f}" y2="{y:.2f}" {stroke}/>'
+        )
     right_arm_start = xmid + text_half_w
     if right_arm_start < bx1 - 0.5:
-        out.append(f'<line x1="{right_arm_start:.2f}" y1="{y:.2f}" x2="{bx1:.2f}" y2="{y:.2f}" {stroke}/>')
+        out.append(
+            f'<line x1="{right_arm_start:.2f}" y1="{y:.2f}" '
+            f'x2="{bx1:.2f}" y2="{y:.2f}" {stroke}/>'
+        )
     out.append(f'<line x1="{bx1:.2f}" y1="{y:.2f}" x2="{bx1:.2f}" y2="{hook_y1:.2f}" {stroke}/>')
     out.append(
         f'<text x="{xmid:.2f}" y="{y:.2f}" '
@@ -410,7 +436,7 @@ def _render_standard_tuplet_bracket(
     return out
 
 
-def _render_text_instance(*, text) -> list[str]:
+def _render_text_instance(*, text: TextInstance) -> list[str]:
     raw_text = str(text.text)
     metadata = text.metadata or {}
     attrs = [
@@ -489,7 +515,7 @@ def _render_glyph(
             # the middle staff line. Drawn as SVG rects (not a font glyph) so it
             # always renders — the Unicode drum-clef char is absent from common
             # browser fonts and showed up as a missing-glyph box.
-            sp = float((metadata or {}).get("staff_spacing", 8.0)) or 8.0
+            sp = _as_float((metadata or {}).get("staff_spacing", 8.0)) or 8.0
             bar_h = sp * 2.0          # spans ~2 staff spaces (lines 2–4)
             bar_w = sp * 0.42
             gap = sp * 0.40
@@ -515,8 +541,8 @@ def _render_glyph(
             f"{char}</text>"
         )
     if glyph_id == "time_signature":
-        numerator = int(metadata.get("numerator", 4))
-        denominator = int(metadata.get("denominator", 4))
+        numerator = _as_int(metadata.get("numerator", 4))
+        denominator = _as_int(metadata.get("denominator", 4))
         fs = max(9.0, size)
         return (
             f'<text x="{x:.2f}" y="{(y - 4.5):.2f}" '
@@ -642,9 +668,9 @@ def _render_notehead_muted_glyph(
     *, x: float, y: float, size: float, metadata: dict[str, object]
 ) -> str:
     """Render an X-shaped notehead for muted/dead notes."""
-    rx = max(3.4, float(metadata.get("rx", size * 1.1)))
-    ry = max(2.4, float(metadata.get("ry", size * 0.78)))
-    stroke_width = max(0.8, float(metadata.get("stroke_width", 1.0)))
+    rx = max(3.4, _as_float(metadata.get("rx", size * 1.1)))
+    ry = max(2.4, _as_float(metadata.get("ry", size * 0.78)))
+    stroke_width = max(0.8, _as_float(metadata.get("stroke_width", 1.0)))
     return (
         f'<line x1="{x - rx:.2f}" y1="{y - ry:.2f}" '
         f'x2="{x + rx:.2f}" y2="{y + ry:.2f}" '
@@ -659,21 +685,21 @@ def _render_notehead_glyph(
     *, x: float, y: float, size: float, metadata: dict[str, object]
 ) -> str:
     filled = bool(metadata.get("filled", False))
-    rx = max(3.4, float(metadata.get("rx", size * 1.1)))
-    ry = max(2.4, float(metadata.get("ry", size * 0.78)))
-    rotation = float(metadata.get("rotation", -20.0))
-    stroke_width = max(0.6, float(metadata.get("stroke_width", 0.9)))
+    rx = max(3.4, _as_float(metadata.get("rx", size * 1.1)))
+    ry = max(2.4, _as_float(metadata.get("ry", size * 0.78)))
+    rotation = _as_float(metadata.get("rotation", -20.0))
+    stroke_width = max(0.6, _as_float(metadata.get("stroke_width", 0.9)))
     fill = "black" if filled else "white"
     body = (
         f'<ellipse cx="{x:.2f}" cy="{y:.2f}" rx="{rx:.2f}" ry="{ry:.2f}" '
         f'fill="{fill}" stroke="black" stroke-width="{stroke_width:.2f}" '
         f'transform="rotate({rotation:.2f} {x:.2f} {y:.2f})"/>'
     )
-    dot_count = int(metadata.get("dot_count", 0) or 0)
+    dot_count = _as_int(metadata.get("dot_count", 0) or 0)
     if dot_count <= 0:
         return body
 
-    spacing = max(2.6, float(metadata.get("staff_spacing", 8.0)) * 0.33)
+    spacing = max(2.6, _as_float(metadata.get("staff_spacing", 8.0)) * 0.33)
     on_line = str(metadata.get("on_staff_line", "false")).lower() == "true"
     dot_y = y - spacing * 0.45 if on_line else y
     dot_r = max(1.0, ry * 0.32)
@@ -681,7 +707,8 @@ def _render_notehead_glyph(
     for idx in range(dot_count):
         dot_x = x + rx + 2.3 + idx * (dot_r * 2.5)
         dots.append(
-            f'<circle cx="{dot_x:.2f}" cy="{dot_y:.2f}" r="{dot_r:.2f}" fill="black" stroke="none"/>'
+            f'<circle cx="{dot_x:.2f}" cy="{dot_y:.2f}" '
+            f'r="{dot_r:.2f}" fill="black" stroke="none"/>'
         )
     return body + "".join(dots)
 
@@ -689,17 +716,20 @@ def _render_notehead_glyph(
 def _render_rest_glyph(
     *, x: float, y: float, size: float, metadata: dict[str, object]
 ) -> str:
-    duration = float(metadata.get("duration", 0.5) or 0.5)
+    duration = _as_float(metadata.get("duration", 0.5) or 0.5)
     rest_kind = str(metadata.get("rest_kind") or _duration_class(duration))
     if str(metadata.get("is_measure_rest", "")).lower() == "true":
         rest_kind = "whole"
-    block_w = max(6.0, float(metadata.get("rest_block_width", 8.0)))
-    block_h = max(2.0, float(metadata.get("rest_block_height", 3.0)))
+    block_w = max(6.0, _as_float(metadata.get("rest_block_width", 8.0)))
+    block_h = max(2.0, _as_float(metadata.get("rest_block_height", 3.0)))
     half_w = block_w / 2.0
-    augmentation_dot_count = int(metadata.get("dot_count", 0) or 0)
+    augmentation_dot_count = _as_int(metadata.get("dot_count", 0) or 0)
     is_tab_rhythm = str(metadata.get("mode", "")).strip() == "tablature_rhythm"
     rect_attrs = 'stroke="black" stroke-width="1" fill="black"'
-    path_attrs = 'stroke="black" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"'
+    path_attrs = (
+        'stroke="black" stroke-width="1" fill="none" '
+        'stroke-linecap="round" stroke-linejoin="round"'
+    )
 
     def _augmentation_dots(dot_y: float) -> str:
         if augmentation_dot_count <= 0:
@@ -747,7 +777,8 @@ def _render_rest_glyph(
             f'<path d="M{x - 2.0:.2f},{y + 4.0:.2f} '
             f'L{x + 2.5:.2f},{y + 1.5:.2f} '
             f'C{x + 4.0:.2f},{y + 0.5:.2f} {x - 3.5:.2f},{y - 2.0:.2f} {x + 0.5:.2f},{y - 3.0:.2f} '
-            f'C{x + 2.5:.2f},{y - 4.0:.2f} {x - 1.0:.2f},{y + 5.5:.2f} {x + 0.5:.2f},{y + 7.0:.2f}" '
+            f'C{x + 2.5:.2f},{y - 4.0:.2f} {x - 1.0:.2f},{y + 5.5:.2f} '
+            f'{x + 0.5:.2f},{y + 7.0:.2f}" '
             f'{path_attrs}/>'
             + _augmentation_dots(y + 0.5)
         )

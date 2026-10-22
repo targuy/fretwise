@@ -47,10 +47,11 @@ class LocalAccount:
     created_at: float = field(default_factory=time.time)
 
     def token_is_valid(self, token: str) -> bool:
+        activation_token = self.activation_token
         return (
-            bool(self.activation_token)
+            bool(activation_token)
             and bool(token)
-            and secrets.compare_digest(self.activation_token, token)
+            and secrets.compare_digest(activation_token or "", token)
             and (time.time() - self.token_created) <= ACTIVATION_TTL_SECONDS
         )
 

@@ -16,7 +16,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 
-def main():
+def main() -> None:
     do_scrape = "--scrape" in sys.argv
 
     # Phase 1: Standard dictionary (instant, no network)

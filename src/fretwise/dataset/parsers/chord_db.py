@@ -9,12 +9,14 @@ import json
 import logging
 from pathlib import Path
 
+from fretwise.dataset.types import JSONRecord
+
 log = logging.getLogger(__name__)
 
 _FINGER_INT_MAP = {0: "open", 1: "index", 2: "middle", 3: "ring", 4: "pinky", 5: "thumb"}
 
 
-def _finger_from_int(v) -> str | None:
+def _finger_from_int(v: int | str) -> str | None:
     try:
         i = int(v)
     except (ValueError, TypeError):
@@ -22,8 +24,8 @@ def _finger_from_int(v) -> str | None:
     return _FINGER_INT_MAP.get(i)
 
 
-def _parse_csv(path: Path) -> list[dict]:
-    records = []
+def _parse_csv(path: Path) -> list[JSONRecord]:
+    records: list[JSONRecord] = []
     with open(path, encoding="utf-8", errors="replace") as f:
         reader = csv.DictReader(f)
 
@@ -103,7 +105,7 @@ def _parse_csv(path: Path) -> list[dict]:
     return records
 
 
-def _parse_json(path: Path) -> list[dict]:
+def _parse_json(path: Path) -> list[JSONRecord]:
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
 
@@ -114,15 +116,20 @@ def _parse_json(path: Path) -> list[dict]:
     else:
         log.warning("Unknown JSON chord library structure in %s", path)
         return []
+    if not isinstance(items, list):
+        log.warning("Chord library in %s must contain a list of chords", path)
+        return []
 
-    records = []
+    records: list[JSONRecord] = []
     for idx, item in enumerate(items):
         if not isinstance(item, dict):
             continue
         name = item.get("name", f"chord_{idx}")
         base_fret = int(item.get("base_fret", item.get("baseFret", 1)) or 1)
         frets_raw = item.get("frets", [None] * 6)
-        frets = []
+        if not isinstance(frets_raw, list):
+            frets_raw = [None] * 6
+        frets: list[int | None] = []
         for fv in frets_raw:
             if fv in (None, "x", "X", -1, "-"):
                 frets.append(None)
@@ -133,6 +140,8 @@ def _parse_json(path: Path) -> list[dict]:
                     frets.append(None)
 
         fingers_raw = item.get("fingers", item.get("fingering", [None] * 6))
+        if not isinstance(fingers_raw, list):
+            fingers_raw = [None] * 6
         fingers = [
             _finger_from_int(f) if isinstance(f, (int, str)) and str(f).strip().lstrip("-").isdigit() else None
             for f in fingers_raw
@@ -170,7 +179,7 @@ def _parse_json(path: Path) -> list[dict]:
     return records
 
 
-def parse(path: Path) -> list[dict]:
+def parse(path: Path) -> list[JSONRecord]:
     """Returns a LIST of records (chord DBs are multi-record)."""
     if path.suffix.lower() == ".csv":
         return _parse_csv(path)

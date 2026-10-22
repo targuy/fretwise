@@ -315,7 +315,7 @@ def _canon_effect(raw: str) -> str:
     return _EFFECT_ALIASES.get(key, key)
 
 
-def parse_rig(content: str) -> dict:
+def parse_rig(content: str) -> dict[str, object]:
     """Parse a GP-180 rig Markdown file into a structured dict."""
     fields: dict[str, str] = {}
     for m in _RE_FIELD.finditer(content):
@@ -336,7 +336,7 @@ def parse_rig(content: str) -> dict:
     limites = lim_m.group(1).strip() if lim_m else None
 
     # Parse réglages block
-    reglages: dict[str, dict] = {}
+    reglages: dict[str, dict[str, object]] = {}
     reg_m = _RE_REGLAGES.search(content)
     if reg_m:
         for line in reg_m.group(1).splitlines():
@@ -407,7 +407,7 @@ _GENERATED_SLOT_TO_CHAIN: dict[str, str] = {
 _CHAIN_TO_GENERATED_SLOT: dict[str, str] = {v: k for k, v in _GENERATED_SLOT_TO_CHAIN.items()}
 
 
-def generated_rig_to_view(data: dict) -> dict:
+def generated_rig_to_view(data: dict[str, object]) -> dict[str, object]:
     """Convert an AI-generated rig (``codex_output_schema_v1``) into the same view
     shape :func:`parse_rig` returns, so the frontend renders it with the existing
     graphical chain + meta strip — one unified representation.
@@ -417,8 +417,9 @@ def generated_rig_to_view(data: dict) -> dict:
     photo. ``recommended_guitar`` / ``comments`` / ``is_generated`` are added so
     the renderer can label the guitar row and show the comments block.
     """
-    rig = data.get("rig") or {}
-    reglages: dict[str, dict] = {}
+    raw_rig = data.get("rig")
+    rig = raw_rig if isinstance(raw_rig, dict) else {}
+    reglages: dict[str, dict[str, object]] = {}
     for chain_key in GP180_CHAIN:
         slot = _CHAIN_TO_GENERATED_SLOT.get(chain_key)
         raw_val = str(rig.get(slot, "")).strip() if slot else ""
@@ -454,7 +455,9 @@ def generated_rig_to_view(data: dict) -> dict:
         "accordage": data.get("accordage"),
         "capo": data.get("capo"),
         "recommended_guitar": recommended,
-        "recommended_guitar_image": _find_guitar_image(recommended),
+        "recommended_guitar_image": _find_guitar_image(
+            recommended if isinstance(recommended, str) else None
+        ),
         "signal_chain": data.get("signal_chain"),
         "chain": GP180_CHAIN,
         "reglages": reglages,
@@ -463,7 +466,9 @@ def generated_rig_to_view(data: dict) -> dict:
     }
 
 
-def rig_view_to_markdown(view: dict, *, generator: str = "IA locale", date: str = "") -> str:
+def rig_view_to_markdown(
+    view: dict[str, object], *, generator: str = "IA locale", date: str = ""
+) -> str:
     """Serialise a rig view (the shape :func:`generated_rig_to_view` returns) into
     a GP-180 ``.md`` that :func:`parse_rig` reads back without loss.
 
@@ -472,16 +477,21 @@ def rig_view_to_markdown(view: dict, *, generator: str = "IA locale", date: str 
     matching the réglages block :func:`parse_rig` parses (presets re-acquire their
     pedal artwork on reload).
     """
-    artist = (view.get("artist") or "").strip()
-    song = (view.get("song") or "").strip()
-    genre = (view.get("genre") or "—").strip()
-    accordage = (view.get("accordage") or "—").strip()
-    capo = (view.get("capo") or "non").strip()
-    guitar = (view.get("recommended_guitar") or "—").strip()
-    grade = ((view.get("fiabilite") or "C").strip().upper()[:1]) or "C"
-    signal_chain = (view.get("signal_chain") or "").strip()
-    comments = (view.get("comments") or "").strip()
-    reglages = view.get("reglages") or {}
+    def text_field(key: str, default: str) -> str:
+        value = view.get(key)
+        return value.strip() if isinstance(value, str) else default
+
+    artist = text_field("artist", "")
+    song = text_field("song", "")
+    genre = text_field("genre", "-")
+    accordage = text_field("accordage", "-")
+    capo = text_field("capo", "non")
+    guitar = text_field("recommended_guitar", "-")
+    grade = text_field("fiabilite", "C").upper()[:1] or "C"
+    signal_chain = text_field("signal_chain", "")
+    comments = text_field("comments", "")
+    raw_reglages = view.get("reglages")
+    reglages = raw_reglages if isinstance(raw_reglages, dict) else {}
 
     lines: list[str] = [
         f"# Rig GP-180 — {artist} · {song}",
@@ -499,7 +509,8 @@ def rig_view_to_markdown(view: dict, *, generator: str = "IA locale", date: str 
         lines += [f"Chaîne de signal : {signal_chain}", ""]
     lines += ["Chaîne GP-180 :", " → ".join(GP180_CHAIN), "", "Réglages GP-180 :"]
     for chain_key in GP180_CHAIN:
-        reg = reglages.get(chain_key) or {}
+        raw_reg = reglages.get(chain_key)
+        reg = raw_reg if isinstance(raw_reg, dict) else {}
         if reg.get("active") and reg.get("preset"):
             params = reg.get("params")
             val = f"{reg['preset']} · {params}" if params else str(reg["preset"])

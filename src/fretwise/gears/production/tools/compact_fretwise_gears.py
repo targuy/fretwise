@@ -22,7 +22,7 @@ import argparse
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 from fretwise.gears.production.paths import default_gears_dir
 
@@ -43,10 +43,20 @@ GENERIC_GUITAR_VALUES = {
 }
 
 
-def _clean(value: Any) -> Any:
+JsonObject = dict[str, object]
+
+
+def _object(value: object) -> JsonObject:
+    """Return an object value from JSON data, or an empty object."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: cast(object, item) for key, item in value.items() if isinstance(key, str)}
+
+
+def _clean(value: object) -> object:
     """Recursively remove empty containers/strings while keeping False and 0."""
     if isinstance(value, dict):
-        out = {key: _clean(item) for key, item in value.items()}
+        out = {key: _clean(item) for key, item in value.items() if isinstance(key, str)}
         return {
             key: item
             for key, item in out.items()
@@ -57,7 +67,7 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def _as_list(value: Any) -> list[str]:
+def _as_list(value: object) -> list[str]:
     if not value:
         return []
     if isinstance(value, list):
@@ -69,16 +79,16 @@ def _as_list(value: Any) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
-def _meaningful_guitar(value: Any) -> str | None:
+def _meaningful_guitar(value: object) -> str | None:
     text = str(value or "").strip()
     if not text or text.lower() in GENERIC_GUITAR_VALUES:
         return None
     return text
 
 
-def _source_from(doc: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
-    source = export.get("source") if isinstance(export.get("source"), dict) else {}
-    metadata = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+def _source_from(doc: JsonObject, export: JsonObject) -> JsonObject:
+    source = _object(export.get("source"))
+    metadata = _object(doc.get("metadata"))
     return {
         "workflow": source.get("workflow") or metadata.get("workflow"),
         "sourceIndex": source.get("sourceIndex")
@@ -100,14 +110,11 @@ def _source_from(doc: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _guitar_credits(doc: dict[str, Any], export: dict[str, Any]) -> dict[str, Any]:
-    research = export.get("originalGearResearch")
-    if not isinstance(research, dict):
-        research = (
-            doc.get("originalGearResearch")
-            if isinstance(doc.get("originalGearResearch"), dict)
-            else {}
-        )
+def _guitar_credits(doc: JsonObject, export: JsonObject) -> JsonObject:
+    research_value = export.get("originalGearResearch")
+    if not isinstance(research_value, dict):
+        research_value = doc.get("originalGearResearch")
+    research = _object(research_value)
     guitarist_text = research.get("guitarist")
     model_text = research.get("guitar_model")
     return {
@@ -123,24 +130,23 @@ def _guitar_credits(doc: dict[str, Any], export: dict[str, Any]) -> dict[str, An
     }
 
 
-def compact_sheet(doc: dict[str, Any], *, source_file: str | None = None) -> dict[str, Any]:
+def compact_sheet(doc: JsonObject, *, source_file: str | None = None) -> JsonObject:
     """Return a compact v2 sheet preserving render-relevant information."""
-    export = doc.get("fretwiseExport") if isinstance(doc.get("fretwiseExport"), dict) else doc
-    song = export.get("song") if isinstance(export.get("song"), dict) else doc.get("song", {})
-    rig = export.get("rig") if isinstance(export.get("rig"), dict) else {}
-    verdict = export.get("musicalVerdict") if isinstance(export.get("musicalVerdict"), dict) else {}
-    context = export.get("musicalContext") if isinstance(export.get("musicalContext"), dict) else {}
-    improvements = (
-        export.get("improvements") if isinstance(export.get("improvements"), dict) else {}
-    )
+    export_value = doc.get("fretwiseExport")
+    export = _object(export_value) if isinstance(export_value, dict) else doc
+    song_value = export.get("song")
+    song = _object(song_value) if isinstance(song_value, dict) else _object(doc.get("song"))
+    rig = _object(export.get("rig"))
+    verdict = _object(export.get("musicalVerdict"))
+    context = _object(export.get("musicalContext"))
+    improvements = _object(export.get("improvements"))
+    validation_value = export.get("validation")
     validation = (
-        export.get("validation")
-        if isinstance(export.get("validation"), dict)
-        else doc.get("validation", {})
+        _object(validation_value)
+        if isinstance(validation_value, dict)
+        else _object(doc.get("validation"))
     )
-    genre = (
-        doc.get("genreClassification") if isinstance(doc.get("genreClassification"), dict) else {}
-    )
+    genre = _object(doc.get("genreClassification"))
 
     primary_genre = genre.get("genre") or context.get("primaryGenre") or song.get("genre")
     subgenres = genre.get("subgenres") or context.get("styleTags") or []
@@ -148,7 +154,7 @@ def compact_sheet(doc: dict[str, Any], *, source_file: str | None = None) -> dic
     if source_file:
         source["sourceFile"] = source_file
 
-    compact = {
+    compact: JsonObject = {
         "schemaVersion": COMPACT_SCHEMA_VERSION,
         "id": Path(source_file).stem if source_file else None,
         "song": {
@@ -190,12 +196,12 @@ def compact_sheet(doc: dict[str, Any], *, source_file: str | None = None) -> dic
             "validation": validation,
         },
     }
-    return _clean(compact)
+    return _object(_clean(compact))
 
 
 def convert_dir(
     input_dir: Path, output_dir: Path, *, pattern: str, pretty: bool, dry_run: bool
-) -> dict[str, Any]:
+) -> JsonObject:
     paths = sorted(input_dir.glob(pattern))
     counts = {"seen": 0, "written": 0, "failed": 0}
     failures: list[dict[str, str]] = []
@@ -210,7 +216,10 @@ def convert_dir(
         counts["seen"] += 1
         before_bytes += path.stat().st_size
         try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
+            raw_doc: object = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw_doc, dict):
+                raise ValueError("expected a JSON object")
+            doc = _object(raw_doc)
             compact = compact_sheet(doc, source_file=path.name)
             payload = json.dumps(compact, ensure_ascii=False, indent=indent, separators=separators)
             if pretty:
@@ -224,7 +233,7 @@ def convert_dir(
             failures.append({"path": str(path), "error": str(exc)})
 
     reduction = 0.0 if before_bytes == 0 else 1.0 - (after_bytes / before_bytes)
-    return {
+    summary: JsonObject = {
         "inputDir": str(input_dir),
         "outputDir": str(output_dir),
         "pattern": pattern,
@@ -237,6 +246,7 @@ def convert_dir(
         "removedHistoryKeys": sorted(REMOVED_HISTORY_KEYS),
         "failures": failures,
     }
+    return summary
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -266,7 +276,8 @@ def main(argv: list[str] | None = None) -> int:
         input_dir, output_dir, pattern=args.pattern, pretty=args.pretty, dry_run=args.dry_run
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    return 1 if summary["counts"]["failed"] else 0
+    counts = _object(summary.get("counts"))
+    return 1 if counts.get("failed") else 0
 
 
 if __name__ == "__main__":

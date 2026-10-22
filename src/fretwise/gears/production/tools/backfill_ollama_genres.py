@@ -1,7 +1,9 @@
 import argparse
 import json
 import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any, TypeAlias, cast
 
 from fretwise.gears.production.env import load_project_env
 from fretwise.gears.production.fretwise_export import attach_fretwise_export
@@ -10,14 +12,16 @@ from fretwise.gears.production.paths import default_config_path, default_product
 from fretwise.gears.production.schema import load_json
 from fretwise.gears.production.tools.run_economic_production_batch import (
     GENRE_SCHEMA,
-    OLLAMA_PROVIDER,
     genre_classification_prompt,
     genre_semantic_errors,
     normalize_genre_result,
 )
+from fretwise.gears.production.tools.run_hybrid_music_arbitration import OLLAMA_PROVIDER
+
+JSONRecord: TypeAlias = dict[str, Any]
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Backfill Fretwise genres using a final Ollama classification pass."
     )
@@ -41,13 +45,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     base_dir = Path.cwd()
-    load_project_env(base_dir, (base_dir / args.config).parent)
-    config = load_json(str(base_dir / args.config))
+    load_env = cast(Callable[[Path, Path], None], load_project_env)
+    load_env(base_dir, (base_dir / args.config).parent)
+    load_config = cast(Callable[[str], JSONRecord], load_json)
+    config = load_config(str(base_dir / args.config))
     config.setdefault("llm", {})["temperature"] = 0.0
 
     paths = sorted(Path(args.input_dir).glob(args.pattern))
     counts = {"seen": 0, "classified": 0, "skipped": 0, "failed": 0}
-    failures = []
+    failures: list[JSONRecord] = []
     started = time.perf_counter()
 
     for index, path in enumerate(paths, start=1):
@@ -88,7 +94,9 @@ def main(argv=None):
     return 1 if failures else 0
 
 
-def classify_record(record, config, args):
+def classify_record(
+    record: JSONRecord, config: JSONRecord, args: argparse.Namespace
+) -> tuple[JSONRecord, JSONRecord]:
     request = dict(record.get("song") or {})
     final_verdict = (
         record.get("finalVerdict") or record.get("fretwiseExport", {}).get("musicalVerdict") or {}
@@ -99,16 +107,18 @@ def classify_record(record, config, args):
         or {}
     )
     prompt = genre_classification_prompt(request, final_verdict, rig)
-    failures = []
+    failures: list[dict[str, int | str]] = []
     for attempt in range(1, args.max_retries + 2):
         started = time.perf_counter()
         try:
             result, raw, usage = request_json_with_usage(
                 OLLAMA_PROVIDER,
-                retry_prompt(prompt, attempt, failures[-1]["error"] if failures else ""),
+                retry_prompt(
+                    prompt, attempt, str(failures[-1]["error"]) if failures else ""
+                ),
                 args.ollama_model,
                 config,
-                output_schema=GENRE_SCHEMA,
+                output_schema=cast(dict[str, object], GENRE_SCHEMA),
                 schema_name="backfill_ollama_genre",
                 ollama_options={"num_ctx": args.num_ctx},
             )
@@ -133,9 +143,12 @@ def classify_record(record, config, args):
             if attempt > args.max_retries:
                 raise
             time.sleep(min(2 * attempt, 6))
+    raise RuntimeError("Ollama genre classification exhausted retries without a result")
 
 
-def update_record(record, classification, timing, model):
+def update_record(
+    record: JSONRecord, classification: JSONRecord, timing: JSONRecord, model: str
+) -> None:
     record["genreClassification"] = classification
     record.setdefault("song", {})["genre"] = classification["genre"]
     rig = record.get("generated", {}).get("Ollama", {}).get("rig")
@@ -150,7 +163,7 @@ def update_record(record, classification, timing, model):
     record.update(updated)
 
 
-def retry_prompt(prompt, attempt, last_error=""):
+def retry_prompt(prompt: str, attempt: int, last_error: str = "") -> str:
     if attempt == 1:
         return prompt
     return (

@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-
-from fretwise.core.notation_mode import has_standard, system_height_for_mode
 
 from fretwise.core.canonical import NoteEvent as CanonicalNoteEvent
 from fretwise.core.canonical import Score
@@ -25,6 +24,7 @@ from fretwise.core.layout.rules import (
     raw_measure_width,
     string_row_y,
 )
+from fretwise.core.notation_mode import has_standard, system_height_for_mode
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,10 @@ def _score_has_lyrics(score: Score) -> bool:
                 for measure in staff.measures:
                     for voice in measure.voices:
                         for event in voice.events:
-                            if any(hint.key == "lyric" for hint in getattr(event, "layout_hints", [])):
+                            if any(
+                                hint.key == "lyric"
+                                for hint in getattr(event, "layout_hints", [])
+                            ):
                                 return True
     return False
 
@@ -229,7 +232,9 @@ def _measure_packs(
     return packs
 
 
-def _onset_beat_positions(voices: list[object], *, beats_per_measure: int) -> list[float]:
+def _onset_beat_positions(
+    voices: Sequence[object], *, beats_per_measure: int
+) -> list[float]:
     """Collect sorted unique onset positions within a measure, in beats.
 
     Uses measure-relative onset (event.onset - measure_start) rather than
@@ -250,7 +255,7 @@ def _onset_beat_positions(voices: list[object], *, beats_per_measure: int) -> li
 def _measure_event_layouts(
     measure_number: int,
     beats_per_measure: int,
-    voices: list[object],
+    voices: Sequence[object],
     *,
     rules: LayoutRules,
     measure_width: float | None = None,

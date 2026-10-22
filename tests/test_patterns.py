@@ -9,7 +9,6 @@ from fretwise.patterns import PatternMatcher
 from fretwise.patterns.chord_library import all_voicings, lookup_chord
 from fretwise.patterns.chord_recognition import recognize_chord
 from fretwise.patterns.scale_library import (
-    ScaleMatch,
     get_scale,
     list_scales,
     recognize_scale,
@@ -102,7 +101,7 @@ class TestPatternMatcherChordPromotion:
         """Single notes don't trigger chord matching."""
         notes = [_note(60, onset=0.0), _note(62, onset=1.0)]
         states = [[_state(3, 5), _state(2, 8)], [_state(3, 7)]]
-        result = self.matcher.apply(notes, states)
+        self.matcher.apply(notes, states)
         assert self.matcher.chord_matches == 0
 
 

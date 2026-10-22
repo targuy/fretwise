@@ -9,6 +9,8 @@ import hashlib
 import logging
 from pathlib import Path
 
+from fretwise.dataset.types import JSONRecord
+
 log = logging.getLogger(__name__)
 
 _MX_FINGER_NUMBER_MAP = {
@@ -28,7 +30,7 @@ def _midi_to_spn(midi: int) -> str:
     return f"{names[midi % 12]}{midi // 12 - 1}"
 
 
-def _extract_finger(art_value) -> str | None:
+def _extract_finger(art_value: object) -> str | None:
     if art_value is None:
         return None
     s = str(art_value).strip()
@@ -38,13 +40,13 @@ def _extract_finger(art_value) -> str | None:
     return _MX_FINGER_NUMBER_MAP.get(s_first)
 
 
-def _extract_pluck(art_value) -> str | None:
+def _extract_pluck(art_value: object) -> str | None:
     if art_value is None:
         return None
     return _PLUCK_MAP.get(str(art_value).strip())
 
 
-def parse(path: Path) -> dict:
+def parse(path: Path) -> JSONRecord:
     """Parse a MusicXML file into unified schema."""
     try:
         from music21 import articulations, converter, harmony, stream
@@ -80,7 +82,7 @@ def parse(path: Path) -> dict:
     except Exception:
         pass
     try:
-        ts = score.flatten().getTimeSignatures()
+        ts = getattr(score.flatten(), "getTimeSignatures")()
         if ts:
             metadata["time_signature"] = f"{ts[0].numerator}/{ts[0].denominator}"
     except Exception:
@@ -92,9 +94,12 @@ def parse(path: Path) -> dict:
     except Exception:
         pass
 
-    tracks_out: list[dict] = []
+    tracks_out: list[JSONRecord] = []
 
-    for track_idx, part in enumerate(score.parts):
+    parts = getattr(score, "parts", None)
+    if parts is None:
+        parts = [score]
+    for track_idx, part in enumerate(parts):
         instr = part.getInstrument(returnDefault=True)
         instr_name = (getattr(instr, "instrumentName", "") or "").lower()
         if not any(k in instr_name for k in ["guitar", "bass", "ukulele", "banjo", "mandolin"]):
@@ -108,7 +113,7 @@ def parse(path: Path) -> dict:
             tuning_spn = [_midi_to_spn(v) for v in tuning_midi]
             string_count = 4
 
-        events_out: list[dict] = []
+        events_out: list[JSONRecord] = []
         abs_beat = 0.0
 
         measures = list(part.getElementsByClass(stream.Measure))
@@ -131,7 +136,7 @@ def parse(path: Path) -> dict:
                     continue
 
                 pitches = elem.notes if hasattr(elem, "notes") else [elem]
-                notes_out: list[dict] = []
+                notes_out: list[JSONRecord] = []
 
                 arts = list(getattr(elem, "articulations", []))
                 fingerings = [a for a in arts if isinstance(a, articulations.Fingering)]
@@ -194,8 +199,8 @@ def parse(path: Path) -> dict:
                     chord_symbol = h.figure if h.figure else None
                     if hasattr(h, "frames") and h.frames:
                         frame = h.frames[0]
-                        cd_frets = [None] * string_count
-                        cd_fingers = [None] * string_count
+                        cd_frets: list[int | None] = [None] * string_count
+                        cd_fingers: list[str | None] = [None] * string_count
                         for frame_note in getattr(frame, "frameNotes", []):
                             try:
                                 s_idx = int(frame_note.string) - 1

@@ -66,9 +66,9 @@ class EvalMetrics:
     string_match: int = 0
     fret_match: int = 0
     position_exact: int = 0
-    confusion: dict = field(default_factory=lambda: defaultdict(Counter))
-    fret_errors: list = field(default_factory=list)
-    per_source: dict = field(default_factory=lambda: defaultdict(lambda: {
+    confusion: dict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
+    fret_errors: list[int] = field(default_factory=list)
+    per_source: dict[str, dict[str, int]] = field(default_factory=lambda: defaultdict(lambda: {
         "total": 0, "fingered": 0, "match": 0,
     }))
     use_hints: bool = True
@@ -117,7 +117,7 @@ class EvalMetrics:
             header = "  GT\\FW    " + "".join(f"{f:>8}" for f in all_fingers)
             lines.append(header)
             for gt_f in all_fingers:
-                row_counts = self.confusion.get(gt_f, {})
+                row_counts: Counter[str] = self.confusion.get(gt_f, Counter())
                 row_str = f"  {gt_f:<9}" + "".join(
                     f"{row_counts.get(fw_f, 0):>8}" for fw_f in all_fingers
                 )
@@ -188,7 +188,7 @@ def evaluate_sequence(
     metrics: EvalMetrics,
     source_label: str = "",
     use_hints: bool = True,
-):
+) -> None:
     """Run FretWise on one sequence, compare to ground truth."""
     events = sequence_to_noteevents(seq, use_hints=use_hints)
     if len(events) < 2:
@@ -253,7 +253,7 @@ def evaluate_chord(
     optimizer: ViterbiOptimizer,
     metrics: EvalMetrics,
     use_hints: bool = True,
-):
+) -> None:
     """Run FretWise on a chord voicing, compare per-string finger."""
     events = chord_to_noteevents(chord, use_hints=use_hints)
     if len(events) < 2:
@@ -369,7 +369,7 @@ def load_chords() -> list[FingeredChord]:
                 data = json.load(f)
             if isinstance(data, list):
                 for item in data:
-                    fingers = []
+                    fingers: list[Finger | None] = []
                     for fv in item.get("fingers", []):
                         if fv is None:
                             fingers.append(None)
@@ -395,7 +395,7 @@ def parse_and_evaluate_gp(
     optimizer: ViterbiOptimizer,
     metrics: EvalMetrics,
     use_hints: bool = True,
-):
+) -> None:
     """Parse a GP file, convert to sequences, evaluate."""
     record = parse_gp(filepath)
     sequences = unified_record_to_sequences(record)
@@ -408,7 +408,7 @@ def parse_and_evaluate_gp(
                           source_label="guitarpro", use_hints=use_hints)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate FretWise vs ground truth")
     parser.add_argument("--source", choices=["chords", "gp", "musicxml", "caged"],
                         help="Filter by data source type")

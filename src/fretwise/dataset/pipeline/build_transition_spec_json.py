@@ -5,6 +5,7 @@ and produces a spec file with feature names, descriptions, and a test case.
 """
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -48,13 +49,13 @@ FEATURE_DESCRIPTIONS = {
 FINGER_NAMES = {0: "open/thumb", 1: "index", 2: "middle", 3: "ring", 4: "pinky"}
 
 
-def load_v2_features():
+def load_v2_features() -> tuple[list[str], dict[str, Any]]:
     with open(PHASE3_DIR / "training_report_v2.json") as f:
         report = json.load(f)
     return report["feature_names"], report
 
 
-def load_filtered_data():
+def load_filtered_data() -> tuple[np.ndarray, np.ndarray, list[str]]:
     """Reproduce the exact filtering from train_transition_cost_v2.py."""
     X_raw = np.load(PHASE3_DIR / "X_transitions.npy")
     y_raw = np.load(PHASE3_DIR / "y_transitions.npy")
@@ -82,7 +83,9 @@ def load_filtered_data():
     return X_clean, y_filt, clean_names
 
 
-def pick_test_case(X, y, feature_names):
+def pick_test_case(
+    X: np.ndarray, y: np.ndarray, feature_names: list[str]
+) -> tuple[int, np.ndarray, dict[str, float]]:
     """Pick a non-trivial test case (non-open string, interesting transition)."""
     # Find a row where prev and curr are fretted (not open), different strings
     for i in range(len(y)):
@@ -97,7 +100,7 @@ def pick_test_case(X, y, feature_names):
     return 0, row, fdict
 
 
-def main():
+def main() -> None:
     feature_names, report = load_v2_features()
     X, y, clean_names = load_filtered_data()
 

@@ -21,7 +21,6 @@ from fretwise.export.gp_writer import (
 )
 from fretwise.models import Finger, FingeringResult, FingeringState, NoteEvent
 
-
 _SAMPLE_GPIF = """<?xml version="1.0" encoding="UTF-8"?>
 <GPIF>
   <Score>

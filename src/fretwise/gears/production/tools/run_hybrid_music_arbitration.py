@@ -4,7 +4,9 @@ import json
 import random
 import sys
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import cast
 
 from fretwise.gears.production.env import load_project_env
 from fretwise.gears.production.llm import request_claude_cached_json, request_json_with_usage
@@ -21,6 +23,8 @@ from fretwise.gears.production.tools.run_ollama_staged_preview import (
 CHATGPT_PROVIDER = "openai"
 OLLAMA_PROVIDER = "ollama"
 CLAUDE_PROVIDER = "claude"
+JsonObject = dict[str, object]
+UsageBucket = dict[str, int | float]
 
 
 CLAUDE_MUSIC_ARBITER_SYSTEM = """You are a strict musical tone arbiter for guitar-rig generation.
@@ -92,7 +96,7 @@ Compact sonic checklist for arbitration:
 """
 
 
-MUSIC_SCHEMA = {
+MUSIC_SCHEMA: JsonObject = {
     "type": "object",
     "required": ["targetTone", "signatureElements", "gearHypotheses", "avoid", "confidence"],
     "properties": {
@@ -105,7 +109,7 @@ MUSIC_SCHEMA = {
 }
 
 
-GP180_SCHEMA = {
+GP180_SCHEMA: JsonObject = {
     "type": "object",
     "required": ["gp180", "warnings", "confidence", "needsReview"],
     "properties": {
@@ -138,7 +142,7 @@ GP180_SCHEMA = {
 }
 
 
-IMPROVEMENTS_SCHEMA = {
+IMPROVEMENTS_SCHEMA: JsonObject = {
     "type": "object",
     "required": ["improvements", "warnings", "confidence", "needsReview"],
     "properties": {
@@ -179,7 +183,7 @@ CLAUDE_SONNET_RATES_PER_MTOK = {
 }
 
 
-OPENAI_RATES_PER_MTOK = {
+OPENAI_RATES_PER_MTOK: dict[str, dict[str, float]] = {
     "gpt-4.1-mini": {"input": 0.40, "cached_input": 0.10, "output": 1.60},
     "gpt-5.4-mini": {"input": 0.75, "cached_input": 0.075, "output": 4.50},
     "gpt-5.4": {"input": 2.50, "cached_input": 0.25, "output": 15.00},
@@ -187,7 +191,72 @@ OPENAI_RATES_PER_MTOK = {
 }
 
 
-def main(argv=None):
+def _as_dict(value: object) -> JsonObject:
+    if not isinstance(value, dict):
+        return {}
+    return cast(JsonObject, value)
+
+
+def _as_list(value: object) -> list[object]:
+    if not isinstance(value, list):
+        return []
+    return cast(list[object], value)
+
+
+def _int_or_zero(value: object) -> int:
+    return value if isinstance(value, int) else 0
+
+
+def _number_or_zero(value: object) -> int | float:
+    return value if isinstance(value, (int, float)) else 0
+
+
+def _load_environment(base_dir: Path, config_dir: Path) -> None:
+    loader = cast(Callable[[Path, Path], object], load_project_env)
+    loader(base_dir, config_dir)
+
+
+def _load_config(path: str) -> JsonObject:
+    loader = cast(Callable[[str], object], load_json)
+    value = loader(path)
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected JSON object in {path}")
+    return _as_dict(value)
+
+
+def _load_song_rows(path: Path) -> Iterator[JsonObject]:
+    loader = cast(Callable[[Path], Iterator[JsonObject]], load_songs)
+    return loader(path)
+
+
+def _request_for_row(row: JsonObject) -> JsonObject:
+    builder = cast(Callable[[JsonObject], JsonObject], request_from_row)
+    return builder(row)
+
+
+def _output_filename(song: JsonObject) -> str:
+    builder = cast(Callable[[JsonObject], str], song_output_filename)
+    return builder(song)
+
+
+def _write_json(path: Path, value: JsonObject) -> None:
+    writer = cast(Callable[[Path, JsonObject], None], write_json)
+    writer(path, value)
+
+
+def _assemble_rig(
+    request: JsonObject,
+    general: JsonObject,
+    gp180: JsonObject,
+    improvements: JsonObject,
+) -> JsonObject:
+    assembler = cast(
+        Callable[[JsonObject, JsonObject, JsonObject, JsonObject], JsonObject], assemble_rig
+    )
+    return assembler(request, general, gp180, improvements)
+
+
+def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):
@@ -222,47 +291,50 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     base_dir = Path.cwd()
-    load_project_env(base_dir, (base_dir / args.config).parent)
-    config = load_json(str(base_dir / args.config))
-    config.setdefault("llm", {})["temperature"] = 0.0
+    _load_environment(base_dir, (base_dir / args.config).parent)
+    config = _load_config(str(base_dir / args.config))
+    llm_config = _as_dict(config.get("llm"))
+    llm_config["temperature"] = 0.0
+    config["llm"] = llm_config
     output_dir = base_dir / args.output_root / f"seed_{args.seed}_n{args.limit}"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     rows = [
         row
-        for row in load_songs(base_dir / args.input)
+        for row in _load_song_rows(base_dir / args.input)
         if (row.get("artist") and (row.get("title") or row.get("song")))
     ]
     selected = random.Random(args.seed).sample(rows, min(args.limit, len(rows)))
-    summary = new_summary(args)
+    summary: JsonObject = new_summary(args)
 
     for index, row in enumerate(selected, start=1):
-        request = request_from_row(row)
+        request = _request_for_row(row)
         label = f"{request['artist']} - {request['title']}"
         print(f"\n=== {index}/{len(selected)} {label} ===", flush=True)
-        summary["counts"]["songsAttempted"] += 1
+        counts = _as_dict(summary.get("counts"))
+        counts["songsAttempted"] = _int_or_zero(counts.get("songsAttempted")) + 1
         try:
             record = run_song(request, config, args)
             update_summary(summary, record)
-            output_path = output_dir / song_output_filename(record["song"])
-            write_json(output_path, record)
+            output_path = output_dir / _output_filename(_as_dict(record.get("song")))
+            _write_json(output_path, record)
             print(format_song_result(record, output_path), flush=True)
         except Exception as exc:
             error = {"song": request, "error": str(exc)}
-            summary["errors"].append(error)
+            _as_list(summary.get("errors")).append(error)
             print(f"ERROR: {exc}", flush=True)
             if args.stop_on_error:
                 raise
 
     finalize_summary(summary)
-    write_json(output_dir / "summary.json", summary)
+    _write_json(output_dir / "summary.json", summary)
     print(f"\nDone. Output dir: {output_dir}", flush=True)
     print(format_summary(summary), flush=True)
     return 0
 
 
-def run_song(request, config, args):
-    timings = []
+def run_song(request: JsonObject, config: JsonObject, args: argparse.Namespace) -> JsonObject:
+    timings: list[JsonObject] = []
     chatgpt_music, timing = timed_json(
         "music",
         CHATGPT_PROVIDER,
@@ -308,7 +380,7 @@ def run_song(request, config, args):
     timings.append(claude_timing)
     print(f"Phase 1C Claude arbitration ({claude_timing['seconds']:.1f}s)", flush=True)
 
-    provider_outputs = {}
+    provider_outputs: JsonObject = {}
     for provider, model in (
         (CHATGPT_PROVIDER, args.chatgpt_model),
         (OLLAMA_PROVIDER, args.ollama_model),
@@ -346,7 +418,7 @@ def run_song(request, config, args):
         )
 
         general = general_from_claude_verdict(claude_verdict)
-        rig = assemble_rig(request, general, gp180, improvements)
+        rig = _assemble_rig(request, general, gp180, improvements)
         provider_outputs[provider_label(provider)] = {
             "gp180": gp180,
             "improvements": improvements,
@@ -380,8 +452,15 @@ def run_song(request, config, args):
 
 
 def timed_json(
-    stage, provider, model, prompt, config, schema, ollama_options=None, openai_options=None
-):
+    stage: str,
+    provider: str,
+    model: str,
+    prompt: str,
+    config: JsonObject,
+    schema: JsonObject,
+    ollama_options: JsonObject | None = None,
+    openai_options: JsonObject | None = None,
+) -> tuple[JsonObject, JsonObject]:
     started = time.perf_counter()
     result, raw, usage = request_json_with_usage(
         provider,
@@ -404,7 +483,7 @@ def timed_json(
     }
 
 
-def music_prompt(request):
+def music_prompt(request: JsonObject) -> str:
     return f"""# TASK
 Give only the musical target for this song. Do not generate a GP-180 preset.
 
@@ -422,7 +501,9 @@ Rules:
 """
 
 
-def claude_user_prompt(request, chatgpt_music, ollama_music):
+def claude_user_prompt(
+    request: JsonObject, chatgpt_music: JsonObject, ollama_music: JsonObject
+) -> str:
     payload = {
         "song": request,
         "chatgptDraft": chatgpt_music,
@@ -433,7 +514,7 @@ def claude_user_prompt(request, chatgpt_music, ollama_music):
     )
 
 
-def gp180_prompt(request, claude_verdict):
+def gp180_prompt(request: JsonObject, claude_verdict: JsonObject) -> str:
     payload = {
         "song": request,
         "claudeMusicalVerdict": claude_verdict,
@@ -458,7 +539,9 @@ Rules:
 """
 
 
-def improvements_prompt(request, claude_verdict, gp180):
+def improvements_prompt(
+    request: JsonObject, claude_verdict: JsonObject, gp180: JsonObject
+) -> str:
     payload = {
         "song": request,
         "claudeMusicalVerdict": claude_verdict,
@@ -481,15 +564,16 @@ Rules:
 """
 
 
-def general_from_claude_verdict(verdict):
+def general_from_claude_verdict(verdict: JsonObject) -> JsonObject:
+    gear_clues = [str(item) for item in _as_list(verdict.get("gearClues"))]
     return {
         "general": {
             "targetSound": verdict.get("targetTone", ""),
             "toneProfile": verdict.get("targetTone", ""),
-            "idealSignalChain": " | ".join(verdict.get("gearClues", [])),
+            "idealSignalChain": " | ".join(gear_clues),
             "bestPossibleEquipment": [
                 {"role": "signature", "model": item, "reason": "Claude musical arbitration"}
-                for item in verdict.get("gearClues", [])
+                for item in gear_clues
             ],
             "productionNotes": verdict.get("mustHave", []),
         },
@@ -500,9 +584,11 @@ def general_from_claude_verdict(verdict):
     }
 
 
-def compare_generated(provider_outputs, claude_verdict):
-    chatgpt_models = block_models(provider_outputs["ChatGPT"]["rig"].get("blocks", []))
-    ollama_models = block_models(provider_outputs["Ollama"]["rig"].get("blocks", []))
+def compare_generated(provider_outputs: JsonObject, claude_verdict: JsonObject) -> JsonObject:
+    chatgpt = _as_dict(provider_outputs.get("ChatGPT"))
+    ollama = _as_dict(provider_outputs.get("Ollama"))
+    chatgpt_models = block_models(_as_dict(chatgpt.get("rig")).get("blocks", []))
+    ollama_models = block_models(_as_dict(ollama.get("rig")).get("blocks", []))
     overlap = sorted(set(chatgpt_models) & set(ollama_models))
     return {
         "claudeAgreement": {
@@ -516,15 +602,17 @@ def compare_generated(provider_outputs, claude_verdict):
     }
 
 
-def block_models(blocks):
-    return [
-        str(block.get("model", ""))
-        for block in blocks
-        if block.get("active") and block.get("model")
-    ]
+def block_models(blocks: object) -> list[str]:
+    models: list[str] = []
+    for raw_block in _as_list(blocks):
+        block = _as_dict(raw_block)
+        model = block.get("model")
+        if block.get("active") and model:
+            models.append(str(model))
+    return models
 
 
-def new_summary(args):
+def new_summary(args: argparse.Namespace) -> JsonObject:
     return {
         "metadata": {
             "workflow": "hybrid_music_arbitration_v1",
@@ -555,56 +643,62 @@ def new_summary(args):
     }
 
 
-def update_summary(summary, record):
-    summary["counts"]["songsCompleted"] += 1
-    agreement = record["comparison"]["claudeAgreement"]
+def update_summary(summary: JsonObject, record: JsonObject) -> None:
+    counts = _as_dict(summary.get("counts"))
+    agreement = _as_dict(_as_dict(record.get("comparison")).get("claudeAgreement"))
+    counts["songsCompleted"] = _int_or_zero(counts.get("songsCompleted")) + 1
     agrees_chatgpt = agreement["agreesWithChatGPT"]
     agrees_ollama = agreement["agreesWithOllama"]
     if agrees_chatgpt and agrees_ollama:
-        summary["counts"]["claudeAgreedWithBoth"] += 1
+        counts["claudeAgreedWithBoth"] = _int_or_zero(counts.get("claudeAgreedWithBoth")) + 1
     elif agrees_chatgpt:
-        summary["counts"]["claudeAgreedWithChatGPTOnly"] += 1
+        counts["claudeAgreedWithChatGPTOnly"] = _int_or_zero(counts.get("claudeAgreedWithChatGPTOnly")) + 1
     elif agrees_ollama:
-        summary["counts"]["claudeAgreedWithOllamaOnly"] += 1
+        counts["claudeAgreedWithOllamaOnly"] = _int_or_zero(counts.get("claudeAgreedWithOllamaOnly")) + 1
     else:
-        summary["counts"]["claudeAgreedWithNeither"] += 1
+        counts["claudeAgreedWithNeither"] = _int_or_zero(counts.get("claudeAgreedWithNeither")) + 1
     winner = agreement["winner"]
-    summary["winners"][winner] = summary["winners"].get(winner, 0) + 1
-    for timing in record["timings"]:
-        summary["timings"].append(timing)
-        usage = timing.get("usage", {})
-        summary["cache"]["creationInputTokens"] += int(
-            usage.get("cache_creation_input_tokens", 0) or 0
-        )
-        summary["cache"]["readInputTokens"] += int(usage.get("cache_read_input_tokens", 0) or 0)
-    summary["songs"].append(
+    winners = _as_dict(summary.get("winners"))
+    winners[str(winner)] = _int_or_zero(winners.get(str(winner))) + 1
+    timings = _as_list(summary.get("timings"))
+    cache = _as_dict(summary.get("cache"))
+    for timing_value in _as_list(record.get("timings")):
+        timing = _as_dict(timing_value)
+        timings.append(timing)
+        usage = _as_dict(timing.get("usage"))
+        cache["creationInputTokens"] = _int_or_zero(cache.get("creationInputTokens")) + _int_or_zero(usage.get("cache_creation_input_tokens"))
+        cache["readInputTokens"] = _int_or_zero(cache.get("readInputTokens")) + _int_or_zero(usage.get("cache_read_input_tokens"))
+    songs = _as_list(summary.get("songs"))
+    arbitration = _as_dict(record.get("claudeArbitration"))
+    songs.append(
         {
-            "song": record["song"],
+            "song": record.get("song", ""),
             "winner": winner,
             "agreesWithChatGPT": agrees_chatgpt,
             "agreesWithOllama": agrees_ollama,
-            "targetTone": record["claudeArbitration"].get("targetTone", ""),
+            "targetTone": arbitration.get("targetTone", ""),
         }
     )
 
 
-def finalize_summary(summary):
-    completed = summary["counts"]["songsCompleted"]
+def finalize_summary(summary: JsonObject) -> None:
+    counts = _as_dict(summary.get("counts"))
+    completed = _int_or_zero(counts.get("songsCompleted"))
     if completed:
         summary["rates"] = {
-            "claudeAgreedWithBoth": round(summary["counts"]["claudeAgreedWithBoth"] / completed, 3),
+            "claudeAgreedWithBoth": round(_int_or_zero(counts.get("claudeAgreedWithBoth")) / completed, 3),
             "claudeAgreedWithChatGPT": round(
                 (
-                    summary["counts"]["claudeAgreedWithBoth"]
-                    + summary["counts"]["claudeAgreedWithChatGPTOnly"]
+                    _int_or_zero(counts.get("claudeAgreedWithBoth"))
+                    + _int_or_zero(counts.get("claudeAgreedWithChatGPTOnly"))
                 )
                 / completed,
                 3,
             ),
             "claudeAgreedWithOllama": round(
                 (
-                    summary["counts"]["claudeAgreedWithBoth"]
-                    + summary["counts"]["claudeAgreedWithOllamaOnly"]
+                    _int_or_zero(counts.get("claudeAgreedWithBoth"))
+                    + _int_or_zero(counts.get("claudeAgreedWithOllamaOnly"))
                 )
                 / completed,
                 3,
@@ -616,38 +710,43 @@ def finalize_summary(summary):
     summary["openaiCostEstimate"] = estimate_openai_cost(summary)
 
 
-def format_song_result(record, output_path):
-    agreement = record["comparison"]["claudeAgreement"]
+def format_song_result(record: JsonObject, output_path: Path) -> str:
+    agreement = _as_dict(_as_dict(record.get("comparison")).get("claudeAgreement"))
+    arbitration = _as_dict(record.get("claudeArbitration"))
     return "\n".join(
         [
             f"Output JSON -> {output_path}",
-            f"Claude target: {record['claudeArbitration'].get('targetTone', '')}",
+            f"Claude target: {arbitration.get('targetTone', '')}",
             f"Winner: {agreement['winner']} | agree ChatGPT={agreement['agreesWithChatGPT']} | agree Ollama={agreement['agreesWithOllama']}",
         ]
     )
 
 
-def format_summary(summary):
-    counts = summary["counts"]
+def format_summary(summary: JsonObject) -> str:
+    counts = _as_dict(summary.get("counts"))
+    cache = _as_dict(summary.get("cache"))
+    claude_cost = _as_dict(summary.get("costEstimate"))
+    openai_cost = _as_dict(summary.get("openaiCostEstimate"))
     return (
         "Stats Claude agreement: "
         f"both={counts['claudeAgreedWithBoth']}, "
         f"ChatGPT only={counts['claudeAgreedWithChatGPTOnly']}, "
         f"Ollama only={counts['claudeAgreedWithOllamaOnly']}, "
         f"neither={counts['claudeAgreedWithNeither']} | "
-        f"cache creation={summary['cache']['creationInputTokens']} tokens, "
-        f"cache read={summary['cache']['readInputTokens']} tokens, "
-        f"Claude cost/song=${summary.get('costEstimate', {}).get('claudeCostPerCompletedSongUsd', 0):.4f}, "
-        f"OpenAI cost/song=${summary.get('openaiCostEstimate', {}).get('costPerCompletedSongUsd', 0):.4f}"
+        f"cache creation={cache.get('creationInputTokens', 0)} tokens, "
+        f"cache read={cache.get('readInputTokens', 0)} tokens, "
+        f"Claude cost/song=${_number_or_zero(claude_cost.get('claudeCostPerCompletedSongUsd')):.4f}, "
+        f"OpenAI cost/song=${_number_or_zero(openai_cost.get('costPerCompletedSongUsd')):.4f}"
     )
 
 
-def estimate_claude_sonnet_cost(summary):
-    usage_totals = {}
-    for timing in summary["timings"]:
+def estimate_claude_sonnet_cost(summary: JsonObject) -> JsonObject:
+    usage_totals: dict[str, int | float] = {}
+    for timing_value in _as_list(summary.get("timings")):
+        timing = _as_dict(timing_value)
         if timing.get("provider") != CLAUDE_PROVIDER:
             continue
-        for key, value in timing.get("usage", {}).items():
+        for key, value in _as_dict(timing.get("usage")).items():
             if isinstance(value, (int, float)):
                 usage_totals[key] = usage_totals.get(key, 0) + value
     cost_by_field = {
@@ -655,7 +754,7 @@ def estimate_claude_sonnet_cost(summary):
         for key, rate in CLAUDE_SONNET_RATES_PER_MTOK.items()
     }
     total = round(sum(cost_by_field.values()), 6)
-    completed = summary["counts"]["songsCompleted"]
+    completed = _int_or_zero(_as_dict(summary.get("counts")).get("songsCompleted"))
     return {
         "modelClass": "Claude Sonnet",
         "ratesPerMTokUsd": CLAUDE_SONNET_RATES_PER_MTOK,
@@ -666,8 +765,8 @@ def estimate_claude_sonnet_cost(summary):
     }
 
 
-def estimate_openai_cost(summary):
-    completed = summary["counts"]["songsCompleted"]
+def estimate_openai_cost(summary: JsonObject) -> JsonObject:
+    completed = _int_or_zero(_as_dict(summary.get("counts")).get("songsCompleted"))
     totals = {
         "inputTokens": 0,
         "cachedInputTokens": 0,
@@ -675,17 +774,18 @@ def estimate_openai_cost(summary):
         "totalCostUsd": 0.0,
         "batchDiscountedCostUsd": 0.0,
     }
-    by_model = {}
-    by_stage = {}
-    unknown_models = set()
-    for timing in summary["timings"]:
+    by_model: dict[str, UsageBucket] = {}
+    by_stage: dict[str, UsageBucket] = {}
+    unknown_models: set[str] = set()
+    for timing_value in _as_list(summary.get("timings")):
+        timing = _as_dict(timing_value)
         if timing.get("provider") != CHATGPT_PROVIDER:
             continue
-        usage = timing.get("usage") or {}
-        input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
-        output_tokens = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+        usage = _as_dict(timing.get("usage"))
+        input_tokens = _int_or_zero(usage.get("input_tokens") or usage.get("prompt_tokens"))
+        output_tokens = _int_or_zero(usage.get("output_tokens") or usage.get("completion_tokens"))
         cached_tokens = cached_input_tokens(usage)
-        model = timing.get("model", "")
+        model = str(timing.get("model", ""))
         rates = openai_rates_for_model(model)
         if not rates:
             unknown_models.add(model)
@@ -701,7 +801,7 @@ def estimate_openai_cost(summary):
         totals["cachedInputTokens"] += cached_tokens
         totals["outputTokens"] += output_tokens
         totals["totalCostUsd"] += cost
-        stage = timing.get("stage", "unknown")
+        stage = str(timing.get("stage", "unknown"))
         add_openai_bucket(by_model, model, input_tokens, cached_tokens, output_tokens, cost)
         add_openai_bucket(by_stage, stage, input_tokens, cached_tokens, output_tokens, cost)
     totals["totalCostUsd"] = round(totals["totalCostUsd"], 6)
@@ -721,14 +821,14 @@ def estimate_openai_cost(summary):
     }
 
 
-def cached_input_tokens(usage):
+def cached_input_tokens(usage: JsonObject) -> int:
     details = usage.get("input_tokens_details") or usage.get("prompt_tokens_details") or {}
     if isinstance(details, dict):
-        return int(details.get("cached_tokens") or 0)
+        return _int_or_zero(details.get("cached_tokens"))
     return 0
 
 
-def openai_rates_for_model(model):
+def openai_rates_for_model(model: str) -> dict[str, float] | None:
     if model in OPENAI_RATES_PER_MTOK:
         return OPENAI_RATES_PER_MTOK[model]
     for prefix, rates in OPENAI_RATES_PER_MTOK.items():
@@ -737,7 +837,14 @@ def openai_rates_for_model(model):
     return None
 
 
-def add_openai_bucket(bucket, key, input_tokens, cached_tokens, output_tokens, cost):
+def add_openai_bucket(
+    bucket: dict[str, UsageBucket],
+    key: str,
+    input_tokens: int,
+    cached_tokens: int,
+    output_tokens: int,
+    cost: float,
+) -> None:
     data = bucket.setdefault(
         key,
         {"inputTokens": 0, "cachedInputTokens": 0, "outputTokens": 0, "totalCostUsd": 0.0},
@@ -748,15 +855,15 @@ def add_openai_bucket(bucket, key, input_tokens, cached_tokens, output_tokens, c
     data["totalCostUsd"] += cost
 
 
-def finalize_openai_buckets(bucket):
+def finalize_openai_buckets(bucket: dict[str, UsageBucket]) -> JsonObject:
     return {
         key: {**value, "totalCostUsd": round(value["totalCostUsd"], 6)}
         for key, value in sorted(bucket.items())
     }
 
 
-def openai_options(args, stage):
-    options = {}
+def openai_options(args: argparse.Namespace, stage: str) -> JsonObject | None:
+    options: JsonObject = {}
     if args.openai_prompt_cache_key:
         options["prompt_cache_key"] = f"{args.openai_prompt_cache_key}:{stage}"
     if args.openai_prompt_cache_retention:
@@ -768,11 +875,11 @@ def openai_options(args, stage):
     return options or None
 
 
-def provider_label(provider):
+def provider_label(provider: str) -> str:
     return {"openai": "ChatGPT", "ollama": "Ollama", "claude": "Claude"}[provider]
 
 
-def confidence_to_schema(value):
+def confidence_to_schema(value: object) -> str:
     if value == "high":
         return "high"
     if value == "low":
@@ -780,12 +887,14 @@ def confidence_to_schema(value):
     return "medium"
 
 
-def safe_int(value):
+def safe_int(value: object) -> int | None:
     try:
         if value in (None, ""):
             return None
-        return int(value)
-    except ValueError:
+        if isinstance(value, (str, int, float)):
+            return int(value)
+        return None
+    except (ValueError, OverflowError):
         return None
 
 

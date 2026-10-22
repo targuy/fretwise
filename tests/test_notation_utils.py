@@ -83,7 +83,9 @@ class TestDiatonicStepFromMetadata:
         # Bb4 spelled with pitch_step=B, pitch_octave=4 → diatonic step of B4.
         # Without the spelling we'd collapse Bb (MIDI 70) to A.
         meta = {"pitch_step": "B", "pitch_octave": "4"}
-        assert diatonic_step_from_metadata(meta, fallback_pitch=70) == diatonic_step_from_name("B", 4)
+        assert diatonic_step_from_metadata(meta, fallback_pitch=70) == diatonic_step_from_name(
+            "B", 4
+        )
 
     def test_falls_back_when_step_missing(self) -> None:
         assert diatonic_step_from_metadata({}, fallback_pitch=64) == diatonic_step_index(64)

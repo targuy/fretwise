@@ -24,7 +24,9 @@ from fretwise.models import ChordDiagram
 logger = logging.getLogger(__name__)
 
 # Path to the YAML voicings file relative to this module's package root.
-_VOICINGS_PATH = Path(__file__).parent.parent.parent.parent / "data" / "patterns" / "chord_voicings.yaml"
+_VOICINGS_PATH = (
+    Path(__file__).parent.parent.parent.parent / "data" / "patterns" / "chord_voicings.yaml"
+)
 
 # Module-level cache: chord name → ChordDiagram (first/preferred voicing).
 _LIBRARY: dict[str, ChordDiagram] | None = None
@@ -67,7 +69,7 @@ class _MovableShape:
 def _load_library() -> dict[str, ChordDiagram]:
     """Load and cache the chord voicings YAML file."""
     try:
-        import yaml  # type: ignore[import-untyped]
+        import yaml
     except ImportError:
         logger.warning("PyYAML not installed — chord library unavailable.")
         return {}
@@ -113,7 +115,7 @@ def _get_library() -> dict[str, ChordDiagram]:
 def _load_movable() -> dict[str, list[_MovableShape]]:
     """Load and cache the ``movable_shapes`` section of the voicings YAML."""
     try:
-        import yaml  # type: ignore[import-untyped]
+        import yaml
     except ImportError:
         return {}
 
