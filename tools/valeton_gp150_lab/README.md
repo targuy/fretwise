@@ -1,17 +1,22 @@
 # Valeton GP-150 Lab
 
-Laboratoire autonome pour comprendre les exports du GP-150 et préparer, à terme,
-des rigs sous forme de fichiers. Première version : catalogue, inspection/diff
-binaire, inventaire de Valeton Suite et analyse statique Dart.
+Laboratoire autonome pour comprendre les exports du GP-150 et préparer des rigs
+sous forme de fichiers. Il fournit un catalogue, un décodeur des effets, un
+validateur PRST/CRC et un premier générateur limité à un template natif identifié.
 
 **Commandes du labo hors ligne côté pédalier.** Elles ne lancent pas Valeton Suite,
 ne chargent pas ses DLL et ne réalisent aucune opération USB/MIDI. L'accès
 Internet sert uniquement à installer les dépendances et AOTopsy.
 
-La campagne native du 22 octobre 2026 utilise séparément l'interface officielle
+La première campagne native du 22 octobre 2026 utilise séparément l'interface officielle
 de Valeton Suite, avec autorisation utilisateur : 200 presets sauvegardés,
 17 exports contrôlés et un export de restauration. Le slot 200 est restauré
 octet par octet et le preset initial 001 réactivé. Voir [bilan](CAPTURE_RESULTS.md).
+
+La [seconde campagne](CAPTURE_02_RESULTS.md) vérifie deux fichiers générés par
+le labo : import officiel, relecture après changement de preset et réexport
+identique sur 1128 octets. Le slot 200 est ensuite restauré et 001 réactivé.
+Ces résultats ne qualifient pas encore des chaînes arbitraires ni leur son.
 
 ## Installation et lancement
 
@@ -30,7 +35,7 @@ modification de son environnement ne sont nécessaires.
 
 Outils installés : Python 3.12, pefile, Construct, pytest, Hypothesis, Ruff, mypy,
 et AOTopsy **v1.6.0 Windows amd64** dans `.tools/`. Construct est disponible pour
-les futurs codecs ; aucun encodeur PRST n'est encore implémenté.
+les futurs codecs ; le générateur actuel modifie seulement des champs corroborés.
 
 L'installeur AOTopsy épingle l'URL de version, les empreintes SHA-256 de l'archive,
 du fichier de sommes fournisseur et de l'exécutable. Une installation existante
@@ -55,6 +60,9 @@ rtk proxy pixi run lab inspect samples/base.prst --output reports/base-inspect.j
 
 # Validation du profil PRST natif GP-150 de 1128 octets, structure et CRC.
 rtk proxy pixi run lab prst samples/base.prst --output reports/base-prst.json
+
+# Décodage des 12 blocs d'effets et rapprochement avec le catalogue installé.
+rtk proxy pixi run lab effects samples/base.prst --catalog 'C:\Program Files\Valeton Suite\Valeton Suite\data\flutter_assets\assets\data\module150_data.json' --output reports/base-effects.json
 
 # Comparaison par positions ; tailles différentes signalées explicitement.
 rtk proxy pixi run lab diff samples/base.prst samples/gain-plus-one.prst --output reports/gain-diff.json
@@ -105,6 +113,10 @@ La commande n'écrit aucun preset et ne corrige jamais l'entrée.
 - [Validation exécutée](VALIDATION.md) : tests, revue croisée et limites.
 - [Captures natives et restauration](CAPTURE_RESULTS.md) : 218 fichiers,
   recette CRC corroborée, champs contrôlés et preuve de restauration.
+- [Schéma des effets](SCHEMA_FINDINGS.md) : 12 entrées, ordre de chaîne,
+  identifiants et 15 mots de paramètres par entrée, préservés sans perte.
+- [Génération et aller-retour officiel](CAPTURE_02_RESULTS.md) : deux candidats
+  acceptés, réexports identiques et restauration vérifiée.
 
 Rapports locaux reproductibles dans `reports/` : inventaire Suite, catalogue,
 inspection du snapshot et dossiers AOTopsy contenant commande, hashes, sortie et
@@ -133,11 +145,45 @@ répétés, noms, Gain/Tone, bypass AMP et Time du delay ont été comparés.
 IR/NAM peuvent être référencés par un emplacement externe au preset : ne pas
 considérer un preset comme un paquet autonome avant vérification.
 
-Le futur writer devra conserver les champs inconnus et expliquer chaque octet
-modifié, y compris longueurs et intégrité. L'acceptation par l'éditeur, la
+Le writer conserve les champs inconnus et explique chaque octet modifié,
+y compris le CRC. L'acceptation par l'éditeur, la
 persistance matérielle et la qualité sonore exigent des validations distinctes.
-La campagne a réimporté des exports natifs intacts ; aucun fichier généré par
-le labo n'a été importé, aucun test audio ni redémarrage électrique effectué.
+La première campagne a réimporté des exports natifs intacts ; la seconde a
+validé deux candidats générés. Aucun test audio ni redémarrage électrique effectué.
+
+## Premier générateur conservateur
+
+La commande `patch` produit un fichier PRST complet depuis le template natif
+`capture_01/native/01_base/200-LABXAAAA.prst`. Elle conserve les octets inconnus
+et n'expose que cinq modifications : `name`, `amp_gain`, `amp_tone`,
+`amp_enabled`, `delay_time_ms`. Ce n'est pas encore un constructeur de chaînes
+arbitraires. Une empreinte des champs non modifiables identifie le profil admis.
+
+Exemple de recette JSON, à enregistrer dans un nouveau fichier :
+
+```json
+{"amp_gain":73}
+```
+
+```powershell
+rtk proxy pixi run lab patch 'samples/capture_01/native/01_base/200-LABXAAAA.prst' --changes samples/gain73.json --output samples/gain73.prst --report reports/gain73-generation.json
+```
+
+Les sorties doivent être nouvelles. Le rapport décrit les changements, les
+empreintes et la portée de validation. Le fichier produit reste un candidat
+tant que son import et son réexport officiels n'ont pas été observés.
+
+Champs admis : nom ASCII imprimable de 1 à 8 caractères, Gain et Tone entiers
+de 0 à 100, Time entier de 20 à 4000 ms avec Sync OFF, activation AMP booléenne.
+Ces bornes limitent les candidats ; toutes les valeurs et combinaisons n'ont
+pas été testées sur le matériel. Le profil conserve notamment le CAB désactivé,
+les autres modèles et le volume exact de la base. Il ne constitue pas encore
+un preset musical prêt à l'emploi.
+
+`effects` décode séparément les deux mots de 16 bits, l'identifiant du modèle
+et les quinze flottants de chaque bloc. Les correspondances du catalogue
+restent des observations : ambiguïtés, paramètres cachés, valeurs brutes et
+conversions d'affichage ne sont pas remplacés par des valeurs supposées.
 
 ## Sources et traçabilité
 

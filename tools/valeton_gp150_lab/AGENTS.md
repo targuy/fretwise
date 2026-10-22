@@ -21,4 +21,10 @@ Use this manifest, its lockfile and the parent Git repository; never create a ne
 - GP-150 and GP-180 compatibility is a hypothesis until tested on native files.
 - Preset format, official-editor import, hardware persistence and audio are separate evidence.
 - No preset writer or claim of compatible output until relevant fields and integrity are proven.
+- Candidate generation was requested on 2026-10-22 after capture_01. The first writer
+  must restrict edits to corroborated fields of its explicit native template profile,
+  preserve all other bytes, and distinguish offline candidates from editor-tested files.
+  The requested next step includes official Suite import/re-export checks on the backed-up
+  test slot, followed by restoration. It does not expand authorization to firmware,
+  resets, arbitrary USB/MIDI traffic, or changes to unrelated presets.
 - Prefix shell commands with `rtk`; use `rtk proxy` when raw output is required.

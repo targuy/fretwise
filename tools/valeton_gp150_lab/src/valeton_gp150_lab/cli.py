@@ -1,4 +1,4 @@
-"""Read-only command line interface with exclusive report creation."""
+"""Offline analysis and bounded preset candidates, with exclusive output creation."""
 
 import argparse
 import io
@@ -8,8 +8,10 @@ from pathlib import Path
 
 from .binary import diff_files, inspect_file
 from .catalog import analyze_catalog
+from .effects import inspect_effects
 from .prst import inspect_prst
 from .suite import inventory_suite
+from .writer import load_changes, write_candidate
 
 
 def write_report(report: dict[str, object], output: Path | None) -> None:
@@ -40,9 +42,24 @@ def main(argv: list[str] | None = None) -> int:
     inventory = commands.add_parser("inventory")
     inventory.add_argument("--suite-root", type=Path, required=True)
     inventory.add_argument("--output", type=Path)
+    effects = commands.add_parser("effects", help="Decode effect records without changing a preset")
+    effects.add_argument("path", type=Path)
+    effects.add_argument("--catalog", type=Path)
+    effects.add_argument("--output", type=Path)
+    patch = commands.add_parser("patch", help="Create a bounded candidate from a native template")
+    patch.add_argument("path", type=Path)
+    patch.add_argument("--changes", type=Path, required=True)
+    patch.add_argument("--output", type=Path, required=True)
+    patch.add_argument("--report", type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.command == "inspect":
+        if args.command == "patch":
+            report = write_candidate(
+                args.path, load_changes(args.changes), args.output, report_path=args.report
+            )
+            write_report(report, None)
+            return 0
+        elif args.command == "inspect":
             report = inspect_file(args.path)
         elif args.command == "diff":
             report = diff_files(args.left, args.right)
@@ -50,6 +67,8 @@ def main(argv: list[str] | None = None) -> int:
             report = analyze_catalog(args.path)
         elif args.command == "prst":
             report = inspect_prst(args.path)
+        elif args.command == "effects":
+            report = inspect_effects(args.path, args.catalog)
         else:
             report = inventory_suite(args.suite_root)
         write_report(report, args.output)

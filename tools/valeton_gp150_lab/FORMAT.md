@@ -3,7 +3,10 @@
 État du 22 octobre 2026 : analyse statique confrontée à **218 fichiers GP-150
 natifs** : 200 exports de sauvegarde, 17 captures contrôlées et un réexport
 après restauration du slot d'essai.
-**Lecture et contrôle offline uniquement ; aucun writer qualifié.**
+La campagne suivante ajoute un **writer limité à un template et cinq champs** :
+deux candidats ont été importés puis réexportés à l'identique dans Suite.
+Portée exacte : [CAPTURE_02_RESULTS.md](CAPTURE_02_RESULTS.md). Aucune écriture
+arbitraire de modèle, de chaîne ou de ressource externe n'est qualifiée.
 
 ## Niveaux de preuve
 
@@ -31,6 +34,7 @@ confirmé. Les adresses concernent uniquement le hash du snapshot analysé.
 | Taille 1 128 octets | Mesurée sur les 200 exports de sauvegarde et les premières captures contrôlées ; autres variantes non couvertes. |
 | Structures de sérialisation | Marqueurs et sept sous-blocs corroborés par le corpus ; divergence de longueur interne entre export et sérialiseur documentée ci-dessous. |
 | Checksum PRST | Recette CRC-16/MODBUS concordante sur 218/218 fichiers ; découverte sur les 200 sauvegardes, soit 103 blocs internes distincts. Fonction propriétaire de calcul non identifiée. |
+| Génération limitée | Deux candidats `capture_02` acceptés par Suite, relus après navigation et réexportés byte-identiques ; profil Tweedy / Digital Delay S seulement. |
 | Compression | Bibliothèque LZO présente ; aucune déduction automatique de compression PRST. |
 | Sauvegarde complète | L'opération observée produit 200 fichiers individuels ; aucun conteneur de banque qualifié. |
 | IR/SnapTone | La Suite avertit que les ressources tierces ne sont pas incluses dans les patches ; sauvegarde de presets distincte de sauvegarde des ressources. Correspondance des emplacements à vérifier. |
@@ -107,7 +111,7 @@ pour les paramètres du catalogue.
 | AMP Gain | 412, float32 LE | 0, 1, 49, 50, 51 et 100 ; capture de validation séparée à 73. Seul ce flottant et le CRC changent. |
 | AMP Tone | 416, float32 LE | 50 puis 51 ; seul ce flottant et le CRC changent. |
 | DLY Time | 756, float32 LE | 500, 255 et 256 ms dans les captures 01, 13 et 14. |
-| AMP actif | 404, uint32 LE | 1 puis 0 dans la capture 12 ; le masque à 1092 change aussi. |
+| AMP actif | 404, uint16 LE | 1 puis 0 dans la capture 12 ; le masque à 1092 change aussi. Le second uint16 à 406 est distinct et préservé. |
 
 Les dossiers `04_name_BAAA` et `05_name_ABAA` portent les noms du plan, mais
 les noms réellement saisis contiennent un `b` minuscule. Les deux variantes ont
@@ -127,27 +131,30 @@ qualifie ni les autres AMP ni la génération d'un fichier importable.
 La capture `12_amp_disabled`, SHA-256
 `463aa0badf20153467ba2dc3a2720e99a51a734459a400279a2ccf2e7114b2d4`,
 ne diffère de la base qu'aux octets 14, 15, 404 et 1092 : CRC, état AMP et
-masque. Le uint32 LE à 404 passe de 1 à 0 ; celui à 1092 passe de `0x0A10`
+masque. Le uint16 LE à 404 passe de 1 à 0 ; le uint32 à 1092 passe de `0x0A10`
 à `0x0A00`, soit suppression du bit 4. Gain, Tone et délai restent inchangés.
 
 Sur les **200 sauvegardes et les captures 01 à 18**, soit 218 fichiers,
-les 12 uint32 LE aux offsets `132 + 68*i`, pour `i` de 0 à 11, valent chacun
-0 ou 1. Leur relation avec le uint32 LE à 1092 est exacte :
+les 12 uint16 LE aux offsets `132 + 68*i`, pour `i` de 0 à 11, valent chacun
+0 ou 1. Le mot de 16 bits suivant est nul partout ; la lecture initiale en
+uint32 donnait ainsi les mêmes valeurs. L'analyse de `FxMode` distingue bien
+deux champs : voir [SCHEMA_FINDINGS.md](SCHEMA_FINDINGS.md).
+La relation des activations avec le uint32 LE à 1092 est exacte :
 
 ```text
-activation[i] = uint32_le(file, 132 + 68*i)
+activation[i] = uint16_le(file, 132 + 68*i)
 uint32_le(file, 1092) = somme(activation[i] << i, i = 0..11)
 ```
 
 Le corpus présente 41 masques distincts. L'indice `i` désigne l'entrée du tableau
-observé, sans preuve concernant une permutation de chaîne. La désactivation
+observé, distinct du tableau d'ordre de chaîne `[120:132]`. La désactivation
 contrôlée établit le lien AMP/bit 4 ; les autres bits sont corrélés au corpus,
 sans manipulation contrôlée individuelle. Le mot à 1092 appartient au sous-bloc
 `0x3080`, nommé `DataCommPresetFsSetting` dans le snapshot. Cette correspondance
 ne démontre pas le comportement après changement de scène ou reconfiguration
 des footswitchs, ni quel champ ferait autorité en cas de désaccord.
 
-Conséquence pour un futur writer : une modification d'activation ne peut pas
+Conséquence pour le writer : une modification d'activation ne peut pas
 être réduite au seul champ 404. Le masque associé et le CRC constituent des
 dépendances observées ; la règle de mise à jour générale reste à qualifier.
 Le validateur actuel de structure/CRC ne revendique pas cette validation
@@ -170,7 +177,7 @@ Ne pas supposer qu'une banque est une concaténation de presets. Ne pas réutili
 un index du catalogue comme numéro de bloc persistant. Ne pas confondre CRC de
 transport, intégrité firmware et intégrité d'un fichier PRST.
 
-## Conditions d'un futur générateur
+## Conditions de génération et extensions
 
 1. Décodage explicable, conservation des octets inconnus, reconstruction sans
    modification byte-identique. Une simple copie seule ne prouve pas un décodeur.
@@ -183,3 +190,6 @@ transport, intégrité firmware et intégrité d'un fichier PRST.
 
 Tout champ inconnu reste inconnu. Les commandes `inspect`, `diff`, `catalog` et
 `inventory` demeurent utiles sans revendiquer de compatibilité d'écriture.
+Le writer actuel applique ces conditions au profil `gp150_capture01_lab_v1`.
+Le décodeur des 12 entrées reconstruit les 832 octets du bloc d'effets sur
+218 fichiers, sans qualifier pour autant les paramètres de tous les modèles.
