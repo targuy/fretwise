@@ -45,6 +45,7 @@ export async function importLegacyResources(path: string, existing: ToneResource
       id, url: '', name: title, kind, description: previous?.description || description,
       metadata: { ...metadata, source: `studio-${target}-inventory`, identity, sourceHash, sourceFileName: basename(path), installationVerified: false, contentKnown: false, warning: 'Inventaire historique importé. Confirmer le slot ou chemin avant transfert ; aucun lien TONE3000 déduit du nom.' },
       retrievedAt: now, bindings, revision: previous?.revision ?? 0,
+      role:previous?.role,aiEnabled:previous?.aiEnabled,localFile:previous?.localFile,
     }));
   }
   if (document.schemaVersion === 1 && document.device === 'gp150') {

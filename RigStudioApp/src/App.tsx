@@ -5,7 +5,10 @@ import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
 import { adaptationDraft, inferDesignTarget, toneExportIssue, valetonExportIssue, withValetonSource, withToneSource, isValetonUsableEquipment, valetonUsableModels, valetonChainSummary, valetonPresetSlot } from './rig-workflow';
 import { headrushRigName, headrushPreviewName } from './headrush-name';
-import type { Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, Rig, Target, ToneResource } from './domain';
+import { equipmentResourceKind, resourceIsAIEnabled, resourceRole, resourceUsableForBlock } from './resource-policy';
+import { bindingLocation, canConfirmBinding, deviceResources, EMPTY_RESOURCE_FILTERS, filterResources, RESOURCE_ROLE_LABELS, resourceMatchesQuery, resourceRoleIssue, rigMatchesQuery } from './resource-workflow';
+import type { ResourceFilters } from './resource-workflow';
+import type { Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
 
 type View = 'rigs' | 'equipment' | 'resources' | 'devices';
 type IconName = 'grid' | 'plus' | 'sliders' | 'layers' | 'device' | 'spark' | 'arrow' | 'save' | 'download' | 'search' | 'close' | 'trash' | 'copy' | 'refresh' | 'music' | 'link' | 'check' | 'up' | 'down';
@@ -103,6 +106,8 @@ export default function App() {
   const [designTarget, setDesignTarget] = useState<Target>('valeton');
   const [toneUrl, setToneUrl] = useState('');
   const [resourceEdit, setResourceEdit] = useState<ToneResource | null>(null);
+  const [resourceFilters, setResourceFilters] = useState<ResourceFilters>({ ...EMPTY_RESOURCE_FILTERS });
+  const [blockResourceQuery, setBlockResourceQuery] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
   const [target, setTarget] = useState<Target>('valeton');
   const [targetSlot, setTargetSlot] = useState('');
@@ -130,8 +135,14 @@ export default function App() {
   const toneIssue = toneExportIssue(rig);
   const toneNativeExport = target === 'tone3000' && deviceFormat === 'native';
   const toneFixedChain = !!rig.toneNative && inferDesignTarget(rig) === 'tone3000';
+  const filteredResources = filterResources(data?.resources ?? [], resourceFilters);
+  const blockResourceKind = selectedEquipment && equipmentResourceKind(selectedEquipment);
+  const compatibleBlockResources = selectedEquipment ? (data?.resources ?? []).filter(resource => resourceUsableForBlock(resource, selectedEquipment, { requireInstalled: true })) : [];
+  const visibleBlockResources = compatibleBlockResources.filter(resource => resourceMatchesQuery(resource, blockResourceQuery));
+  const currentBlockResource = data?.resources.find(resource => resource.id === selectedBlock?.resourceId);
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => { setBlockResourceQuery(''); }, [activeBlock]);
   useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources, connectionDraft, data?.headrushConnection]);
   useEffect(() => {
     if (!dirty && !resourceDirty && !connectionDirty) return;
@@ -397,6 +408,32 @@ export default function App() {
       setResourceEdit(null); setNotice('Ressource et emplacements enregistrés.');
     });
   }
+  function retainResource(value: ToneResource) {
+    setData(previous => previous ? { ...previous, resources: previous.resources.some(item => item.id === value.id)
+      ? previous.resources.map(item => item.id === value.id ? value : item) : [value, ...previous.resources] } : previous);
+  }
+  function setResourcesAI(resources: ToneResource[], enabled: boolean) {
+    const changed = resources.filter(resource => resourceIsAIEnabled(resource) !== enabled);
+    if (!changed.length) return;
+    void run('Enregistrement des choix de conception IA', async () => {
+      let saved = 0;
+      for (const resource of changed) {
+        try { retainResource(await client.saveResource({ ...resource, aiEnabled: enabled })); saved++; }
+        catch (cause) { throw new Error(`${saved} fiche(s) enregistrée(s) sur ${changed.length}. ${message(cause)} Rechargez la bibliothèque avant de reprendre.`); }
+      }
+      return saved;
+    }, count => setNotice(`${count} fiche(s) ${enabled ? 'retenue(s)' : 'écartée(s)'} pour la conception IA. Les installations restent inchangées.`));
+  }
+  function importLocalResources() {
+    void run('Import des fichiers NAM / WAV', async () => {
+      const result = await client.importLocalResources();
+      if (result) setData(await client.bootstrap());
+      return result;
+    }, result => { if (result) setNotice(`${result.count} fichier(s) ajouté(s) à la bibliothèque locale. Précisez leur rôle puis confirmez séparément leur installation dans les appareils.`); });
+  }
+  function exportResourceFile(resource: ToneResource) {
+    void run('Copie du fichier local', () => client.exportResourceFile(resource.id), result => setNotice(`${result.message}${result.path ? ` · ${result.path}` : ''}`));
+  }
   function closeResourceEditor() {
     if (confirm) return;
     if (resourceDirty) {
@@ -407,7 +444,7 @@ export default function App() {
       });
     } else setResourceEdit(null);
   }
-  const filteredRigs = (data?.rigs ?? []).filter(value => `${value.name} ${value.description} ${value.tags.join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const filteredRigs = (data?.rigs ?? []).filter(value => rigMatchesQuery(value, data?.resources ?? [], query));
   const scopedEquipment = equipment.filter(item => (!item.id.startsWith('valeton:') || isValetonUsableEquipment(item)) && (catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : catalogScope === 'tone3000' ? item.id.startsWith('tone3000:') : !/^(valeton|headrush|tone3000):/.test(item.id))));
   const filteredGear = scopedEquipment.filter(item => (category === 'Tous' || item.category === category) && `${item.name} ${item.manufacturer} ${item.description}`.toLocaleLowerCase().includes(gearQuery.toLocaleLowerCase()));
 
@@ -471,7 +508,19 @@ export default function App() {
               }
               return <ParameterInput key={parameter.key} parameter={parameter} value={selectedBlock.settings[parameter.key] ?? parameter.default} onChange={value => updateBlock(selectedBlock.id, { settings: { ...selectedBlock.settings, [parameter.key]: value } })}/>;
             })}</div>
-            <label className="field resource-select">Ressource NAM / IR associée<select disabled={toneFixedChain} value={selectedBlock.resourceId ?? ''} onChange={event => updateBlock(selectedBlock.id, { resourceId: event.target.value || undefined })}><option value="">{toneFixedChain ? 'Capture embarquée dans le preset source' : 'Aucune ressource externe'}</option>{data.resources.map(resource => <option key={resource.id} value={resource.id}>{resource.kind.toUpperCase()} · {resource.name}</option>)}</select></label>{selectedBlock.resourceId && <p className="small-text muted">Emplacements par appareil conservés dans NAM & IR. Vérifiez la nature de la capture avant d’ajouter un baffle.</p>}
+            {(blockResourceKind || selectedBlock.resourceId) && <section className="block-resource-picker" aria-label="Choix du fichier NAM ou IR">
+              <label className="field resource-select">{toneFixedChain ? 'Capture du preset source' : `Fichier ${blockResourceKind?.toUpperCase() ?? 'associé'} compatible`}
+                {!toneFixedChain && <input type="search" aria-label="Rechercher un fichier compatible" value={blockResourceQuery} onChange={event => setBlockResourceQuery(event.target.value)} placeholder="Rechercher un nom, un rôle, un slot…"/>}
+                <select disabled={toneFixedChain} value={selectedBlock.resourceId ?? ''} onChange={event => updateBlock(selectedBlock.id, { resourceId: event.target.value || undefined })}>
+                  <option value="">{toneFixedChain ? 'Capture embarquée dans le preset source' : 'Aucune ressource externe'}</option>
+                  {selectedBlock.resourceId && !visibleBlockResources.some(resource => resource.id === selectedBlock.resourceId) && <option value={selectedBlock.resourceId} disabled>{currentBlockResource?.name ?? 'Ressource absente'} · {compatibleBlockResources.some(resource => resource.id === selectedBlock.resourceId) ? 'hors filtre actuel' : 'affectation à vérifier'}</option>}
+                  {visibleBlockResources.map(resource => <option key={resource.id} value={resource.id}>{resource.name} · {RESOURCE_ROLE_LABELS[resourceRole(resource)]}{resourceIsAIEnabled(resource) ? '' : ' · choix manuel uniquement'}</option>)}
+                </select>
+              </label>
+              {!toneFixedChain && <p className="small-text muted">{selectedEquipment?.id.startsWith('headrush:') || selectedEquipment?.id.startsWith('valeton:') ? 'Seulement les fichiers compatibles dont vous avez confirmé l’installation sur cet appareil.' : 'Choix manuel dans le catalogue : une installation devra être confirmée lors de l’adaptation pour un appareil.'} Le choix IA reste indépendant.</p>}
+              {currentBlockResource && <p className="small-text muted">{RESOURCE_ROLE_LABELS[resourceRole(currentBlockResource)]}{resourceRole(currentBlockResource) === 'amp_cab' ? ' : la capture contient déjà le baffle ; aucun second baffle ou IR actif.' : resourceRole(currentBlockResource) === 'unknown' ? ' : précisez la nature sonore dans la fiche avant une nouvelle sélection IA.' : ''}</p>}
+              {!toneFixedChain && <button className="text-button" onClick={() => setView('resources')}>Gérer les fichiers et leurs installations<Icon name="arrow" size={14}/></button>}
+            </section>}
           </> : <div className="settings-empty"><Icon name="sliders" size={28}/><h3>Chaque détail compte</h3><p>Sélectionnez un bloc pour régler ses paramètres, le déplacer ou lui associer un NAM / IR.</p></div>}</section>
           <aside className="rig-notes"><div className="section-heading"><h3>Intentions & notes</h3><Icon name="music" size={17}/></div><label className="field">Description<textarea rows={3} value={rig.description} onChange={event => updateRig({ description: event.target.value })} placeholder="Caractère, dynamique, guitare, contexte…"/></label><label className="field">Étiquettes<input value={rig.tags.join(', ')} onChange={event => updateRig({ tags: event.target.value.split(',').map(tag => tag.trim()) })} onBlur={() => updateRig({ tags: rig.tags.filter(Boolean) })} placeholder="Blues, lead, Stratocaster"/></label><label className="field">Notes de jeu & de réglage<textarea rows={4} value={rig.notes} onChange={event => updateRig({ notes: event.target.value })} placeholder="Attaque, volume guitare, points à vérifier à l’écoute…"/></label>{rig.native && <p className="native-badge"><Icon name="device" size={15}/>Source PRST GP-150 · slot {rig.native.slot}</p>}{rig.revision > 0 && <button className="text-button danger" disabled={!!busy} onClick={() => deleteRig(rig)}><Icon name="trash" size={14}/>Supprimer de la bibliothèque</button>}</aside></div>
         </section>
@@ -484,16 +533,27 @@ export default function App() {
         <footer className="editor-foot"><span>Concevoir · Adapter · Exporter</span><span>Les réglages sont un point de départ musical, à ajuster à votre guitare et votre écoute.</span></footer>
       </div>}
       {view === 'equipment' && GearBrowser({})}
-      {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">VOTRE COLLECTION SONORE</span><h1>NAM & réponses impulsionnelles</h1><p>Une ressource, plusieurs appareils. Gardez ses références et ses emplacements.</p></div><span className="count-tag">{data.resources.length} ressources</span></div>
+      {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">VOTRE COLLECTION SONORE</span><h1>Catalogue NAM & IR</h1><p>Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.</p></div><button className="primary" onClick={importLocalResources}><Icon name="plus"/>Importer des fichiers NAM / WAV</button></div>
         <form className="tone-import" onSubmit={event => { event.preventDefault(); void run('Lecture des métadonnées TONE3000', () => client.importTone(toneUrl), resource => { setData(previous => previous ? { ...previous, resources: [resource, ...previous.resources.filter(item => item.id !== resource.id)] } : previous); setResourceEdit(structuredClone(resource)); setToneUrl(''); }); }}><div className="spark-box"><Icon name="link"/></div><label className="field"><span>Ajouter depuis TONE3000</span><input type="url" required value={toneUrl} onChange={event => setToneUrl(event.target.value)} placeholder="https://www.tone3000.com/tones/soldano-slo100-90311"/></label><button className="primary" disabled={!!busy || !toneUrl.trim()} type="submit"><Icon name="plus"/>Importer la fiche</button></form>
-        <p className="muted small-text">RigStudio conserve les métadonnées. Téléchargez puis installez vous-même les fichiers dans vos appareils et renseignez ici leur slot ou nom exact.</p>
-        <button className="secondary legacy-import" disabled={!!busy} onClick={importLegacyResources}><Icon name="download" size={15}/>Importer un inventaire Studio</button>
-        <div className="resource-grid">{data.resources.map(resource => <article className="resource-card" key={resource.id}>
-          <div className="resource-card-top"><span className={`resource-type ${resource.kind}`}>{resource.kind.toUpperCase()}</span><span className="muted small-text">{resource.creator || (resource.url ? 'Créateur non renseigné' : 'Inventaire local Studio')}</span></div>
-          <h2>{resource.name}</h2><p>{resource.description || 'Complétez les informations de cette ressource.'}</p>
-          <div className="binding-chips">{resource.bindings.map(binding => <span key={binding.target} className={binding.confirmed ? 'confirmed' : ''}>{TARGET_LABELS[binding.target]} · {binding.slot !== undefined ? `slot ${binding.slot}` : binding.fileName || 'à renseigner'}{binding.confirmed && ' ✓'}</span>)}{!resource.bindings.length && <span>Emplacement à renseigner</span>}</div>
-          <div className="resource-actions"><button className="secondary" onClick={() => setResourceEdit(structuredClone(resource))}><Icon name="sliders" size={15}/>Fiche & emplacements</button>{resource.url && <button className="icon-button" title="Ouvrir TONE3000" aria-label={`Ouvrir ${resource.name} sur TONE3000`} onClick={() => void run('Ouverture', () => client.openExternal(resource.url))}><Icon name="link"/></button>}</div>
-        </article>)}</div>{!data.resources.length && <div className="empty-state"><Icon name="layers" size={38}/><h2>Des captures à retrouver, pas à rechercher</h2><p>Collez une URL TONE3000 ou importez un inventaire Studio pour retrouver vos NAM / IR.</p></div>}
+        <div className="resource-principles"><p><strong>Choix IA</strong> Autorise la ressource pour concevoir un son, un genre ou une chanson. Votre préférence sera prise en compte ; ce n’est pas une mesure de qualité sonore.</p><p><strong>Installation confirmée</strong> Vous avez chargé le fichier dans l’appareil et vérifié son slot ou son chemin. Importer une fiche ou un fichier ici ne l’installe pas dans un appareil.</p></div>
+        <div className="resource-filters" aria-label="Filtres du catalogue NAM et IR">
+          <label className="search"><Icon name="search"/><input type="search" aria-label="Rechercher dans le catalogue NAM et IR" placeholder="Nom, ampli, baffle, créateur, slot, fichier…" value={resourceFilters.query} onChange={event => setResourceFilters({ ...resourceFilters, query: event.target.value })}/></label>
+          <label className="field">Type<select value={resourceFilters.kind} onChange={event => setResourceFilters({ ...resourceFilters, kind: event.target.value as ResourceFilters['kind'] })}><option value="all">Tous les types</option><option value="nam">NAM</option><option value="ir">IR / WAV</option><option value="unknown">À vérifier</option></select></label>
+          <label className="field">Rôle sonore<select value={resourceFilters.role} onChange={event => setResourceFilters({ ...resourceFilters, role: event.target.value as ResourceFilters['role'] })}><option value="all">Tous les rôles</option>{Object.entries(RESOURCE_ROLE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label className="field">Appareil<select value={resourceFilters.target} onChange={event => setResourceFilters({ ...resourceFilters, target: event.target.value as ResourceFilters['target'] })}><option value="all">Tous les appareils</option>{Object.entries(TARGET_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label className="field">Installation<select value={resourceFilters.installation} onChange={event => setResourceFilters({ ...resourceFilters, installation: event.target.value as ResourceFilters['installation'] })}><option value="all">Tous les états</option><option value="confirmed">Confirmée par vous</option><option value="unconfirmed">À vérifier</option><option value="none">Aucun emplacement</option></select></label>
+          <label className="field">Choix IA<select value={resourceFilters.ai} onChange={event => setResourceFilters({ ...resourceFilters, ai: event.target.value as ResourceFilters['ai'] })}><option value="all">Tous les choix</option><option value="enabled">Retenu pour l’IA</option><option value="disabled">Écarté de l’IA</option></select></label>
+        </div>
+        <div className="resource-table-toolbar"><span>{filteredResources.length} / {data.resources.length} fichiers affichés</span><button className="text-button" onClick={() => setResourceFilters({ ...EMPTY_RESOURCE_FILTERS })}>Réinitialiser les filtres</button><div><button className="secondary" disabled={!filteredResources.some(resource => !resourceIsAIEnabled(resource))} onClick={() => setResourcesAI(filteredResources, true)}>Retenir les résultats pour l’IA</button><button className="secondary" disabled={!filteredResources.some(resource => resourceIsAIEnabled(resource))} onClick={() => setResourcesAI(filteredResources, false)}>Écarter les résultats de l’IA</button></div></div>
+        <div className="resource-table-scroll"><table className="resource-table"><thead><tr><th scope="col">Fichier / référence</th><th scope="col">Type & rôle</th><th scope="col">Utiliser pour conception IA</th><th scope="col">Installations déclarées</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredResources.map(resource => <tr key={resource.id} data-resource-id={resource.id}>
+          <td><button className="resource-title" onClick={() => setResourceEdit(structuredClone(resource))}>{resource.name}</button><small>{resource.localFile ? resource.localFile.fileName : resource.creator || (resource.url ? 'Fiche TONE3000' : 'Inventaire enregistré')}</small><span className="resource-origin">{resource.localFile ? 'Fichier conservé localement' : resource.url ? 'Lien TONE3000 · téléchargement manuel' : 'Référence sans fichier local'}</span></td>
+          <td><span className={`resource-type ${resource.kind}`}>{resource.kind === 'unknown' ? 'À VÉRIFIER' : resource.kind.toUpperCase()}</span><small className={resourceRole(resource) === 'unknown' ? 'needs-review' : ''}>{RESOURCE_ROLE_LABELS[resourceRole(resource)]}</small></td>
+          <td><label className="checkbox-line resource-ai"><input type="checkbox" checked={resourceIsAIEnabled(resource)} aria-label={`Utiliser ${resource.name} pour conception IA`} onChange={event => setResourcesAI([resource], event.target.checked)}/><span>{resourceIsAIEnabled(resource) ? 'Retenu pour l’IA' : 'Écarté de l’IA'}</span></label>{resourceIsAIEnabled(resource) && resourceRole(resource) === 'unknown' && <small className="needs-review">Rôle à préciser avant sélection IA</small>}{resourceRoleIssue(resource) && <small className="needs-review">{resourceRoleIssue(resource)}</small>}</td>
+          <td><div className="resource-installations">{resource.bindings.map(binding => <button key={binding.target} className={binding.confirmed ? 'confirmed' : 'unconfirmed'} onClick={() => setResourceEdit(structuredClone(resource))}><strong>{binding.confirmed ? '✓ Confirmée' : 'À vérifier'} · {TARGET_LABELS[binding.target]}</strong><span>{bindingLocation(binding)}</span></button>)}{!resource.bindings.length && <span className="muted small-text">Aucun emplacement déclaré</span>}</div></td>
+          <td><button className="secondary" onClick={() => setResourceEdit(structuredClone(resource))}><Icon name="sliders" size={15}/>Fiche</button></td>
+        </tr>)}</tbody></table></div>
+        {!filteredResources.length && <div className="empty-state"><Icon name="layers" size={38}/><h2>{data.resources.length ? 'Aucun fichier dans ces filtres' : 'Votre collection commence ici'}</h2><p>{data.resources.length ? 'Modifiez la recherche ou réinitialisez les filtres.' : 'Importez des fichiers NAM / WAV, collez une URL TONE3000 ou reprenez un inventaire existant.'}</p></div>}
+        <details className="advanced-sources legacy-import"><summary>Reprendre un ancien inventaire Studio</summary><p className="muted small-text">Importe les fiches et emplacements déclarés. Vérifiez séparément leur installation sur vos appareils.</p><button className="secondary" disabled={!!busy} onClick={importLegacyResources}><Icon name="download" size={15}/>Importer un inventaire Studio</button></details>
       </div>}
       {view === 'devices' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">UNE CONCEPTION, PLUSIEURS DESTINATIONS</span><h1>Mes appareils</h1><p>Chaque cible garde ses possibilités de lecture, d’export et de transfert.</p></div><button className="secondary" disabled={!!busy || connectionDirty} onClick={testConnection}><Icon name="refresh"/>Actualiser</button></div>
         <section className="connection-panel" aria-label="Connexion directe HeadRush">
@@ -504,12 +564,19 @@ export default function App() {
         </section>
         <div className="device-grid">{(['tone3000', 'headrush', 'valeton'] as Target[]).map(id => {
           const capability = data.capabilities.find(item => item.id === id);
-          return <article className="device-card" key={id}>
+          const files = deviceResources(data.resources, id);
+          const fileList = (entries: typeof files.confirmed) => <ul className="device-file-list">{entries.map(({ resource, binding }) => <li key={resource.id}><button onClick={() => setResourceEdit(structuredClone(resource))}><strong>{resource.name}</strong><span>{resource.kind.toUpperCase()} · {RESOURCE_ROLE_LABELS[resourceRole(resource)]}</span><small>{bindingLocation(binding)}</small><small>{resourceIsAIEnabled(resource) ? 'Retenu pour l’IA' : 'Écarté de l’IA'}</small></button></li>)}</ul>;
+          return <article className="device-card" key={id} data-device-id={id}>
             <div className="device-illustration"><Icon name={id === 'tone3000' ? 'sliders' : 'device'} size={66}/><span>{id === 'tone3000' ? 'PLUGIN' : id === 'headrush' ? 'CORE' : 'GP-150'}</span></div>
             <span className="eyebrow">{capability?.status ?? 'Non vérifié'}</span><h2>{TARGET_LABELS[id]}</h2><p>{capability?.detail ?? 'Disponibilité à vérifier sur cet ordinateur.'}</p>
             <div className="capabilities"><span>Lecture <b>{capability?.read ? 'Disponible' : 'Non disponible'}</b></span><span>Export fichier <b>{capability?.export ? 'Disponible' : 'Non disponible'}</b></span><span>Écriture directe <b>{capability?.write ? 'Disponible' : 'Non disponible'}</b></span></div>
             <button className="secondary" onClick={() => openExport(id)}>Préparer le rig ouvert<Icon name="arrow" size={16}/></button>{id === 'tone3000' && <button className="secondary" onClick={importTonePreset}><Icon name="download" size={15}/>Importer un preset .t3kpreset</button>}
             {id === 'valeton' && valetonReferencePanel()}
+            <section className="device-files"><h3>Installations confirmées <span>{files.confirmed.length}</span></h3><p>Déclarées et confirmées par vous. La connexion ne détecte pas automatiquement ces fichiers.</p>{files.confirmed.length ? fileList(files.confirmed) : <p className="muted">Aucun fichier confirmé pour cet appareil.</p>}
+              <details><summary>À vérifier · {files.unconfirmed.length}</summary>{files.unconfirmed.length ? fileList(files.unconfirmed) : <p className="muted">Aucun emplacement en attente.</p>}</details>
+              {id === 'tone3000' && <p>Les captures d’un preset source restent intégrées au preset. Cette liste documente votre bibliothèque ; leur remplacement automatique n’est pas disponible.</p>}
+              <button className="text-button" onClick={() => { setResourceFilters({ ...EMPTY_RESOURCE_FILTERS, target: id }); setView('resources'); }}>Gérer les fichiers de cet appareil<Icon name="arrow" size={14}/></button>
+            </section>
           </article>;
         })}</div><p className="muted">Une référence d’équipement décrit un son. Sa conversion nécessite un modèle et des paramètres compatibles avec la cible.</p></div>}
     </main>
@@ -556,11 +623,32 @@ export default function App() {
         {(error || notice || busy) && <div className={`modal-result ${error ? 'error' : ''}`} role="status">{busy || error || notice}</div>}
       </div>
     </Modal>}
-    {resourceEdit && <Modal title="Ressource & emplacements" wide onClose={closeResourceEditor}><div className="modal-body resource-editor"><div><span className="eyebrow">{resourceEdit.url ? 'FICHE TONE3000' : 'INVENTAIRE LOCAL STUDIO'}</span><label className="field">Nom<input value={resourceEdit.name} onChange={event => setResourceEdit({ ...resourceEdit, name: event.target.value })}/></label><label className="field">Type<select value={resourceEdit.kind} onChange={event => setResourceEdit({ ...resourceEdit, kind: event.target.value as ToneResource['kind'] })}><option value="unknown">À vérifier</option><option value="nam">Capture NAM</option><option value="ir">Réponse impulsionnelle IR</option></select></label><label className="field">Description<textarea rows={5} value={resourceEdit.description} onChange={event => setResourceEdit({ ...resourceEdit, description: event.target.value })}/></label><dl className="metadata-list"><dt>Créateur</dt><dd>{resourceEdit.creator || 'Non renseigné'}</dd><dt>Licence</dt><dd>{resourceEdit.license || 'Non renseignée'}</dd><dt>Collectée le</dt><dd>{new Date(resourceEdit.retrievedAt).toLocaleString('fr-FR')}</dd></dl>{resourceEdit.url && <button className="text-button" onClick={() => void run('Ouverture', () => client.openExternal(resourceEdit.url))}><Icon name="link" size={15}/>Consulter la source</button>}<details className="metadata-details"><summary>Métadonnées conservées</summary><pre>{JSON.stringify(resourceEdit.metadata, null, 2)}</pre></details></div><div><span className="eyebrow">INSTALLATION DÉCLARÉE PAR VOUS</span><p className="small-text muted">Téléchargez le fichier puis chargez-le dans chaque appareil. Indiquez l’emplacement réellement utilisé.</p>{(['valeton', 'headrush', 'tone3000'] as Target[]).map(id => {
+    {resourceEdit && <Modal title="Fiche du fichier & installations" wide onClose={closeResourceEditor}><div className="modal-body resource-editor"><div>
+      <span className="eyebrow">{resourceEdit.localFile ? 'FICHIER LOCAL CONSERVÉ' : resourceEdit.url ? 'FICHE TONE3000' : 'INVENTAIRE ENREGISTRÉ'}</span>
+      <label className="field">Nom<input value={resourceEdit.name} onChange={event => setResourceEdit({ ...resourceEdit, name: event.target.value })}/></label>
+      <div className="resource-kind-role"><label className="field">Type de fichier<select value={resourceEdit.kind} disabled={!!resourceEdit.localFile} onChange={event => setResourceEdit({ ...resourceEdit, kind: event.target.value as ToneResource['kind'], role: 'unknown', bindings: resourceEdit.bindings.map(binding => ({ ...binding, confirmed: false })) })}><option value="unknown">À vérifier</option><option value="nam">Capture NAM</option><option value="ir">IR / WAV</option></select></label>
+      <label className="field">Rôle sonore<select value={resourceRole(resourceEdit)} onChange={event => setResourceEdit({ ...resourceEdit, role: event.target.value as ResourceRole })}>{Object.entries(RESOURCE_ROLE_LABELS).map(([value, label]) => <option key={value} value={value} disabled={resourceEdit.kind === 'ir' && value !== 'cab' && value !== 'unknown'}>{label}{resourceEdit.kind === 'ir' && value !== 'cab' && value !== 'unknown' ? ' · incompatible avec IR' : ''}</option>)}</select></label></div>
+      {resourceRoleIssue(resourceEdit) && <p className="error-panel">{resourceRoleIssue(resourceEdit)}</p>}
+      <p className="small-text muted">{resourceRole(resourceEdit) === 'amp_cab' ? 'La capture contient déjà ampli et baffle. RigStudio évitera un second baffle / IR actif.' : resourceRole(resourceEdit) === 'unknown' ? 'Précisez ampli, baffle ou ampli + baffle pour permettre une nouvelle sélection par l’IA. Aucun rôle n’est déduit du nom ou de l’audio.' : 'Le rôle décrit ce que le fichier contient, indépendamment du format NAM ou WAV.'}</p>
+      <label className="checkbox-line resource-ai-choice"><input type="checkbox" checked={resourceIsAIEnabled(resourceEdit)} onChange={event => setResourceEdit({ ...resourceEdit, aiEnabled: event.target.checked })}/><span><strong>Utiliser pour conception IA</strong><small>Votre préférence pour les sons, genres et chansons. L’installation sur chaque appareil se confirme séparément.</small></span></label>
+      <label className="field">Description<textarea rows={4} value={resourceEdit.description} onChange={event => setResourceEdit({ ...resourceEdit, description: event.target.value })}/></label>
+      <dl className="metadata-list">{resourceEdit.localFile && <><dt>Fichier local</dt><dd>{resourceEdit.localFile.fileName}</dd><dt>Taille</dt><dd>{(resourceEdit.localFile.byteLength / 1024 / 1024).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} Mio</dd></>}<dt>Créateur</dt><dd>{resourceEdit.creator || 'Non renseigné'}</dd><dt>Licence</dt><dd>{resourceEdit.license || 'Non renseignée'}</dd><dt>Ajoutée le</dt><dd>{new Date(resourceEdit.retrievedAt).toLocaleString('fr-FR')}</dd></dl>
+      {resourceEdit.localFile && <button className="secondary" onClick={() => exportResourceFile(resourceEdit)}><Icon name="download" size={15}/>Récupérer une copie du fichier</button>}
+      {resourceEdit.url && <button className="text-button" onClick={() => void run('Ouverture', () => client.openExternal(resourceEdit.url))}><Icon name="link" size={15}/>Consulter la source TONE3000</button>}
+      <details className="metadata-details"><summary>Métadonnées conservées</summary><pre>{JSON.stringify(resourceEdit.metadata, null, 2)}</pre></details>
+    </div><div><span className="eyebrow">INSTALLATIONS CONFIRMÉES PAR VOUS</span><p className="small-text muted">Chargez le fichier dans chaque appareil, puis vérifiez le slot ou le chemin exact et cochez sa confirmation. Aucune installation automatique.</p>{(['valeton', 'headrush', 'tone3000'] as Target[]).map(id => {
       const binding = resourceEdit.bindings.find(value => value.target === id);
       const update = (patch: Partial<Binding>) => { const next: Binding = { target: id, confirmed: false, ...binding, ...patch }; setResourceEdit({ ...resourceEdit, bindings: [...resourceEdit.bindings.filter(value => value.target !== id), next] }); };
-      return <section className="binding-editor" key={id}><h3><Icon name="device" size={17}/>{TARGET_LABELS[id]}</h3><div className="binding-fields">{id === 'valeton' && <label className="field">Slot NAM / IR<input type="number" min="1" max="20" step="1" value={binding?.slot ?? ''} onChange={event => update({ slot: event.target.value === '' ? undefined : Number(event.target.value), confirmed: false })} placeholder="1 à 20"/></label>}<label className="field">{id === 'headrush' ? 'Chemin dans la bibliothèque HeadRush' : 'Nom exact du fichier'}<input value={binding?.fileName ?? ''} onChange={event => update({ fileName: event.target.value, confirmed: false })} placeholder={id === 'headrush' ? resourceEdit.kind === 'ir' ? 'Impulse Responses/User/MonBaffle.wav' : 'Neural Amp Modeler/User/MonAmpli.nam' : resourceEdit.kind === 'ir' ? 'MonBaffle.wav' : 'MonAmpli.nam'}/></label></div><label className="checkbox-line"><input type="checkbox" checked={binding?.confirmed ?? false} disabled={!binding || (id === 'valeton' ? binding.slot === undefined : !binding.fileName?.trim())} onChange={event => update({ confirmed: event.target.checked })}/>Installation vérifiée sur cet appareil</label>{binding && <button className="text-button danger" onClick={() => setResourceEdit({ ...resourceEdit, bindings: resourceEdit.bindings.filter(value => value.target !== id) })}>Retirer cet emplacement</button>}</section>;
-    })}</div><div className="resource-save"><p className="small-text muted">Les changements d’emplacements sont réutilisés par les futures conceptions de rig.</p><button className="primary" disabled={!!busy || !resourceEdit.name.trim() || resourceEdit.bindings.some(binding => binding.target === 'valeton' && binding.slot !== undefined && (!Number.isInteger(binding.slot) || binding.slot < 1 || binding.slot > 20))} onClick={saveResource}><Icon name="save"/>Enregistrer la fiche</button>{error && <p className="error-panel" role="alert">{error}</p>}</div></div></Modal>}
+      return <section className="binding-editor" key={id} data-binding-target={id}><h3><Icon name="device" size={17}/>{TARGET_LABELS[id]}<span className={binding?.confirmed ? 'confirmed-label' : 'needs-review'}>{binding?.confirmed ? 'Confirmée' : 'À vérifier'}</span></h3>
+        <div className="binding-fields">{id === 'valeton' && <label className="field">Slot {resourceEdit.kind === 'unknown' ? 'NAM / IR' : resourceEdit.kind.toUpperCase()}<input type="number" min="1" max="20" step="1" value={binding?.slot ?? ''} onChange={event => update({ slot: event.target.value === '' ? undefined : Number(event.target.value), confirmed: false })} placeholder="1 à 20"/></label>}<label className="field">{id === 'headrush' ? 'Chemin dans la bibliothèque HeadRush' : 'Nom exact du fichier'}<input value={binding?.fileName ?? ''} onChange={event => update({ fileName: event.target.value, confirmed: false })} placeholder={id === 'headrush' ? resourceEdit.kind === 'ir' ? 'Impulse Responses/User/MonBaffle.wav' : 'Neural Amp Modeler/User/MonAmpli.nam' : resourceEdit.kind === 'ir' ? 'MonBaffle.wav' : 'MonAmpli.nam'}/></label></div>
+        {id === 'valeton' && <p className="binding-help">Slots de fichiers NAM / IR : 1 à 20. Différents du slot de preset 0 à 199.</p>}
+        <label className="checkbox-line"><input type="checkbox" checked={binding?.confirmed ?? false} disabled={!binding?.confirmed && !canConfirmBinding(resourceEdit, binding)} onChange={event => update({ confirmed: event.target.checked })}/>Installation confirmée sur cet appareil</label>
+        {id === 'headrush' && binding?.fileName && !canConfirmBinding(resourceEdit, binding) && <p className="binding-help">Chemin requis : {resourceEdit.kind === 'ir' ? 'Impulse Responses/…/Nom.wav' : 'Neural Amp Modeler/User/…/Nom.nam ou Neural Amp Modeler/Tone 3000/…/Nom.nam'}, avec des /.</p>}
+        {resourceEdit.kind === 'unknown' && <p className="binding-help">Précisez d’abord le type NAM ou IR.</p>}
+        {id === 'tone3000' && <p className="binding-help">Information conservée. Les captures du preset source restent inchangées lors de l’export TONE3000.</p>}
+        {binding && <button className="text-button danger" onClick={() => setResourceEdit({ ...resourceEdit, bindings: resourceEdit.bindings.filter(value => value.target !== id) })}>Retirer cet emplacement</button>}
+      </section>;
+    })}</div><div className="resource-save"><p className="small-text muted">Choix IA et installations enregistrés indépendamment, réutilisables pour vos prochains rigs.</p><button className="primary" disabled={!!busy || !resourceEdit.name.trim() || resourceEdit.bindings.some(binding => binding.target === 'valeton' && binding.slot !== undefined && (!Number.isInteger(binding.slot) || binding.slot < 1 || binding.slot > 20))} onClick={saveResource}><Icon name="save"/>Enregistrer la fiche</button>{(error || notice || busy) && <p className={error ? 'error-panel' : 'modal-result'} role="status">{busy || error || notice}</p>}</div></div></Modal>}
     {confirm && <Modal title={confirm.title} onClose={() => setConfirm(null)}><div className="modal-body"><p>{confirm.text}</p><div className="modal-actions"><button className="secondary" onClick={() => setConfirm(null)}>Annuler</button><button className="primary" onClick={() => { const action = confirm.action; setConfirm(null); action(); }}>{confirm.confirmLabel ?? 'Continuer'}</button></div></div></Modal>}
   </div></fieldset>;
 }

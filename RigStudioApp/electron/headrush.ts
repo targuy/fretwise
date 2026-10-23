@@ -5,6 +5,7 @@ import type { Rig, Equipment, Parameter, ToneResource, Setting } from '../src/do
 import type { DeviceExport } from './devices.js';
 import { headrushConnection, requestHeadrush } from './headrush-runtime.js';
 import { headrushRigName } from '../src/headrush-name.js';
+import { assertResourceChain } from '../src/resource-policy.js';
 
 interface Param {
   name: string; type: string; minimum?: number; maximum?: number; default?: Setting;
@@ -82,6 +83,7 @@ function omittedReference(block: Rig['blocks'][number]): string | undefined {
 
 /** Keep omissions visible in both the user preview and the exported recipe itself. */
 export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = []): HeadRushPreparation {
+  assertResourceChain(rig,resources,headrushEquipment());
   const omittedBlocks = rig.blocks.flatMap(block => {
     const reason = omittedReference(block);
     return reason ? [{id:block.id, equipmentId:block.equipmentId, name:block.name, reason}] : [];

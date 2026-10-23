@@ -15,10 +15,21 @@ of current installation. Seed missing records without replacing user edits or co
 Use Pixi to manage Node commands. Never expose credentials to renderer. Hardware writes only via
 explicit preview/apply workflow, otherwise offline files or manual transfer sheets.
 
+0.3.5 resource workflow: NAM/IR catalogue selection for AI is distinct from installed-device
+declarations. A resource has an explicit acoustic role (amp, cab, amp_cab or unknown), with
+legacy metadata fallback. Confirmed compatible installed captures are preferred over native
+amp/cab models for sound/genre/song generation and device adaptations. This is user preference,
+not a measured sound-quality guarantee. An active amp_cab capture already includes the cabinet;
+an additional active cab/IR must not be generated silently. Unknown roles are never inferred
+from filenames. Local file import retains immutable hashed copies without installing hardware.
+
 IPC: window.rigStudio.call(action: string, payload?: unknown): Promise<any> (typed client wrapper).
 Actions: bootstrap -> {rigs: Rig[], resources: ToneResource[], equipment: Equipment[], capabilities: Capability[], ai: {provider:string, configured:boolean}};
 saveRig(payload Rig) -> Rig; deleteRig({id}) -> void; importTone({url}) -> ToneResource;
 saveResource(payload ToneResource) -> ToneResource; generate({description,kind:'sound'|'genre'|'song',rig?:Rig}) -> Rig;
+importLocalResources() -> {count:number}|null; native multi-file NAM/WAV dialog, bounded to
+20 files, 64 MiB per file and 256 MiB per batch. exportResourceFile({id}) ->
+{path?:string,message:string}; verified local copy, exclusive new-file creation.
 exportPdf({rig}) -> {path:string}|null; exportJson({rig}) -> {path:string}|null;
 importRig() -> Rig|null; exportDevice({rig,target,options?}) -> {path?:string,message:string};
 probeDevices() -> Capability[]; openExternal({url}) -> void.
@@ -55,6 +66,14 @@ Block {id:string, equipmentId:string, name:string, enabled:boolean, settings:Rec
 Equipment {id:string, name:string, manufacturer:string, category:string, description:string, image?:string, imageSource?:string, parameters:Parameter[], targets:string[]}.
 Parameter {key:string,label:string,min?:number,max?:number,step?:number,default:number|string|boolean,unit?:string,options?:string[]}.
 ToneResource {id:string,url:string,name:string,description:string,kind:'nam'|'ir'|'unknown',creator?:string,license?:string,image?:string,metadata:Record<string,unknown>,retrievedAt:string,bindings:Binding[]}.
+ToneResource additionally accepts role?:'amp'|'cab'|'amp_cab'|'unknown', aiEnabled?:boolean,
+revision?:number, localFile?:{sha256:string,byteLength:number,fileName:string,format:'nam'|'wav'}.
+Legacy roles fall back to metadata.gearType, and missing aiEnabled defaults to true.
+Neither default establishes AI eligibility: automatic selection requires a known role and,
+for native devices, a confirmed valid installation. Existing manual selections may remain
+one-for-one. Native fallback requires structured, applicable resourceDecisions and saves
+the musical justification in the resulting rig notes. NAM cabinet captures participate
+alongside IRs, subject to the destination's available loader topology.
 Binding {target:'headrush'|'valeton'|'tone3000',slot?:number,fileName?:string,confirmed:boolean,notes?:string}.
 Capability {id:'headrush'|'valeton'|'tone3000',name:string,read:boolean,write:boolean,export:boolean,status:string,detail:string,recoveryRequired?:boolean}.
 

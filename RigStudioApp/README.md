@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.4/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.5/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,44 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Catalogue NAM/IR — 0.3.5
+
+La bibliothèque NAM/IR distingue le fichier, son rôle sonore et ses installations.
+Importer un fichier local `.nam` ou `.wav` conserve une copie identifiée par empreinte
+dans les données RigStudio ; cette opération ne charge rien sur un appareil.
+Une URL TONE3000 reste une référence de catalogue, pas une preuve d'installation.
+
+Le rôle est **ampli**, **baffle**, **ampli + baffle** ou **inconnu**. Il peut être corrigé
+dans la fiche. Une capture NAM ampli+baffle n'a pas besoin d'un deuxième baffle/IR.
+Les noms seuls ne suffisent pas à déterminer ce rôle. La case de sélection IA est
+indépendante de la confirmation d'installation, qui exige un slot ou un nom de fichier.
+Les listes par appareil montrent les installations confirmées et les entrées restant à vérifier.
+
+Les conceptions par son, genre ou chanson et les adaptations utilisent ce catalogue.
+Les captures sélectionnées, compatibles et confirmées pour la cible ont priorité sur
+les amplis/baffles internes. Ce choix exprime une préférence, pas une mesure de qualité.
+Une exception doit être motivée ; les chaînes avec capture ampli+baffle et baffle actif
+supplémentaire sont refusées. La topologie et les captures du preset source TONE3000
+restent fixes : déclarer un fichier installé ne permet pas de le substituer dans ce format.
+
+Parcours conseillé :
+
+1. Dans **NAM & IR**, importer les fichiers locaux ou une fiche TONE3000.
+2. Ouvrir **Fiche**, préciser le rôle sonore et la description du matériel capturé.
+3. Cocher **Utiliser pour conception IA** pour retenir ce fichier dans les recherches.
+4. Après chargement manuel sur l'appareil, renseigner son emplacement et confirmer
+   l'installation : GP-150, slots NAM/IR 1–20 ; HeadRush, chemin complet de bibliothèque.
+5. Dans **Mes appareils**, retrouver les fichiers confirmés et ceux restant à vérifier.
+6. Décrire le son, genre ou titre puis adapter le rig pour l'appareil. Les choix de
+   captures et les exceptions à leur priorité sont conservés avec le rig.
+
+Les fichiers locaux sont conservés sous `resource-files/` dans le dossier de données
+RigStudio, séparé de l'installation. **Récupérer une copie du fichier** crée un nouveau
+fichier sans écraser un original. Réimporter les mêmes octets conserve la classification,
+les choix IA et les installations. Une copie endommagée est conservée en quarantaine
+avant réparation depuis l'original. Sauvegarder le dossier de données complet pour
+conserver ensemble bibliothèque, fichiers locaux et sources de presets.
 
 ## Références intégrées et parcours — 0.3.4
 

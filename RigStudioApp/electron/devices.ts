@@ -9,6 +9,7 @@ import { headrushEquipment, exportHeadrushBinding } from './headrush.js';
 import { requestHeadrush } from './headrush-runtime.js';
 import { rigHtml } from './pdf.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
+import { assertResourceChain } from '../src/resource-policy.js';
 export { previewHeadrush, applyHeadrush } from './headrush.js';
 
 interface NativeParameter {
@@ -253,6 +254,7 @@ function qualifiedFamily(module: number, uid: number): boolean {
 
 /** Compose only verified bindings. Missing rig modules become bypassed, not audible leftovers. */
 export function composeValetonPrst(rig: Rig, source: Uint8Array, options: DeviceOptions = {}, donors: Uint8Array[] = []): Buffer {
+  assertResourceChain(rig,options.resources??[],localDeviceEquipment());
   const data = validatePrst(source), originals = [Buffer.from(data), ...donors.map(validatePrst)];
   const name = options.name ?? rig.name;
   if (!/^[\x20-\x7e]{1,8}$/.test(name) || !name.trim()) throw new Error('Nom GP-150 : 1 à 8 caractères ASCII imprimables.');

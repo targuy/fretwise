@@ -4,7 +4,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { Store, validateRig, object } from './store.js';
+import { Store, validateRig, validateResource, object } from './store.js';
 import { generateRig, aiStatus, type GenerationInput } from './ai.js';
 import { importTone } from './tone3000.js';
 import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
@@ -20,6 +20,8 @@ import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './hea
 import { invalidateHeadrushPreviews, isHeadrushWriting } from './headrush.js';
 import { rigHtml } from './pdf.js';
 import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone-source-vault.js';
+import { ResourceFileVault, mergeToneRefresh } from './resource-files.js';
+import { runResourceUiSmoke } from './resource-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
@@ -30,6 +32,7 @@ const base = dirname(fileURLToPath(import.meta.url));
 app.setPath('userData',process.env.RIGSTUDIO_DATA_DIR || join(app.getPath('appData'),'RigStudio'));
 const dev = process.argv.includes('--serve-dev') && !app.isPackaged;
 const smoke = process.argv.includes('--smoke') && !app.isPackaged;
+const resourceSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'resources';
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -41,6 +44,7 @@ let donorPath: string;
 let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
 let toneSources: ToneSourceVault;
+let resourceFiles: ResourceFileVault;
 const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
   coverage:valetonReferences.coverage,referenceCount:valetonReferences.donors.length,
   autoSourceName:decodeValetonPrst(valetonReferences.template).name,inventoryCount:valetonReferences.inventory.length});
@@ -123,7 +127,33 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'saveRig': return store.saveRig(payload);
     case 'deleteRig': store.deleteRig(String(input.id)); return null;
-    case 'saveResource': return store.saveResource(payload);
+    case 'saveResource': {
+      const validated=validateResource(payload),file=validated.localFile;
+      if(file) {
+        const previous=store.listResources().find(item=>item.id===validated.id)?.localFile;
+        if(!previous||file.sha256!==previous.sha256||file.format!==previous.format||file.byteLength!==previous.byteLength)await resourceFiles.read(file);
+      }
+      return store.saveResource(validated);
+    }
+    case 'importLocalResources': {
+      const chosen=await dialog.showOpenDialog(window,{properties:['openFile','multiSelections'],
+        filters:[{name:'Fichiers NAM et réponses impulsionnelles WAV',extensions:['nam','wav']}]});
+      if(chosen.canceled||!chosen.filePaths.length)return null;
+      const imported=await resourceFiles.importFiles(chosen.filePaths,store.listResources());
+      return {count:store.saveResources(imported).length};
+    }
+    case 'exportResourceFile': {
+      const resource=store.listResources().find(item=>item.id===input.id);
+      if(!resource?.localFile)throw new Error('Cette ressource ne possède pas de fichier conservé localement.');
+      const file=resource.localFile,bytes=await resourceFiles.read(file);
+      const chosen=await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),file.fileName),
+        filters:[{name:'Copie du fichier local',extensions:[file.format]}]});
+      if(chosen.canceled||!chosen.filePath)return {message:'Export annulé.'};
+      if(extname(chosen.filePath).toLowerCase()!=='.'+file.format)throw new Error(`Conservez l’extension .${file.format} du fichier original.`);
+      await assertOutsideValetonReferences(chosen.filePath,[dirname(valetonReferences.directory),resourceFiles.directory]);
+      await writeNewTonePreset(chosen.filePath,bytes);
+      return {path:chosen.filePath,message:'Copie du fichier créée. Le catalogue et les appareils restent inchangés.'};
+    }
     case 'importLegacyResources': {
       const chosen=await dialog.showOpenDialog(window,{properties:['openFile'],
         defaultPath:legacyImportDefaultPath(),filters:[{name:'Inventaire Studio',extensions:['json']}]});
@@ -134,7 +164,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     case 'importTone': {
       const tone = await importTone(String(input.url));
       const existing = store.listResources().find(item=>item.id===tone.id);
-      return store.saveResource({...tone,bindings:existing?.bindings??tone.bindings,revision:existing?.revision??0});
+      return store.saveResource(mergeToneRefresh(tone,existing));
     }
     case 'generate': {
       let candidate=input.rig?rig():undefined;
@@ -261,12 +291,17 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
 async function start(): Promise<void> {
   equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment(),...tonePresetEquipment()];
   const directory=app.getPath('userData');
+  if(resourceSmoke) {
+    const inside=relative(resolve(base,'../artifacts'),resolve(directory));
+    if(!process.env.RIGSTUDIO_DATA_DIR||!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw new Error('Le smoke NAM/IR exige une bibliothèque isolée dans artifacts.');
+  }
   toneSources=new ToneSourceVault(join(directory,'tone3000-sources'));
-  headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),legacyHeadrushHost);
+  resourceFiles=new ResourceFileVault(join(directory,'resource-files'));
+  headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),resourceSmoke?'qa-offline.invalid':legacyHeadrushHost);
   if(headrushSettings.get().revision===0) headrushSettings.save(headrushSettings.get());
   const nativeRoot=app.isPackaged?join(process.resourcesPath,'native'):resolve(base,'../native-dist/headrush-worker');
   headrushWorker=new HeadrushWorker(join(nativeRoot,process.platform==='win32'?'headrush-worker.exe':'headrush-worker'));
-  configureHeadrushRuntime({request:headrushWorker.request,connection:()=>headrushSettings.get(),
+  configureHeadrushRuntime({request:resourceSmoke?async()=>{throw new Error('Vérification UI isolée : connexion matériel désactivée.');}:headrushWorker.request,connection:()=>headrushSettings.get(),
     dataDirectory:join(directory,'headrush')});
   donorPath=join(directory,'valeton-donors.json');
   userDonors=await loadDonors(donorPath);
@@ -317,6 +352,7 @@ async function start(): Promise<void> {
     await writeFile(join(out,'smoke.pdf'),await pdfBytes(saved));
     await writeFile(join(out,'smoke.json'),JSON.stringify({saved:store.listRigs().some(r=>r.id===saved.id),equipment:equipment.length,ai:aiStatus(),capabilities:await probeDevices(),
       references:referenceInfo(),resources:store.listResources().length,namIRSeeded:referenceResourcesRestored,valetonDonors:{count:donors.length,userCount:userDonors.length,referenceCount:valetonReferences.donors.length}},null,2));
+    if(resourceSmoke)await runResourceUiSmoke(window,out);
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }
@@ -325,7 +361,7 @@ async function start(): Promise<void> {
 if(!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance',()=>{window?.show();window?.focus();});
-  app.whenReady().then(start).catch(error=>{dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
+  app.whenReady().then(start).catch(error=>{if(smoke)console.error(error);else dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
   app.on('will-quit',()=>{headrushWorker?.close();store?.close();});
 }

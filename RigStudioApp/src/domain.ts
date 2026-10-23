@@ -2,6 +2,7 @@ export type Target = 'headrush' | 'valeton' | 'tone3000';
 export type IdeaKind = 'sound' | 'genre' | 'song';
 export type DesignTarget = 'reference' | 'headrush' | 'valeton' | 'tone3000';
 export type Setting = number | string | boolean;
+export type ResourceRole = 'amp' | 'cab' | 'amp_cab' | 'unknown';
 export interface Parameter {
   key: string; label: string; min?: number; max?: number; step?: number;
   default: Setting; unit?: string; options?: string[];
@@ -32,6 +33,9 @@ export interface ToneResource {
   creator?: string; license?: string; image?: string; metadata: Record<string, unknown>;
   retrievedAt: string; bindings: Binding[];
   revision?: number;
+  role?: ResourceRole;
+  aiEnabled?: boolean;
+  localFile?: { sha256: string; byteLength: number; fileName: string; format: 'nam' | 'wav' };
 }
 export interface Capability {
   id: Target; name: string; read: boolean; write: boolean; export: boolean;

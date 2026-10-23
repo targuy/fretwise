@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import type { Block, Equipment, Rig, ToneResource } from '../src/domain.js';
 import { TONE_PRESET_MAX_BYTES } from '../src/domain.js';
+import { equipmentResourceKind } from '../src/resource-policy.js';
 
 const MAX_DOCUMENT = 512 * 1024;
 const MAX_DATABASE = 64 * 1024 * 1024;
@@ -89,11 +90,9 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
       const resource = resources.find(candidate => candidate.id === resourceId);
       if (!resource) throw new Error('Référence NAM/IR absente de la bibliothèque.');
       const category = model.category.toLowerCase();
-      const native = /^valeton:(\d+):(\d+)$/.exec(equipmentId);
-      const nativeModule = native ? Number(native[1]) : -1;
-      const nativeUid = native ? Number(native[2]) : -1;
-      const isIR = category.includes('cab') || category.includes('baffle') || category === 'ir' || equipmentId === 'headrush:Impulse Response' || (nativeModule === 6 && nativeUid >= 0x0a100000 && nativeUid <= 0x0a100013);
-      const isNAM = category.includes('amp') || category.includes('nam') || equipmentId === 'headrush:Neural Amp Modeler' || (nativeModule === 3 && nativeUid >= 0x10000000 && nativeUid <= 0x10000013);
+      const nativeKind = equipmentResourceKind(model);
+      const isIR = nativeKind==='ir' || category.includes('cab') || category.includes('baffle') || category === 'ir' || equipmentId === 'headrush:Impulse Response';
+      const isNAM = nativeKind==='nam' || category.includes('amp') || category.includes('nam');
       if ((!isIR && !isNAM) || (resource.kind === 'ir' && !isIR) || (resource.kind === 'nam' && !isNAM)) throw new Error('Ressource NAM/IR incompatible avec cet équipement.');
       result.resourceId = resourceId;
     }
@@ -139,7 +138,18 @@ export function validateResource(value: unknown): VersionedResource {
   const row = object(value, 'Ressource');
   const url = text(row.url, 'URL', 2048, true);
   const local = typeof row.id === 'string' ? /^studio:(valeton|headrush):([a-f0-9]{32})$/.exec(row.id) : null;
-  if (local) {
+  const fileIdentity = typeof row.id === 'string' ? /^local:([a-f0-9]{64})$/.exec(row.id) : null;
+  let localFile: ToneResource['localFile'];
+  if (row.localFile !== undefined) {
+    const file=object(row.localFile,'Fichier local');
+    const fileName=text(file.fileName,'Nom du fichier local',255);
+    if(Object.keys(file).some(key=>!['sha256','byteLength','fileName','format'].includes(key)) || typeof file.sha256!=='string' || !/^[a-f0-9]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.byteLength) || Number(file.byteLength)<1 || Number(file.byteLength)>64*1024*1024 || typeof file.format!=='string' || !['nam','wav'].includes(file.format) || /[\\/:]/.test(fileName) || !fileName.toLowerCase().endsWith('.'+String(file.format))) throw new Error('Référence de fichier local invalide.');
+    localFile={sha256:file.sha256,byteLength:Number(file.byteLength),fileName,format:file.format as 'nam'|'wav'};
+    if(row.kind!==(localFile.format==='nam'?'nam':'ir'))throw new Error('Type de ressource incompatible avec le fichier local.');
+  }
+  if (fileIdentity) {
+    if(url!=='' || !localFile || localFile.sha256!==fileIdentity[1] || row.kind!==(localFile.format==='nam'?'nam':'ir')) throw new Error('Identité de fichier local incohérente.');
+  } else if (local) {
     const metadata = object(row.metadata, 'Métadonnées');
     if (url !== '' || metadata.source !== `studio-${local[1]}-inventory` || typeof metadata.identity !== 'string' || createHash('sha256').update(metadata.identity).digest('hex').slice(0, 32) !== local[2]) throw new Error('Identité de ressource locale incohérente.');
   } else {
@@ -175,6 +185,12 @@ export function validateResource(value: unknown): VersionedResource {
     kind: row.kind as ToneResource['kind'], metadata: object(row.metadata, 'Métadonnées'), retrievedAt: timestamp(row.retrievedAt), bindings,
     revision: revision(row.revision ?? 0),
   };
+  const role=row.role===undefined?result.metadata.gearType:row.role;
+  if(row.role!==undefined&&(typeof row.role!=='string'||!['amp','cab','amp_cab','unknown'].includes(row.role))) throw new Error('Rôle de ressource invalide.');
+  if(row.aiEnabled!==undefined&&typeof row.aiEnabled!=='boolean') throw new Error('Activation IA invalide.');
+  result.role=typeof role==='string'&&['amp','cab','amp_cab'].includes(role)?role as ToneResource['role']:'unknown';
+  result.aiEnabled=row.aiEnabled===undefined?true:row.aiEnabled as boolean;
+  if(localFile)result.localFile=localFile;
   for (const key of ['creator', 'license'] as const) if (row[key] !== undefined) result[key] = text(row[key], key, 1000, true);
   if (row.image !== undefined && row.image !== '') {
     const image = text(row.image, 'Image', 2048);
@@ -238,7 +254,7 @@ export class Store {
   }
 
   listRigs(): Rig[] { return this.documents<Rig>('rigs'); }
-  listResources(): VersionedResource[] { return this.documents<VersionedResource>('resources'); }
+  listResources(): VersionedResource[] { return this.documents<VersionedResource>('resources').map(validateResource); }
 
   private documents<T>(table: 'rigs' | 'resources'): T[] {
     const result = this.ready().exec(`SELECT document FROM ${table} ORDER BY rowid DESC`);
@@ -277,6 +293,14 @@ export class Store {
       return { ...resource, revision: (resource.revision ?? 0) + 1 };
     });
     for (const resource of saved) current.set(resource.id, resource);
+    const occupied=new Map<string,string>();
+    for(const resource of current.values()) for(const binding of resource.bindings) {
+      if(binding.target!=='valeton'||!binding.confirmed)continue;
+      if(resource.kind==='unknown')throw new Error('Choisir NAM ou IR avant de confirmer un slot GP-150.');
+      const key=`${resource.kind}:${binding.slot}`,other=occupied.get(key);
+      if(other&&other!==resource.id)throw new Error(`Slot GP-150 ${resource.kind.toUpperCase()} ${binding.slot} déjà confirmé pour une autre ressource. Décochez son installation avant de réaffecter ce slot.`);
+      occupied.set(key,resource.id);
+    }
     for (const rig of this.listRigs()) validateRig(rig, this.equipment, [...current.values()]);
     this.mutate(database => {
       for (const resource of saved) database.run('INSERT OR REPLACE INTO resources (id,revision,document) VALUES (?,?,?)', [resource.id, resource.revision, JSON.stringify(resource)]);
