@@ -1,8 +1,8 @@
 # Native adapter contract
 
-The standalone app contains native TypeScript adapters; library/editing, PRST and
-binding export do not require Python. Hardware transport for HeadRush reuses the
-existing FretWise Studio at `http://127.0.0.1:8765`.
+The standalone app contains TypeScript adapters and an embedded FretWise HeadRush
+executable. Library/editing, PRST, binding export and direct device communication
+require neither an installed Python nor the old FretWise Studio server.
 
 ## Valeton GP-150
 
@@ -34,24 +34,46 @@ The bundled factual catalogue originates from the observed Core firmware
 `5.2.0.2a405ee`. Native model IDs use `headrush:<ModuleType name>`; knob values
 use the device's displayed units, enumeration labels and observed ranges.
 
-Export creates `fretwise.device.binding.v2` JSON consumed by FretWise Studio;
-it is not a binary `.rig` file. When the local Studio responds, its
-`POST /api/devices/headrush/ingest` with `save:false` validates the binding,
-placement and referenced inventory without storing or applying it. When offline,
-the export clearly states that this check is still required.
+Export creates `fretwise.device.binding.v2` JSON, not a binary `.rig` file. The
+embedded executable validates schema, placements and settings offline through the
+original FretWise `build_plan`. A missing live file inventory is reported separately:
+NAM/IR documents remain exportable when every other check passes, but cannot be
+applied until a direct preview verifies their installed paths.
 
 NAM references require confirmed paths in `Neural Amp Modeler/...`, fileType 9.
 IR references require `Impulse Responses/...`, fileType 2. No URL-to-file-name
 guessing is used. Firmware, inventory freshness and actual files are checked by
-the existing Studio during its preview/apply flow.
+the embedded FretWise core during the direct preview/apply flow.
 
-`previewHeadrush` stages the binding in the local Studio library under an app/rig
-UUID key and requests a push preview. It does not write to the device.
+`previewHeadrush` requests a plan from the embedded worker under an app/rig UUID
+key. The worker reads the Core directly at the address configured in Mes appareils.
+It does not write to the device or the old Studio library.
 `applyHeadrush` requires explicit confirmation and a five-minute, single-use
 preview ID. The preview covers rig and resource fingerprints. Before applying,
 the adapter verifies unchanged device identity, firmware, host and loaded rig,
 and requires no unsaved edits or open save dialog. An uncertain network outcome
-consumes the token and must be checked on the device before another attempt.
+consumes the token and leaves a durable journal. Manual acknowledgement verifies
+the same Core, a saved rig and a closed dialog, archives the journal, then requires
+a new preview. No write is automatically retried.
+
+The original `params`, `plan`, `provision`, `pusher`, compatibility, binding and
+inventory modules are snapshotted byte-for-byte under `native/vendor`. Source
+hashes and dirty-source provenance are recorded in `native/provenance.json`.
+Package initializers exclude unrelated score parsers. Two supporting dependencies
+retain exact original function/class text with minimal imports, recorded separately.
+PyInstaller includes Python and the factual catalog. Snapshot refresh is explicit;
+ordinary builds verify the app's own sources and never read the parent checkout.
+
+Connection configuration and rig bindings are stored under the application's
+userData, not `~/.fretwise` or the old Studio data directory. Only the old address
+may be read once as an initial default; write permission always defaults to false.
+
+Inherited native limitations: creation requires an existing empty `#FW - SCRATCH`
+rig; update targets only rigs created and mapped by this app. The native planner
+does not remove leftover effects, so occupied slots absent from the new plan are
+refused before chain edits. Clean those slots on the Core first. Existing physical
+rig names cannot be changed by this adapter: duplicate the design to create a new
+rig with the new name. Format validation and readback do not qualify audio quality.
 
 ## TONE3000 plugin
 
@@ -67,7 +89,8 @@ Sources:
 - [Official plugin guide](https://www.tone3000.com/guides/tone3000-plugin)
 - [Official PresetFile implementation](https://github.com/tone-3000/tone3000-plugin/blob/main/plugin/src/PresetFile.cpp)
 - FretWise `tools/valeton_gp150_lab/src/valeton_gp150_lab/prst.py` and `rig.py`
-- FretWise `devices/headrush_core/params.py`, `plan.py`, and `web/device_routes.py`
+- Embedded FretWise `native/vendor/fretwise/devices/headrush_core/params.py`, `plan.py`, `provision.py`, `pusher.py`
+- [PyInstaller operating mode](https://pyinstaller.org/en/stable/operating-mode.html)
 
 Generic equipment references are a separate musical catalogue. Export does not
 pretend that reference settings map automatically to every target device. Native

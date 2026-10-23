@@ -12,6 +12,9 @@ import { probeDevices, exportDevice, importValetonPrst, localDeviceEquipment,
   type ValetonDonor } from './devices.js';
 import { loadDonors, persistDonors } from './donor-bank.js';
 import { importLegacyResources, legacyImportDefaultPath } from './legacy-resources.js';
+import { HeadrushConnectionStore, legacyHeadrushHost } from './headrush-connection.js';
+import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './headrush-runtime.js';
+import { invalidateHeadrushPreviews, isHeadrushWriting } from './headrush.js';
 import { rigHtml } from './pdf.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import type { Rig, Equipment, Target } from '../src/domain.js';
@@ -26,6 +29,8 @@ let store: Store;
 let equipment: Equipment[];
 let donors: ValetonDonor[] = [];
 let donorPath: string;
+let headrushSettings: HeadrushConnectionStore;
+let headrushWorker: HeadrushWorker;
 const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(donors)});
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
 
@@ -50,7 +55,20 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
     case 'bootstrap': return {rigs:store.listRigs(),resources:store.listResources(),equipment,
-      capabilities:await probeDevices(),ai:aiStatus(),valetonDonors:donorInfo()};
+      capabilities:await probeDevices(),ai:aiStatus(),valetonDonors:donorInfo(),
+      headrushConnection:headrushSettings.get()};
+    case 'saveHeadrushConnection': {
+      if(isHeadrushWriting()) throw new Error('Un envoi HeadRush est en cours. Attendre son résultat avant de modifier la connexion.');
+      const saved=headrushSettings.save(payload);
+      invalidateHeadrushPreviews();
+      return saved;
+    }
+    case 'acknowledgeHeadrush': {
+      if(isHeadrushWriting()) throw new Error('Un envoi HeadRush est en cours.');
+      if(input.confirm!==true) throw new Error('Confirmation de vérification du Core requise.');
+      invalidateHeadrushPreviews();
+      return requestHeadrush('acknowledge',{confirm:true});
+    }
     case 'saveRig': return store.saveRig(payload);
     case 'deleteRig': store.deleteRig(String(input.id)); return null;
     case 'saveResource': return store.saveResource(payload);
@@ -133,6 +151,12 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
 async function start(): Promise<void> {
   equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment()];
   const directory=app.getPath('userData');
+  headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),legacyHeadrushHost);
+  if(headrushSettings.get().revision===0) headrushSettings.save(headrushSettings.get());
+  const nativeRoot=app.isPackaged?join(process.resourcesPath,'native'):resolve(base,'../native-dist/headrush-worker');
+  headrushWorker=new HeadrushWorker(join(nativeRoot,process.platform==='win32'?'headrush-worker.exe':'headrush-worker'));
+  configureHeadrushRuntime({request:headrushWorker.request,connection:()=>headrushSettings.get(),
+    dataDirectory:join(directory,'headrush')});
   donorPath=join(directory,'valeton-donors.json');
   donors=await loadDonors(donorPath);
   store=new Store(join(directory,'library.sqlite'),equipment);
@@ -186,5 +210,5 @@ else {
   app.on('second-instance',()=>{window?.show();window?.focus();});
   app.whenReady().then(start).catch(error=>{dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
-  app.on('will-quit',()=>store?.close());
+  app.on('will-quit',()=>{headrushWorker?.close();store?.close();});
 }

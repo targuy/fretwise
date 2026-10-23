@@ -2,7 +2,8 @@
 
 User brief 2026-10-23 is the product specification. Standalone Electron + React/TypeScript,
 SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacitor storage/native
-adapter later. No dependency on Python for library/editing/PDF/TONE3000 metadata.
+adapter later. No installed Python or FretWise service is required: the HeadRush core runs
+as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
 Use Pixi to manage Node commands. Never expose credentials to renderer. Hardware writes only via
@@ -18,6 +19,10 @@ probeDevices() -> Capability[]; openExternal({url}) -> void.
 previewHeadrush({rig}) -> {previewId:string,expiresAt:string,preview:object};
 applyHeadrush({rig,previewId,confirm:true}) -> object. Single-use preview, explicit UI confirmation.
 bootstrap additionally returns valetonDonors:{count:number,modelIds:string[]}.
+bootstrap additionally returns headrushConnection:{host:string,allowWrite:boolean,revision:number}.
+saveHeadrushConnection(payload headrushConnection) -> headrushConnection; revision-checked persistence.
+acknowledgeHeadrush({confirm:true}) -> object; read-only device verification and archival of an uncertain
+write journal after manual inspection. This never replays a device write.
 importValetonDonors() -> {count:number,modelIds:string[]}|null, native multiple-file dialog.
 importLegacyResources() -> {count:number}|null, native inventory dialog and atomic migration.
 generate accepts target?:'reference'|'headrush'|'valeton'; donor whitelist is supplied only by main.
@@ -28,7 +33,19 @@ Equipment {id:string, name:string, manufacturer:string, category:string, descrip
 Parameter {key:string,label:string,min?:number,max?:number,step?:number,default:number|string|boolean,unit?:string,options?:string[]}.
 ToneResource {id:string,url:string,name:string,description:string,kind:'nam'|'ir'|'unknown',creator?:string,license?:string,image?:string,metadata:Record<string,unknown>,retrievedAt:string,bindings:Binding[]}.
 Binding {target:'headrush'|'valeton'|'tone3000',slot?:number,fileName?:string,confirmed:boolean,notes?:string}.
-Capability {id:'headrush'|'valeton'|'tone3000',name:string,read:boolean,write:boolean,export:boolean,status:string,detail:string}.
+Capability {id:'headrush'|'valeton'|'tone3000',name:string,read:boolean,write:boolean,export:boolean,status:string,detail:string,recoveryRequired?:boolean}.
+
+HeadRush runtime: Electron starts only the packaged executable at resources/native/headrush-worker
+(Windows .exe suffix). No localhost HTTP relay. Requests contain id/action and trusted host,
+allowWrite, connectionRevision, dataDir; no renderer-provided paths or executable selection.
+Responses contain matching id and either result object or error string. Input 1 MiB/output 4 MiB,
+bounded timeouts, no automatic retries. Tokens expire after five minutes and bind both the design
+and observed device state. Before a hardware effect, persist an uncertainty marker atomically;
+clear it only after verified save, or explicit manual acknowledgement. Runtime state is app-owned.
+Requests are serialized with a bounded 32-request queue and a timeout starting only at dispatch.
+Failure rejects both the active request and all queued requests, without replay. The journal,
+writer lock and rig bindings belong to the app's one configured connection, independent of host
+spelling, so IPv4/mDNS changes cannot hide uncertainty or lose existing rig associations.
 
 Main agent owns package/build/pixi, Electron main/preload, PDF, integration/docs.
 Frontend agent owns src/App.tsx, src/styles.css, src/domain.ts, src/client.ts, src/main.tsx, src/catalog.ts.

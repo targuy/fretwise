@@ -10,16 +10,19 @@ Depuis ce sous-projet (Windows PowerShell) :
 
 ```powershell
 pixi run install
+pixi run -e native build-native
 pixi run test
+pixi run -e native python -m unittest discover -s native -p test_worker.py
 pixi run build
 pixi run start
 pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/`. Il installe une application autonome, avec
-Chromium, Node et SQLite embarqués : ni Python, ni Pixi, ni serveur FretWise requis pour
-la bibliothèque, la conception IA, l'édition, le PDF et l'import des fiches TONE3000.
+L'installateur NSIS apparaît dans `release/0.2.0/`. Il installe une application autonome,
+avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
+de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
+La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
 Installateur personnel non signé : aucune signature commerciale n'est revendiquée.
 
 En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans deux
@@ -45,7 +48,7 @@ en modèles propriétaires : choisir la cible avant la conception, ou adapter la
 | --- | --- | --- |
 | Références musicales | 28 équipements physiques/virtuels et leurs réglages | SQLite, JSON, PDF |
 | Valeton GP-150 | 347 définitions natives ; source PRST obligatoire | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 |
-| HeadRush Core | 275 définitions natives observées, génération ciblée | Binding v2, aperçu puis application confirmée via Studio local |
+| HeadRush Core | 275 définitions natives observées, génération ciblée | Binding v2, aperçu puis application confirmée directement au Core |
 | Plugin TONE3000 | NAM/IR, description, réglages et emplacements | Fiche de transfert manuel ; sauvegarde native depuis le plugin |
 
 Pour GP-150, **Importer JSON / PRST** ouvre une copie du preset de départ. **Ajouter des
@@ -55,12 +58,31 @@ restent intactes. Contrôles CRC, tailles, identité, plages et champs opaques s
 Les paramètres synchronisés ou encore non qualifiés restent conservés dans la source.
 Les noms et slots des NAM/IR doivent être déclarés et confirmés avant une nouvelle affectation.
 
-Pour HeadRush, les fichiers restent exportables sans appareil. L'aperçu et l'application
-utilisent le Studio FretWise existant sur `http://127.0.0.1:8765`, firmware catalogue
-`5.2.0.2a405ee`. L'aperçu prépare un binding dans sa bibliothèque locale ; l'écriture exige
-ensuite une confirmation explicite dans RigStudio. Le jeton expire après cinq minutes,
-ne sert qu'une fois, et devient inutilisable après modification du rig ou des ressources.
-L'état du Core est relu avant application. Aucun bouton d'écriture USB Valeton n'est proposé.
+Pour HeadRush, ouvrir **Mes appareils**, saisir l'adresse réseau du Core, enregistrer,
+puis **Tester la connexion (lecture seule)**. L'ancienne adresse FretWise est reprise
+une seule fois si disponible ; ensuite RigStudio conserve sa propre configuration.
+L'ancien Studio peut rester fermé. Le catalogue correspond au firmware `5.2.0.2a405ee`.
+
+Les bindings restent exportables sans appareil. Le moteur FretWise embarqué contrôle
+leur structure et leurs réglages ; la présence réelle des NAM/IR est vérifiée pendant
+l'aperçu sur le Core. Pour envoyer un rig, activer explicitement l'écriture dans
+**Mes appareils**, enregistrer la connexion, préparer un aperçu puis confirmer l'envoi.
+Le jeton expire après cinq minutes, ne sert qu'une fois et devient inutilisable après
+modification du rig, des ressources ou de la connexion. L'état du Core est relu avant
+application. Aucune écriture USB Valeton n'est proposée.
+
+La création utilise un rig vide préexistant nommé **#FW - SCRATCH**. La mise à jour
+concerne les rigs créés par cette application. Si un effet supprimé reste dans un slot
+du rig physique, le transfert est refusé avant modification de la chaîne : retirer
+cet effet sur le Core puis refaire l'aperçu. Pour renommer un rig déjà envoyé, dupliquer
+la conception et créer un nouveau rig. Ces limites proviennent du moteur actuel.
+
+Après une interruption d'envoi, RigStudio conserve un blocage persistant. Vérifier
+manuellement le Core, sauvegarder ou annuler les modifications, puis utiliser
+**J'ai vérifié le Core, lever le blocage** dans Mes appareils. Cette action relit l'état,
+archive l'incident et exige un nouvel aperçu ; elle ne rejoue aucun envoi.
+Changer l'adresse ne lève jamais ce blocage. Pour acquitter l'incident, rétablir
+l'adresse utilisée lors de l'envoi afin de vérifier la même cible.
 
 Le format natif `.t3kpreset` du plugin TONE3000 n'est pas généré dans cette version.
 
@@ -113,6 +135,9 @@ utilisent les crédits du compte configuré.
 - `electron/ai.ts` : configuration privée et fournisseurs IA.
 - `electron/tone3000.ts` : lecture d'une fiche demandée, URL d'origine contrôlée.
 - `electron/devices.ts` et adaptateurs associés : capacités et formats propres aux appareils.
+- `electron/headrush-runtime.ts` : dialogue avec l'exécutable HeadRush par entrée/sortie standard.
+- `native/vendor/` : fonctions FretWise originales, catalogue et provenance versionnés.
+- `native/worker.py` : contrôle des aperçus, communication directe et suivi des envois.
 - `electron/main.ts`, `preload.ts` : accès natifs, IPC borné, dialogs et PDF.
 - `tests/` : persistance, validation, entrées réseau et intégrité des formats.
 
@@ -134,6 +159,9 @@ Pour tests uniquement, `RIGSTUDIO_DATA_DIR` permet un répertoire isolé.
 Sauvegarder la base application fermée, ou exporter les rigs en JSON.
 La banque de presets sources GP-150 est conservée dans `valeton-donors.json`, au même
 emplacement. Elle contient des copies des sources importées et leurs empreintes SHA256.
+La connexion HeadRush est dans `headrush-connection.json`. Les correspondances entre
+rigs, verrous et incidents d'envoi sont sous `headrush/`. Sauvegarder ces fichiers avec
+la base pour conserver les liens vers les rigs physiques déjà créés.
 
 Les dessins de pédales/amplis sont des SVG originaux et identifiés comme schématiques.
 Les images TONE3000 gardent leur URL d'origine ; leurs droits restent ceux de leurs auteurs.
@@ -150,7 +178,15 @@ Windows : compilation TypeScript/React et installateur NSIS exécutés. Tests co
 persistance, conflits de révision, erreurs réseau, confidentialité des clés, validation
 IA, ressources, PDF, PRST et confirmation HeadRush. Corpus local de 200 PRST vérifié
 par import → validation → export ; ces fichiers privés ne sont pas inclus dans Git.
-40 tests automatisés passent. Deux appels IA réels ont été vérifiés : une conception
+70 tests automatisés passent : 51 TypeScript et 19 Python. Les tests TypeScript
+couvrent également le processus natif, les permissions de connexion,
+les jetons périmés et les réponses interrompues. Les tests Python exercent directement
+le moteur FretWise embarqué avec transports simulés. Une copie du moteur fonctionne
+avec PATH vide et chemins Python externes absents. La lecture et l'aperçu réels sur le
+Core passent directement, rig chargé inchangé, appels HTTP vers l'ancien Studio bloqués
+dans les scripts de vérification. Depuis le paquet Windows, un aperçu Amp/Cab et un
+aperçu NAM/IR avec contrôle de présence des fichiers ont été vérifiés sans écriture.
+Deux appels IA réels avaient été vérifiés en 0.1.0 : une conception
 musicale et le rig GP-150 `BLUES`, compilé en 1128 octets avec CRC valide. L'import de
 la fiche Soldano 90311 et l'aperçu HeadRush réel ont été vérifiés. Le PDF a été
 rendu et contrôlé visuellement. Les tests UI utilisent une base isolée.
@@ -158,9 +194,15 @@ rendu et contrôlé visuellement. Les tests UI utilisent une base isolée.
 Commandes facultatives de qualification locale :
 
 ```powershell
-pixi run npm exec -- tsx scripts/verify-devices.ts
-# Aperçu : prépare une entrée dans le Studio local, sans écriture appareil.
-pixi run npm exec -- tsx scripts/verify-headrush-preview.ts
+# Adapter l'adresse au Core. Appels directs, données de contrôle isolées.
+pixi run npm exec -- tsx scripts/verify-devices.ts --host 192.168.1.36
+pixi run npm exec -- tsx scripts/verify-headrush-preview.ts --host 192.168.1.36
+# Même contrôle depuis les fichiers inclus dans le paquet Windows construit.
+pixi run npm exec -- tsx scripts/verify-headrush-preview.ts --host 192.168.1.36 --packaged
+# Choix NAM/IR depuis un inventaire historique, présence relue directement sur le Core.
+pixi run npm exec -- tsx scripts/verify-headrush-resources.ts --host 192.168.1.36 --packaged --inventory chemin/inventaire.json
+# Preuve d'autonomie hors ligne dans une copie déplacée du moteur.
+pixi run -e native verify-native
 # Appel IA facturé : lancement volontaire seulement.
 pixi run npm exec -- tsx scripts/live-backend-smoke.ts
 pixi run npm exec -- tsx scripts/live-valeton-ai-smoke.ts --run-paid

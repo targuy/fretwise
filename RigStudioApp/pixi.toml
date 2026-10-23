@@ -1,11 +1,24 @@
 [workspace]
 name = "rigstudio-app"
-version = "0.1.0"
+version = "0.2.0"
 channels = ["conda-forge"]
 platforms = ["win-64", "osx-arm64", "osx-64", "linux-64"]
 
 [dependencies]
 nodejs = "22.*"
+
+[feature.native.dependencies]
+python = "3.12.*"
+pyinstaller = ">=6.16,<7"
+
+[environments]
+native = { features = ["native"], solve-group = "default" }
+
+[feature.native.tasks]
+snapshot-native = "python scripts/snapshot-native.py --source ../src"
+check-native-snapshot = "python scripts/snapshot-native.py --check"
+build-native = "python scripts/build-native.py"
+verify-native = "python scripts/verify-native.py"
 
 [tasks]
 install = "npm ci"

@@ -31,12 +31,15 @@ export interface ToneResource {
 export interface Capability {
   id: Target; name: string; read: boolean; write: boolean; export: boolean;
   status: string; detail: string;
+  recoveryRequired?: boolean;
 }
 export interface Bootstrap {
   rigs: Rig[]; resources: ToneResource[]; equipment: Equipment[];
   capabilities: Capability[]; ai: { provider: string; configured: boolean };
   valetonDonors?: ValetonDonors;
+  headrushConnection: HeadRushConnection;
 }
+export interface HeadRushConnection { host: string; allowWrite: boolean; revision: number }
 export interface ValetonDonors { count: number; modelIds: string[] }
 export interface ExportResult { path?: string; message: string }
 export interface HeadRushPreview { previewId: string; expiresAt: string; preview: unknown }

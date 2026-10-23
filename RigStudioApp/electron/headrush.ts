@@ -3,6 +3,7 @@ import catalog from './headrush-catalog.json';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Rig, Equipment, Parameter, ToneResource, Setting } from '../src/domain.js';
 import type { DeviceExport } from './devices.js';
+import { headrushConnection, requestHeadrush } from './headrush-runtime.js';
 
 interface Param {
   name: string; type: string; minimum?: number; maximum?: number; default?: Setting;
@@ -12,29 +13,6 @@ interface Param {
 interface Model { module: string; category: string; params: Param[]; order: string[]; labels: string[] }
 const models = catalog.blocks as Model[];
 const id = (module: string) => `headrush:${module}`;
-
-async function readBoundedStudioJson(response: Response): Promise<Record<string, unknown>> {
-  const limit=2*1024*1024;
-  if(Number(response.headers.get('content-length')??0)>limit) {
-    await response.body?.cancel();throw new Error('Réponse du Studio trop volumineuse.');
-  }
-  const reader=response.body?.getReader();
-  if(!reader)throw new Error('Réponse vide du Studio HeadRush.');
-  const chunks:Uint8Array[]=[];let length=0;
-  try {
-    for(;;) {
-      const {done,value}=await reader.read();if(done)break;
-      length+=value.byteLength;
-      if(length>limit) {await reader.cancel();throw new Error('Réponse du Studio trop volumineuse.');}
-      chunks.push(value);
-    }
-  } finally {reader.releaseLock();}
-  let result:unknown;
-  try {result=JSON.parse(Buffer.concat(chunks).toString('utf8'));}
-  catch {throw new Error('Réponse invalide du Studio HeadRush.');}
-  if(!result||typeof result!=='object'||Array.isArray(result))throw new Error('Réponse invalide du Studio HeadRush.');
-  return result as Record<string,unknown>;
-}
 
 function exposed(p: Param): boolean {
   return p.name !== 'On' && p.file_type === undefined &&
@@ -73,7 +51,7 @@ export function headrushEquipment(): Equipment[] {
   return models.map(model => ({
     id: id(model.module), name: `HeadRush ${model.module}`, manufacturer: 'HeadRush',
     category: `HeadRush ${model.category}`, targets: ['headrush'],
-    description: `Bloc natif observé sur Core ${catalog.appVersion}. Valeurs affichées par le fabricant. Export binding FretWise; placement final validé dans le Studio existant.`,
+    description: `Bloc natif observé sur Core ${catalog.appVersion}. Valeurs affichées par le fabricant. Placement validé par le moteur embarqué de RigStudio ; état du Core vérifié avant transfert direct.`,
     parameters: model.params.filter(exposed).map(p => parameter(p, model)),
   }));
 }
@@ -90,7 +68,7 @@ function validateSetting(p: Param, value: Setting): void {
   }
 }
 
-/** Produce a binding, not a .rig binary. Firmware/inventory/placement checked again on ingest. */
+/** Produce a binding, not a .rig binary. The embedded engine checks placement and device state. */
 export function headrushBinding(rig: Rig, resources: ToneResource[] = []): object {
   if (!rig.blocks.length || rig.blocks.length > 14) throw new Error('HeadRush : une chaîne contient 1 à 14 blocs.');
   const seen = new Set<string>();
@@ -134,94 +112,102 @@ export function headrushBinding(rig: Rig, resources: ToneResource[] = []): objec
 
 export async function exportHeadrushBinding(rig: Rig, resources: ToneResource[] = []): Promise<DeviceExport> {
   const binding = headrushBinding(rig, resources);
-  let validation = 'Validation de placement, firmware et fichiers requise dans le Studio FretWise.';
-  // This endpoint's save:false path only parses and plans, no library or hardware write.
-  let response: Response | undefined;
-  try {
-    response = await fetch('http://127.0.0.1:8765/api/devices/headrush/ingest', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(6000),
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({response: binding, artist: 'RigStudio', title: rig.name, save: false}),
-    });
-  } catch { /* Offline export remains available; validation is explicitly pending. */ }
-  if (response) {
-    const body=await readBoundedStudioJson(response);
-    if (!response.ok) {
-      throw new Error(`Binding HeadRush refusé par le Studio : ${String(body.detail ?? response.status).slice(0, 1800)}`);
-    }
-    if(!body.binding || typeof body.binding!=='object' || body.saved!==null) throw new Error('Réponse de validation inattendue du Studio HeadRush.');
-    validation = 'Binding validé par le Studio FretWise local, sans enregistrement ni écriture appareil.';
-  }
+  // Validation is local to the bundled engine: neither network request nor instrument write.
+  const validation = await requestHeadrush('validate', { binding });
+  if (validation.applicable !== true && validation.exportable !== true) throw new Error(`Binding HeadRush non applicable : ${JSON.stringify(validation.errors ?? 'validation incomplète').slice(0, 1800)}`);
   return { data: Buffer.from(JSON.stringify(binding, null, 2)),
     fileName: `${rig.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 70) || 'rig'}-headrush.binding.json`,
-    message: `${validation} Importer le JSON dans Studio HeadRush, puis utiliser aperçu/application explicite.` };
+    message: 'Binding HeadRush validé hors ligne par le moteur embarqué. ' +
+      (validation.inventoryRequired === true ? 'Présence des NAM/IR non vérifiée : elle sera contrôlée sur le Core pendant l’aperçu. ' : '') +
+      'Le transfert direct au Core exige ensuite un aperçu et votre confirmation dans RigStudio.' };
 }
 
 interface PreviewRecord {
-  fingerprint: string; token: string; artist: string; title: string; expiresAt: number;
-  host: string; deviceName: string; firmware: string; loadedRig: string;
+  fingerprint: string; workerPreviewId: string; expiresAt: number; connectionKey: string;
+  host: string; deviceName: string; firmware: string; loadedRig: string; loadedId?: string;
 }
 const pending = new Map<string, PreviewRecord>();
+let writeInFlight = false;
+let previewEpoch = 0;
+const connectionKey = () => JSON.stringify(headrushConnection());
 const fingerprint = (rig: Rig, resources: ToneResource[]) => createHash('sha256')
   .update(JSON.stringify({rig, resources: resources.filter(resource => rig.blocks.some(block => block.resourceId === resource.id))})).digest('hex');
 export interface HeadRushPreview { previewId: string; expiresAt: string; preview: Record<string, unknown> }
 
-async function studioRequest(path: 'push'|'ingest'|'status', body?: object): Promise<Record<string, unknown>> {
-  const response = await fetch(`http://127.0.0.1:8765/api/devices/headrush/${path}`, {
-    method: body ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.timeout(body && path === 'push' && 'apply' in body ? 120000 : 12000),
-    ...(body ? {headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}),
-  });
-  const result=await readBoundedStudioJson(response);
-  if (!response.ok) throw new Error(`Studio HeadRush (${response.status}) : ${JSON.stringify(result.detail ?? result.code ?? 'requête refusée').slice(0, 1800)}`);
-  return result;
+/** Connection changes and explicit recovery invalidate all main-process capabilities. */
+export function invalidateHeadrushPreviews(): void { pending.clear(); previewEpoch++; }
+export function isHeadrushWriting(): boolean { return writeInFlight; }
+
+function object(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Explicit UI preview. Stages a uniquely keyed local binding; never writes the instrument. */
+/** Reads the Core and prepares an isolated embedded-engine plan, without a hardware write. */
 export async function previewHeadrush(rig: Rig, resources: ToneResource[] = []): Promise<HeadRushPreview> {
+  if (writeInFlight) throw new Error('Un envoi HeadRush est déjà en cours.');
   const binding = headrushBinding(rig, resources);
-  const artist = 'RigStudioApp', title = `${rig.id}-${rig.name}`;
+  const config = connectionKey();
+  const epoch = previewEpoch;
   for (const [key, value] of pending) if (value.expiresAt < Date.now()) pending.delete(key);
-  await studioRequest('ingest', {response:binding, artist, title, save:true});
-  const preview = await studioRequest('push', {artist, title});
-  const device = preview.device as Record<string, unknown> | undefined;
-  if (preview.applicable !== true || typeof preview.token !== 'string' || !device || device.reachable !== true ||
-      device.catalogCompatible !== true || device.firmwareMatches !== true) {
-    throw new Error(`Aperçu HeadRush non applicable : ${JSON.stringify(preview.errors ?? device?.compatibilityErrors ?? 'appareil inaccessible').slice(0, 1200)}`);
+  const response = await requestHeadrush('preview', { binding, rigId: rig.id });
+  if (connectionKey() !== config || epoch !== previewEpoch) throw new Error('Connexion ou autorisation HeadRush modifiée pendant l’aperçu. Refaire l’aperçu.');
+  const preview = response.preview;
+  const expiresAt = typeof response.expiresAt === 'string' ? Math.min(Date.parse(response.expiresAt), Date.now() + 5 * 60 * 1000) : NaN;
+  if (!object(preview) || typeof response.previewId !== 'string' || !response.previewId || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    throw new Error('Réponse d’aperçu invalide du moteur HeadRush.');
   }
-  const previewId = randomUUID(), expiresAt = Date.now() + 5 * 60 * 1000;
-  pending.set(previewId, {fingerprint:fingerprint(rig,resources), token:preview.token, artist, title, expiresAt,
-    host:String(preview.host), deviceName:String(device.deviceName), firmware:String(device.appVersion), loadedRig:String(device.loadedRig)});
-  const {token: _token, ...publicPreview} = preview;
+  const device = preview.device;
+  if (preview.applicable !== true || !object(device) || device.reachable !== true ||
+      device.catalogCompatible !== true || device.firmwareMatches !== true ||
+      !['create', 'update', 'unchanged', 'program_change'].includes(String(preview.mode)) ||
+      typeof preview.host !== 'string' || preview.host !== headrushConnection().host ||
+      typeof device.deviceName !== 'string' || !device.deviceName || typeof device.appVersion !== 'string' ||
+      typeof device.loadedRig !== 'string') {
+    throw new Error(`Aperçu HeadRush non applicable : ${JSON.stringify(preview.errors ?? 'identité, compatibilité ou état incomplet').slice(0, 1200)}`);
+  }
+  const previewId = randomUUID();
+  pending.set(previewId, {fingerprint:fingerprint(rig,resources), workerPreviewId:response.previewId, expiresAt, connectionKey:config,
+    host:preview.host, deviceName:device.deviceName, firmware:device.appVersion, loadedRig:device.loadedRig,
+    loadedId:typeof device.loadedId === 'string' ? device.loadedId : undefined});
+  const {token: _token, previewId: _workerId, ...publicPreview} = preview;
   return {previewId, expiresAt:new Date(expiresAt).toISOString(), preview:publicPreview};
 }
 
 /** User-confirmed application only. Tokens are single-use, including an uncertain network result. */
 export async function applyHeadrush(rig: Rig, resources: ToneResource[], options: {previewId: string; confirm: boolean}): Promise<Record<string, unknown>> {
   if (options.confirm !== true) throw new Error('Confirmation explicite requise pour écrire sur le HeadRush.');
+  if (writeInFlight) throw new Error('Un envoi HeadRush est déjà en cours.');
   const record = pending.get(options.previewId);
   if (!record || record.expiresAt < Date.now()) throw new Error('Aperçu absent ou expiré. Refaire l’aperçu.');
-  if (record.fingerprint !== fingerprint(rig,resources)) throw new Error('Rig ou ressources modifiés depuis l’aperçu. Refaire l’aperçu.');
   pending.delete(options.previewId);
-  const status = await studioRequest('status');
-  if (status.reachable !== true || status.writeEnabled !== true || status.catalogCompatible !== true ||
-      status.firmwareMatches !== true || status.loadedDirty !== false || status.saveDialogOpen !== false ||
-      status.host !== record.host || status.deviceName !== record.deviceName || status.appVersion !== record.firmware || status.loadedRig !== record.loadedRig) {
-    throw new Error('État HeadRush changé ou écriture indisponible. Vérifier l’appareil puis refaire l’aperçu.');
-  }
+  if (!headrushConnection().allowWrite) throw new Error('Écriture HeadRush désactivée dans la connexion.');
+  if (record.connectionKey !== connectionKey()) throw new Error('Connexion HeadRush modifiée depuis l’aperçu.');
+  if (record.fingerprint !== fingerprint(rig,resources)) throw new Error('Rig ou ressources modifiés depuis l’aperçu. Refaire l’aperçu.');
+  const binding = headrushBinding(rig, resources);
+  writeInFlight = true;
   try {
-    const result=await studioRequest('push', {artist:record.artist, title:record.title, apply:true, confirm:true, token:record.token});
-    if(result.ok!==true || (Array.isArray(result.mismatches)&&result.mismatches.length>0) ||
-        !['create','update','unchanged','program_change'].includes(String(result.mode)) ||
-        (['create','update'].includes(String(result.mode))&&result.saved!==true)) {
-      throw new Error(`La relecture ou la sauvegarde du rig n’est pas confirmée : ${JSON.stringify(result.mismatches??result.notes??result.mode).slice(0,1200)}`);
+    const status = await requestHeadrush('status');
+    if (record.connectionKey !== connectionKey() || status.reachable !== true || status.writeEnabled !== true || status.catalogCompatible !== true ||
+        status.firmwareMatches !== true || status.loadedDirty !== false || status.saveDialogOpen !== false || status.uncertainWrite !== false ||
+        status.host !== record.host || status.deviceName !== record.deviceName || status.appVersion !== record.firmware || status.loadedRig !== record.loadedRig ||
+        (record.loadedId !== undefined && status.loadedId !== record.loadedId)) {
+      throw new Error('État HeadRush changé ou écriture indisponible. Vérifier l’appareil puis refaire l’aperçu.');
     }
-    const message=result.mode==='unchanged'
-      ? `Rig HeadRush déjà conforme : ${String(result.rigName??rig.name)}.`
-      : result.mode==='program_change'
-        ? `Affectation du programme HeadRush mise à jour : ${String(result.rigName??rig.name)}.`
-        : `Rig HeadRush enregistré et contrôlé : ${String(result.rigName??rig.name)} (${Number(result.verified??0)} relectures conformes).`;
-    return {...result,message};
-  } catch(error) {
-    throw new Error(`Résultat d’écriture HeadRush non confirmé. Vérifier l’appareil avant toute nouvelle tentative. ${error instanceof Error ? error.message : 'Erreur réseau'}`);
-  }
+    try {
+      const result = await requestHeadrush('apply', {binding, rigId:rig.id, previewId:record.workerPreviewId, confirm:true});
+      if(result.ok!==true || !Array.isArray(result.mismatches) || result.mismatches.length>0 ||
+          !['create','update','unchanged','program_change'].includes(String(result.mode)) ||
+          (['create','update'].includes(String(result.mode))&&result.saved!==true)) {
+        throw new Error(`La relecture ou la sauvegarde du rig n’est pas confirmée : ${JSON.stringify(result.mismatches??result.notes??result.mode).slice(0,1200)}`);
+      }
+      const message=result.mode==='unchanged'
+        ? `Rig HeadRush déjà conforme : ${String(result.rigName??rig.name)}.`
+        : result.mode==='program_change'
+          ? `Affectation du programme HeadRush mise à jour : ${String(result.rigName??rig.name)}.`
+          : `Rig HeadRush enregistré et contrôlé : ${String(result.rigName??rig.name)} (${Number(result.verified??0)} relectures conformes).`;
+      return {...result,message};
+    } catch(error) {
+      throw new Error(`Résultat d’écriture HeadRush non confirmé. Vérifier l’appareil avant toute nouvelle tentative. ${error instanceof Error ? error.message : 'Erreur du moteur'}`);
+    }
+  } finally { writeInFlight = false; }
 }

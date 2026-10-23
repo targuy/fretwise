@@ -4,7 +4,9 @@ import { mkdtemp, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { composeValetonPrst, crc16, decodeValetonPrst, exportDevice, localDeviceEquipment, validatePrst, importValetonDonors, valetonDonorEquipmentIds } from '../electron/devices.js';
-import { headrushBinding, headrushEquipment, previewHeadrush, applyHeadrush } from '../electron/headrush.js';
+import { headrushBinding, headrushEquipment, previewHeadrush, applyHeadrush, exportHeadrushBinding, invalidateHeadrushPreviews, isHeadrushWriting } from '../electron/headrush.js';
+import { configureHeadrushRuntime, type HeadRushAction } from '../electron/headrush-runtime.js';
+import { probeDevices } from '../electron/devices.js';
 import { validateRig } from '../electron/store.js';
 import type { Rig, ToneResource } from '../src/domain.js';
 
@@ -172,75 +174,151 @@ test('HeadRush NAM requires native NAM module and full confirmed library path',(
   resource.bindings[0].fileName='Amp.nam';assert.throws(()=>headrushBinding(rig,[resource]),/chemin complet/);
 });
 
-test('HeadRush preview stages local binding and cannot apply without explicit fresh confirmation',async()=>{
-  const previous=globalThis.fetch, calls:{path:string;body:Record<string,unknown>|undefined}[]=[];
-  const device={reachable:true,catalogCompatible:true,firmwareMatches:true,loadedDirty:false,saveDialogOpen:false,
-    appVersion:'5.2.0.2a405ee',deviceName:'HeadRush Test',loadedRig:'Original'};
-  globalThis.fetch=async(input,init)=>{
-    const path=String(input),body=init?.body?JSON.parse(String(init.body)):undefined; calls.push({path,body});
-    return new Response(JSON.stringify(path.endsWith('/status')?{...device,host:'192.168.1.36',writeEnabled:true}:
-      path.endsWith('/ingest')?{saved:'local.json'}:body?.apply?{mode:'create',ok:true,saved:true,rigName:'#FW - TEST',verified:8,mismatches:[]}:
-        {applicable:true,token:'server-plan-token',device,host:'192.168.1.36',writeEnabled:true}),{status:200});
+function nativeRuntime() {
+  invalidateHeadrushPreviews();
+  const connection={host:'192.168.1.36',allowWrite:true,revision:1};
+  const device:Record<string,unknown>={reachable:true,catalogCompatible:true,firmwareMatches:true,loadedDirty:false,
+    saveDialogOpen:false,uncertainWrite:false,appVersion:'5.2.0.2a405ee',deviceName:'HeadRush Test',loadedRig:'Original',loadedId:'original-guid'};
+  const calls:{action:HeadRushAction;payload:Record<string,unknown>}[]=[];
+  const state={connection,device,calls,
+    override:undefined as undefined|((action:HeadRushAction,payload:Record<string,unknown>)=>Promise<Record<string,unknown>>|Record<string,unknown>),
+    response:(action:HeadRushAction,payload:Record<string,unknown>):Record<string,unknown>=>{
+      if(action==='validate')return {applicable:true,errors:[],warnings:[],steps:['Amp']};
+      if(action==='status')return {...device,host:payload.host,writeEnabled:payload.allowWrite};
+      if(action==='preview')return {previewId:'worker-preview-'+calls.length,expiresAt:new Date(Date.now()+300000).toISOString(),
+        preview:{mode:'create',applicable:true,host:payload.host,device:{...device},writeEnabled:payload.allowWrite}};
+      if(action==='apply')return {mode:'create',ok:true,saved:true,rigName:'#FW - TEST',verified:8,mismatches:[]};
+      throw new Error('Unexpected request');
+    },
   };
+  configureHeadrushRuntime({connection:()=>connection,dataDirectory:resolve('artifacts/test-native-data'),request:async(action,payload)=>{
+    calls.push({action,payload});return state.override?state.override(action,payload):state.response(action,payload);
+  }});
+  return state;
+}
+
+test('HeadRush export validates locally without localhost HTTP or device writes',async()=>{
+  const fake=nativeRuntime(), previous=globalThis.fetch;
+  globalThis.fetch=async()=>{throw new Error('Unexpected network request');};
   try {
-    const rig=headrushRig(), preview=await previewHeadrush(rig);
-    assert.equal(calls.length,2);assert.equal(calls[0].body?.save,true);assert.equal(calls[1].body?.apply,undefined);
-    assert.equal(preview.preview.token,undefined);
-    await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:false}),/Confirmation/);
-    rig.blocks[0].settings.GainA=64;
-    await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/modifiés/);
-    assert.equal(calls.length,2);rig.blocks[0].settings.GainA=62;
-    const applied=await applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true});
-    assert.equal(applied.ok,true);assert.match(String(applied.message),/enregistré et contrôlé/);
-    assert.equal(calls[3].body?.apply,true);assert.equal(calls[3].body?.confirm,true);assert.equal(calls[3].body?.token,'server-plan-token');
-    await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/absent ou expiré/);
+    const exported=await exportHeadrushBinding(headrushRig());
+    assert.match(exported.fileName!,/\.binding\.json$/);assert.match(exported.message,/hors ligne/);
+    assert.deepEqual(fake.calls.map(call=>call.action),['validate']);
+    assert.equal(fake.calls[0].payload.host,fake.connection.host);
+    fake.override=()=>({applicable:false,exportable:true,inventoryRequired:true,errors:['inventaire requis']});
+    const deferred=await exportHeadrushBinding(headrushRig());
+    assert.match(deferred.message,/Présence des NAM\/IR non vérifiée/);
+    assert.deepEqual(fake.calls.map(call=>call.action),['validate','validate']);
+    fake.override=()=>({applicable:false,errors:['placement impossible']});
+    await assert.rejects(exportHeadrushBinding(headrushRig()),/placement impossible/);
   } finally {globalThis.fetch=previous;}
 });
-test('HeadRush dirty device refuses apply before hardware call and consumes preview',async()=>{
-  const previous=globalThis.fetch;let applied=false;
-  const device={reachable:true,catalogCompatible:true,firmwareMatches:true,appVersion:'5.2.0.2a405ee',deviceName:'Test',loadedRig:'Original'};
-  globalThis.fetch=async(input,init)=>{
-    const path=String(input),body=init?.body?JSON.parse(String(init.body)):undefined;
-    if(body?.apply) applied=true;
-    return new Response(JSON.stringify(path.endsWith('/status')?{...device,loadedDirty:true,saveDialogOpen:false,host:'local',writeEnabled:true}:
-      path.endsWith('/ingest')?{}:{applicable:true,token:'token',device,host:'local'}));
-  };
-  try {
-    const rig=headrushRig(),preview=await previewHeadrush(rig);
+
+test('HeadRush embedded preview requires explicit opt-in and fresh confirmation',async()=>{
+  const fake=nativeRuntime(),rig=headrushRig(),preview=await previewHeadrush(rig);
+  assert.deepEqual(fake.calls.map(call=>call.action),['preview']);
+  assert.notEqual(preview.previewId,'worker-preview-1');assert.equal(preview.preview.token,undefined);
+  await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:false}),/Confirmation/);
+  assert.equal(fake.calls.length,1);
+  const applied=await applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true});
+  assert.equal(applied.ok,true);assert.match(String(applied.message),/enregistré et contrôlé/);
+  assert.deepEqual(fake.calls.map(call=>call.action),['preview','status','apply']);
+  assert.equal(fake.calls[2].payload.previewId,'worker-preview-1');assert.equal(fake.calls[2].payload.confirm,true);
+  await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/absent ou expiré/);
+  const readonly=nativeRuntime();readonly.connection.allowWrite=false;
+  const readPreview=await previewHeadrush(rig);
+  await assert.rejects(applyHeadrush(rig,[],{previewId:readPreview.previewId,confirm:true}),/désactivée/);
+  assert.deepEqual(readonly.calls.map(call=>call.action),['preview']);
+});
+
+test('HeadRush stale rig or connection consumes preview before any transport write',async()=>{
+  for(const mutation of ['rig','revision','host','invalidate']) {
+    const fake=nativeRuntime(),rig=headrushRig(),preview=await previewHeadrush(rig);
+    if(mutation==='rig')rig.blocks[0].settings.GainA=65;
+    if(mutation==='revision')fake.connection.revision++;
+    if(mutation==='host')fake.connection.host='192.168.1.37';
+    if(mutation==='invalidate')invalidateHeadrushPreviews();
+    await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/modifié|absent ou expiré/);
+    assert.deepEqual(fake.calls.map(call=>call.action),['preview']);
+    await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/absent ou expiré/);
+  }
+});
+
+test('HeadRush a changed referenced NAM slot invalidates an otherwise identical rig',async()=>{
+  const fake=nativeRuntime(),rig=headrushRig(),gear=headrushEquipment().find(g=>g.id==='headrush:Neural Amp Modeler')!;
+  const resource:ToneResource={id:'tone3000:9',url:'https://www.tone3000.com/tones/9',name:'Amp',kind:'nam',description:'',metadata:{},retrievedAt:new Date().toISOString(),bindings:[{target:'headrush',fileName:'Neural Amp Modeler/User/Amp.nam',confirmed:true}],revision:1};
+  rig.blocks=[{id:'nam',equipmentId:gear.id,name:gear.name,enabled:true,settings:{},resourceId:resource.id}];
+  const preview=await previewHeadrush(rig,[resource]);
+  resource.bindings[0].fileName='Neural Amp Modeler/User/Other.nam';
+  await assert.rejects(applyHeadrush(rig,[resource],{previewId:preview.previewId,confirm:true}),/ressources modifiés/);
+  assert.deepEqual(fake.calls.map(call=>call.action),['preview']);
+});
+
+test('HeadRush unknown, changed, dirty, and unresolved device states refuse before apply',async()=>{
+  for(const patch of [
+    {loadedDirty:true},{loadedDirty:null},{saveDialogOpen:null},{catalogCompatible:false},{firmwareMatches:false},
+    {loadedId:'different-guid'},{loadedRig:'Another rig'},{deviceName:'Another Core'},{uncertainWrite:true},{uncertainWrite:undefined},
+  ]) {
+    const fake=nativeRuntime(),rig=headrushRig(),preview=await previewHeadrush(rig);
+    Object.assign(fake.device,patch);
     await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/État HeadRush changé/);
-    assert.equal(applied,false);
+    assert.deepEqual(fake.calls.map(call=>call.action),['preview','status']);
     await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/absent ou expiré/);
-  } finally {globalThis.fetch=previous;}
+  }
 });
-test('HeadRush uncertain timeout or unsuccessful readback never reports success and cannot replay',async()=>{
-  const previous=globalThis.fetch;
-  const device={reachable:true,catalogCompatible:true,firmwareMatches:true,appVersion:'5.2.0.2a405ee',deviceName:'Test',loadedRig:'Original',loadedDirty:false,saveDialogOpen:false};
-  try {
-    for(const failure of ['timeout','readback']) {
-      let applyCalls=0;
-      globalThis.fetch=async(input,init)=>{
-        const path=String(input),body=init?.body?JSON.parse(String(init.body)):undefined;
-        if(body?.apply) {
-          applyCalls++;
-          if(failure==='timeout')throw new DOMException('Simulated timeout','TimeoutError');
-          return new Response(JSON.stringify({mode:'create',ok:false,saved:false,mismatches:['GainA incorrect']}));
-        }
-        return new Response(JSON.stringify(path.endsWith('/status')?{...device,host:'local',writeEnabled:true}:
-          path.endsWith('/ingest')?{}:{applicable:true,token:'token',device,host:'local'}));
-      };
-      const rig=headrushRig(),preview=await previewHeadrush(rig);
-      await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/Résultat d’écriture HeadRush non confirmé/);
-      await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/absent ou expiré/);
-      assert.equal(applyCalls,1);
-    }
-  } finally {globalThis.fetch=previous;}
+
+test('HeadRush uncertain timeout or unsuccessful readback cannot replay or report success',async()=>{
+  for(const failure of ['timeout','readback','save','missing-mismatches','mode']) {
+    const fake=nativeRuntime(),rig=headrushRig(),preview=await previewHeadrush(rig);
+    fake.override=(action,payload)=>{
+      if(action!=='apply')return fake.response(action,payload);
+      if(failure==='timeout')throw new Error('Simulated embedded engine timeout');
+      if(failure==='readback')return {mode:'create',ok:false,saved:false,mismatches:['GainA incorrect']};
+      if(failure==='save')return {mode:'update',ok:true,saved:false,mismatches:[]};
+      if(failure==='missing-mismatches')return {mode:'create',ok:true,saved:true};
+      return {mode:'unknown',ok:true,saved:true,mismatches:[]};
+    };
+    await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/Résultat d’écriture HeadRush non confirmé/);
+    await assert.rejects(applyHeadrush(rig,[],{previewId:preview.previewId,confirm:true}),/absent ou expiré/);
+    assert.equal(fake.calls.filter(call=>call.action==='apply').length,1);assert.equal(isHeadrushWriting(),false);
+  }
 });
-test('HeadRush local Studio responses are bounded before JSON parsing',async()=>{
-  const previous=globalThis.fetch;
-  try {
-    globalThis.fetch=async()=>new Response(new Uint8Array(2*1024*1024+1));
-    await assert.rejects(previewHeadrush(headrushRig()),/Réponse du Studio trop volumineuse/);
-    globalThis.fetch=async()=>new Response('{}',{headers:{'content-length':String(2*1024*1024+1)}});
-    await assert.rejects(previewHeadrush(headrushRig()),/Réponse du Studio trop volumineuse/);
-  } finally {globalThis.fetch=previous;}
+
+test('HeadRush serializes writes and refuses concurrent preview while a write is in flight',async()=>{
+  const fake=nativeRuntime(),rig=headrushRig(),first=await previewHeadrush(rig),second=await previewHeadrush(rig);
+  let release:((value:Record<string,unknown>)=>void)|undefined;
+  fake.override=(action,payload)=>action==='status'?new Promise(resolve=>{release=resolve;}):fake.response(action,payload);
+  const pending=applyHeadrush(rig,[],{previewId:first.previewId,confirm:true});
+  assert.equal(isHeadrushWriting(),true);
+  await assert.rejects(applyHeadrush(rig,[],{previewId:second.previewId,confirm:true}),/déjà en cours/);
+  await assert.rejects(previewHeadrush(rig),/déjà en cours/);
+  release!(fake.response('status',{host:fake.connection.host,allowWrite:true}));
+  await pending;assert.equal(isHeadrushWriting(),false);
+});
+
+test('HeadRush preview rejects expired or malformed results and connection changes during await',async()=>{
+  for(const failure of ['expired','shape','mode','configuration','invalidate']) {
+    const fake=nativeRuntime();
+    fake.override=(action,payload)=>{
+      const result=fake.response(action,payload);
+      if(failure==='expired')result.expiresAt=new Date(0).toISOString();
+      if(failure==='shape')result.preview=[];
+      if(failure==='mode')(result.preview as Record<string,unknown>).mode='unexpected';
+      if(failure==='configuration')fake.connection.revision++;
+      if(failure==='invalidate')invalidateHeadrushPreviews();
+      return result;
+    };
+    await assert.rejects(previewHeadrush(headrushRig()),/invalide|modifiée|non applicable/);
+    assert.deepEqual(fake.calls.map(call=>call.action),['preview']);
+  }
+});
+
+test('HeadRush direct capabilities expose recovery without hiding engine errors',async()=>{
+  const fake=nativeRuntime();fake.device.uncertainWrite=true;
+  let status=(await probeDevices()).find(device=>device.id==='headrush')!;
+  assert.equal(status.recoveryRequired,true);assert.equal(status.write,false);
+  fake.override=()=>{throw new Error('Engine executable missing');};
+  status=(await probeDevices()).find(device=>device.id==='headrush')!;
+  assert.equal(status.read,false);assert.match(status.detail,/Engine executable missing/);
+  assert.equal(fake.calls.every(call=>call.action==='status'),true);
 });

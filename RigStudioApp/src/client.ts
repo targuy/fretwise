@@ -1,4 +1,4 @@
-import type { Bootstrap, Capability, DesignTarget, ExportResult, HeadRushApplyResult, HeadRushPreview, IdeaKind, Rig, Target, ToneResource, ValetonDonors } from './domain';
+import type { Bootstrap, Capability, DesignTarget, ExportResult, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
 
 declare global {
@@ -18,7 +18,7 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
   if (demo) {
     const data = demoData();
     let result: unknown;
-    if (action === 'bootstrap') result = { ...data, equipment: REFERENCE_CATALOG, capabilities: [], ai: { provider: 'Démonstration locale', configured: false } } satisfies Bootstrap;
+    if (action === 'bootstrap') result = { ...data, equipment: REFERENCE_CATALOG, capabilities: [], ai: { provider: 'Démonstration locale', configured: false }, headrushConnection: { host: '', allowWrite: false, revision: 0 } } satisfies Bootstrap;
     else if (action === 'saveRig') {
       const rig = payload as Rig;
       const old = data.rigs.find(item => item.id === rig.id);
@@ -67,5 +67,7 @@ export const client = {
   previewHeadrush: (rig: Rig) => call<HeadRushPreview>('previewHeadrush', { rig }),
   applyHeadrush: (rig: Rig, previewId: string) => call<HeadRushApplyResult>('applyHeadrush', { rig, previewId, confirm: true }),
   probeDevices: () => call<Capability[]>('probeDevices'),
+  saveHeadrushConnection: (value: HeadRushConnection) => call<HeadRushConnection>('saveHeadrushConnection', value),
+  acknowledgeHeadrush: () => call<{ message?: string }>('acknowledgeHeadrush'),
   openExternal: (url: string) => call<void>('openExternal', { url }),
 };

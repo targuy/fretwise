@@ -1,9 +1,12 @@
-/** Read-only verification against optional local captures and existing Studio dry-run. */
+/** Local capture roundtrips and native engine validation, with optional direct device reads. */
 import { readFile, readdir } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { decodeValetonPrst, composeValetonPrst, localDeviceEquipment, probeDevices, exportDevice } from '../electron/devices.js';
 import { validateRig } from '../electron/store.js';
 import type { Rig } from '../src/domain.js';
+import { verificationRuntime } from './headrush-verification-runtime.js';
+const runtime=await verificationRuntime();
+try {
 const directory=resolve('../tools/valeton_gp150_lab/samples/capture_01/backup');
 const equipment=localDeviceEquipment();
 let valid=0;
@@ -25,5 +28,7 @@ const rig:Rig={id:'verify',name:'VERIFY',description:'Verification locale sans s
   ]};
 let headrush:string;
 try {headrush=(await exportDevice(rig,'headrush')).message;} catch(error){headrush=String(error);}
-console.log(JSON.stringify({valeton:{valid,errors},headrush,capabilities:await probeDevices(),hardwareWrites:false},null,2));
+console.log(JSON.stringify({valeton:{valid,errors},headrush,capabilities:await probeDevices(),
+  runtime:{executable:runtime.executable,host:runtime.host,dataDirectory:runtime.dataDirectory,allowWrite:false,nodeFetchBlocked:true},hardwareWrites:false},null,2));
 if(errors.length) process.exitCode=1;
+} finally {runtime.close();}

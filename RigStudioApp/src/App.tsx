@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { client } from './client';
 import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
-import type { Binding, Block, Bootstrap, DesignTarget, Equipment, HeadRushPreview, IdeaKind, Parameter, Rig, Target, ToneResource } from './domain';
+import type { Binding, Block, Bootstrap, DesignTarget, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, Rig, Target, ToneResource } from './domain';
 
 type View = 'rigs' | 'equipment' | 'resources' | 'devices';
 type IconName = 'grid' | 'plus' | 'sliders' | 'layers' | 'device' | 'spark' | 'arrow' | 'save' | 'download' | 'search' | 'close' | 'trash' | 'copy' | 'refresh' | 'music' | 'link' | 'check' | 'up' | 'down';
@@ -108,19 +108,22 @@ export default function App() {
   const [deviceFormat, setDeviceFormat] = useState<'native' | 'transfer'>('native');
   const [headrushPreview, setHeadrushPreview] = useState<(HeadRushPreview & { rig: Rig }) | null>(null);
   const [headrushConfirmed, setHeadrushConfirmed] = useState(false);
-  const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => void } | null>(null);
+  const [connectionDraft, setConnectionDraft] = useState<HeadRushConnection | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => void; confirmLabel?: string } | null>(null);
   const equipment = data?.equipment.length ? data.equipment : REFERENCE_CATALOG;
   const selectedBlock = rig.blocks.find(block => block.id === activeBlock);
   const selectedEquipment = equipment.find(item => item.id === selectedBlock?.equipmentId);
   const resourceDirty = !!resourceEdit && JSON.stringify(resourceEdit) !== JSON.stringify(data?.resources.find(item => item.id === resourceEdit.id));
+  const connection = connectionDraft ?? data?.headrushConnection ?? { host: '', allowWrite: false, revision: 0 };
+  const connectionDirty = !!connectionDraft && JSON.stringify(connectionDraft) !== JSON.stringify(data?.headrushConnection);
 
   useEffect(() => { void load(); }, []);
-  useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources]);
+  useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources, connectionDraft, data?.headrushConnection]);
   useEffect(() => {
-    if (!dirty && !resourceDirty) return;
+    if (!dirty && !resourceDirty && !connectionDirty) return;
     const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', prevent); return () => window.removeEventListener('beforeunload', prevent);
-  }, [dirty, resourceDirty]);
+  }, [dirty, resourceDirty, connectionDirty]);
   async function load() {
     setBusy('Ouverture de la bibliothèque'); setError('');
     try { const value = await client.bootstrap(); setData(value); }
@@ -139,8 +142,47 @@ export default function App() {
     else if (rig.native || (patch.blocks?.length && patch.blocks.every(block => block.equipmentId.startsWith('valeton:')))) setDesignTarget('valeton');
   }
   function invalidateHeadRushPreview() { setHeadrushPreview(null); setHeadrushConfirmed(false); }
+  function updateConnection(patch: Partial<Pick<HeadRushConnection, 'host' | 'allowWrite'>>) {
+    invalidateHeadRushPreview();
+    setConnectionDraft({ ...connection, ...patch });
+  }
+  function saveConnection() {
+    invalidateHeadRushPreview();
+    void run('Enregistrement de la connexion HeadRush', async () => {
+      const saved = await client.saveHeadrushConnection({ ...connection, host: connection.host.trim() });
+      setData(previous => previous ? { ...previous, headrushConnection: saved, capabilities: previous.capabilities.map(value => value.id === 'headrush' ? { ...value, read: false, write: false, status: 'Connexion à vérifier', detail: `Adresse enregistrée : ${saved.host}. Testez la connexion directe au Core.` } : value) } : previous);
+      setConnectionDraft(null);
+      return saved;
+    }, saved => setNotice(`Connexion ${saved.host} enregistrée. Écriture ${saved.allowWrite ? 'autorisée après aperçu et confirmation' : 'désactivée'}.`));
+  }
+  function testConnection() {
+    invalidateHeadRushPreview();
+    if (connectionDirty) { setError('Enregistrez ou annulez les modifications de connexion avant de tester l’adresse.'); return; }
+    void run('Lecture de l’état des appareils', () => client.probeDevices(), capabilities => {
+      setData(previous => previous ? { ...previous, capabilities } : previous);
+      const headrush = capabilities.find(value => value.id === 'headrush');
+      setNotice(headrush ? `${headrush.status}. ${headrush.detail}` : 'État HeadRush non disponible.');
+    });
+  }
+  function acknowledgeHeadRush() {
+    setConfirm({
+      title: 'Vérifier le résultat sur le Core',
+      text: `Vérifiez sur le HeadRush Core à ${data?.headrushConnection?.host ?? ''} le rig chargé, ses réglages et sa sauvegarde. Cette confirmation permet à RigStudio de relire l’état du Core et de lever le blocage du précédent envoi. Un nouveau transfert exigera un nouvel aperçu.`,
+      confirmLabel: 'J’ai vérifié le Core, lever le blocage',
+      action: () => {
+        invalidateHeadRushPreview();
+        void run('Vérification du Core et levée du blocage', async () => {
+          const result = await client.acknowledgeHeadrush();
+          const capabilities = await client.probeDevices();
+          setData(previous => previous ? { ...previous, capabilities } : previous);
+          return result;
+        }, result => setNotice(result.message ?? 'État du Core vérifié et blocage levé. Préparez un nouvel aperçu avant tout envoi.'));
+      },
+    });
+  }
   function prepareHeadRush() {
     invalidateHeadRushPreview();
+    if (connectionDirty) { setError('Enregistrez ou annulez les modifications de connexion avant de préparer un envoi.'); return; }
     const submittedRig = { ...structuredClone(rig), name: targetName.trim() };
     void run('Préparation de l’envoi au Core', () => client.previewHeadrush(submittedRig), preview => {
       setHeadrushPreview({ ...preview, rig: submittedRig });
@@ -149,6 +191,7 @@ export default function App() {
   }
   function applyHeadRush() {
     if (!headrushPreview || !headrushConfirmed) return;
+    if (connectionDirty || data?.headrushConnection?.allowWrite !== true) { invalidateHeadRushPreview(); setError('Enregistrez l’autorisation d’écriture dans Mes appareils puis préparez un nouvel aperçu.'); return; }
     if (!headrushOperation(headrushPreview.preview)) { setError('Opération HeadRush inconnue. Refaire un aperçu avant de continuer.'); return; }
     if (Date.parse(headrushPreview.expiresAt) <= Date.now()) {
       invalidateHeadRushPreview(); setError('Cet aperçu a expiré. Préparez un nouvel envoi.'); return;
@@ -328,7 +371,13 @@ export default function App() {
           <div className="resource-actions"><button className="secondary" onClick={() => setResourceEdit(structuredClone(resource))}><Icon name="sliders" size={15}/>Fiche & emplacements</button>{resource.url && <button className="icon-button" title="Ouvrir TONE3000" aria-label={`Ouvrir ${resource.name} sur TONE3000`} onClick={() => void run('Ouverture', () => client.openExternal(resource.url))}><Icon name="link"/></button>}</div>
         </article>)}</div>{!data.resources.length && <div className="empty-state"><Icon name="layers" size={38}/><h2>Des captures à retrouver, pas à rechercher</h2><p>Collez une URL TONE3000 ou importez un inventaire Studio pour retrouver vos NAM / IR.</p></div>}
       </div>}
-      {view === 'devices' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">UNE CONCEPTION, PLUSIEURS DESTINATIONS</span><h1>Mes appareils</h1><p>Chaque cible garde ses possibilités de lecture, d’export et de transfert.</p></div><button className="secondary" disabled={!!busy} onClick={() => void run('Vérification des appareils', () => client.probeDevices(), capabilities => setData(previous => previous ? { ...previous, capabilities } : previous))}><Icon name="refresh"/>Actualiser</button></div>
+      {view === 'devices' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">UNE CONCEPTION, PLUSIEURS DESTINATIONS</span><h1>Mes appareils</h1><p>Chaque cible garde ses possibilités de lecture, d’export et de transfert.</p></div><button className="secondary" disabled={!!busy || connectionDirty} onClick={testConnection}><Icon name="refresh"/>Actualiser</button></div>
+        <section className="connection-panel" aria-label="Connexion directe HeadRush">
+          <div className="connection-heading"><span className="spark-box"><Icon name="device"/></span><div><h2>Connexion directe au HeadRush Core</h2><p>RigStudio communique avec le Core sur votre réseau local.</p></div><span className={`connection-mode ${data.headrushConnection?.allowWrite ? 'writable' : ''}`}>{data.headrushConnection?.allowWrite ? 'Écriture autorisée' : 'Lecture seule'}</span></div>
+          <div className="connection-fields"><label className="field">Adresse du Core<input aria-label="Adresse du HeadRush Core" value={connection.host} onChange={event => updateConnection({ host: event.target.value })} placeholder="192.168.1.36" maxLength={259} spellCheck={false} autoCapitalize="none" autoCorrect="off"/><small>Adresse IPv4 ou nom réseau, port facultatif. Sans http://, chemin ni adresse IPv6.</small></label><div className="connection-permission"><label className="checkbox-line"><input type="checkbox" checked={connection.allowWrite} disabled={client.isDemo()} onChange={event => updateConnection({ allowWrite: event.target.checked })}/><span>Autoriser RigStudio à écrire sur ce Core</span></label><p>Chaque création ou mise à jour demande ensuite un aperçu et une confirmation. Enregistrer ce réglage ne modifie aucun rig sur l’appareil.</p></div></div>
+          <div className="connection-actions"><span>{connectionDirty ? 'Connexion modifiée · à enregistrer' : `Connexion enregistrée · révision ${connection.revision}`}</span>{connectionDirty && <button className="text-button" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); setConnectionDraft(null); }}>Annuler les modifications</button>}<button className="secondary" disabled={!!busy || connectionDirty || !data.headrushConnection?.host || client.isDemo()} onClick={testConnection}><Icon name="refresh" size={15}/>Tester en lecture seule</button><button className="primary" disabled={!!busy || !connectionDirty || !connection.host.trim() || client.isDemo()} onClick={saveConnection}><Icon name="save" size={15}/>Enregistrer la connexion</button></div>
+          {data.capabilities.some(value => value.id === 'headrush' && value.recoveryRequired) && <section className="connection-recovery"><h3>Résultat du précédent envoi à vérifier</h3><p>Un envoi interrompu peut avoir modifié le Core. Vérifiez le résultat sur l’appareil avant de lever le blocage. RigStudio conserve la trace de cet incident.</p><button className="secondary" disabled={!!busy || connectionDirty || client.isDemo()} onClick={acknowledgeHeadRush}>Vérifier le Core et lever le blocage</button></section>}
+        </section>
         <div className="device-grid">{(['tone3000', 'headrush', 'valeton'] as Target[]).map(id => {
           const capability = data.capabilities.find(item => item.id === id);
           return <article className="device-card" key={id}>
@@ -361,15 +410,17 @@ export default function App() {
         }}><Icon name="download"/>Préparer le fichier</button>
         <p className="small-text muted">Cette préparation de fichier ne transfère rien vers l’appareil. Les ressources NAM / IR doivent être installées et leurs emplacements déclarés.</p>
         {target === 'headrush' && <section className="headrush-live">
-          <div className="divider"/><h3>Créer sur le HeadRush Core</h3>
+          <div className="divider"/><h3>Envoyer au HeadRush Core</h3>
+          <p className="small-text muted">Connexion directe : {data.headrushConnection?.host || 'adresse à configurer'} · {data.headrushConnection?.allowWrite ? 'écriture autorisée après confirmation' : 'lecture seule'}</p>
+          {(!data.headrushConnection?.allowWrite || connectionDirty) && <div className="connection-required"><p>{connectionDirty ? 'Les modifications de connexion doivent être enregistrées avant un nouvel aperçu.' : 'Activez l’autorisation d’écriture dans Mes appareils pour envoyer ce rig au Core.'}</p><button className="text-button" onClick={() => { invalidateHeadRushPreview(); setExportOpen(false); setView('devices'); }}>Configurer la connexion<Icon name="arrow" size={14}/></button></div>}
           <p className="small-text muted">Préparez un aperçu des blocs, des paramètres et des fichiers à utiliser. La création sur l’appareil nécessite ensuite votre confirmation.</p>
-          <button className="secondary full-width" disabled={!!busy || !targetName.trim()} onClick={prepareHeadRush}><Icon name="device"/>Préparer l’envoi au Core</button>
+          <button className="secondary full-width" disabled={!!busy || !targetName.trim() || connectionDirty || !data.headrushConnection?.host} onClick={prepareHeadRush}><Icon name="device"/>Préparer l’envoi au Core</button>
           {headrushPreview && <div className="headrush-preview">
             <div className="preview-heading"><strong>Aperçu · {headrushOperation(headrushPreview.preview) || 'Opération inconnue'} · {headrushPreview.rig.name}</strong><small>Valable jusqu’à {new Date(headrushPreview.expiresAt).toLocaleTimeString('fr-FR')}</small></div>
             <ol>{headrushPreview.rig.blocks.map(block => <li key={block.id}><strong>{block.name}</strong><span>{block.enabled ? 'Actif' : 'Bypass'} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || 'Réglages par défaut'}</span></li>)}</ol>
             <details className="metadata-details"><summary>Détails de la préparation HeadRush</summary><pre>{JSON.stringify(headrushPreview.preview, null, 2)}</pre></details>
-            <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview)} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>J’autorise cette opération : {headrushOperation(headrushPreview.preview) || 'opération inconnue'} du rig « {headrushPreview.rig.name} » sur le HeadRush Core connecté, avec les réglages de cet aperçu.</span></label>
-            <button className="primary full-width" disabled={!!busy || !headrushConfirmed || !headrushOperation(headrushPreview.preview)} onClick={applyHeadRush}><Icon name="device"/>{headrushOperation(headrushPreview.preview) === 'création' ? 'Créer sur le Core' : 'Appliquer sur le Core'}</button>
+            <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>J’autorise cette opération : {headrushOperation(headrushPreview.preview) || 'opération inconnue'} du rig « {headrushPreview.rig.name} » sur le HeadRush Core à {data.headrushConnection?.host}, avec les réglages de cet aperçu.</span></label>
+            <button className="primary full-width" disabled={!!busy || !headrushConfirmed || !headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onClick={applyHeadRush}><Icon name="device"/>{headrushOperation(headrushPreview.preview) === 'création' ? 'Créer sur le Core' : 'Appliquer sur le Core'}</button>
             <p className="small-text muted">Ce bouton écrit réellement sur l’appareil. Toute modification du rig ou des emplacements nécessite un nouvel aperçu.</p>
           </div>}
         </section>}
@@ -381,7 +432,7 @@ export default function App() {
       const update = (patch: Partial<Binding>) => { const next: Binding = { target: id, confirmed: false, ...binding, ...patch }; setResourceEdit({ ...resourceEdit, bindings: [...resourceEdit.bindings.filter(value => value.target !== id), next] }); };
       return <section className="binding-editor" key={id}><h3><Icon name="device" size={17}/>{TARGET_LABELS[id]}</h3><div className="binding-fields">{id === 'valeton' && <label className="field">Slot NAM / IR<input type="number" min="1" max="20" step="1" value={binding?.slot ?? ''} onChange={event => update({ slot: event.target.value === '' ? undefined : Number(event.target.value), confirmed: false })} placeholder="1 à 20"/></label>}<label className="field">{id === 'headrush' ? 'Chemin dans la bibliothèque HeadRush' : 'Nom exact du fichier'}<input value={binding?.fileName ?? ''} onChange={event => update({ fileName: event.target.value, confirmed: false })} placeholder={id === 'headrush' ? resourceEdit.kind === 'ir' ? 'Impulse Responses/User/MonBaffle.wav' : 'Neural Amp Modeler/User/MonAmpli.nam' : resourceEdit.kind === 'ir' ? 'MonBaffle.wav' : 'MonAmpli.nam'}/></label></div><label className="checkbox-line"><input type="checkbox" checked={binding?.confirmed ?? false} disabled={!binding || (id === 'valeton' ? binding.slot === undefined : !binding.fileName?.trim())} onChange={event => update({ confirmed: event.target.checked })}/>Installation vérifiée sur cet appareil</label>{binding && <button className="text-button danger" onClick={() => setResourceEdit({ ...resourceEdit, bindings: resourceEdit.bindings.filter(value => value.target !== id) })}>Retirer cet emplacement</button>}</section>;
     })}</div><div className="resource-save"><p className="small-text muted">Les changements d’emplacements sont réutilisés par les futures conceptions de rig.</p><button className="primary" disabled={!!busy || !resourceEdit.name.trim() || resourceEdit.bindings.some(binding => binding.target === 'valeton' && binding.slot !== undefined && (!Number.isInteger(binding.slot) || binding.slot < 1 || binding.slot > 20))} onClick={saveResource}><Icon name="save"/>Enregistrer la fiche</button>{error && <p className="error-panel" role="alert">{error}</p>}</div></div></Modal>}
-    {confirm && <Modal title={confirm.title} onClose={() => setConfirm(null)}><div className="modal-body"><p>{confirm.text}</p><div className="modal-actions"><button className="secondary" onClick={() => setConfirm(null)}>Annuler</button><button className="primary" onClick={() => { const action = confirm.action; setConfirm(null); action(); }}>Continuer</button></div></div></Modal>}
+    {confirm && <Modal title={confirm.title} onClose={() => setConfirm(null)}><div className="modal-body"><p>{confirm.text}</p><div className="modal-actions"><button className="secondary" onClick={() => setConfirm(null)}>Annuler</button><button className="primary" onClick={() => { const action = confirm.action; setConfirm(null); action(); }}>{confirm.confirmLabel ?? 'Continuer'}</button></div></div></Modal>}
   </div></fieldset>;
 }
 

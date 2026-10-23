@@ -6,6 +6,7 @@ import { join, basename } from 'node:path';
 import type { Rig, Block, Equipment, Capability, ToneResource, Target } from '../src/domain';
 import definitions from './valeton-catalog.json';
 import { headrushEquipment, exportHeadrushBinding } from './headrush.js';
+import { requestHeadrush } from './headrush-runtime.js';
 export { previewHeadrush, applyHeadrush } from './headrush.js';
 
 interface NativeParameter {
@@ -304,12 +305,10 @@ export async function exportDevice(rig: Rig, target: Target, options: DeviceOpti
 }
 
 async function exists(path: string): Promise<boolean> { try { await access(path); return true; } catch { return false; } }
-async function localStatus(): Promise<Record<string, unknown> | undefined> {
+async function localStatus(): Promise<Record<string, unknown>> {
   try {
-    const response = await fetch('http://127.0.0.1:8765/api/devices/headrush/status', { signal: AbortSignal.timeout(4000), redirect: 'error' });
-    if (!response.ok) return undefined;
-    return await response.json() as Record<string, unknown>;
-  } catch { return undefined; }
+    return await requestHeadrush('status');
+  } catch (error) { return {reachable:false,detail:error instanceof Error ? error.message : 'Moteur HeadRush indisponible.'}; }
 }
 
 /** Bounded read-only presence checks. A running process is not a device connection. */
@@ -325,11 +324,15 @@ export async function probeDevices(): Promise<Capability[]> {
     { id: 'valeton', name: 'Valeton GP-150', read: true, write: false, export: true,
       status: suite ? 'Valeton Suite détecté' : 'Édition PRST hors ligne',
       detail: 'Import/export PRST natif, slots 0–199, paramètres bruts qualifiés. NAM/IR par slot déclaré. Connexion USB non interrogée.' },
-    { id: 'headrush', name: 'HeadRush Core', read: status?.reachable === true, write: status?.reachable === true && status?.writeEnabled === true, export: true,
-      status: status?.reachable === true ? 'Core accessible via Studio local' : 'Transfert manuel',
-      detail: status?.reachable === true
-        ? `État lu via FretWise. Firmware ${String(status.appVersion ?? status.app_version ?? 'non fourni')}. Binding natif v2; aperçu puis application confirmée via le Studio local.`
-        : 'Export binding natif v2 pour les blocs HeadRush observés. Import puis aperçu/application dans Studio FretWise. Fiche de transfert pour les références sans correspondance.' },
+    { id: 'headrush', name: 'HeadRush Core', read: status.reachable === true,
+      write: status.reachable === true && status.writeEnabled === true && status.catalogCompatible === true && status.firmwareMatches === true && status.uncertainWrite === false,
+      export: true, recoveryRequired:status.uncertainWrite === true,
+      status: status.uncertainWrite === true ? 'Résultat précédent à vérifier' : status.reachable === true ? 'Connexion directe au Core' : 'Core indisponible',
+      detail: status.uncertainWrite === true
+        ? `Un envoi précédent a un résultat incertain. Vérifiez le rig sur le Core avant de lever le blocage. ${String(status.detail ?? '')}`
+        : status.reachable === true
+          ? `Core ${String(status.deviceName ?? '')} à ${String(status.host ?? '')}. Firmware ${String(status.appVersion ?? 'non fourni')}. ${status.catalogCompatible === true && status.firmwareMatches === true ? 'Catalogue compatible.' : 'Compatibilité non confirmée : transfert refusé.'} ${status.writeEnabled === true ? 'Envoi après aperçu et confirmation.' : 'Lecture seule : écriture désactivée.'}`
+          : `Connexion directe non établie. ${String(status.detail ?? 'Vérifiez l’adresse du Core et sa connexion au réseau.')} La fiche de transfert et la conception restent disponibles.` },
     { id: 'tone3000', name: 'Plugin TONE3000', read: false, write: false, export: true,
       status: tone ? `Installation détectée · ${count} preset(s) utilisateur` : 'Transfert manuel',
       detail: 'Fiche de transfert NAM/IR et réglages. Format .t3kpreset documenté mais pas encore compilé par cet adaptateur. Sauvegarde native dans le plugin.' },
