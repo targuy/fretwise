@@ -61,6 +61,14 @@ Preuves privées non versionnées dans `artifacts/back-in-black-0.3.9/` : répon
 archivée, rig, binding, choix, inventaire, validation et vérification du moteur
 empaqueté. La base personnelle reste inchangée ; l'essai utilise une copie.
 
+L'aperçu complet depuis le moteur du paquet reste **non validé** sur l'état final
+du Core. Après les manipulations confirmées par l'utilisateur, deux lectures
+indépendantes renvoient encore `loadedID=""`, `loadedName=""`, `dirty=true`.
+Les états avant/après chaque essai sont identiques. Le moteur refuse cet état ;
+aucune sauvegarde, sélection forcée ou application du nouveau rig n'a été tentée.
+La validation du plan avec inventaire et la présence des fichiers restent acquises ;
+elles ne sont pas présentées comme une qualification du transfert ou du son.
+
 ## Livraison et limites
 
 Validation automatisée : 190 tests TypeScript réussis, un test de liens symboliques
@@ -68,6 +76,7 @@ ignoré sous Windows ; 41 tests natifs réussis. Construction TypeScript/Electro
 contrôle des sept langues et vérification visuelle de l'éditeur et des traces.
 
 Installateur NSIS Windows x64 : `release/0.3.9/RigStudio Setup 0.3.9.exe`.
+SHA-256 : `1d14932527456477b4b32531ac8707c9a7eb82572776dd364b3475874bdab549`.
 Version et contenus de l'archive comparés aux fichiers construits ; moteur natif
 et ses notices contrôlés par empreinte. Les 200 références GP-150 et leur
 inventaire de 40 ressources restent inclus. Les octets natifs et des références
