@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.6/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.7/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,12 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Nom automatique du rig — 0.3.7
+
+Le titre d'un nouveau brouillon suit la langue active, y compris après un changement
+de langue. Dès que le nom est saisi ou le rig enregistré, il est conservé tel quel.
+Les noms des rigs chargés, importés, dupliqués ou générés ne sont jamais retraduits.
 
 ## Paramètres et langues — 0.3.6
 

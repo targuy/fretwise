@@ -106,6 +106,7 @@ export default function App() {
   const locale = preferredLocale ?? data?.settings?.language ?? 'fr';
   const [view, setView] = useState<View>('rigs');
   const [rig, setRig] = useState<Rig>(() => newRig());
+  const automaticTitleRigId = useRef<string | null>(rig.id);
   const [dirty, setDirty] = useState(false);
   const [activeBlock, setActiveBlock] = useState<string | null>(null);
   const [busy, setBusy] = useState('');
@@ -161,6 +162,10 @@ export default function App() {
 
   useEffect(() => { void load(); }, []);
   useEffect(() => { document.documentElement.lang = locale; document.title = `RigStudio — ${t(locale, 'Atelier de sons')}`; }, [locale]);
+  useEffect(() => {
+    setRig(value => automaticTitleRigId.current === value.id && value.revision === 0
+      ? { ...value, name: t(locale, 'Nouveau rig') } : value);
+  }, [locale]);
   useEffect(() => { if (ownedDevices.length && !ownedDevices.includes(designTarget)) setDesignTarget(ownedDevices[0]); }, [data?.settings?.ownedDevices]);
   useEffect(() => { setBlockResourceQuery(''); }, [activeBlock]);
   useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources, connectionDraft, data?.headrushConnection]);
@@ -194,7 +199,7 @@ export default function App() {
   }
   async function load() {
     setBusy('Ouverture de la bibliothèque'); setError('');
-    try { const value = await client.bootstrap(); setData(value); if (firstBootstrap.current) { setRig(localizedNewRig(value.settings.language)); firstBootstrap.current = false; } }
+    try { const value = await client.bootstrap(); setData(value); if (firstBootstrap.current) { const draft = localizedNewRig(value.settings.language); automaticTitleRigId.current = draft.id; setRig(draft); firstBootstrap.current = false; } }
     catch (cause) { setError(message(cause)); }
     finally { setBusy(''); }
   }
@@ -205,6 +210,7 @@ export default function App() {
     finally { setBusy(''); }
   }
   function updateRig(patch: Partial<Rig>) {
+    if (Object.hasOwn(patch, 'name')) automaticTitleRigId.current = null;
     setRig(previous => ({ ...previous, ...patch })); setDirty(true);
     if (patch.blocks) { const inferred = inferDesignTarget({ ...rig, ...patch }); if (inferred !== 'reference') setDesignTarget(inferred); }
   }
@@ -279,7 +285,8 @@ export default function App() {
     });
   }
   function updateBlock(id: string, patch: Partial<Block>) { updateRig({ blocks: rig.blocks.map(block => block.id === id ? { ...block, ...patch } : block) }); }
-  function loadRig(value: Rig, unsaved = false) {
+  function loadRig(value: Rig, unsaved = false, automaticTitle = false) {
+    automaticTitleRigId.current = automaticTitle ? value.id : null;
     setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
     setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
     const inferred = inferDesignTarget(value); if (inferred !== 'reference') setDesignTarget(inferred);
@@ -313,6 +320,7 @@ export default function App() {
   function save() {
     if (!rig.name.trim()) { setError('Donnez un nom au rig avant de l’enregistrer.'); return; }
     void run('Enregistrement', () => client.saveRig(rig), saved => {
+      automaticTitleRigId.current = null;
       setRig(saved); setDirty(false); setData(previous => previous ? { ...previous, rigs: [saved, ...previous.rigs.filter(item => item.id !== saved.id)] } : previous);
       setNotice(`« ${saved.name} » enregistré · révision ${saved.revision}`);
     });
@@ -416,6 +424,7 @@ export default function App() {
   async function persistCurrentRig(): Promise<Rig> {
     if (!dirty && rig.revision) return rig;
     const saved = await client.saveRig(rig);
+    automaticTitleRigId.current = null;
     setRig(saved); setDirty(false);
     setData(previous => previous ? { ...previous, rigs: [saved, ...previous.rigs.filter(item => item.id !== saved.id)] } : previous);
     return saved;
@@ -447,7 +456,7 @@ export default function App() {
   function deleteRig(value: Rig) {
     setConfirm({ title: 'Supprimer ce rig ?', text: `« ${value.name} » sera retiré de la bibliothèque.`, action: () => void run('Suppression', () => client.deleteRig(value.id), () => {
       setData(previous => previous ? { ...previous, rigs: previous.rigs.filter(item => item.id !== value.id) } : previous);
-      if (rig.id === value.id) loadRig(localizedNewRig(locale)); setNotice('Rig supprimé.');
+      if (rig.id === value.id) loadRig(localizedNewRig(locale), false, true); setNotice('Rig supprimé.');
     }) });
   }
   function saveResource() {
@@ -522,7 +531,7 @@ export default function App() {
   return <LanguageContext.Provider value={locale}><fieldset className="app-controls" disabled={!!busy}><div className="app-shell">
     <aside className="sidebar">
       <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('rigs'); }}><span className="brand-symbol"><Icon name="sliders" size={23}/></span><span>{'Rig'}<span className="brand-light">{'Studio'}</span><small>{t(locale, "YOUR SOUND, DESIGNED.")}</small></span></a>
-      <button className="primary new-rig" disabled={!!busy} onClick={() => guard(() => { loadRig(localizedNewRig(locale)); setDirty(true); })}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
+      <button className="primary new-rig" disabled={!!busy} onClick={() => guard(() => { loadRig(localizedNewRig(locale), true, true); })}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
       <span className="nav-label">{t(locale, "ATELIER")}</span>
       <nav aria-label={t(locale, "Navigation principale")}>{([['rigs', 'grid', t(locale, 'Mes rigs')], ['equipment', 'sliders', t(locale, 'Équipements')], ['resources', 'layers', t(locale, 'NAM & IR')], ['devices', 'device', t(locale, 'Mes appareils')], ['settings', 'sliders', t(locale, 'Paramètres')]] as const).map(([id, icon, label]) => <button key={id} data-view={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{t(locale, label)}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
       <div className="sidebar-divider"/>

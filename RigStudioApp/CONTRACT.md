@@ -30,6 +30,9 @@ immediately with revision checking; changing it preserves unsaved rig and settin
 The header language menu is available on every view. UI, PDF labels and newly generated AI
 prose use the selected language. User-authored prose, model identifiers and filenames remain
 unchanged. Unmapped external diagnostics retain their original text.
+0.3.7 tracks the automatic title of the current unsaved draft explicitly by rig ID.
+Only that title follows locale changes; naming, loading or successfully saving a rig
+ends automatic naming. Never infer title provenance by comparing translated strings.
 bootstrap additionally returns settings and aiCredentials (status/source only, never keys).
 saveSettings persists validated preferences; setLanguage updates language with a revision;
 setAIKey supports save/remove/reuse. New keys use Electron safeStorage encryption and reject

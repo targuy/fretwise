@@ -16,6 +16,24 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     ${source}
   })()`);
   const evidence:Record<string,unknown>={isolated:true,hardwareWrites:0,paidRequests:0,languages:[]};
+  // A system-generated draft title follows locale until explicitly named or saved.
+  for(const locale of LOCALES) {
+    await evaluate(`
+      await nav('rigs');document.querySelector('.topbar .language-trigger').click();await frames();
+      document.querySelector('.topbar [data-language=${locale}]').click();
+      await wait(()=>document.querySelector('#rig-name')?.value===${JSON.stringify(translate(locale,'Nouveau rig'))},'automatic title localized');
+      await ready();
+    `);
+  }
+  await evaluate(`
+    document.querySelector('.new-rig').click();await frames();
+    if(document.querySelector('#rig-name').value!==${JSON.stringify(translate('de','Nouveau rig'))})throw new Error('New action title not localized');
+    change(document.querySelector('#rig-name'),'Nouveau rig');await frames();
+    document.querySelector('.topbar .language-trigger').click();await frames();document.querySelector('.topbar [data-language=en]').click();
+    await wait(()=>document.documentElement.lang==='en','manual title language');await ready();
+    if(document.querySelector('#rig-name').value!=='Nouveau rig')throw new Error('Explicit default-looking title overwritten');
+  `);
+  evidence.automaticTitleLocalized=true;evidence.explicitDefaultTitlePreserved=true;
   await evaluate(`
     await ready();await nav('rigs');change(document.querySelector('#rig-name'),'QA draft — unchanged 日本語');await frames();
     await nav('settings');change(document.querySelector('[data-setting=openaiModel]'),'qa-unsaved-model');await frames();
