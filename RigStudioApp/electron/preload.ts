@@ -1,0 +1,8 @@
+import { contextBridge, ipcRenderer } from 'electron';
+const actions = new Set(['bootstrap','saveRig','deleteRig','importTone','saveResource','generate',
+  'exportPdf','exportJson','importRig','exportDevice','probeDevices','openExternal',
+  'previewHeadrush','applyHeadrush','importValetonDonors','importLegacyResources']);
+contextBridge.exposeInMainWorld('rigStudio', {call: (action: string, payload?: unknown) => {
+  if (!actions.has(action)) return Promise.reject(new Error('Action inconnue.'));
+  return ipcRenderer.invoke('rigstudio', action, payload);
+}});

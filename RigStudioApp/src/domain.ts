@@ -1,0 +1,61 @@
+export type Target = 'headrush' | 'valeton' | 'tone3000';
+export type IdeaKind = 'sound' | 'genre' | 'song';
+export type DesignTarget = 'reference' | 'headrush' | 'valeton';
+export type Setting = number | string | boolean;
+export interface Parameter {
+  key: string; label: string; min?: number; max?: number; step?: number;
+  default: Setting; unit?: string; options?: string[];
+}
+export interface Equipment {
+  id: string; name: string; manufacturer: string; category: string; description: string;
+  image?: string; imageSource?: string; parameters: Parameter[]; targets: string[];
+}
+export interface Block {
+  id: string; equipmentId: string; name: string; enabled: boolean;
+  settings: Record<string, Setting>; resourceId?: string;
+}
+export interface Rig {
+  id: string; name: string; description: string; kind: IdeaKind; tags: string[];
+  notes: string; blocks: Block[]; createdAt: string; updatedAt: string; revision: number;
+  native?: { target: 'valeton'; profile: 'gp150_native_1128_capture_01'; dataBase64: string; sha256: string; slot: number };
+}
+export interface Binding {
+  target: Target; slot?: number; fileName?: string; confirmed: boolean; notes?: string;
+}
+export interface ToneResource {
+  id: string; url: string; name: string; description: string; kind: 'nam' | 'ir' | 'unknown';
+  creator?: string; license?: string; image?: string; metadata: Record<string, unknown>;
+  retrievedAt: string; bindings: Binding[];
+  revision?: number;
+}
+export interface Capability {
+  id: Target; name: string; read: boolean; write: boolean; export: boolean;
+  status: string; detail: string;
+}
+export interface Bootstrap {
+  rigs: Rig[]; resources: ToneResource[]; equipment: Equipment[];
+  capabilities: Capability[]; ai: { provider: string; configured: boolean };
+  valetonDonors?: ValetonDonors;
+}
+export interface ValetonDonors { count: number; modelIds: string[] }
+export interface ExportResult { path?: string; message: string }
+export interface HeadRushPreview { previewId: string; expiresAt: string; preview: unknown }
+export interface HeadRushApplyResult { ok?: boolean; mode?: string; rigName?: string; saved?: boolean; verified?: number; message?: string; notes?: string[]; mismatches?: unknown[] }
+export const TARGET_LABELS: Record<Target, string> = {
+  headrush: 'HeadRush', valeton: 'Valeton GP-150', tone3000: 'Plugin TONE3000',
+};
+
+export function newRig(): Rig {
+  const now = new Date().toISOString();
+  return {
+    id: crypto.randomUUID(), name: 'Nouveau rig', description: '', kind: 'sound', tags: [],
+    notes: '', blocks: [], createdAt: now, updatedAt: now, revision: 0,
+  };
+}
+
+export function makeBlock(equipment: Equipment): Block {
+  return {
+    id: crypto.randomUUID(), equipmentId: equipment.id, name: equipment.name, enabled: true,
+    settings: Object.fromEntries(equipment.parameters.map(parameter => [parameter.key, parameter.default])),
+  };
+}

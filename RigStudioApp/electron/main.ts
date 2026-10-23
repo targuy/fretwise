@@ -1,0 +1,190 @@
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { createServer } from 'node:http';
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { resolve, dirname, extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { Store, validateRig, object } from './store.js';
+import { generateRig, aiStatus, type GenerationInput } from './ai.js';
+import { importTone } from './tone3000.js';
+import { probeDevices, exportDevice, importValetonPrst, localDeviceEquipment,
+  previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
+  type ValetonDonor } from './devices.js';
+import { loadDonors, persistDonors } from './donor-bank.js';
+import { importLegacyResources, legacyImportDefaultPath } from './legacy-resources.js';
+import { rigHtml } from './pdf.js';
+import { REFERENCE_CATALOG } from '../src/catalog.js';
+import type { Rig, Equipment, Target } from '../src/domain.js';
+
+const base = dirname(fileURLToPath(import.meta.url));
+// Stable across packaged/development names, with an isolated location for verification.
+app.setPath('userData',process.env.RIGSTUDIO_DATA_DIR || join(app.getPath('appData'),'RigStudio'));
+const dev = process.argv.includes('--serve-dev') && !app.isPackaged;
+const smoke = process.argv.includes('--smoke') && !app.isPackaged;
+let window: BrowserWindow;
+let store: Store;
+let equipment: Equipment[];
+let donors: ValetonDonor[] = [];
+let donorPath: string;
+const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(donors)});
+const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
+
+async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:string}|null> {
+  const result = await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),name)});
+  if(result.canceled || !result.filePath) return null;
+  await writeFile(result.filePath,bytes);
+  return {path:result.filePath};
+}
+
+async function pdfBytes(rig: Rig): Promise<Buffer> {
+  const print = new BrowserWindow({show:false, webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  try {
+    await print.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(rigHtml(rig,equipment,store.listResources())));
+    return await print.webContents.printToPDF({pageSize:'A4',printBackground:true,displayHeaderFooter:true,
+      headerTemplate:'<span></span>',footerTemplate:'<div style="font-size:8px;text-align:center;width:100%">RigStudio · <span class="pageNumber"></span> / <span class="totalPages"></span></div>'});
+  } finally {print.destroy();}
+}
+
+async function dispatch(action: string, payload: unknown): Promise<unknown> {
+  const input = payload === undefined ? {} : object(payload);
+  const rig = () => validateRig(input.rig,equipment,store.listResources());
+  switch(action) {
+    case 'bootstrap': return {rigs:store.listRigs(),resources:store.listResources(),equipment,
+      capabilities:await probeDevices(),ai:aiStatus(),valetonDonors:donorInfo()};
+    case 'saveRig': return store.saveRig(payload);
+    case 'deleteRig': store.deleteRig(String(input.id)); return null;
+    case 'saveResource': return store.saveResource(payload);
+    case 'importLegacyResources': {
+      const chosen=await dialog.showOpenDialog(window,{properties:['openFile'],
+        defaultPath:legacyImportDefaultPath(),filters:[{name:'Inventaire Studio',extensions:['json']}]});
+      if(chosen.canceled||!chosen.filePaths[0]) return null;
+      const imported=await importLegacyResources(chosen.filePaths[0],store.listResources());
+      return {count:store.saveResources(imported).length};
+    }
+    case 'importTone': {
+      const tone = await importTone(String(input.url));
+      const existing = store.listResources().find(item=>item.id===tone.id);
+      return store.saveResource({...tone,bindings:existing?.bindings??tone.bindings,revision:existing?.revision??0});
+    }
+    case 'generate': {
+      const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds);
+      // A generated native candidate must compile locally before it reaches the editor.
+      if(generated.native?.target==='valeton') await exportDevice(generated,'valeton',{
+        resources:store.listResources(),donors,
+      });
+      return generated;
+    }
+    case 'probeDevices': return probeDevices();
+    case 'previewHeadrush': return previewHeadrush(rig(),store.listResources());
+    case 'applyHeadrush': return applyHeadrush(rig(),store.listResources(),{
+      previewId:String(input.previewId),confirm:input.confirm===true,
+    });
+    case 'exportPdf': {const value=rig();return saveFile(safeName(value.name)+'.pdf',await pdfBytes(value));}
+    case 'exportJson': {const value=rig();return saveFile(safeName(value.name)+'.rig.json',JSON.stringify(value,null,2));}
+    case 'importRig': {
+      const chosen = await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Rigs et presets',extensions:['json','prst']}]});
+      if(chosen.canceled||!chosen.filePaths[0]) return null;
+      const path=chosen.filePaths[0];
+      let value: Rig;
+      if(extname(path).toLowerCase()==='.prst') {
+        value=await importValetonPrst(path);
+      } else {
+        if((await stat(path)).size>512*1024) throw new Error('Fichier trop volumineux.');
+        const bytes=await readFile(path);
+        if(bytes.byteLength>512*1024) throw new Error('Fichier trop volumineux.');
+        value=validateRig(JSON.parse(bytes.toString('utf8')),equipment,store.listResources());
+      }
+      return store.saveRig({...value,id:randomUUID(),revision:0});
+    }
+    case 'importValetonDonors': {
+      const chosen=await dialog.showOpenDialog(window,{properties:['openFile','multiSelections'],
+        filters:[{name:'Presets sources GP-150',extensions:['prst']}]});
+      if(chosen.canceled||!chosen.filePaths.length) return null;
+      const imported=await importValetonDonors(chosen.filePaths);
+      donors=await persistDonors(donorPath,donors,imported);
+      return donorInfo();
+    }
+    case 'exportDevice': {
+      const value=rig();
+      if(!['headrush','valeton','tone3000'].includes(String(input.target))) throw new Error('Appareil inconnu.');
+      const requested=input.options?object(input.options):{};
+      const options={
+        name:typeof requested.name==='string'?requested.name:undefined,
+        slot:typeof requested.slot==='number'?requested.slot:undefined,
+        format:requested.format==='transfer'?'transfer' as const:'native' as const,
+        resources:store.listResources(),donors,
+      };
+      const result=await exportDevice(value,input.target as Target,options);
+      if(result.data && result.fileName) {
+        const saved=await saveFile(result.fileName,result.data);
+        return saved?{...saved,message:result.message}:{message:'Export annulé.'};
+      }
+      return {message:result.message};
+    }
+    case 'openExternal': {
+      const url=new URL(String(input.url));
+      if(url.protocol!=='https:'||url.username||url.password) throw new Error('Lien HTTPS attendu.');
+      await shell.openExternal(url.href);return null;
+    }
+    default: throw new Error('Action inconnue.');
+  }
+}
+
+async function start(): Promise<void> {
+  equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment()];
+  const directory=app.getPath('userData');
+  donorPath=join(directory,'valeton-donors.json');
+  donors=await loadDonors(donorPath);
+  store=new Store(join(directory,'library.sqlite'),equipment);
+  await store.initialize();
+  ipcMain.handle('rigstudio',async(event,action:unknown,payload:unknown)=>{
+    if(event.sender!==window.webContents || event.senderFrame!==window.webContents.mainFrame || typeof action!=='string') throw new Error('Origine IPC refusée.');
+    return dispatch(action,payload);
+  });
+  window=new BrowserWindow({width:1440,height:960,minWidth:800,minHeight:600,title:'RigStudio',
+    backgroundColor:'#101315',show:false,webPreferences:{preload:join(base,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  window.webContents.on('will-navigate',event=>event.preventDefault());
+  window.webContents.on('will-prevent-unload',event=>{
+    const choice=dialog.showMessageBoxSync(window,{type:'question',title:'Modifications non enregistrées',
+      message:'Quitter RigStudio sans enregistrer les modifications ?',
+      buttons:['Rester dans RigStudio','Quitter sans enregistrer'],defaultId:0,cancelId:0,noLink:true});
+    if(choice===1) event.preventDefault();
+  });
+  if(dev) {
+    createServer(async(req,res)=>{
+      const origin=req.headers.origin;
+      if(req.headers.host!=='127.0.0.1:5179' || (origin && origin!=='http://127.0.0.1:5178') || req.method!=='POST' || req.url!=='/rpc') {
+        res.writeHead(403).end();return;
+      }
+      try {
+        let size=0;const chunks:Buffer[]=[];
+        for await(const chunk of req){size+=chunk.length;if(size>600*1024)throw new Error('Requête trop volumineuse.');chunks.push(chunk);}
+        const body=object(JSON.parse(Buffer.concat(chunks).toString()));
+        const data=await dispatch(String(body.action),body.payload);
+        res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(data??null));
+      }catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:error instanceof Error?error.message:'Échec.'}));}
+    }).listen(5179,'127.0.0.1');
+  }
+  await window.loadFile(resolve(base,'../dist/index.html'));
+  window.show();
+  if(smoke) {
+    const now=new Date().toISOString();
+    const rig:Rig={id:randomUUID(),name:'Validation RigStudio',kind:'sound',description:'Son clair avec délai, contrôle de persistance et PDF.',tags:['validation'],notes:'Test logiciel hors appareil.',revision:0,createdAt:now,updatedAt:now,
+      blocks:REFERENCE_CATALOG.slice(0,3).map(e=>({id:randomUUID(),equipmentId:e.id,name:e.name,enabled:true,settings:Object.fromEntries(e.parameters.map(p=>[p.key,p.default]))}))};
+    const saved=store.saveRig(rig);
+    const out=resolve(base,'../artifacts');await mkdir(out,{recursive:true});
+    await writeFile(join(out,'smoke.pdf'),await pdfBytes(saved));
+    await writeFile(join(out,'smoke.json'),JSON.stringify({saved:store.listRigs().some(r=>r.id===saved.id),equipment:equipment.length,ai:aiStatus(),capabilities:await probeDevices()},null,2));
+    await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
+    app.quit();
+  }
+}
+
+if(!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance',()=>{window?.show();window?.focus();});
+  app.whenReady().then(start).catch(error=>{dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
+  app.on('window-all-closed',()=>app.quit());
+  app.on('will-quit',()=>store?.close());
+}

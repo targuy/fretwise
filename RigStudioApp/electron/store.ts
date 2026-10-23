@@ -1,0 +1,270 @@
+/** Validated local library. SQLite snapshots are atomically published before memory changes. */
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { createRequire } from 'node:module';
+import { createHash, randomUUID } from 'node:crypto';
+import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
+import type { Block, Equipment, Rig, ToneResource } from '../src/domain.js';
+
+const MAX_DOCUMENT = 512 * 1024;
+const MAX_DATABASE = 64 * 1024 * 1024;
+export type VersionedResource = ToneResource & { revision?: number };
+
+export function object(value: unknown, label = 'Objet'): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} invalide.`);
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown, label: string, max = 500, empty = false): string {
+  if (typeof value !== 'string' || value.length > max || (!empty && !value.trim()) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) {
+    throw new Error(`${label} invalide.`);
+  }
+  return value;
+}
+
+function identity(value: unknown, label: string): string {
+  const result = text(value, label, 128);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]*$/.test(result)) throw new Error(`${label} invalide.`);
+  return result;
+}
+
+function array(value: unknown, label: string, max: number): unknown[] {
+  if (!Array.isArray(value) || value.length > max) throw new Error(`${label} invalide.`);
+  return value;
+}
+
+function bounded(value: unknown): void {
+  let raw: string;
+  try { raw = JSON.stringify(value); } catch { throw new Error('Document non sérialisable.'); }
+  if (!raw || Buffer.byteLength(raw) > MAX_DOCUMENT) throw new Error('Document trop volumineux.');
+}
+
+function timestamp(value: unknown): string {
+  const result = text(value, 'Date', 40);
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(result) || !Number.isFinite(Date.parse(result))) throw new Error('Date invalide.');
+  return result;
+}
+
+function revision(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 0) throw new Error('Révision invalide.');
+  return Number(value);
+}
+
+/** Validate both document shape and references to the active equipment/resource catalogues. */
+export function validateRig(value: unknown, equipment: Equipment[], resources: ToneResource[]): Rig {
+  bounded(value);
+  const row = object(value, 'Rig');
+  if (!['sound', 'genre', 'song'].includes(String(row.kind))) throw new Error('Type de rig invalide.');
+  const ids = new Set<string>();
+  const blocks = array(row.blocks, 'Chaîne', 40).map((item): Block => {
+    const block = object(item, 'Bloc');
+    const id = identity(block.id, 'Identifiant de bloc');
+    if (ids.has(id)) throw new Error('Identifiants de blocs dupliqués.');
+    ids.add(id);
+    const equipmentId = text(block.equipmentId, 'Référence équipement', 300);
+    const model = equipment.find(candidate => candidate.id === equipmentId);
+    if (!model) throw new Error('Équipement absent du catalogue.');
+    if (typeof block.enabled !== 'boolean') throw new Error('Activation de bloc invalide.');
+    const source = object(block.settings, 'Réglages');
+    const settings: Block['settings'] = {};
+    for (const key of Object.keys(source)) {
+      if (!model.parameters.some(parameter => parameter.key === key)) throw new Error(`Paramètre inconnu : ${key.slice(0, 80)}.`);
+    }
+    for (const parameter of model.parameters) {
+      // Native omissions represent opaque/synchronized values kept in the source file.
+      // Injecting a catalogue default here would change sound during a save/reopen/export.
+      if (/^(?:valeton|headrush):/.test(equipmentId) && !Object.hasOwn(source, parameter.key)) continue;
+      const current = Object.hasOwn(source, parameter.key) ? source[parameter.key] : parameter.default;
+      if (typeof current !== typeof parameter.default) throw new Error(`Type invalide : ${parameter.label}.`);
+      if (typeof current === 'number' && (!Number.isFinite(current) || (parameter.min !== undefined && current < parameter.min) || (parameter.max !== undefined && current > parameter.max))) {
+        throw new Error(`Réglage hors limites : ${parameter.label}.`);
+      }
+      if (typeof current === 'string' && (current.length > 300 || (parameter.options && !parameter.options.includes(current)))) throw new Error(`Choix invalide : ${parameter.label}.`);
+      settings[parameter.key] = current as number | string | boolean;
+    }
+    const result: Block = { id, equipmentId, name: text(block.name, 'Nom du bloc', 160), enabled: block.enabled, settings };
+    if (block.resourceId !== undefined && block.resourceId !== '') {
+      const resourceId = identity(block.resourceId, 'Ressource');
+      const resource = resources.find(candidate => candidate.id === resourceId);
+      if (!resource) throw new Error('Référence NAM/IR absente de la bibliothèque.');
+      const category = model.category.toLowerCase();
+      const native = /^valeton:(\d+):(\d+)$/.exec(equipmentId);
+      const nativeModule = native ? Number(native[1]) : -1;
+      const nativeUid = native ? Number(native[2]) : -1;
+      const isIR = category.includes('cab') || category.includes('baffle') || category === 'ir' || equipmentId === 'headrush:Impulse Response' || (nativeModule === 6 && nativeUid >= 0x0a100000 && nativeUid <= 0x0a100013);
+      const isNAM = category.includes('amp') || category.includes('nam') || equipmentId === 'headrush:Neural Amp Modeler' || (nativeModule === 3 && nativeUid >= 0x10000000 && nativeUid <= 0x10000013);
+      if ((!isIR && !isNAM) || (resource.kind === 'ir' && !isIR) || (resource.kind === 'nam' && !isNAM)) throw new Error('Ressource NAM/IR incompatible avec cet équipement.');
+      result.resourceId = resourceId;
+    }
+    return result;
+  });
+  const result: Rig = {
+    id: identity(row.id, 'Identifiant de rig'), name: text(row.name, 'Nom', 160),
+    description: text(row.description, 'Description', 20000, true), kind: row.kind as Rig['kind'],
+    tags: array(row.tags, 'Tags', 40).map(tag => text(tag, 'Tag', 80)),
+    notes: text(row.notes, 'Notes', 40000, true), blocks,
+    createdAt: timestamp(row.createdAt), updatedAt: timestamp(row.updatedAt), revision: revision(row.revision),
+  };
+  if (row.native !== undefined) {
+    const native = object(row.native, 'Source PRST');
+    const dataBase64 = text(native.dataBase64, 'Source PRST', 1600);
+    const data = Buffer.from(dataBase64, 'base64');
+    if (native.target !== 'valeton' || native.profile !== 'gp150_native_1128_capture_01' || data.length !== 1128 || data.toString('base64') !== dataBase64 || native.sha256 !== createHash('sha256').update(data).digest('hex') || !Number.isInteger(native.slot) || Number(native.slot) < 0 || Number(native.slot) > 199) throw new Error('Source PRST invalide.');
+    result.native = { target: 'valeton', profile: 'gp150_native_1128_capture_01', dataBase64, sha256: String(native.sha256), slot: Number(native.slot) };
+  }
+  return result;
+}
+
+/** Validate a user-owned Tone bookmark and device-specific declarations, never device writes. */
+export function validateResource(value: unknown): VersionedResource {
+  bounded(value);
+  const row = object(value, 'Ressource');
+  const url = text(row.url, 'URL', 2048, true);
+  const local = typeof row.id === 'string' ? /^studio:(valeton|headrush):([a-f0-9]{32})$/.exec(row.id) : null;
+  if (local) {
+    const metadata = object(row.metadata, 'Métadonnées');
+    if (url !== '' || metadata.source !== `studio-${local[1]}-inventory` || typeof metadata.identity !== 'string' || createHash('sha256').update(metadata.identity).digest('hex').slice(0, 32) !== local[2]) throw new Error('Identité de ressource locale incohérente.');
+  } else {
+    if (!/^https:\/\/www\.tone3000\.com\/tones\/(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?[1-9][0-9]{0,11}$/.test(url)) throw new Error('URL TONE3000 canonique attendue.');
+    const toneId = url.match(/([0-9]+)$/)![1];
+    if (row.id !== `tone3000:${toneId}`) throw new Error('Identité TONE3000 incohérente.');
+  }
+  if (!['nam', 'ir', 'unknown'].includes(String(row.kind))) throw new Error('Type de ressource invalide.');
+  const targets = new Set<string>();
+  const bindings = array(row.bindings, 'Affectations', 3).map(item => {
+    const binding = object(item, 'Affectation');
+    const target = String(binding.target);
+    if (!['headrush', 'valeton', 'tone3000'].includes(target) || targets.has(target)) throw new Error('Cible invalide ou dupliquée.');
+    targets.add(target);
+    if (typeof binding.confirmed !== 'boolean') throw new Error('Confirmation invalide.');
+    const result: ToneResource['bindings'][number] = { target: target as ToneResource['bindings'][number]['target'], confirmed: binding.confirmed };
+    if (binding.slot !== undefined) {
+      if (target !== 'valeton' || !Number.isInteger(binding.slot) || Number(binding.slot) < 1 || Number(binding.slot) > 20) throw new Error('Slot NAM/IR GP-150 attendu entre 1 et 20 (distinct du slot de preset 0–199).');
+      result.slot = Number(binding.slot);
+    }
+    if (binding.fileName !== undefined && binding.fileName !== '') {
+      result.fileName = text(binding.fileName, 'Nom de fichier', 512);
+      if (target === 'headrush') {
+        if (/[\\:\u0000]/.test(result.fileName) || result.fileName.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Chemin HeadRush relatif canonique attendu, sans .. ni antislash.');
+      } else if (/[\\/\u0000]/.test(result.fileName) || result.fileName === '.' || result.fileName === '..') throw new Error('Indiquer un nom de fichier seul.');
+    }
+    if (binding.notes !== undefined) result.notes = text(binding.notes, 'Notes de destination', 4000, true);
+    if (result.confirmed && (target === 'valeton' ? result.slot === undefined : !result.fileName)) throw new Error('Renseigner le slot ou fichier avant de confirmer son installation.');
+    return result;
+  });
+  const result: VersionedResource = {
+    id: String(row.id), url, name: text(row.name, 'Nom', 300), description: text(row.description, 'Description', 20000, true),
+    kind: row.kind as ToneResource['kind'], metadata: object(row.metadata, 'Métadonnées'), retrievedAt: timestamp(row.retrievedAt), bindings,
+    revision: revision(row.revision ?? 0),
+  };
+  for (const key of ['creator', 'license'] as const) if (row[key] !== undefined) result[key] = text(row[key], key, 1000, true);
+  if (row.image !== undefined && row.image !== '') {
+    const image = text(row.image, 'Image', 2048);
+    const parsed = new URL(image);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port || !['www.tone3000.com', 'api.tone3000.com', 'tone3000.com'].includes(parsed.hostname)) throw new Error('Image TONE3000 non autorisée.');
+    result.image = image;
+  }
+  return structuredClone(result);
+}
+
+export class Store {
+  private sql?: SqlJsStatic;
+  private database?: Database;
+  constructor(private readonly path: string, private readonly equipment: Equipment[] = []) {}
+
+  async initialize(): Promise<void> {
+    const require = createRequire(import.meta.url);
+    this.sql = await initSqlJs({ locateFile: file => require.resolve(`sql.js/dist/${file}`) });
+    if (existsSync(this.path) && statSync(this.path).size > MAX_DATABASE) throw new Error('Bibliothèque trop volumineuse.');
+    this.database = new this.sql.Database(existsSync(this.path) ? readFileSync(this.path) : undefined);
+    const check = this.database.exec('PRAGMA integrity_check');
+    if (check[0]?.values[0]?.[0] !== 'ok') throw new Error('Base SQLite endommagée : conserver le fichier pour récupération.');
+    const schemaVersion = Number(this.database.exec('PRAGMA user_version')[0]?.values[0]?.[0] ?? 0);
+    if (schemaVersion > 1) throw new Error('Cette bibliothèque exige une version plus récente de RigStudio.');
+    this.database.run('CREATE TABLE IF NOT EXISTS rigs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); PRAGMA user_version = 1;');
+    if (!existsSync(this.path)) this.publish(this.database);
+  }
+
+  private ready(): Database {
+    if (!this.database || !this.sql) throw new Error('Bibliothèque non initialisée.');
+    return this.database;
+  }
+
+  private publish(database: Database): void {
+    mkdirSync(dirname(this.path), { recursive: true });
+    const temp = `${this.path}.${randomUUID()}.tmp`;
+    let descriptor: number | undefined;
+    try {
+      const bytes = database.export();
+      if (bytes.byteLength > MAX_DATABASE) throw new Error('Bibliothèque trop volumineuse.');
+      descriptor = openSync(temp, 'wx', 0o600);
+      writeFileSync(descriptor, bytes);
+      fsyncSync(descriptor);
+      closeSync(descriptor); descriptor = undefined;
+      renameSync(temp, this.path);
+    } finally {
+      if (descriptor !== undefined) closeSync(descriptor);
+      if (existsSync(temp)) unlinkSync(temp);
+    }
+  }
+
+  private mutate(action: (database: Database) => void): void {
+    const previous = this.ready();
+    const next = new this.sql!.Database(previous.export());
+    try {
+      action(next);
+      this.publish(next);
+      this.database = next;
+      previous.close();
+    } catch (error) { next.close(); throw error; }
+  }
+
+  listRigs(): Rig[] { return this.documents<Rig>('rigs'); }
+  listResources(): VersionedResource[] { return this.documents<VersionedResource>('resources'); }
+
+  private documents<T>(table: 'rigs' | 'resources'): T[] {
+    const result = this.ready().exec(`SELECT document FROM ${table} ORDER BY rowid DESC`);
+    return (result[0]?.values ?? []).map(row => JSON.parse(String(row[0])) as T);
+  }
+
+  saveRig(value: unknown): Rig {
+    const rig = validateRig(value, this.equipment, this.listResources());
+    const current = this.listRigs().find(item => item.id === rig.id);
+    if (rig.revision !== (current?.revision ?? 0)) throw new Error('Rig modifié depuis son ouverture : recharger avant de sauvegarder.');
+    const now = new Date().toISOString();
+    const saved = { ...rig, createdAt: current?.createdAt ?? now, updatedAt: now, revision: rig.revision + 1 };
+    this.mutate(database => database.run('INSERT OR REPLACE INTO rigs (id,revision,document) VALUES (?,?,?)', [saved.id, saved.revision, JSON.stringify(saved)]));
+    return structuredClone(saved);
+  }
+
+  deleteRig(id: string): void {
+    identity(id, 'Identifiant de rig');
+    this.mutate(database => database.run('DELETE FROM rigs WHERE id = ?', [id]));
+  }
+
+  saveResource(value: unknown): VersionedResource {
+    return this.saveResources([value])[0];
+  }
+
+  /** Import a whole validated inventory in one atomic snapshot, or publish nothing. */
+  saveResources(values: unknown[]): VersionedResource[] {
+    if (!Array.isArray(values) || values.length > 2000) throw new Error('Lot de ressources invalide.');
+    const current = new Map(this.listResources().map(item => [item.id, item]));
+    const seen = new Set<string>();
+    const saved = values.map(value => {
+      const resource = validateResource(value);
+      if (seen.has(resource.id)) throw new Error('Ressource dupliquée dans le lot.');
+      seen.add(resource.id);
+      if (resource.revision !== (current.get(resource.id)?.revision ?? 0)) throw new Error('Ressource modifiée : recharger avant de sauvegarder.');
+      return { ...resource, revision: (resource.revision ?? 0) + 1 };
+    });
+    for (const resource of saved) current.set(resource.id, resource);
+    for (const rig of this.listRigs()) validateRig(rig, this.equipment, [...current.values()]);
+    this.mutate(database => {
+      for (const resource of saved) database.run('INSERT OR REPLACE INTO resources (id,revision,document) VALUES (?,?,?)', [resource.id, resource.revision, JSON.stringify(resource)]);
+    });
+    return structuredClone(saved);
+  }
+
+  close(): void { this.database?.close(); this.database = undefined; }
+}

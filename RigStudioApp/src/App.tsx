@@ -1,0 +1,398 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { client } from './client';
+import { REFERENCE_CATALOG } from './catalog';
+import { makeBlock, newRig, TARGET_LABELS } from './domain';
+import type { Binding, Block, Bootstrap, DesignTarget, Equipment, HeadRushPreview, IdeaKind, Parameter, Rig, Target, ToneResource } from './domain';
+
+type View = 'rigs' | 'equipment' | 'resources' | 'devices';
+type IconName = 'grid' | 'plus' | 'sliders' | 'layers' | 'device' | 'spark' | 'arrow' | 'save' | 'download' | 'search' | 'close' | 'trash' | 'copy' | 'refresh' | 'music' | 'link' | 'check' | 'up' | 'down';
+const icons: Record<IconName, ReactNode> = {
+  grid: <><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></>,
+  plus: <path d="M12 5v14M5 12h14"/>, sliders: <><path d="M4 7h5m4 0h7M4 17h10m4 0h2"/><circle cx="11" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></>,
+  layers: <><path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/></>,
+  device: <><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h10M8 15h.01M16 15h.01"/></>,
+  spark: <><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3ZM20 2v4m-2-2h4"/></>,
+  arrow: <path d="M4 12h16m-6-6 6 6-6 6"/>, save: <><path d="M5 3h12l4 4v14H3V3h2Zm2 0v6h10V3M7 21v-8h10v8"/></>,
+  download: <><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></>, search: <><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></>,
+  close: <path d="m6 6 12 12M6 18 18 6"/>, trash: <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></>,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></>,
+  refresh: <><path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5m-4 8a8 8 0 0 0 14 3l3-3m0 5v-5h-5"/></>,
+  music: <><path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2"/><ellipse cx="18" cy="16" rx="3" ry="2"/></>,
+  link: <><path d="m10 13 4-4m-6 7-1 1a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0m0 10a4 4 0 0 0 6 0l5-5a4 4 0 0 0-6-6l-1 1"/></>,
+  check: <path d="m5 12 4 4L20 5"/>, up: <path d="m6 15 6-6 6 6"/>, down: <path d="m6 9 6 6 6-6"/>,
+};
+function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{icons[name]}</svg>;
+}
+const categoryColors: Record<string, string> = {
+  Overdrive: '#799b69', Distorsion: '#d88345', Fuzz: '#b3686c', Gate: '#90a3aa',
+  Compresseur: '#d17d64', Wah: '#b49b61', Modulation: '#7799c1', Delay: '#69a79b',
+  Réverbération: '#a095c7', Amplificateur: '#bd965f', Baffle: '#9b8e78', IR: '#6da799',
+  'Capture NAM': '#c4985e', Égaliseur: '#9e9bac', Accordeur: '#adadad',
+};
+function gearColor(equipment?: Equipment): string { return categoryColors[equipment?.category ?? ''] ?? '#a99271'; }
+function PedalArt({ equipment, small = false }: { equipment?: Equipment; small?: boolean }) {
+  const color = gearColor(equipment);
+  const isAmp = equipment?.category === 'Amplificateur' || equipment?.category === 'Baffle';
+  return <svg className={`pedal-art ${small ? 'small' : ''}`} viewBox="0 0 180 142" role="img" aria-label={`Illustration schématique originale : ${equipment?.name ?? 'effet'}`}>
+    {isAmp ? <>
+      <rect x="19" y="23" width="142" height="98" rx="8" fill="#181a1c" stroke={color} strokeWidth="2"/>
+      <rect x="28" y="33" width="124" height="20" rx="3" fill={color}/>
+      {[43, 63, 83, 103, 123, 141].map(x => <circle key={x} cx={x} cy="43" r="3" fill="#292927"/>)}
+      <rect x="28" y="61" width="124" height="50" rx="2" fill="#292a28"/>
+      {[67, 74, 81, 88, 95, 102].map(y => <path key={y} d={`M31 ${y}h118`} stroke="#555348" strokeWidth="1" opacity=".6"/>)}
+      <path d="M70 23v-7h40v7" stroke={color} strokeWidth="3" fill="none"/>
+      <text x="90" y="92" textAnchor="middle" fill="#e7ddc6" fontSize="12" fontFamily="Georgia,serif" fontStyle="italic">{equipment?.manufacturer}</text>
+    </> : <>
+      <rect x="48" y="10" width="84" height="124" rx="9" fill="#101213" opacity=".35" transform="translate(3 4)"/>
+      <rect x="46" y="8" width="88" height="124" rx="8" fill={color}/>
+      <rect x="51" y="13" width="78" height="114" rx="5" fill="none" stroke="#fff" strokeOpacity=".18"/>
+      <rect x="39" y="67" width="7" height="15" rx="2" fill="#86857d"/><rect x="134" y="67" width="7" height="15" rx="2" fill="#86857d"/>
+      {[66, 90, 114].map((x, i) => <g key={x}><circle cx={x} cy="34" r="9" fill="#222729"/><path d={`M${x} 28v4`} stroke="#f5ead1" strokeWidth="1.5" transform={`rotate(${i * 45 - 30} ${x} 34)`}/></g>)}
+      <text x="90" y="60" textAnchor="middle" fill="#172220" fontSize="8" fontWeight="700" letterSpacing=".4">{equipment?.manufacturer?.slice(0, 19).toUpperCase() ?? 'RIG STUDIO'}</text>
+      <text x="90" y="75" textAnchor="middle" fill="#14201f" fontSize="9" fontWeight="700">{equipment?.name?.slice(0, 19) ?? 'EFFECT'}</text>
+      <circle cx="90" cy="89" r="2" fill="#eaf6d0"/><circle cx="90" cy="110" r="9" fill="#cac6b5" stroke="#f0eddf" strokeWidth="2"/><circle cx="90" cy="110" r="5" fill="#999b91"/>
+    </>}
+  </svg>;
+}
+function Modal({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
+  const container = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const focusable = () => Array.from(container.current?.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex="0"]') ?? []).filter(el => !el.hasAttribute('disabled'));
+    focusable()[0]?.focus();
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeRef.current();
+      if (event.key === 'Tab') {
+        const items = focusable(); const first = items[0]; const last = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+        if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      }
+    };
+    document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('keydown', key); previous?.focus(); };
+  }, []);
+  return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <section ref={container} className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <header><h2>{title}</h2><button className="icon-button" aria-label="Fermer" onClick={onClose}><Icon name="close"/></button></header>{children}
+    </section>
+  </div>;
+}
+
+export default function App() {
+  const [data, setData] = useState<Bootstrap | null>(null);
+  const [view, setView] = useState<View>('rigs');
+  const [rig, setRig] = useState<Rig>(() => newRig());
+  const [dirty, setDirty] = useState(false);
+  const [activeBlock, setActiveBlock] = useState<string | null>(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [query, setQuery] = useState('');
+  const [gearQuery, setGearQuery] = useState('');
+  const [category, setCategory] = useState('Tous');
+  const [catalogScope, setCatalogScope] = useState('references');
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [idea, setIdea] = useState('');
+  const [ideaKind, setIdeaKind] = useState<IdeaKind>('sound');
+  const [designTarget, setDesignTarget] = useState<DesignTarget>('reference');
+  const [toneUrl, setToneUrl] = useState('');
+  const [resourceEdit, setResourceEdit] = useState<ToneResource | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [target, setTarget] = useState<Target>('valeton');
+  const [targetSlot, setTargetSlot] = useState('');
+  const [targetName, setTargetName] = useState('');
+  const [deviceFormat, setDeviceFormat] = useState<'native' | 'transfer'>('native');
+  const [headrushPreview, setHeadrushPreview] = useState<(HeadRushPreview & { rig: Rig }) | null>(null);
+  const [headrushConfirmed, setHeadrushConfirmed] = useState(false);
+  const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => void } | null>(null);
+  const equipment = data?.equipment.length ? data.equipment : REFERENCE_CATALOG;
+  const selectedBlock = rig.blocks.find(block => block.id === activeBlock);
+  const selectedEquipment = equipment.find(item => item.id === selectedBlock?.equipmentId);
+  const resourceDirty = !!resourceEdit && JSON.stringify(resourceEdit) !== JSON.stringify(data?.resources.find(item => item.id === resourceEdit.id));
+
+  useEffect(() => { void load(); }, []);
+  useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources]);
+  useEffect(() => {
+    if (!dirty && !resourceDirty) return;
+    const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', prevent); return () => window.removeEventListener('beforeunload', prevent);
+  }, [dirty, resourceDirty]);
+  async function load() {
+    setBusy('Ouverture de la bibliothèque'); setError('');
+    try { const value = await client.bootstrap(); setData(value); }
+    catch (cause) { setError(message(cause)); }
+    finally { setBusy(''); }
+  }
+  async function run<T,>(label: string, action: () => Promise<T>, complete?: (result: T) => void): Promise<void> {
+    setBusy(label); setError(''); setNotice('');
+    try { const result = await action(); complete?.(result); }
+    catch (cause) { setError(message(cause)); }
+    finally { setBusy(''); }
+  }
+  function updateRig(patch: Partial<Rig>) {
+    setRig(previous => ({ ...previous, ...patch })); setDirty(true);
+    if (patch.blocks?.length && patch.blocks.every(block => block.equipmentId.startsWith('headrush:'))) setDesignTarget('headrush');
+    else if (rig.native || (patch.blocks?.length && patch.blocks.every(block => block.equipmentId.startsWith('valeton:')))) setDesignTarget('valeton');
+  }
+  function invalidateHeadRushPreview() { setHeadrushPreview(null); setHeadrushConfirmed(false); }
+  function prepareHeadRush() {
+    invalidateHeadRushPreview();
+    const submittedRig = { ...structuredClone(rig), name: targetName.trim() };
+    void run('Préparation de l’envoi au Core', () => client.previewHeadrush(submittedRig), preview => {
+      setHeadrushPreview({ ...preview, rig: submittedRig });
+      setNotice('Aperçu prêt. Vérifiez les détails avant d’autoriser la création sur le Core.');
+    });
+  }
+  function applyHeadRush() {
+    if (!headrushPreview || !headrushConfirmed) return;
+    if (!headrushOperation(headrushPreview.preview)) { setError('Opération HeadRush inconnue. Refaire un aperçu avant de continuer.'); return; }
+    if (Date.parse(headrushPreview.expiresAt) <= Date.now()) {
+      invalidateHeadRushPreview(); setError('Cet aperçu a expiré. Préparez un nouvel envoi.'); return;
+    }
+    const preview = headrushPreview;
+    invalidateHeadRushPreview();
+    void run('Création du rig sur le HeadRush Core', () => client.applyHeadrush(preview.rig, preview.previewId), result => {
+      if (result.ok !== true) {
+        setError(`Résultat HeadRush non confirmé. Vérifiez l’appareil avant une nouvelle tentative. ${result.message ?? ''} ${(result.notes ?? []).join(' ')}`);
+        return;
+      }
+      setNotice(`HeadRush : ${result.rigName ?? preview.rig.name} · ${result.mode ?? 'opération terminée'} · ${result.verified ?? 0} paramètres vérifiés · enregistrement ${result.saved ? 'confirmé' : 'non effectué'}. ${(result.notes ?? []).join(' ')}`);
+    });
+  }
+  function updateBlock(id: string, patch: Partial<Block>) { updateRig({ blocks: rig.blocks.map(block => block.id === id ? { ...block, ...patch } : block) }); }
+  function loadRig(value: Rig, unsaved = false) {
+    setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
+    setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
+    setDesignTarget(value.native || (value.blocks.length && value.blocks.every(block => block.equipmentId.startsWith('valeton:'))) ? 'valeton' : value.blocks.length && value.blocks.every(block => block.equipmentId.startsWith('headrush:')) ? 'headrush' : 'reference');
+  }
+  function guard(action: () => void) {
+    if (dirty) setConfirm({ title: 'Modifications non enregistrées', text: 'Continuer abandonnera les modifications du rig ouvert. Enregistrez-le pour les conserver.', action });
+    else action();
+  }
+  function addEquipment(item: Equipment) {
+    const block = makeBlock(item); updateRig({ blocks: [...rig.blocks, block] }); setActiveBlock(block.id); setCatalogOpen(false); setView('rigs');
+  }
+  function moveBlock(id: string, delta: number) {
+    const blocks = [...rig.blocks]; const index = blocks.findIndex(block => block.id === id); const next = index + delta;
+    if (next < 0 || next >= blocks.length) return;
+    [blocks[index], blocks[next]] = [blocks[next], blocks[index]]; updateRig({ blocks });
+  }
+  function removeBlock(id: string) { updateRig({ blocks: rig.blocks.filter(block => block.id !== id) }); if (id === activeBlock) setActiveBlock(null); }
+  function save() {
+    if (!rig.name.trim()) { setError('Donnez un nom au rig avant de l’enregistrer.'); return; }
+    void run('Enregistrement', () => client.saveRig(rig), saved => {
+      setRig(saved); setDirty(false); setData(previous => previous ? { ...previous, rigs: [saved, ...previous.rigs.filter(item => item.id !== saved.id)] } : previous);
+      setNotice(`« ${saved.name} » enregistré · révision ${saved.revision}`);
+    });
+  }
+  function importRig() { guard(() => void run('Import du rig', async () => {
+    const value = await client.importRig();
+    if (value) setData(await client.bootstrap());
+    return value;
+  }, value => { if (value) { loadRig(value); setNotice('Rig importé dans la bibliothèque. Ses réglages sont prêts à éditer.'); } })); }
+  function importValetonDonors() {
+    invalidateHeadRushPreview();
+    void run('Import des presets sources GP-150', async () => {
+      const result = await client.importValetonDonors();
+      if (result) setData(await client.bootstrap());
+      return result;
+    }, result => { if (result) setNotice(`Sources GP-150 mises à jour : ${result.count} presets, ${result.modelIds.length} modèles disponibles.`); });
+  }
+  function importLegacyResources() {
+    invalidateHeadRushPreview();
+    void run('Import de l’inventaire Studio', async () => {
+      const result = await client.importLegacyResources();
+      if (result) setData(await client.bootstrap());
+      return result;
+    }, result => { if (result) setNotice(`${result.count} ressources de l’inventaire Studio importées.`); });
+  }
+  function donorControls() {
+    const donors = data?.valetonDonors;
+    return <section className="donor-panel">
+      <div className="donor-heading"><Icon name="layers" size={16}/><strong>Presets sources GP-150</strong></div>
+      <p><b>{donors?.count ?? 0}</b> presets · <b>{donors?.modelIds.length ?? 0}</b> modèles disponibles</p>
+      <p className="small-text muted">Ces PRST fournissent les blocs binaires nécessaires pour exporter un changement de modèle. Importez aussi un PRST d’origine comme rig à éditer.</p>
+      <button className="secondary full-width" disabled={!!busy} onClick={importValetonDonors}><Icon name="plus" size={15}/>Ajouter des presets sources</button>
+      {!!donors?.modelIds.length && <details className="metadata-details"><summary>Modèles disponibles pour l’export</summary><ul>{donors.modelIds.map(id => <li key={id}>{equipment.find(item => item.id === id)?.name ?? id}</li>)}</ul></details>}
+    </section>;
+  }
+  function generate() {
+    if (!idea.trim()) { setError('Décrivez le son, le genre ou indiquez le titre et l’artiste.'); return; }
+    if (designTarget === 'valeton' && !rig.native) { setError('Importez un PRST GP-150 d’origine avant de concevoir pour le Valeton.'); return; }
+    void run('Conception du rig par l’IA', () => client.generate(idea, ideaKind, rig, designTarget), value => { loadRig(value, true); setNotice('Proposition IA prête à éditer. Écoute et validation sur votre équipement restent nécessaires.'); });
+  }
+  function duplicate() { const value = { ...structuredClone(rig), id: crypto.randomUUID(), name: `${rig.name} — copie`, revision: 0, createdAt: new Date().toISOString() }; guard(() => loadRig(value, true)); }
+  function deleteRig(value: Rig) {
+    setConfirm({ title: 'Supprimer ce rig ?', text: `« ${value.name} » sera retiré de la bibliothèque.`, action: () => void run('Suppression', () => client.deleteRig(value.id), () => {
+      setData(previous => previous ? { ...previous, rigs: previous.rigs.filter(item => item.id !== value.id) } : previous);
+      if (rig.id === value.id) loadRig(newRig()); setNotice('Rig supprimé.');
+    }) });
+  }
+  function saveResource() {
+    if (!resourceEdit) return;
+    void run('Enregistrement de la ressource', () => client.saveResource(resourceEdit), value => {
+      setData(previous => previous ? { ...previous, resources: [value, ...previous.resources.filter(item => item.id !== value.id)] } : previous);
+      setResourceEdit(null); setNotice('Ressource et emplacements enregistrés.');
+    });
+  }
+  function closeResourceEditor() {
+    if (confirm) return;
+    if (resourceDirty) {
+      setConfirm({
+        title: 'Modifications de ressource non enregistrées',
+        text: 'Fermer cette fiche abandonnera les modifications de description et d’emplacements. La version enregistrée restera dans la bibliothèque.',
+        action: () => setResourceEdit(null),
+      });
+    } else setResourceEdit(null);
+  }
+  const filteredRigs = (data?.rigs ?? []).filter(value => `${value.name} ${value.description} ${value.tags.join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const scopedEquipment = equipment.filter(item => catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : !item.id.startsWith('valeton:') && !item.id.startsWith('headrush:')));
+  const filteredGear = scopedEquipment.filter(item => (category === 'Tous' || item.category === category) && `${item.name} ${item.manufacturer} ${item.description}`.toLocaleLowerCase().includes(gearQuery.toLocaleLowerCase()));
+
+  function GearBrowser({ modal = false }: { modal?: boolean }) {
+    return <div className={modal ? 'catalog-browser' : 'page-content'}>
+      {!modal && <div className="page-heading"><div><span className="eyebrow">LA PALETTE SONORE</span><h1>Équipements de référence</h1><p>Des circuits, des amplis et des textures pour construire votre son.</p></div><span className="count-tag">{equipment.length} références</span></div>}
+      <div className="catalog-tools"><label className="search"><Icon name="search"/><input aria-label="Chercher un équipement" placeholder="Rechercher une pédale, un ampli, une marque…" value={gearQuery} onChange={event => setGearQuery(event.target.value)}/></label><select aria-label="Catalogue cible" value={catalogScope} onChange={event => { setCatalogScope(event.target.value); setCategory('Tous'); }}><option value="references">Références musicales</option><option value="native">Modèles natifs GP-150</option><option value="headrush">Modèles natifs HeadRush</option><option value="all">Tous les modèles</option></select><select aria-label="Catégorie" value={category} onChange={event => setCategory(event.target.value)}>{['Tous', ...new Set(scopedEquipment.map(item => item.category))].map(item => <option key={item}>{item}</option>)}</select></div>
+      <p className="muted small-text">Dessins schématiques originaux. Références musicales : une équivalence avec un modèle d’appareil doit être vérifiée.</p>
+      <div className="gear-grid">{filteredGear.map(item => <article className="gear-card" key={item.id}>
+        <div className="gear-visual" style={{ '--gear-color': gearColor(item) } as React.CSSProperties}><PedalArt equipment={item}/><span>{item.category}</span></div>
+        <div className="gear-info"><span className="eyebrow">{item.manufacturer}</span><h3>{item.name}</h3><p>{item.description}</p><button className="secondary" disabled={!!busy} onClick={() => addEquipment(item)}><Icon name="plus" size={15}/>Ajouter au rig</button></div>
+      </article>)}</div>
+      {!filteredGear.length && <div className="empty-state"><Icon name="search" size={30}/><h3>Aucune référence trouvée</h3><p>Essayez une autre marque ou catégorie.</p></div>}
+    </div>;
+  }
+
+  if (!data) return <main className="startup"><div className="brand-symbol"><Icon name="sliders" size={32}/></div><h1>Rig<span>Studio</span></h1><p>Votre atelier de création sonore.</p>{busy ? <div className="loading"><span className="spinner"/>{busy}</div> : <><p className="error-panel">{error}</p><button className="primary" onClick={() => void load()}><Icon name="refresh"/>Réessayer</button><button className="text-button" onClick={() => { client.enableDemo(); void load(); }}>Explorer une démonstration locale</button><p className="muted small-text">Démonstration : données dans ce navigateur uniquement, sans IA ni export vers les appareils.</p></>}</main>;
+
+  return <fieldset className="app-controls" disabled={!!busy}><div className="app-shell">
+    <aside className="sidebar">
+      <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('rigs'); }}><span className="brand-symbol"><Icon name="sliders" size={23}/></span><span>Rig<span className="brand-light">Studio</span><small>YOUR SOUND, DESIGNED.</small></span></a>
+      <button className="primary new-rig" disabled={!!busy} onClick={() => guard(() => { loadRig(newRig()); setDirty(true); })}><Icon name="plus"/>Nouveau rig</button>
+      <span className="nav-label">ATELIER</span>
+      <nav aria-label="Navigation principale">{([['rigs', 'grid', 'Mes rigs'], ['equipment', 'sliders', 'Équipements'], ['resources', 'layers', 'NAM & IR'], ['devices', 'device', 'Mes appareils']] as const).map(([id, icon, label]) => <button key={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{label}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
+      <div className="sidebar-divider"/>
+      <div className="library-label"><span className="nav-label">BIBLIOTHÈQUE</span><button className="icon-button" title="Actualiser la bibliothèque" aria-label="Actualiser la bibliothèque" disabled={!!busy} onClick={() => void load()}><Icon name="refresh" size={14}/></button></div>
+      <label className="search compact"><Icon name="search" size={15}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Retrouver un rig…" aria-label="Chercher dans mes rigs"/></label>
+      <div className="rig-list">{filteredRigs.map(value => <button className={`rig-list-item ${value.id === rig.id ? 'selected' : ''}`} key={value.id} onClick={() => guard(() => loadRig(value))}><span className="mini-wave"><Icon name="music" size={15}/></span><span><strong>{value.name}</strong><small>{value.blocks.length} blocs · {new Date(value.updatedAt).toLocaleDateString('fr-FR')}</small></span></button>)}{!filteredRigs.length && <p className="sidebar-empty">{query ? 'Aucun rig trouvé.' : 'Vos créations apparaîtront ici.'}</p>}</div>
+      <div className="sidebar-bottom"><span className="status-dot"/><div><strong>{client.isDemo() ? 'Démonstration navigateur' : 'Bibliothèque locale'}</strong><small>{client.isDemo() ? 'Stockage navigateur uniquement' : 'Rigs et ressources sur cet ordinateur'}</small></div></div>
+    </aside>
+    <main className="main">
+      <header className="topbar"><div><span className="breadcrumb">Votre atelier</span><span className="slash">/</span><strong>{({ rigs: 'Conception de rig', equipment: 'Équipements', resources: 'NAM & IR', devices: 'Appareils' })[view]}</strong></div><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? `IA · ${data.ai.provider}` : 'IA non configurée'}</span></header>
+      {client.isDemo() && <div className="demo-banner">Mode démonstration explicite · aucune synchronisation avec la base de l’application.</div>}
+      {(error || notice || busy) && <div className={`notification ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{busy ? <><span className="spinner"/>{busy}…</> : <><Icon name={error ? 'close' : 'check'} size={17}/><span>{error || notice}</span><button className="icon-button" aria-label="Fermer le message" onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></>}</div>}
+      {view === 'rigs' && <div className="editor-page">
+        <label className="mobile-library field">Ouvrir un rig enregistré<select value={data.rigs.some(value => value.id === rig.id) ? rig.id : ''} onChange={event => { const value = data.rigs.find(item => item.id === event.target.value); if (value) guard(() => loadRig(value)); }}><option value="">Sélectionner dans la bibliothèque…</option>{data.rigs.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
+        <div className="page-heading"><div><span className="eyebrow">DU SON QUE VOUS IMAGINEZ AU RIG QUE VOUS JOUEZ</span><h1>Façonnez votre son<span className="accent">.</span></h1><p>Décrivez une intention. Composez la chaîne. Affinez chaque détail.</p></div><button className="secondary" onClick={importRig} disabled={!!busy}><Icon name="download"/>Importer JSON / PRST</button></div>
+        <section className="idea-panel" aria-label="Conception par intelligence artificielle"><div className="idea-heading"><span className="spark-box"><Icon name="spark"/></span><div><h2>Tout commence par une idée</h2><p>Un grain, une ambiance, une chanson. Votre point de départ.</p></div><span className="small-tag">ASSISTANT IA</span></div>
+          <div className="idea-controls"><div className="segmented" aria-label="Type de demande">{([['sound', 'Un son'], ['genre', 'Un genre'], ['song', 'Une chanson']] as const).map(([kind, label]) => <button key={kind} className={ideaKind === kind ? 'active' : ''} onClick={() => setIdeaKind(kind)}>{label}</button>)}</div><label className="design-target">Concevoir pour<select value={designTarget} onChange={event => setDesignTarget(event.target.value as DesignTarget)}><option value="reference">Références musicales</option><option value="headrush">HeadRush Core</option><option value="valeton">Valeton GP-150</option></select></label></div>
+          <label className="sr-only" htmlFor="sound-description">Description du son à créer</label><textarea id="sound-description" value={idea} onChange={event => setIdea(event.target.value)} placeholder={ideaKind === 'song' ? 'Titre et artiste, partie du morceau, guitare utilisée…' : ideaKind === 'genre' ? 'Un blues texan expressif, un post-rock aérien, un funk sec…' : 'Un son clair chaud et ample, un léger chorus, des répétitions discrètes. Guitare avec simples bobinages…'} rows={3}/>
+          <div className="idea-footer"><span><span className="tiny-dot"/>{rig.blocks.length ? 'Affiner le rig ouvert avec votre description' : 'Équipements réels et réglages proposés par l’IA'}</span><button className="primary" onClick={generate} disabled={!!busy || !data.ai.configured || !idea.trim() || (designTarget === 'valeton' && !rig.native)}><Icon name="spark"/>Concevoir le rig<Icon name="arrow" size={16}/></button></div>
+          {designTarget === 'valeton' && !rig.native && <div className="source-required"><p>Importez un PRST GP-150 d’origine pour fournir la structure du nouveau rig. Les presets sources supplémentaires permettent de changer les modèles.</p><button className="secondary" disabled={!!busy} onClick={importRig}><Icon name="download" size={15}/>Importer un PRST</button></div>}
+          {!data.ai.configured && <p className="small-text muted">La génération utilise la configuration IA locale du Studio lorsqu’elle est disponible.</p>}
+        </section>
+        <section className="rig-workbench" aria-label="Éditeur de rig"><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">Nom du rig</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? 'Modifications non enregistrées' : rig.revision ? `Enregistré · r${rig.revision}` : 'Brouillon'}</span></div><div className="toolbar"><button className="icon-button" title="Dupliquer le rig" aria-label="Dupliquer le rig" onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => { setExportOpen(true); setTargetName(rig.name); setTargetSlot(rig.native ? String(rig.native.slot) : ''); }}><Icon name="download"/>Exporter</button><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>Enregistrer</button></div></div>
+          <div className="chain-heading"><span className="eyebrow">CHAÎNE DU SIGNAL</span><span>{rig.blocks.length} blocs · {rig.blocks.filter(block => block.enabled).length} actifs</span></div>
+          <div className="signal-chain"><span className="signal-end"><span className="jack-dot"/>IN</span>{rig.blocks.map((block, index) => { const gear = equipment.find(item => item.id === block.equipmentId); return <div className="chain-piece" key={block.id}><button className={`block-card ${activeBlock === block.id ? 'selected' : ''} ${block.enabled ? '' : 'bypassed'}`} onClick={() => setActiveBlock(block.id)} style={{ '--gear-color': gearColor(gear) } as React.CSSProperties}><div className="block-top"><span>{String(index + 1).padStart(2, '0')}</span><span className={`led ${block.enabled ? 'on' : ''}`}/></div><PedalArt equipment={gear} small/><strong>{block.name}</strong><small>{gear?.category ?? 'Modèle importé'}</small></button><span className="connector"/></div>; })}<button className="add-block" onClick={() => setCatalogOpen(true)}><Icon name="plus" size={26}/><span>Ajouter un effet</span></button><span className="signal-end">OUT<span className="jack-dot"/></span></div>
+          {!rig.blocks.length && <div className="chain-hint">Votre chaîne commence ici. Ajoutez un équipement ou laissez l’IA proposer un rig.</div>}
+          <div className="workbench-detail"><section className="block-settings">{selectedBlock ? <>
+            <div className="section-heading"><div><span className="eyebrow">{selectedEquipment?.manufacturer ?? 'PARAMÈTRES IMPORTÉS'}</span><h2>{selectedBlock.name}</h2></div><div className="toolbar"><label className="toggle-label"><input type="checkbox" checked={selectedBlock.enabled} onChange={event => updateBlock(selectedBlock.id, { enabled: event.target.checked })}/><span className="toggle"/>{selectedBlock.enabled ? 'Actif' : 'Bypass'}</label><button className="icon-button" disabled={rig.blocks[0]?.id === selectedBlock.id} title="Déplacer avant" aria-label="Déplacer avant" onClick={() => moveBlock(selectedBlock.id, -1)}><Icon name="up"/></button><button className="icon-button" disabled={rig.blocks.at(-1)?.id === selectedBlock.id} title="Déplacer après" aria-label="Déplacer après" onClick={() => moveBlock(selectedBlock.id, 1)}><Icon name="down"/></button><button className="icon-button danger" title="Retirer le bloc" aria-label="Retirer le bloc" onClick={() => removeBlock(selectedBlock.id)}><Icon name="trash"/></button></div></div>
+            <p className="muted small-text">{selectedEquipment?.description ?? 'Les paramètres natifs sont conservés avec le rig.'}</p>
+            {selectedBlock.equipmentId.startsWith('valeton:') && <label className="field resource-select">Modèle natif de ce bloc<select value={selectedBlock.equipmentId} onChange={event => {
+              const replacement = equipment.find(item => item.id === event.target.value);
+              if (replacement) updateBlock(selectedBlock.id, { equipmentId: replacement.id, name: replacement.name, settings: makeBlock(replacement).settings, resourceId: undefined });
+            }}>{equipment.filter(item => item.id.startsWith(`valeton:${selectedBlock.equipmentId.split(':')[1]}:`)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+            <div className="parameter-grid">{(selectedEquipment?.parameters ?? Object.entries(selectedBlock.settings).map(([key, value]): Parameter => ({ key, label: key, default: value }))).map(parameter => {
+              if (/^(valeton|headrush):/.test(selectedBlock.equipmentId) && !Object.hasOwn(selectedBlock.settings, parameter.key)) {
+                return <div className="parameter native-omitted" key={parameter.key}><span>{parameter.label}</span><small>{selectedBlock.equipmentId.startsWith('valeton:') ? 'Valeur native conservée · lecture non qualifiée' : 'Valeur non renseignée · conservée par l’appareil'}</small>{selectedBlock.equipmentId.startsWith('headrush:') && <button className="text-button" onClick={() => updateBlock(selectedBlock.id, { settings: { ...selectedBlock.settings, [parameter.key]: parameter.default } })}>Définir explicitement : {String(parameter.default)} {parameter.unit}</button>}</div>;
+              }
+              return <ParameterInput key={parameter.key} parameter={parameter} value={selectedBlock.settings[parameter.key] ?? parameter.default} onChange={value => updateBlock(selectedBlock.id, { settings: { ...selectedBlock.settings, [parameter.key]: value } })}/>;
+            })}</div>
+            <label className="field resource-select">Ressource NAM / IR associée<select value={selectedBlock.resourceId ?? ''} onChange={event => updateBlock(selectedBlock.id, { resourceId: event.target.value || undefined })}><option value="">Aucune ressource externe</option>{data.resources.map(resource => <option key={resource.id} value={resource.id}>{resource.kind.toUpperCase()} · {resource.name}</option>)}</select></label>{selectedBlock.resourceId && <p className="small-text muted">Emplacements par appareil conservés dans NAM & IR. Vérifiez la nature de la capture avant d’ajouter un baffle.</p>}
+          </> : <div className="settings-empty"><Icon name="sliders" size={28}/><h3>Chaque détail compte</h3><p>Sélectionnez un bloc pour régler ses paramètres, le déplacer ou lui associer un NAM / IR.</p></div>}</section>
+          <aside className="rig-notes"><div className="section-heading"><h3>Intentions & notes</h3><Icon name="music" size={17}/></div><label className="field">Description<textarea rows={3} value={rig.description} onChange={event => updateRig({ description: event.target.value })} placeholder="Caractère, dynamique, guitare, contexte…"/></label><label className="field">Étiquettes<input value={rig.tags.join(', ')} onChange={event => updateRig({ tags: event.target.value.split(',').map(tag => tag.trim()) })} onBlur={() => updateRig({ tags: rig.tags.filter(Boolean) })} placeholder="Blues, lead, Stratocaster"/></label><label className="field">Notes de jeu & de réglage<textarea rows={4} value={rig.notes} onChange={event => updateRig({ notes: event.target.value })} placeholder="Attaque, volume guitare, points à vérifier à l’écoute…"/></label>{rig.native && <p className="native-badge"><Icon name="device" size={15}/>Source PRST GP-150 · slot {rig.native.slot}</p>}{rig.revision > 0 && <button className="text-button danger" disabled={!!busy} onClick={() => deleteRig(rig)}><Icon name="trash" size={14}/>Supprimer de la bibliothèque</button>}</aside></div>
+        </section><footer className="editor-foot"><span>Concevoir · Éditer · Jouer</span><span>Les réglages sont un point de départ musical, à ajuster à votre guitare et votre écoute.</span></footer>
+      </div>}
+      {view === 'equipment' && GearBrowser({})}
+      {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">VOTRE COLLECTION SONORE</span><h1>NAM & réponses impulsionnelles</h1><p>Une ressource, plusieurs appareils. Gardez ses références et ses emplacements.</p></div><span className="count-tag">{data.resources.length} ressources</span></div>
+        <form className="tone-import" onSubmit={event => { event.preventDefault(); void run('Lecture des métadonnées TONE3000', () => client.importTone(toneUrl), resource => { setData(previous => previous ? { ...previous, resources: [resource, ...previous.resources.filter(item => item.id !== resource.id)] } : previous); setResourceEdit(structuredClone(resource)); setToneUrl(''); }); }}><div className="spark-box"><Icon name="link"/></div><label className="field"><span>Ajouter depuis TONE3000</span><input type="url" required value={toneUrl} onChange={event => setToneUrl(event.target.value)} placeholder="https://www.tone3000.com/tones/soldano-slo100-90311"/></label><button className="primary" disabled={!!busy || !toneUrl.trim()} type="submit"><Icon name="plus"/>Importer la fiche</button></form>
+        <p className="muted small-text">RigStudio conserve les métadonnées. Téléchargez puis installez vous-même les fichiers dans vos appareils et renseignez ici leur slot ou nom exact.</p>
+        <button className="secondary legacy-import" disabled={!!busy} onClick={importLegacyResources}><Icon name="download" size={15}/>Importer un inventaire Studio</button>
+        <div className="resource-grid">{data.resources.map(resource => <article className="resource-card" key={resource.id}>
+          <div className="resource-card-top"><span className={`resource-type ${resource.kind}`}>{resource.kind.toUpperCase()}</span><span className="muted small-text">{resource.creator || (resource.url ? 'Créateur non renseigné' : 'Inventaire local Studio')}</span></div>
+          <h2>{resource.name}</h2><p>{resource.description || 'Complétez les informations de cette ressource.'}</p>
+          <div className="binding-chips">{resource.bindings.map(binding => <span key={binding.target} className={binding.confirmed ? 'confirmed' : ''}>{TARGET_LABELS[binding.target]} · {binding.slot !== undefined ? `slot ${binding.slot}` : binding.fileName || 'à renseigner'}{binding.confirmed && ' ✓'}</span>)}{!resource.bindings.length && <span>Emplacement à renseigner</span>}</div>
+          <div className="resource-actions"><button className="secondary" onClick={() => setResourceEdit(structuredClone(resource))}><Icon name="sliders" size={15}/>Fiche & emplacements</button>{resource.url && <button className="icon-button" title="Ouvrir TONE3000" aria-label={`Ouvrir ${resource.name} sur TONE3000`} onClick={() => void run('Ouverture', () => client.openExternal(resource.url))}><Icon name="link"/></button>}</div>
+        </article>)}</div>{!data.resources.length && <div className="empty-state"><Icon name="layers" size={38}/><h2>Des captures à retrouver, pas à rechercher</h2><p>Collez une URL TONE3000 ou importez un inventaire Studio pour retrouver vos NAM / IR.</p></div>}
+      </div>}
+      {view === 'devices' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">UNE CONCEPTION, PLUSIEURS DESTINATIONS</span><h1>Mes appareils</h1><p>Chaque cible garde ses possibilités de lecture, d’export et de transfert.</p></div><button className="secondary" disabled={!!busy} onClick={() => void run('Vérification des appareils', () => client.probeDevices(), capabilities => setData(previous => previous ? { ...previous, capabilities } : previous))}><Icon name="refresh"/>Actualiser</button></div>
+        <div className="device-grid">{(['tone3000', 'headrush', 'valeton'] as Target[]).map(id => {
+          const capability = data.capabilities.find(item => item.id === id);
+          return <article className="device-card" key={id}>
+            <div className="device-illustration"><Icon name={id === 'tone3000' ? 'sliders' : 'device'} size={66}/><span>{id === 'tone3000' ? 'PLUGIN' : id === 'headrush' ? 'CORE' : 'GP-150'}</span></div>
+            <span className="eyebrow">{capability?.status ?? 'Non vérifié'}</span><h2>{TARGET_LABELS[id]}</h2><p>{capability?.detail ?? 'Disponibilité à vérifier sur cet ordinateur.'}</p>
+            <div className="capabilities"><span>Lecture <b>{capability?.read ? 'Disponible' : 'Non disponible'}</b></span><span>Export fichier <b>{capability?.export ? 'Disponible' : 'Non disponible'}</b></span><span>Écriture directe <b>{capability?.write ? 'Disponible' : 'Non disponible'}</b></span></div>
+            <button className="secondary" onClick={() => { setTarget(id); setTargetName(rig.name); setTargetSlot(rig.native ? String(rig.native.slot) : ''); setExportOpen(true); }}>Préparer le rig ouvert<Icon name="arrow" size={16}/></button>
+            {id === 'valeton' && donorControls()}
+          </article>;
+        })}</div><p className="muted">Une référence d’équipement décrit un son. Sa conversion nécessite un modèle et des paramètres compatibles avec la cible.</p></div>}
+    </main>
+    {catalogOpen && <Modal title="Ajouter un équipement" wide onClose={() => setCatalogOpen(false)}>{GearBrowser({ modal: true })}</Modal>}
+    {exportOpen && <Modal title="Exporter votre rig" onClose={() => { invalidateHeadRushPreview(); setExportOpen(false); }}>
+      <div className="modal-body">
+        <p className="muted">« {rig.name} » · {rig.blocks.length} blocs. L’export utilise les réglages actuellement ouverts{dirty ? ', même non enregistrés' : ''}.</p>
+        <div className="export-options">
+          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export PDF', () => client.exportPdf(rig), result => { if (result) setNotice(`PDF exporté : ${result.path}`); }); }}><Icon name="download"/><span><strong>Fiche PDF</strong><small>Description, chaîne et tous les réglages</small></span><Icon name="arrow"/></button>
+          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export JSON', () => client.exportJson(rig), result => { if (result) setNotice(`Rig exporté : ${result.path}`); }); }}><Icon name="layers"/><span><strong>RigStudio JSON</strong><small>Fichier éditable et réimportable</small></span><Icon name="arrow"/></button>
+        </div>
+        <div className="divider"/><h3>Préparer pour un appareil</h3>
+        <label className="field">Destination<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); }}>{Object.entries(TARGET_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+        {target !== 'tone3000' && <label className="field">Format de préparation<select value={deviceFormat} onChange={event => { invalidateHeadRushPreview(); setDeviceFormat(event.target.value as 'native' | 'transfer'); }}><option value="native">Fichier natif — modèles compatibles requis</option><option value="transfer">Fiche de transfert manuel — tous les rigs</option></select></label>}
+        <label className="field">Nom du rig exporté<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={120}/></label>
+        {target === 'valeton' && deviceFormat === 'native' && <label className="field">Slot de preset GP-150 (0 à 199)<input type="number" min="0" max="199" step="1" placeholder="Conserver le slot source" value={targetSlot} onChange={event => setTargetSlot(event.target.value)}/><small>Slot du preset, distinct des emplacements NAM et IR.</small></label>}
+        {target === 'valeton' && deviceFormat === 'native' && donorControls()}
+        <p className="info-panel">{data.capabilities.find(item => item.id === target)?.detail ?? 'Un fichier natif est produit lorsque la conversion est établie. Sinon, une fiche de transfert explicite les réglages à reporter.'}</p>
+        <button className="primary full-width" disabled={!!busy || !targetName.trim() || (target === 'valeton' && deviceFormat === 'native' && targetSlot !== '' && (!Number.isInteger(Number(targetSlot)) || Number(targetSlot) < 0 || Number(targetSlot) > 199))} onClick={() => {
+          invalidateHeadRushPreview();
+          void run('Préparation de l’export appareil', () => client.exportDevice({ ...rig, name: targetName.trim() }, target, { format: deviceFormat, name: targetName.trim(), ...(target === 'valeton' && deviceFormat === 'native' && targetSlot !== '' ? { slot: Number(targetSlot) } : {}) }), result => setNotice(`${result.message}${result.path ? ` · ${result.path}` : ''}`));
+        }}><Icon name="download"/>Préparer le fichier</button>
+        <p className="small-text muted">Cette préparation de fichier ne transfère rien vers l’appareil. Les ressources NAM / IR doivent être installées et leurs emplacements déclarés.</p>
+        {target === 'headrush' && <section className="headrush-live">
+          <div className="divider"/><h3>Créer sur le HeadRush Core</h3>
+          <p className="small-text muted">Préparez un aperçu des blocs, des paramètres et des fichiers à utiliser. La création sur l’appareil nécessite ensuite votre confirmation.</p>
+          <button className="secondary full-width" disabled={!!busy || !targetName.trim()} onClick={prepareHeadRush}><Icon name="device"/>Préparer l’envoi au Core</button>
+          {headrushPreview && <div className="headrush-preview">
+            <div className="preview-heading"><strong>Aperçu · {headrushOperation(headrushPreview.preview) || 'Opération inconnue'} · {headrushPreview.rig.name}</strong><small>Valable jusqu’à {new Date(headrushPreview.expiresAt).toLocaleTimeString('fr-FR')}</small></div>
+            <ol>{headrushPreview.rig.blocks.map(block => <li key={block.id}><strong>{block.name}</strong><span>{block.enabled ? 'Actif' : 'Bypass'} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || 'Réglages par défaut'}</span></li>)}</ol>
+            <details className="metadata-details"><summary>Détails de la préparation HeadRush</summary><pre>{JSON.stringify(headrushPreview.preview, null, 2)}</pre></details>
+            <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview)} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>J’autorise cette opération : {headrushOperation(headrushPreview.preview) || 'opération inconnue'} du rig « {headrushPreview.rig.name} » sur le HeadRush Core connecté, avec les réglages de cet aperçu.</span></label>
+            <button className="primary full-width" disabled={!!busy || !headrushConfirmed || !headrushOperation(headrushPreview.preview)} onClick={applyHeadRush}><Icon name="device"/>{headrushOperation(headrushPreview.preview) === 'création' ? 'Créer sur le Core' : 'Appliquer sur le Core'}</button>
+            <p className="small-text muted">Ce bouton écrit réellement sur l’appareil. Toute modification du rig ou des emplacements nécessite un nouvel aperçu.</p>
+          </div>}
+        </section>}
+        {(error || notice || busy) && <div className={`modal-result ${error ? 'error' : ''}`} role="status">{busy || error || notice}</div>}
+      </div>
+    </Modal>}
+    {resourceEdit && <Modal title="Ressource & emplacements" wide onClose={closeResourceEditor}><div className="modal-body resource-editor"><div><span className="eyebrow">{resourceEdit.url ? 'FICHE TONE3000' : 'INVENTAIRE LOCAL STUDIO'}</span><label className="field">Nom<input value={resourceEdit.name} onChange={event => setResourceEdit({ ...resourceEdit, name: event.target.value })}/></label><label className="field">Type<select value={resourceEdit.kind} onChange={event => setResourceEdit({ ...resourceEdit, kind: event.target.value as ToneResource['kind'] })}><option value="unknown">À vérifier</option><option value="nam">Capture NAM</option><option value="ir">Réponse impulsionnelle IR</option></select></label><label className="field">Description<textarea rows={5} value={resourceEdit.description} onChange={event => setResourceEdit({ ...resourceEdit, description: event.target.value })}/></label><dl className="metadata-list"><dt>Créateur</dt><dd>{resourceEdit.creator || 'Non renseigné'}</dd><dt>Licence</dt><dd>{resourceEdit.license || 'Non renseignée'}</dd><dt>Collectée le</dt><dd>{new Date(resourceEdit.retrievedAt).toLocaleString('fr-FR')}</dd></dl>{resourceEdit.url && <button className="text-button" onClick={() => void run('Ouverture', () => client.openExternal(resourceEdit.url))}><Icon name="link" size={15}/>Consulter la source</button>}<details className="metadata-details"><summary>Métadonnées conservées</summary><pre>{JSON.stringify(resourceEdit.metadata, null, 2)}</pre></details></div><div><span className="eyebrow">INSTALLATION DÉCLARÉE PAR VOUS</span><p className="small-text muted">Téléchargez le fichier puis chargez-le dans chaque appareil. Indiquez l’emplacement réellement utilisé.</p>{(['valeton', 'headrush', 'tone3000'] as Target[]).map(id => {
+      const binding = resourceEdit.bindings.find(value => value.target === id);
+      const update = (patch: Partial<Binding>) => { const next: Binding = { target: id, confirmed: false, ...binding, ...patch }; setResourceEdit({ ...resourceEdit, bindings: [...resourceEdit.bindings.filter(value => value.target !== id), next] }); };
+      return <section className="binding-editor" key={id}><h3><Icon name="device" size={17}/>{TARGET_LABELS[id]}</h3><div className="binding-fields">{id === 'valeton' && <label className="field">Slot NAM / IR<input type="number" min="1" max="20" step="1" value={binding?.slot ?? ''} onChange={event => update({ slot: event.target.value === '' ? undefined : Number(event.target.value), confirmed: false })} placeholder="1 à 20"/></label>}<label className="field">{id === 'headrush' ? 'Chemin dans la bibliothèque HeadRush' : 'Nom exact du fichier'}<input value={binding?.fileName ?? ''} onChange={event => update({ fileName: event.target.value, confirmed: false })} placeholder={id === 'headrush' ? resourceEdit.kind === 'ir' ? 'Impulse Responses/User/MonBaffle.wav' : 'Neural Amp Modeler/User/MonAmpli.nam' : resourceEdit.kind === 'ir' ? 'MonBaffle.wav' : 'MonAmpli.nam'}/></label></div><label className="checkbox-line"><input type="checkbox" checked={binding?.confirmed ?? false} disabled={!binding || (id === 'valeton' ? binding.slot === undefined : !binding.fileName?.trim())} onChange={event => update({ confirmed: event.target.checked })}/>Installation vérifiée sur cet appareil</label>{binding && <button className="text-button danger" onClick={() => setResourceEdit({ ...resourceEdit, bindings: resourceEdit.bindings.filter(value => value.target !== id) })}>Retirer cet emplacement</button>}</section>;
+    })}</div><div className="resource-save"><p className="small-text muted">Les changements d’emplacements sont réutilisés par les futures conceptions de rig.</p><button className="primary" disabled={!!busy || !resourceEdit.name.trim() || resourceEdit.bindings.some(binding => binding.target === 'valeton' && binding.slot !== undefined && (!Number.isInteger(binding.slot) || binding.slot < 1 || binding.slot > 20))} onClick={saveResource}><Icon name="save"/>Enregistrer la fiche</button>{error && <p className="error-panel" role="alert">{error}</p>}</div></div></Modal>}
+    {confirm && <Modal title={confirm.title} onClose={() => setConfirm(null)}><div className="modal-body"><p>{confirm.text}</p><div className="modal-actions"><button className="secondary" onClick={() => setConfirm(null)}>Annuler</button><button className="primary" onClick={() => { const action = confirm.action; setConfirm(null); action(); }}>Continuer</button></div></div></Modal>}
+  </div></fieldset>;
+}
+
+function message(cause: unknown): string { return cause instanceof Error ? cause.message : String(cause); }
+function headrushOperation(preview: unknown): string {
+  if (!preview || typeof preview !== 'object' || !('mode' in preview)) return '';
+  return ({ create: 'création', update: 'mise à jour', unchanged: 'vérification sans changement', program_change: 'affectation de programme' } as Record<string, string>)[String(preview.mode)] ?? '';
+}
+function ParameterInput({ parameter, value, onChange }: { parameter: Parameter; value: number | string | boolean; onChange: (value: number | string | boolean) => void }) {
+  if (parameter.options) return <label className="parameter"><span>{parameter.label}</span><select value={String(value)} onChange={event => onChange(event.target.value)}>{parameter.options.map(option => <option key={option}>{option}</option>)}</select></label>;
+  if (typeof parameter.default === 'boolean') return <label className="parameter"><span>{parameter.label}</span><span className="checkbox-line"><input type="checkbox" checked={Boolean(value)} onChange={event => onChange(event.target.checked)}/>{value ? 'Activé' : 'Désactivé'}</span></label>;
+  if (typeof parameter.default === 'number') return <label className="parameter"><span>{parameter.label}<span className="parameter-value"><input aria-label={parameter.label} type="number" min={parameter.min} max={parameter.max} step={parameter.step ?? 'any'} value={Number(value)} onChange={event => { const number = event.target.valueAsNumber; if (Number.isFinite(number)) onChange(Math.max(parameter.min ?? -Infinity, Math.min(parameter.max ?? Infinity, number))); }}/><small>{parameter.unit}</small></span></span>{parameter.min !== undefined && parameter.max !== undefined && <input aria-label={`${parameter.label} curseur`} type="range" min={parameter.min} max={parameter.max} step={parameter.step ?? 0.1} value={Number(value)} onChange={event => onChange(event.target.valueAsNumber)}/>}</label>;
+  return <label className="parameter"><span>{parameter.label}</span><input value={String(value)} onChange={event => onChange(event.target.value)}/></label>;
+}
