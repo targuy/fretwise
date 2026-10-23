@@ -7,6 +7,8 @@ import type { Rig, Block, Equipment, Capability, ToneResource, Target } from '..
 import definitions from './valeton-catalog.json';
 import { headrushEquipment, exportHeadrushBinding } from './headrush.js';
 import { requestHeadrush } from './headrush-runtime.js';
+import { rigHtml } from './pdf.js';
+import { REFERENCE_CATALOG } from '../src/catalog.js';
 export { previewHeadrush, applyHeadrush } from './headrush.js';
 
 interface NativeParameter {
@@ -269,16 +271,19 @@ const safeName = (name: string): string => name.replace(/[^a-zA-Z0-9_-]/g, '_').
 
 /** Clearly labelled interchange document; it is never passed off as a native device preset. */
 export function transferSheet(rig: Rig, target: Target, resources: ToneResource[] = []): DeviceExport {
+  if (target === 'tone3000') return {
+    data: Buffer.from(rigHtml(rig, [...REFERENCE_CATALOG, ...localDeviceEquipment()], resources, 'tone3000')),
+    fileName: `${safeName(rig.name)}-tone3000-fiche.html`,
+    message: 'Fiche de réglages à lire et reproduire manuellement. Ce document ne s’importe pas dans TONE3000 ; enregistrer le vrai .t3kpreset depuis le plugin.',
+  };
   const resourcesUsed = rig.blocks.flatMap(block => {
     const resource = resources.find(r => r.id === block.resourceId);
     return resource ? [{ blockId: block.id, ...resource, bindings: resource.bindings.filter(b => b.target === target) }] : [];
   });
   const document = { schema: 'rigstudio.transfer.v1', target, nativePreset: false,
     message: 'Fiche de transfert manuel : réglages de référence, aucune équivalence native garantie.',
-    rig, resources: resourcesUsed, instructions: target === 'tone3000'
-      ? ['Télécharger les NAM/IR depuis leurs pages TONE3000.', 'Charger les fichiers dans le plugin, régler les blocs disponibles puis enregistrer depuis TONE3000.',
-        'Les fichiers natifs .t3kpreset contiennent une arborescence JUCE et les données de modèles. Cette fiche JSON ne les remplace pas.']
-      : ['Créer la chaîne dans l’éditeur du fabricant.', 'Adapter les réglages aux plages de l’appareil.', 'Charger les NAM/IR déclarés et vérifier leur identité.'],
+    rig, resources: resourcesUsed, instructions:
+      ['Créer la chaîne dans l’éditeur du fabricant.', 'Adapter les réglages aux plages de l’appareil.', 'Charger les NAM/IR déclarés et vérifier leur identité.'],
   };
   return { data: Buffer.from(JSON.stringify(document, null, 2)), fileName: `${safeName(rig.name)}-${target}-transfert.json`,
     message: 'Fiche de transfert créée. Aucun preset natif ni écriture sur appareil.' };
@@ -286,7 +291,8 @@ export function transferSheet(rig: Rig, target: Target, resources: ToneResource[
 
 export async function exportDevice(rig: Rig, target: Target, options: DeviceOptions = {}): Promise<DeviceExport> {
   if (!['headrush', 'valeton', 'tone3000'].includes(target)) throw new Error('Appareil inconnu.');
-  if (options.format === 'transfer' || target === 'tone3000') return transferSheet(rig, target, options.resources);
+  if (options.format === 'transfer') return transferSheet(rig, target, options.resources);
+  if (target === 'tone3000') throw new Error('Export natif .t3kpreset indisponible. Choisir la fiche PDF et enregistrer le preset depuis TONE3000. Sous Windows, les vrais presets se trouvent dans %APPDATA%\\TONE3000\\Presets. Un fichier JSON ou PDF ne peut pas y être importé.');
   if (target === 'headrush') return exportHeadrushBinding(rig, options.resources);
   let source: Buffer;
   if (options.sourcePath) source = await boundedRead(options.sourcePath);
@@ -335,6 +341,6 @@ export async function probeDevices(): Promise<Capability[]> {
           : `Connexion directe non établie. ${String(status.detail ?? 'Vérifiez l’adresse du Core et sa connexion au réseau.')} La fiche de transfert et la conception restent disponibles.` },
     { id: 'tone3000', name: 'Plugin TONE3000', read: false, write: false, export: true,
       status: tone ? `Installation détectée · ${count} preset(s) utilisateur` : 'Transfert manuel',
-      detail: 'Fiche de transfert NAM/IR et réglages. Format .t3kpreset documenté mais pas encore compilé par cet adaptateur. Sauvegarde native dans le plugin.' },
+      detail: 'Fiche PDF des NAM/IR et réglages à reproduire manuellement ; ce PDF ne s’importe pas dans le plugin. Enregistrer le vrai .t3kpreset depuis TONE3000. Windows : %APPDATA%\\TONE3000\\Presets.' },
   ];
 }

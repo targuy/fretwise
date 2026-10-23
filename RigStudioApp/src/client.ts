@@ -1,5 +1,6 @@
 import type { Bootstrap, Capability, DesignTarget, ExportResult, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
+import { applicationErrorMessage } from './rig-workflow';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -34,7 +35,10 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
     else throw new Error('Fonction disponible dans l’application installée ou le serveur local. La démonstration reste dans ce navigateur.');
     return result as T;
   }
-  if (window.rigStudio) return await window.rigStudio.call(action, payload) as T;
+  if (window.rigStudio) {
+    try { return await window.rigStudio.call(action, payload) as T; }
+    catch (cause) { throw new Error(applicationErrorMessage(cause)); }
+  }
   let response: Response;
   try {
     response = await fetch('/rpc', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, payload }) });
@@ -61,6 +65,7 @@ export const client = {
   exportPdf: (rig: Rig) => call<{ path: string } | null>('exportPdf', { rig }),
   exportJson: (rig: Rig) => call<{ path: string } | null>('exportJson', { rig }),
   importRig: () => call<Rig | null>('importRig'),
+  attachValetonSource: (rig: Rig, donorSha256?: string) => call<Rig | null>('attachValetonSource', { rig, donorSha256 }),
   importValetonDonors: () => call<ValetonDonors | null>('importValetonDonors'),
   importLegacyResources: () => call<{ count: number } | null>('importLegacyResources'),
   exportDevice: (rig: Rig, target: Target, options?: Record<string, unknown>) => call<ExportResult>('exportDevice', { rig, target, options }),

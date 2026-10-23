@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { client } from './client';
 import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
+import { adaptationDraft, inferDesignTarget, valetonExportIssue, withValetonSource } from './rig-workflow';
 import type { Binding, Block, Bootstrap, DesignTarget, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, Rig, Target, ToneResource } from './domain';
 
 type View = 'rigs' | 'equipment' | 'resources' | 'devices';
@@ -106,6 +107,7 @@ export default function App() {
   const [targetSlot, setTargetSlot] = useState('');
   const [targetName, setTargetName] = useState('');
   const [deviceFormat, setDeviceFormat] = useState<'native' | 'transfer'>('native');
+  const [sourceChoice, setSourceChoice] = useState('');
   const [headrushPreview, setHeadrushPreview] = useState<(HeadRushPreview & { rig: Rig }) | null>(null);
   const [headrushConfirmed, setHeadrushConfirmed] = useState(false);
   const [connectionDraft, setConnectionDraft] = useState<HeadRushConnection | null>(null);
@@ -116,6 +118,9 @@ export default function App() {
   const resourceDirty = !!resourceEdit && JSON.stringify(resourceEdit) !== JSON.stringify(data?.resources.find(item => item.id === resourceEdit.id));
   const connection = connectionDraft ?? data?.headrushConnection ?? { host: '', allowWrite: false, revision: 0 };
   const connectionDirty = !!connectionDraft && JSON.stringify(connectionDraft) !== JSON.stringify(data?.headrushConnection);
+  const valetonIssue = valetonExportIssue(rig);
+  const valetonNativeExport = target === 'valeton' && deviceFormat === 'native';
+  const validValetonName = /^[\x20-\x7e]{1,8}$/.test(targetName.trim());
 
   useEffect(() => { void load(); }, []);
   useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources, connectionDraft, data?.headrushConnection]);
@@ -138,8 +143,7 @@ export default function App() {
   }
   function updateRig(patch: Partial<Rig>) {
     setRig(previous => ({ ...previous, ...patch })); setDirty(true);
-    if (patch.blocks?.length && patch.blocks.every(block => block.equipmentId.startsWith('headrush:'))) setDesignTarget('headrush');
-    else if (rig.native || (patch.blocks?.length && patch.blocks.every(block => block.equipmentId.startsWith('valeton:')))) setDesignTarget('valeton');
+    if (patch.blocks) setDesignTarget(inferDesignTarget({ ...rig, ...patch }));
   }
   function invalidateHeadRushPreview() { setHeadrushPreview(null); setHeadrushConfirmed(false); }
   function updateConnection(patch: Partial<Pick<HeadRushConnection, 'host' | 'allowWrite'>>) {
@@ -210,7 +214,7 @@ export default function App() {
   function loadRig(value: Rig, unsaved = false) {
     setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
     setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
-    setDesignTarget(value.native || (value.blocks.length && value.blocks.every(block => block.equipmentId.startsWith('valeton:'))) ? 'valeton' : value.blocks.length && value.blocks.every(block => block.equipmentId.startsWith('headrush:')) ? 'headrush' : 'reference');
+    setDesignTarget(inferDesignTarget(value)); setSourceChoice('');
   }
   function guard(action: () => void) {
     if (dirty) setConfirm({ title: 'Modifications non enregistrées', text: 'Continuer abandonnera les modifications du rig ouvert. Enregistrez-le pour les conserver.', action });
@@ -245,6 +249,32 @@ export default function App() {
       return result;
     }, result => { if (result) setNotice(`Sources GP-150 mises à jour : ${result.count} presets, ${result.modelIds.length} modèles disponibles.`); });
   }
+  function attachSource(selection?: string) {
+    void run('Association du PRST source', async () => {
+      if (selection?.startsWith('rig:')) {
+        const source = data?.rigs.find(item => item.id === selection.slice(4));
+        if (!source) throw new Error('Rig source absent de la bibliothèque.');
+        return withValetonSource(rig, source);
+      }
+      return client.attachValetonSource(rig, selection?.startsWith('donor:') ? selection.slice(6) : undefined);
+    }, value => {
+      if (!value) return;
+      setRig(value); setDirty(true); setSourceChoice(''); setDesignTarget('valeton');
+      if (targetSlot === '') setTargetSlot(String(value.native!.slot));
+      setNotice('PRST source associé. La chaîne et ses réglages sont conservés. Enregistrez le rig pour conserver cette association.');
+    });
+  }
+  function sourceControls() {
+    const sources = data?.valetonDonors?.sources ?? [];
+    const library = data?.rigs.filter(value => value.native) ?? [];
+    return <section className="donor-panel">
+      <div className="donor-heading"><Icon name="device" size={16}/><strong>PRST source de ce rig</strong></div>
+      <p>{rig.native ? `Source associée · slot ${rig.native.slot} · empreinte ${rig.native.sha256.slice(0, 10)}` : 'Aucun PRST associé à ce rig.'}</p>
+      <p className="small-text muted">Le PRST fournit la structure du fichier. Son association conserve votre chaîne actuelle ; l’adaptation IA choisit ensuite les modèles GP-150.</p>
+      {!!(sources.length + library.length) && <><label className="field">Réutiliser un PRST déjà importé<select value={sourceChoice} onChange={event => setSourceChoice(event.target.value)}><option value="">Choisir une source…</option>{sources.length > 0 && <optgroup label="Banque de presets sources">{sources.map(source => <option key={source.sha256} value={`donor:${source.sha256}`}>{source.fileName} · slot {source.slot}</option>)}</optgroup>}{library.length > 0 && <optgroup label="Rigs de la bibliothèque">{library.map(source => <option key={source.id} value={`rig:${source.id}`}>{source.name} · slot {source.native!.slot}</option>)}</optgroup>}</select></label><button className="secondary full-width" disabled={!!busy || !sourceChoice} onClick={() => attachSource(sourceChoice)}>Associer ce PRST au rig</button></>}
+      <button className="secondary full-width" disabled={!!busy} onClick={() => attachSource()}><Icon name="download" size={15}/>{rig.native ? 'Choisir un autre PRST source…' : 'Choisir un fichier PRST source…'}</button>
+    </section>;
+  }
   function importLegacyResources() {
     invalidateHeadRushPreview();
     void run('Import de l’inventaire Studio', async () => {
@@ -256,9 +286,9 @@ export default function App() {
   function donorControls() {
     const donors = data?.valetonDonors;
     return <section className="donor-panel">
-      <div className="donor-heading"><Icon name="layers" size={16}/><strong>Presets sources GP-150</strong></div>
+      <div className="donor-heading"><Icon name="layers" size={16}/><strong>Banque de modèles GP-150</strong></div>
       <p><b>{donors?.count ?? 0}</b> presets · <b>{donors?.modelIds.length ?? 0}</b> modèles disponibles</p>
-      <p className="small-text muted">Ces PRST fournissent les blocs binaires nécessaires pour exporter un changement de modèle. Importez aussi un PRST d’origine comme rig à éditer.</p>
+      <p className="small-text muted">Ces PRST permettent de changer les modèles des blocs. Pour créer le fichier complet, associez aussi l’un de ces presets comme source du rig.</p>
       <button className="secondary full-width" disabled={!!busy} onClick={importValetonDonors}><Icon name="plus" size={15}/>Ajouter des presets sources</button>
       {!!donors?.modelIds.length && <details className="metadata-details"><summary>Modèles disponibles pour l’export</summary><ul>{donors.modelIds.map(id => <li key={id}>{equipment.find(item => item.id === id)?.name ?? id}</li>)}</ul></details>}
     </section>;
@@ -267,6 +297,23 @@ export default function App() {
     if (!idea.trim()) { setError('Décrivez le son, le genre ou indiquez le titre et l’artiste.'); return; }
     if (designTarget === 'valeton' && !rig.native) { setError('Importez un PRST GP-150 d’origine avant de concevoir pour le Valeton.'); return; }
     void run('Conception du rig par l’IA', () => client.generate(idea, ideaKind, rig, designTarget), value => { loadRig(value, true); setNotice('Proposition IA prête à éditer. Écoute et validation sur votre équipement restent nécessaires.'); });
+  }
+  function adaptForDevice(destination: 'headrush' | 'valeton') {
+    if (destination === 'valeton' && !rig.native) { setError('Associez d’abord un PRST source au rig.'); return; }
+    invalidateHeadRushPreview();
+    void run(`Adaptation d’une copie pour ${TARGET_LABELS[destination]}`, async () => {
+      let original = rig;
+      if (dirty || !rig.revision) {
+        original = await client.saveRig(rig);
+        setRig(original); setDirty(false);
+        setData(previous => previous ? { ...previous, rigs: [original, ...previous.rigs.filter(item => item.id !== original.id)] } : previous);
+      }
+      const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${idea || original.description || original.name}`;
+      return client.generate(description, original.kind, adaptationDraft(original), destination);
+    }, value => {
+      loadRig(value, true); setTarget(destination); setTargetName(value.name); setTargetSlot(value.native ? String(value.native.slot) : '');
+      setNotice(`Copie adaptée pour ${TARGET_LABELS[destination]}. Le rig d’origine est conservé dans la bibliothèque. Vérifiez la nouvelle chaîne avant l’export.`);
+    });
   }
   function duplicate() { const value = { ...structuredClone(rig), id: crypto.randomUUID(), name: `${rig.name} — copie`, revision: 0, createdAt: new Date().toISOString() }; guard(() => loadRig(value, true)); }
   function deleteRig(value: Rig) {
@@ -334,7 +381,7 @@ export default function App() {
           <div className="idea-controls"><div className="segmented" aria-label="Type de demande">{([['sound', 'Un son'], ['genre', 'Un genre'], ['song', 'Une chanson']] as const).map(([kind, label]) => <button key={kind} className={ideaKind === kind ? 'active' : ''} onClick={() => setIdeaKind(kind)}>{label}</button>)}</div><label className="design-target">Concevoir pour<select value={designTarget} onChange={event => setDesignTarget(event.target.value as DesignTarget)}><option value="reference">Références musicales</option><option value="headrush">HeadRush Core</option><option value="valeton">Valeton GP-150</option></select></label></div>
           <label className="sr-only" htmlFor="sound-description">Description du son à créer</label><textarea id="sound-description" value={idea} onChange={event => setIdea(event.target.value)} placeholder={ideaKind === 'song' ? 'Titre et artiste, partie du morceau, guitare utilisée…' : ideaKind === 'genre' ? 'Un blues texan expressif, un post-rock aérien, un funk sec…' : 'Un son clair chaud et ample, un léger chorus, des répétitions discrètes. Guitare avec simples bobinages…'} rows={3}/>
           <div className="idea-footer"><span><span className="tiny-dot"/>{rig.blocks.length ? 'Affiner le rig ouvert avec votre description' : 'Équipements réels et réglages proposés par l’IA'}</span><button className="primary" onClick={generate} disabled={!!busy || !data.ai.configured || !idea.trim() || (designTarget === 'valeton' && !rig.native)}><Icon name="spark"/>Concevoir le rig<Icon name="arrow" size={16}/></button></div>
-          {designTarget === 'valeton' && !rig.native && <div className="source-required"><p>Importez un PRST GP-150 d’origine pour fournir la structure du nouveau rig. Les presets sources supplémentaires permettent de changer les modèles.</p><button className="secondary" disabled={!!busy} onClick={importRig}><Icon name="download" size={15}/>Importer un PRST</button></div>}
+          {designTarget === 'valeton' && !exportOpen && sourceControls()}
           {!data.ai.configured && <p className="small-text muted">La génération utilise la configuration IA locale du Studio lorsqu’elle est disponible.</p>}
         </section>
         <section className="rig-workbench" aria-label="Éditeur de rig"><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">Nom du rig</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? 'Modifications non enregistrées' : rig.revision ? `Enregistré · r${rig.revision}` : 'Brouillon'}</span></div><div className="toolbar"><button className="icon-button" title="Dupliquer le rig" aria-label="Dupliquer le rig" onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => { setExportOpen(true); setTargetName(rig.name); setTargetSlot(rig.native ? String(rig.native.slot) : ''); }}><Icon name="download"/>Exporter</button><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>Enregistrer</button></div></div>
@@ -400,24 +447,27 @@ export default function App() {
         <div className="divider"/><h3>Préparer pour un appareil</h3>
         <label className="field">Destination<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); }}>{Object.entries(TARGET_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
         {target !== 'tone3000' && <label className="field">Format de préparation<select value={deviceFormat} onChange={event => { invalidateHeadRushPreview(); setDeviceFormat(event.target.value as 'native' | 'transfer'); }}><option value="native">Fichier natif — modèles compatibles requis</option><option value="transfer">Fiche de transfert manuel — tous les rigs</option></select></label>}
-        <label className="field">Nom du rig exporté<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={120}/></label>
+        <label className="field">Nom du rig exporté<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={valetonNativeExport ? 8 : 120}/>{valetonNativeExport && <small>1 à 8 caractères sans accent. Le nom du rig dans la bibliothèque reste inchangé.</small>}</label>
         {target === 'valeton' && deviceFormat === 'native' && <label className="field">Slot de preset GP-150 (0 à 199)<input type="number" min="0" max="199" step="1" placeholder="Conserver le slot source" value={targetSlot} onChange={event => setTargetSlot(event.target.value)}/><small>Slot du preset, distinct des emplacements NAM et IR.</small></label>}
-        {target === 'valeton' && deviceFormat === 'native' && donorControls()}
+        {valetonNativeExport && <>{sourceControls()}{valetonIssue && <p className="info-panel">{valetonIssue}</p>}{rig.native && inferDesignTarget(rig) !== 'valeton' && <div className="source-required"><p>Une copie adaptée utilisera les modèles GP-150. Le rig d’origine, avec vos modifications, sera enregistré dans la bibliothèque.</p><button className="secondary full-width" disabled={!!busy || !data.ai.configured} onClick={() => adaptForDevice('valeton')}><Icon name="spark" size={15}/>Adapter une copie pour GP-150</button>{!data.ai.configured && <p className="small-text muted">Configuration IA nécessaire pour cette adaptation.</p>}</div>}{donorControls()}</>}
+        {target === 'tone3000' && <p className="info-panel">La fiche PDF décrit les réglages à reporter dans le plugin. Elle ne s’importe pas comme preset TONE3000. Créez ensuite le preset dans le plugin avec Save ; il apparaîtra dans Your Presets.</p>}
         <p className="info-panel">{data.capabilities.find(item => item.id === target)?.detail ?? 'Un fichier natif est produit lorsque la conversion est établie. Sinon, une fiche de transfert explicite les réglages à reporter.'}</p>
-        <button className="primary full-width" disabled={!!busy || !targetName.trim() || (target === 'valeton' && deviceFormat === 'native' && targetSlot !== '' && (!Number.isInteger(Number(targetSlot)) || Number(targetSlot) < 0 || Number(targetSlot) > 199))} onClick={() => {
+        <button className="primary full-width" disabled={!!busy || !targetName.trim() || (valetonNativeExport && (!!valetonIssue || !validValetonName || (targetSlot !== '' && (!Number.isInteger(Number(targetSlot)) || Number(targetSlot) < 0 || Number(targetSlot) > 199))))} onClick={() => {
           invalidateHeadRushPreview();
-          void run('Préparation de l’export appareil', () => client.exportDevice({ ...rig, name: targetName.trim() }, target, { format: deviceFormat, name: targetName.trim(), ...(target === 'valeton' && deviceFormat === 'native' && targetSlot !== '' ? { slot: Number(targetSlot) } : {}) }), result => setNotice(`${result.message}${result.path ? ` · ${result.path}` : ''}`));
-        }}><Icon name="download"/>Préparer le fichier</button>
+          void run('Préparation de l’export appareil', () => client.exportDevice({ ...rig, name: targetName.trim() }, target, { format: target === 'tone3000' ? 'transfer' : deviceFormat, name: targetName.trim(), ...(valetonNativeExport && targetSlot !== '' ? { slot: Number(targetSlot) } : {}) }), result => setNotice(`${result.message}${result.path ? ` · ${result.path}` : ''}`));
+        }}><Icon name="download"/>{target === 'tone3000' ? 'Fiche PDF · pas un preset plugin' : 'Préparer le fichier'}</button>
         <p className="small-text muted">Cette préparation de fichier ne transfère rien vers l’appareil. Les ressources NAM / IR doivent être installées et leurs emplacements déclarés.</p>
         {target === 'headrush' && <section className="headrush-live">
           <div className="divider"/><h3>Envoyer au HeadRush Core</h3>
+          {inferDesignTarget(rig) !== 'headrush' && <div className="source-required"><p>Pour les équipements sans correspondance native, l’IA peut proposer une copie adaptée au Core. Le rig d’origine, avec vos modifications, sera enregistré dans la bibliothèque.</p><button className="secondary full-width" disabled={!!busy || !data.ai.configured} onClick={() => adaptForDevice('headrush')}><Icon name="spark" size={15}/>Adapter une copie pour HeadRush</button>{!data.ai.configured && <p className="small-text muted">Configuration IA nécessaire pour cette adaptation.</p>}</div>}
           <p className="small-text muted">Connexion directe : {data.headrushConnection?.host || 'adresse à configurer'} · {data.headrushConnection?.allowWrite ? 'écriture autorisée après confirmation' : 'lecture seule'}</p>
           {(!data.headrushConnection?.allowWrite || connectionDirty) && <div className="connection-required"><p>{connectionDirty ? 'Les modifications de connexion doivent être enregistrées avant un nouvel aperçu.' : 'Activez l’autorisation d’écriture dans Mes appareils pour envoyer ce rig au Core.'}</p><button className="text-button" onClick={() => { invalidateHeadRushPreview(); setExportOpen(false); setView('devices'); }}>Configurer la connexion<Icon name="arrow" size={14}/></button></div>}
           <p className="small-text muted">Préparez un aperçu des blocs, des paramètres et des fichiers à utiliser. La création sur l’appareil nécessite ensuite votre confirmation.</p>
           <button className="secondary full-width" disabled={!!busy || !targetName.trim() || connectionDirty || !data.headrushConnection?.host} onClick={prepareHeadRush}><Icon name="device"/>Préparer l’envoi au Core</button>
           {headrushPreview && <div className="headrush-preview">
             <div className="preview-heading"><strong>Aperçu · {headrushOperation(headrushPreview.preview) || 'Opération inconnue'} · {headrushPreview.rig.name}</strong><small>Valable jusqu’à {new Date(headrushPreview.expiresAt).toLocaleTimeString('fr-FR')}</small></div>
-            <ol>{headrushPreview.rig.blocks.map(block => <li key={block.id}><strong>{block.name}</strong><span>{block.enabled ? 'Actif' : 'Bypass'} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || 'Réglages par défaut'}</span></li>)}</ol>
+            {headrushWarnings(headrushPreview.preview).length > 0 && <div className="info-panel" role="status"><strong>À vérifier avant l’envoi</strong><ul>{headrushWarnings(headrushPreview.preview).map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
+            <ol>{headrushPreview.rig.blocks.filter(block => !headrushOmittedIds(headrushPreview.preview).has(block.id)).map(block => <li key={block.id}><strong>{block.name}</strong><span>{block.enabled ? 'Actif' : 'Bypass'} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || 'Valeurs non renseignées · comportement natif conservé'}</span></li>)}</ol>
             <details className="metadata-details"><summary>Détails de la préparation HeadRush</summary><pre>{JSON.stringify(headrushPreview.preview, null, 2)}</pre></details>
             <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>J’autorise cette opération : {headrushOperation(headrushPreview.preview) || 'opération inconnue'} du rig « {headrushPreview.rig.name} » sur le HeadRush Core à {data.headrushConnection?.host}, avec les réglages de cet aperçu.</span></label>
             <button className="primary full-width" disabled={!!busy || !headrushConfirmed || !headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onClick={applyHeadRush}><Icon name="device"/>{headrushOperation(headrushPreview.preview) === 'création' ? 'Créer sur le Core' : 'Appliquer sur le Core'}</button>
@@ -437,6 +487,14 @@ export default function App() {
 }
 
 function message(cause: unknown): string { return cause instanceof Error ? cause.message : String(cause); }
+function headrushWarnings(preview: unknown): string[] {
+  if (!preview || typeof preview !== 'object' || !('warnings' in preview) || !Array.isArray(preview.warnings)) return [];
+  return preview.warnings.filter((value): value is string => typeof value === 'string');
+}
+function headrushOmittedIds(preview: unknown): Set<string> {
+  if (!preview || typeof preview !== 'object' || !('omittedBlocks' in preview) || !Array.isArray(preview.omittedBlocks)) return new Set();
+  return new Set(preview.omittedBlocks.flatMap(value => value && typeof value === 'object' && typeof value.id === 'string' ? [value.id] : []));
+}
 function headrushOperation(preview: unknown): string {
   if (!preview || typeof preview !== 'object' || !('mode' in preview)) return '';
   return ({ create: 'création', update: 'mise à jour', unchanged: 'vérification sans changement', program_change: 'affectation de programme' } as Record<string, string>)[String(preview.mode)] ?? '';

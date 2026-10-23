@@ -24,6 +24,14 @@ saveHeadrushConnection(payload headrushConnection) -> headrushConnection; revisi
 acknowledgeHeadrush({confirm:true}) -> object; read-only device verification and archival of an uncertain
 write journal after manual inspection. This never replays a device write.
 importValetonDonors() -> {count:number,modelIds:string[]}|null, native multiple-file dialog.
+Donor information additionally exposes sources:{sha256:string,fileName:string,slot:number}[];
+attachValetonSource({rig,donorSha256?}) -> Rig|null associates validated native bytes from a
+known donor or a native PRST dialog without replacing the rig's effects or identity.
+The PRST source survives target adaptations; only a native Valeton chain can compile to PRST.
+Device adaptation saves the original design and generates a separate rig identity. HeadRush
+and Valeton candidates are compiled offline before returning from generation.
+TONE3000 exportDevice format transfer produces a PDF, never an importable plugin preset;
+native TONE3000 output is explicitly refused until its embedded-model format is implemented.
 importLegacyResources() -> {count:number}|null, native inventory dialog and atomic migration.
 generate accepts target?:'reference'|'headrush'|'valeton'; donor whitelist is supplied only by main.
 

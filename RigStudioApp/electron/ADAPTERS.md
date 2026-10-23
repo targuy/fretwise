@@ -81,8 +81,17 @@ Installation and factory presets were inspected read-only. The official guide
 documents `.t3kpreset` files and the Windows user preset folder
 `%APPDATA%/TONE3000/Presets`. The official open-source implementation defines
 `T3KB` and `T3KH` containers containing JUCE ValueTrees and model data. Native
-serialization is not implemented in this adapter yet; TONE3000 exports are
-explicit manual transfer sheets including references, controls and user bindings.
+serialization is not implemented in this adapter yet. Native export requests
+are rejected instead of falling back to JSON. The app's explicit transfer action
+produces a PDF including references, controls, user bindings, manual setup steps
+and the real preset folder. The lower-level adapter produces the equivalent inert
+HTML sheet; neither document is importable by the plugin.
+
+On Windows, actual user `.t3kpreset` files belong directly in
+`%APPDATA%\TONE3000\Presets`, with no Factory or nested directory. Reopen the
+plugin window to refresh Your Presets. The installed 0.0.12 application and eight
+factory `.t3kpreset` files under `%PROGRAMDATA%\TONE3000\Presets\Factory` were
+observed read-only on 2026-10-23; settings, tokens and preset contents were not changed.
 
 Sources:
 

@@ -40,7 +40,7 @@ export interface Bootstrap {
   headrushConnection: HeadRushConnection;
 }
 export interface HeadRushConnection { host: string; allowWrite: boolean; revision: number }
-export interface ValetonDonors { count: number; modelIds: string[] }
+export interface ValetonDonors { count: number; modelIds: string[]; sources?: { sha256: string; fileName: string; slot: number }[] }
 export interface ExportResult { path?: string; message: string }
 export interface HeadRushPreview { previewId: string; expiresAt: string; preview: unknown }
 export interface HeadRushApplyResult { ok?: boolean; mode?: string; rigName?: string; saved?: boolean; verified?: number; message?: string; notes?: string[]; mismatches?: unknown[] }

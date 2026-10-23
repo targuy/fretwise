@@ -5,6 +5,8 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type { Equipment, Rig, ToneResource } from '../src/domain.js';
 import { object, validateRig } from './store.js';
+import { decodeValetonPrst } from './devices.js';
+import { inferDesignTarget } from '../src/rig-workflow.js';
 
 interface Configuration { provider: string; model: string; key: string; webSearch: boolean }
 export interface GenerationInput { description: string; kind: Rig['kind']; rig?: Rig; target?: 'reference' | 'headrush' | 'valeton' }
@@ -157,14 +159,18 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   const config = configuration();
   if (config.provider === 'manual') throw new Error('Studio configuré en mode manuel : sélectionner OpenAI ou Anthropic dans les paramètres IA du Studio existant.');
   if (!config.key) throw new Error('Aucune clé disponible pour le fournisseur IA sélectionné dans le Studio.');
-  const inferred = input.rig?.native ? 'valeton' : input.rig?.blocks.length && input.rig.blocks.every(block => block.equipmentId.startsWith('headrush:')) ? 'headrush' : 'reference';
+  const inferred = input.rig ? inferDesignTarget(input.rig) : 'reference';
   const target = input.target ?? inferred;
   const nativeTemplate = target === 'valeton' ? input.rig?.native : undefined;
   if (target === 'valeton' && !nativeTemplate) throw new Error('Importer un preset PRST GP-150 pour servir de source à la conception native.');
-  const selectedIds = new Set([...(input.rig?.blocks.map(block => block.equipmentId) ?? []), ...allowedEquipmentIds]);
+  // Switching to a reference/HeadRush design retains the immutable PRST. On a
+  // later GP-150 adaptation, recover the usable models/settings from that source.
+  const sourceRig = nativeTemplate && !input.rig!.blocks.some(block => block.equipmentId.startsWith('valeton:'))
+    ? decodeValetonPrst(Buffer.from(nativeTemplate.dataBase64, 'base64')) : input.rig;
+  const selectedIds = new Set([...(input.rig?.blocks.map(block => block.equipmentId) ?? []), ...(sourceRig?.blocks.map(block => block.equipmentId) ?? []), ...allowedEquipmentIds]);
   const headrushNative = target === 'headrush';
   const catalogue = nativeTemplate ? equipment.filter(item => item.id.startsWith('valeton:') && selectedIds.has(item.id)).map(item => {
-    const source = input.rig!.blocks.find(block => block.equipmentId === item.id);
+    const source = input.rig!.blocks.find(block => block.equipmentId === item.id) ?? sourceRig?.blocks.find(block => block.equipmentId === item.id);
     return source ? { ...item, parameters: item.parameters.filter(parameter => Object.hasOwn(source.settings, parameter.key)) } : item;
   }) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')) : equipment.filter(item => item.targets.length === 0);
   if (!catalogue.length) throw new Error('Aucun équipement compatible disponible pour cette conception.');
@@ -230,7 +236,7 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
       blocks: candidate.blocks.map(block => ({ ...object(block), id: randomUUID() })),
       createdAt: input.rig?.createdAt ?? now, updatedAt: now, revision: input.rig?.revision ?? 0,
       notes: `${notes}\n\nProposition IA ${config.provider} / ${config.model}, ${now}. Réglages à qualifier à l’écoute.${sourceNotes}`,
-      native: nativeTemplate,
+      native: input.rig?.native,
     };
     return validateRig(rig, catalogue, resources);
   } finally { generating = false; }

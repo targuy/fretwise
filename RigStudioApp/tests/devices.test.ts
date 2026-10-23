@@ -4,7 +4,7 @@ import { mkdtemp, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { composeValetonPrst, crc16, decodeValetonPrst, exportDevice, localDeviceEquipment, validatePrst, importValetonDonors, valetonDonorEquipmentIds } from '../electron/devices.js';
-import { headrushBinding, headrushEquipment, previewHeadrush, applyHeadrush, exportHeadrushBinding, invalidateHeadrushPreviews, isHeadrushWriting } from '../electron/headrush.js';
+import { headrushBinding, prepareHeadrushBinding, headrushEquipment, previewHeadrush, applyHeadrush, exportHeadrushBinding, invalidateHeadrushPreviews, isHeadrushWriting } from '../electron/headrush.js';
 import { configureHeadrushRuntime, type HeadRushAction } from '../electron/headrush-runtime.js';
 import { probeDevices } from '../electron/devices.js';
 import { validateRig } from '../electron/store.js';
@@ -124,9 +124,20 @@ test('persisted donor bank supports model replacement and preserves complete don
     assert.deepEqual(await readFile(path),donor);
   } finally {await rm(directory,{recursive:true,force:true});}
 });
-test('TONE3000 fallback explicitly marks manual transfer and carries bindings',async()=>{
-  const result=await exportDevice(decodeValetonPrst(fixture()),'tone3000');
-  assert.match(result.fileName,/transfert.json$/);assert.equal(JSON.parse(Buffer.from(result.data).toString()).nativePreset,false);
+test('TONE3000 rejects native export and produces an inert readable manual sheet',async()=>{
+  const rig=decodeValetonPrst(fixture());
+  await assert.rejects(exportDevice(rig,'tone3000'),/Export natif \.t3kpreset indisponible/);
+  await assert.rejects(exportDevice(rig,'tone3000',{format:'native'}),/%APPDATA%\\TONE3000\\Presets/);
+  rig.description='<script>alert(1)</script>';
+  const result=await exportDevice(rig,'tone3000',{format:'transfer'});
+  const html=Buffer.from(result.data).toString();
+  assert.match(result.fileName,/-tone3000-fiche\.html$/);
+  assert.match(html,/Ce document ne s’importe pas dans le plugin/);
+  assert.match(html,/%APPDATA%\\TONE3000\\Presets/);
+  assert.match(html,/Your Presets/);
+  assert.match(html,/&lt;script&gt;/);
+  assert.doesNotMatch(html,/<script>/);
+  assert.doesNotMatch(html,/dataBase64|rigstudio.transfer.v1/);
 });
 test('real captured PRST can be saved with catalog and re-exported byte-exact',async context=>{
   const directory=resolve('../tools/valeton_gp150_lab/samples/capture_01/native/01_base');
@@ -149,6 +160,36 @@ test('HeadRush binding uses native enums and display values with firmware pin',(
   const binding=headrushBinding(headrushRig()) as {schemaVersion:string;device:{appVersion:string};blocks:{params:Record<string,unknown>}[]};
   assert.equal(binding.schemaVersion,'fretwise.device.binding.v2');assert.equal(binding.device.appVersion,'5.2.0.2a405ee');
   assert.equal(binding.blocks[0].params.GainA,62);assert.equal(binding.blocks[0].params.Type,'82 Lead 800 100W');
+});
+
+test('HeadRush reference tuner is explicitly omitted while source and native sound remain intact',()=>{
+  const rig=headrushRig();
+  rig.blocks.unshift({id:'tuner',equipmentId:'boss-tu3',name:'Accordage entrée',enabled:true,settings:{mode:'Chromatic'}});
+  const original=structuredClone(rig), prepared=prepareHeadrushBinding(rig);
+  const binding=prepared.binding as {blocks:{module:string;params:Record<string,unknown>}[];tone:{summary:string}};
+  assert.deepEqual(rig,original);
+  assert.equal(binding.blocks.length,1);assert.equal(binding.blocks[0].module,'Amp');
+  assert.equal(binding.blocks[0].params.GainA,62);
+  assert.equal(prepared.omittedBlocks.length,1);assert.equal(prepared.omittedBlocks[0].id,'tuner');
+  assert.match(prepared.warnings[0],/Accordage entrée.*omis/);
+  assert.match(binding.tone.summary,/TU-3.*ne sont pas transférés/);
+  rig.blocks=rig.blocks.slice(0,1);
+  assert.throws(()=>headrushBinding(rig),/aucun bloc sonore/);
+});
+
+test('HeadRush omission never relies on names and never silently removes unsupported sound',()=>{
+  for(const equipmentId of ['boss-ns2','valeton:0:123','not-a-tuner']) {
+    const rig=headrushRig();
+    rig.blocks.unshift({id:'reference',equipmentId,name:'Accordage entrée',enabled:false,settings:{}});
+    assert.throws(()=>headrushBinding(rig),/exclure explicitement/);
+  }
+  const native=headrushRig();
+  native.blocks.unshift({id:'pitch',equipmentId:'headrush:Drop Tune',name:'Accordage entrée',enabled:true,settings:{}});
+  const prepared=prepareHeadrushBinding(native);
+  assert.equal(prepared.omittedBlocks.length,0);
+  assert.equal((prepared.binding as {blocks:unknown[]}).blocks.length,2);
+  native.blocks[0]={id:'misassigned',equipmentId:'boss-tu3',name:'Accordage entrée',enabled:true,settings:{},resourceId:'nam'};
+  assert.throws(()=>headrushBinding(native),/Correspondance HeadRush non définie/);
 });
 test('HeadRush unknown model/parameter/range fails before native output',()=>{
   const rig=headrushRig();rig.blocks[0].settings.Type='Not a native amp';assert.throws(()=>headrushBinding(rig),/Choix/);
@@ -212,6 +253,27 @@ test('HeadRush export validates locally without localhost HTTP or device writes'
     fake.override=()=>({applicable:false,errors:['placement impossible']});
     await assert.rejects(exportHeadrushBinding(headrushRig()),/placement impossible/);
   } finally {globalThis.fetch=previous;}
+});
+
+test('HeadRush tuner omission stays visible in file, export message and preview before confirmation',async()=>{
+  const fake=nativeRuntime(),rig=headrushRig();
+  rig.blocks.unshift({id:'tuner',equipmentId:'boss-tu3',name:'Accordage entrée',enabled:true,settings:{mode:'Chromatic'}});
+  const exported=await exportHeadrushBinding(rig);
+  assert.match(exported.message,/Accordage entrée.*omis/);
+  const serialized=JSON.parse(Buffer.from(exported.data).toString('utf8')) as {blocks:unknown[];tone:{summary:string}};
+  assert.equal(serialized.blocks.length,1);assert.match(serialized.tone.summary,/Éléments non transférés/);
+  fake.override=(action,payload)=>{
+    const result=fake.response(action,payload);
+    if(action==='preview')(result.preview as Record<string,unknown>).warnings=['Avertissement moteur conservé'];
+    return result;
+  };
+  const preview=await previewHeadrush(rig);
+  assert.deepEqual((preview.preview.omittedBlocks as {id:string}[]).map(block=>block.id),['tuner']);
+  assert.equal((preview.preview.warnings as string[])[0],'Avertissement moteur conservé');
+  assert.match((preview.preview.warnings as string[])[1],/Accordage entrée.*omis/);
+  assert.deepEqual(fake.calls.map(call=>call.action),['validate','preview']);
+  const forwarded=fake.calls[1].payload.binding as {blocks:unknown[];tone:{summary:string}};
+  assert.equal(forwarded.blocks.length,1);assert.match(forwarded.tone.summary,/TU-3/);
 });
 
 test('HeadRush embedded preview requires explicit opt-in and fresh confirmation',async()=>{

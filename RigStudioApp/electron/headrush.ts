@@ -68,13 +68,35 @@ function validateSetting(p: Param, value: Setting): void {
   }
 }
 
-/** Produce a binding, not a .rig binary. The embedded engine checks placement and device state. */
-export function headrushBinding(rig: Rig, resources: ToneResource[] = []): object {
-  if (!rig.blocks.length || rig.blocks.length > 14) throw new Error('HeadRush : une chaîne contient 1 à 14 blocs.');
+export interface HeadRushOmittedBlock { id: string; equipmentId: string; name: string; reason: string }
+interface HeadRushPreparation { binding: object; warnings: string[]; omittedBlocks: HeadRushOmittedBlock[] }
+
+/** Exact catalogue identities only. Pitch effects and similarly named blocks are never omitted. */
+function omittedReference(block: Rig['blocks'][number]): string | undefined {
+  if (block.equipmentId === 'boss-tu3' && !block.resourceId) {
+    return 'Accordeur BOSS TU-3 absent de la chaîne native HeadRush. Utiliser séparément l’accordeur du Core ; les réglages de cette référence ne sont pas transférés.';
+  }
+  return undefined;
+}
+
+/** Keep omissions visible in both the user preview and the exported recipe itself. */
+export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = []): HeadRushPreparation {
+  const omittedBlocks = rig.blocks.flatMap(block => {
+    const reason = omittedReference(block);
+    return reason ? [{id:block.id, equipmentId:block.equipmentId, name:block.name, reason}] : [];
+  });
+  const included = rig.blocks.filter(block => !omittedReference(block));
+  if (!included.length) throw new Error('HeadRush : aucun bloc sonore à exporter après omission des accessoires. Ajouter un bloc natif ou adapter ce rig pour HeadRush.');
+  if (included.length > 14) throw new Error('HeadRush : une chaîne contient 1 à 14 blocs sonores.');
+  const unsupported = included.filter(block => !models.some(model => id(model.module) === block.equipmentId));
+  if (unsupported.length) {
+    throw new Error(`Correspondance HeadRush non définie pour ${unsupported.map(block => `« ${block.name} » (${block.equipmentId})`).join(', ')}. ` +
+      'Adapter ce rig pour HeadRush avec l’IA, remplacer ces éléments par des blocs natifs, ou les exclure explicitement de cet export. Aucun effet sonore n’est supprimé automatiquement.');
+  }
+  const warnings = omittedBlocks.map(block => `« ${block.name} » omis de cet export. ${block.reason}`);
   const seen = new Set<string>();
-  const blocks = rig.blocks.map(block => {
-    const model = models.find(m => id(m.module) === block.equipmentId);
-    if (!model) throw new Error(`« ${block.name} » n’a pas de correspondance native HeadRush. Choisir un bloc du catalogue HeadRush ou la fiche de transfert.`);
+  const blocks = included.map(block => {
+    const model = models.find(m => id(m.module) === block.equipmentId)!;
     if (seen.has(model.module)) throw new Error('Un module HeadRush ne peut être placé deux fois. Sélectionner sa variante « 2 ».');
     seen.add(model.module);
     const params: Record<string, Setting> = {};
@@ -102,16 +124,23 @@ export function headrushBinding(rig: Rig, resources: ToneResource[] = []): objec
     }
     return result;
   });
-  return { schemaVersion: 'fretwise.device.binding.v2',
+  const binding = { schemaVersion: 'fretwise.device.binding.v2',
     device: {deviceId: 'headrush-core', appVersion: catalog.appVersion},
     rig: {name: rig.name.startsWith('#FW - ') ? rig.name : `#FW - ${rig.name}`},
     song: {artist: 'RigStudio', title: rig.name},
-    tone: {summary: rig.description}, confidence: 'unknown', blocks,
+    tone: {summary: [rig.description, warnings.length ? 'Éléments non transférés :\n' + warnings.join('\n') : ''].filter(Boolean).join('\n\n')},
+    confidence: 'unknown', blocks,
   };
+  return {binding, warnings, omittedBlocks};
+}
+
+/** Produce a binding, not a .rig binary. The embedded engine checks placement and device state. */
+export function headrushBinding(rig: Rig, resources: ToneResource[] = []): object {
+  return prepareHeadrushBinding(rig, resources).binding;
 }
 
 export async function exportHeadrushBinding(rig: Rig, resources: ToneResource[] = []): Promise<DeviceExport> {
-  const binding = headrushBinding(rig, resources);
+  const {binding, warnings} = prepareHeadrushBinding(rig, resources);
   // Validation is local to the bundled engine: neither network request nor instrument write.
   const validation = await requestHeadrush('validate', { binding });
   if (validation.applicable !== true && validation.exportable !== true) throw new Error(`Binding HeadRush non applicable : ${JSON.stringify(validation.errors ?? 'validation incomplète').slice(0, 1800)}`);
@@ -119,7 +148,8 @@ export async function exportHeadrushBinding(rig: Rig, resources: ToneResource[] 
     fileName: `${rig.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 70) || 'rig'}-headrush.binding.json`,
     message: 'Binding HeadRush validé hors ligne par le moteur embarqué. ' +
       (validation.inventoryRequired === true ? 'Présence des NAM/IR non vérifiée : elle sera contrôlée sur le Core pendant l’aperçu. ' : '') +
-      'Le transfert direct au Core exige ensuite un aperçu et votre confirmation dans RigStudio.' };
+      'Le transfert direct au Core exige ensuite un aperçu et votre confirmation dans RigStudio.' +
+      (warnings.length ? '\n\n' + warnings.join('\n') : '') };
 }
 
 interface PreviewRecord {
@@ -145,7 +175,7 @@ function object(value: unknown): value is Record<string, unknown> {
 /** Reads the Core and prepares an isolated embedded-engine plan, without a hardware write. */
 export async function previewHeadrush(rig: Rig, resources: ToneResource[] = []): Promise<HeadRushPreview> {
   if (writeInFlight) throw new Error('Un envoi HeadRush est déjà en cours.');
-  const binding = headrushBinding(rig, resources);
+  const {binding, warnings, omittedBlocks} = prepareHeadrushBinding(rig, resources);
   const config = connectionKey();
   const epoch = previewEpoch;
   for (const [key, value] of pending) if (value.expiresAt < Date.now()) pending.delete(key);
@@ -170,7 +200,9 @@ export async function previewHeadrush(rig: Rig, resources: ToneResource[] = []):
     host:preview.host, deviceName:device.deviceName, firmware:device.appVersion, loadedRig:device.loadedRig,
     loadedId:typeof device.loadedId === 'string' ? device.loadedId : undefined});
   const {token: _token, previewId: _workerId, ...publicPreview} = preview;
-  return {previewId, expiresAt:new Date(expiresAt).toISOString(), preview:publicPreview};
+  return {previewId, expiresAt:new Date(expiresAt).toISOString(), preview:{...publicPreview,
+    warnings:[...(Array.isArray(publicPreview.warnings) ? publicPreview.warnings.filter(value => typeof value === 'string') : []), ...warnings],
+    omittedBlocks}};
 }
 
 /** User-confirmed application only. Tokens are single-use, including an uncertain network result. */

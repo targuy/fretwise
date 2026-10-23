@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.2.0/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.2.1/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,21 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Corrections 0.2.1
+
+- **TONE3000** : la préparation fournit une fiche PDF lisible, indiquée comme non
+  importable. Une demande de `.t3kpreset` natif est refusée explicitement ; le PDF
+  explique comment reproduire les réglages, sauvegarder dans le plugin et retrouver
+  les vrais presets dans leur dossier utilisateur.
+- **GP-150** : un PRST source peut être associé au rig courant depuis un fichier,
+  la banque de sources ou un rig déjà importé. L'interface distingue cette source
+  complète des presets donneurs utilisés pour changer les modèles. L'adaptation
+  IA d'une conception vers le GP-150 exige cette association explicite.
+- **HeadRush** : l'accordeur de référence BOSS TU-3 peut être omis du transfert,
+  avec omission annoncée dans l'aperçu et l'export. Aucun effet sonore inconnu n'est
+  supprimé silencieusement. Une action explicite propose une copie adaptée par l'IA
+  aux modèles natifs du Core, en conservant le rig d'origine dans la bibliothèque.
 
 ## Utilisation
 
@@ -84,7 +99,19 @@ archive l'incident et exige un nouvel aperçu ; elle ne rejoue aucun envoi.
 Changer l'adresse ne lève jamais ce blocage. Pour acquitter l'incident, rétablir
 l'adresse utilisée lors de l'envoi afin de vérifier la même cible.
 
-Le format natif `.t3kpreset` du plugin TONE3000 n'est pas généré dans cette version.
+Le bouton TONE3000 produit une **fiche PDF de réglages**, à reproduire manuellement.
+Ce PDF ne s'importe pas dans le plugin. RigStudio refuse une demande d'export natif
+`.t3kpreset` : les anciens JSON de transfert ne sont pas des presets importables.
+Dans TONE3000, charger les NAM A2 et IR de la fiche, adapter les contrôles disponibles,
+puis utiliser **Save** dans la barre des presets avec un nouveau nom.
+
+Les vrais `.t3kpreset` utilisateur se trouvent dans `%APPDATA%\TONE3000\Presets`
+sous Windows. Pour importer un fichier reçu, le copier directement dans ce dossier,
+puis fermer et rouvrir la fenêtre du plugin : il apparaît dans **Your Presets**.
+Ne pas le placer dans `Factory` ni dans un sous-dossier. Le menu **Settings → Plugin
+Settings → Presets → Open presets folder** ouvre le dossier correct. Sur macOS :
+`~/Library/Application Support/TONE3000/Presets` ; Linux : `~/.config/TONE3000/Presets`.
+Ces formats et emplacements suivent le [guide officiel TONE3000](https://www.tone3000.com/guides/tone3000-plugin).
 
 L'import JSON crée une copie, jamais un écrasement du rig d'origine. Les mises à jour
 contrôlent la révision et refusent une sauvegarde basée sur une version périmée.
@@ -178,8 +205,8 @@ Windows : compilation TypeScript/React et installateur NSIS exécutés. Tests co
 persistance, conflits de révision, erreurs réseau, confidentialité des clés, validation
 IA, ressources, PDF, PRST et confirmation HeadRush. Corpus local de 200 PRST vérifié
 par import → validation → export ; ces fichiers privés ne sont pas inclus dans Git.
-70 tests automatisés passent : 51 TypeScript et 19 Python. Les tests TypeScript
-couvrent également le processus natif, les permissions de connexion,
+Les suites automatisées TypeScript et Python couvrent également le processus natif,
+les permissions de connexion,
 les jetons périmés et les réponses interrompues. Les tests Python exercent directement
 le moteur FretWise embarqué avec transports simulés. Une copie du moteur fonctionne
 avec PATH vide et chemins Python externes absents. La lecture et l'aperçu réels sur le

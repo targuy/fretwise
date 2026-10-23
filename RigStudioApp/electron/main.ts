@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { Store, validateRig, object } from './store.js';
 import { generateRig, aiStatus, type GenerationInput } from './ai.js';
 import { importTone } from './tone3000.js';
-import { probeDevices, exportDevice, importValetonPrst, localDeviceEquipment,
+import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
   previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
   type ValetonDonor } from './devices.js';
 import { loadDonors, persistDonors } from './donor-bank.js';
@@ -17,6 +17,7 @@ import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './hea
 import { invalidateHeadrushPreviews, isHeadrushWriting } from './headrush.js';
 import { rigHtml } from './pdf.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
+import { inferDesignTarget, withValetonSource } from '../src/rig-workflow.js';
 import type { Rig, Equipment, Target } from '../src/domain.js';
 
 const base = dirname(fileURLToPath(import.meta.url));
@@ -31,7 +32,8 @@ let donors: ValetonDonor[] = [];
 let donorPath: string;
 let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
-const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(donors)});
+const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(donors),
+  sources:donors.map(donor=>({sha256:donor.sha256,fileName:donor.fileName,slot:Buffer.from(donor.dataBase64,'base64').readUInt16LE(4)}))});
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
 
 async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:string}|null> {
@@ -41,10 +43,10 @@ async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:s
   return {path:result.filePath};
 }
 
-async function pdfBytes(rig: Rig): Promise<Buffer> {
+async function pdfBytes(rig: Rig, target?: 'tone3000'): Promise<Buffer> {
   const print = new BrowserWindow({show:false, webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
   try {
-    await print.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(rigHtml(rig,equipment,store.listResources())));
+    await print.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(rigHtml(rig,equipment,store.listResources(),target)));
     return await print.webContents.printToPDF({pageSize:'A4',printBackground:true,displayHeaderFooter:true,
       headerTemplate:'<span></span>',footerTemplate:'<div style="font-size:8px;text-align:center;width:100%">RigStudio · <span class="pageNumber"></span> / <span class="totalPages"></span></div>'});
   } finally {print.destroy();}
@@ -87,8 +89,11 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     case 'generate': {
       const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds);
       // A generated native candidate must compile locally before it reaches the editor.
-      if(generated.native?.target==='valeton') await exportDevice(generated,'valeton',{
+      if(generated.blocks.length && inferDesignTarget(generated)==='valeton') await exportDevice(generated,'valeton',{
         resources:store.listResources(),donors,
+      });
+      else if(generated.blocks.length && inferDesignTarget(generated)==='headrush') await exportDevice(generated,'headrush',{
+        resources:store.listResources(),
       });
       return generated;
     }
@@ -114,6 +119,20 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       }
       return store.saveRig({...value,id:randomUUID(),revision:0});
     }
+    case 'attachValetonSource': {
+      const value=rig();
+      let source:Rig;
+      if(input.donorSha256!==undefined) {
+        const donor=donors.find(item=>item.sha256===input.donorSha256);
+        if(!donor) throw new Error('Preset source absent de la banque. Actualisez la bibliothèque.');
+        source=decodeValetonPrst(Buffer.from(donor.dataBase64,'base64'));
+      } else {
+        const chosen=await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Source GP-150',extensions:['prst']}]});
+        if(chosen.canceled||!chosen.filePaths[0]) return null;
+        source=await importValetonPrst(chosen.filePaths[0]);
+      }
+      return validateRig(withValetonSource(value,source),equipment,store.listResources());
+    }
     case 'importValetonDonors': {
       const chosen=await dialog.showOpenDialog(window,{properties:['openFile','multiSelections'],
         filters:[{name:'Presets sources GP-150',extensions:['prst']}]});
@@ -126,6 +145,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       const value=rig();
       if(!['headrush','valeton','tone3000'].includes(String(input.target))) throw new Error('Appareil inconnu.');
       const requested=input.options?object(input.options):{};
+      if(input.target==='tone3000' && requested.format==='transfer') {
+        const saved=await saveFile(safeName(value.name)+'-tone3000-fiche.pdf',await pdfBytes(value,'tone3000'));
+        return saved?{...saved,message:'Fiche PDF créée. Reproduire les réglages puis sauvegarder dans TONE3000 ; ce PDF ne s’importe pas dans le plugin.'}:{message:'Export annulé.'};
+      }
       const options={
         name:typeof requested.name==='string'?requested.name:undefined,
         slot:typeof requested.slot==='number'?requested.slot:undefined,
