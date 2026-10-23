@@ -1,0 +1,77 @@
+import type { Locale } from './domain';
+import { SYSTEM_MESSAGES } from './system-locales';
+import { UI_ROWS } from './locales/ui';
+import { ROOT_MESSAGES } from './locales/root-extra';
+import { BACKEND_MESSAGES } from './locales/backend-extra';
+import { SETTINGS_ERROR_MESSAGES } from './locales/settings-errors';
+import { NATIVE_MESSAGES } from './locales/native';
+import { TONE_MESSAGES } from './locales/tone';
+
+export type { Locale } from './domain';
+export const LANGUAGES: ReadonlyArray<{code:Locale; nativeName:string; label:string; flag:string}> = [
+  {code:'fr',nativeName:'Français',label:'Français',flag:'🇫🇷'},
+  {code:'en',nativeName:'English',label:'English',flag:'🇬🇧'},
+  {code:'zh',nativeName:'简体中文',label:'简体中文',flag:'🇨🇳'},
+  {code:'ja',nativeName:'日本語',label:'日本語',flag:'🇯🇵'},
+  {code:'es',nativeName:'Español',label:'Español',flag:'🇪🇸'},
+  {code:'pt',nativeName:'Português',label:'Português',flag:'🇵🇹'},
+  {code:'de',nativeName:'Deutsch',label:'Deutsch',flag:'🇩🇪'},
+];
+export const LOCALES = LANGUAGES.map(item=>item.code);
+export function isLocale(value:unknown):value is Locale { return LOCALES.includes(value as Locale); }
+export type TranslationParams = Record<string,string|number>;
+export const MESSAGES:Record<Locale,Record<string,string>> = Object.fromEntries(LOCALES.map((locale,index)=>[
+  locale, {...SYSTEM_MESSAGES[locale], ...ROOT_MESSAGES[locale], ...BACKEND_MESSAGES[locale], ...SETTINGS_ERROR_MESSAGES[locale], ...NATIVE_MESSAGES[locale], ...TONE_MESSAGES[locale], ...Object.fromEntries(UI_ROWS.map(row=>[row[0],row[index]]))},
+])) as Record<Locale,Record<string,string>>;
+
+function interpolate(text:string, params:TranslationParams):string {
+  return text.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g,(token,key:string)=>Object.hasOwn(params,key)?String(params[key]):token);
+}
+/** Translate application-owned text only; names, paths and user content bypass this function. */
+export function translate(locale:Locale, sourceFrench:string, params:TranslationParams = {}):string {
+  const dictionary=MESSAGES[isLocale(locale)?locale:'fr'];
+  return interpolate(Object.hasOwn(dictionary,sourceFrench)?dictionary[sourceFrench]:sourceFrench,params);
+}
+export const t=translate;
+
+type MessageTemplate={source:string;segments:string[];keys:string[]};
+const templates:MessageTemplate[]=Object.keys(MESSAGES.fr).filter(source=>/\{[A-Za-z][A-Za-z0-9_]*\}/.test(source)).map(source=>{
+  const keys:string[]=[],segments:string[]=[];
+  let cursor=0;
+  for(const match of source.matchAll(/\{([A-Za-z][A-Za-z0-9_]*)\}/g)) {
+    segments.push(source.slice(cursor,match.index));keys.push(match[1]);cursor=match.index!+match[0].length;
+  }
+  segments.push(source.slice(cursor));
+  return {source,segments,keys};
+}).filter(item=>item.source.replace(/\{[^}]*\}/g,'').replace(/[^\p{L}\p{N}]/gu,'').length>=8)
+  .sort((a,b)=>b.source.length-a.source.length);
+
+/** Anchored, sequential literal matching: no backtracking on device/provider text. */
+function matchTemplate(template:MessageTemplate,raw:string):TranslationParams|undefined {
+  const first=template.segments[0],last=template.segments.at(-1)!;
+  if(!raw.startsWith(first)||!raw.endsWith(last))return;
+  const end=raw.length-last.length,params:TranslationParams={};let cursor=first.length;
+  for(let index=0;index<template.keys.length;index++) {
+    const separator=template.segments[index+1],final=index===template.keys.length-1;
+    // Adjacent captures have no unambiguous boundary; keep the original diagnostic.
+    if(!final&&!separator)return;
+    const boundary=final?end:raw.indexOf(separator,cursor);
+    if(boundary<cursor||boundary>end)return;
+    const key=template.keys[index],value=raw.slice(cursor,boundary);
+    if(Object.hasOwn(params,key)&&params[key]!==value)return;
+    params[key]=value;cursor=boundary+separator.length;
+  }
+  return params;
+}
+
+/** Localize known status/error templates. Unknown diagnostics remain verbatim. */
+export function translateMessage(locale:Locale, raw:string):string {
+  if(Object.hasOwn(MESSAGES.fr,raw))return translate(locale,raw);
+  // Bound pattern work for untrusted provider/device diagnostics.
+  if(raw.length>16_384)return raw;
+  for(const template of templates) {
+    const params=matchTemplate(template,raw);
+    if(params)return translate(locale,template.source,params);
+  }
+  return raw;
+}

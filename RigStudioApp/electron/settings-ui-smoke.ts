@@ -1,0 +1,67 @@
+/** Development-only integration checks against an isolated database and blocked device transport. */
+import type { BrowserWindow } from 'electron';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { LOCALES, translate } from '../src/i18n.js';
+
+export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:string):Promise<void> {
+  const evaluate=<T>(source:string):Promise<T>=>window.webContents.executeJavaScript(`(async()=>{
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,25));
+    const wait=async(fn,label)=>{for(let n=0;n<240;n++){if(await fn())return;await pause();}throw new Error('Settings smoke: '+label);};
+    const ready=()=>wait(()=>document.querySelector('.app-controls')&&!document.querySelector('.app-controls').disabled,'ready');
+    const frames=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const change=(element,value)=>{if(!element)throw new Error('Missing control');Object.getOwnPropertyDescriptor(element.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,value);element.dispatchEvent(new Event(element.tagName==='SELECT'?'change':'input',{bubbles:true}));};
+    const nav=async(view)=>{await ready();document.querySelector('nav button[data-view='+view+']').click();await frames();};
+    const bootstrap=()=>window.rigStudio.call('bootstrap');
+    ${source}
+  })()`);
+  const evidence:Record<string,unknown>={isolated:true,hardwareWrites:0,paidRequests:0,languages:[]};
+  await evaluate(`
+    await ready();await nav('rigs');change(document.querySelector('#rig-name'),'QA draft — unchanged 日本語');await frames();
+    await nav('settings');change(document.querySelector('[data-setting=openaiModel]'),'qa-unsaved-model');await frames();
+  `);
+  for(const locale of LOCALES) {
+    await evaluate(`
+      await ready();document.querySelector('.topbar .language-trigger').click();await frames();
+      document.querySelector('.topbar [data-language=${locale}]').click();
+      await wait(async()=>document.documentElement.lang==='${locale}'&&(await bootstrap()).settings.language==='${locale}','language persisted');
+      await ready();await frames();
+      if(document.querySelector('.settings-page h1').textContent!==${JSON.stringify(translate(locale,'Paramètres'))})throw new Error('Settings heading not localized');
+      if(document.querySelector('[data-setting=openaiModel]').value!=='qa-unsaved-model')throw new Error('Unsaved AI draft lost');
+      if([...document.querySelectorAll('input[type=password]')].some(input=>input.value))throw new Error('Credential disclosed in form');
+      for(const view of ['devices','resources','equipment','rigs','settings']) {
+        await nav(view);
+        const trigger=document.querySelector('.topbar .language-trigger');
+        if(!trigger||trigger.disabled||!trigger.querySelector('svg'))throw new Error('Missing language flag on '+view);
+        if(document.documentElement.lang!=='${locale}')throw new Error('Locale lost on '+view);
+      }
+      await nav('rigs');if(document.querySelector('#rig-name').value!=='QA draft — unchanged 日本語')throw new Error('User rig name changed');await nav('settings');
+    `);
+    (evidence.languages as string[]).push(locale);
+    await writeFile(join(outputDirectory,`settings-${locale}.png`),(await window.webContents.capturePage()).toPNG());
+  }
+  await evaluate(`
+    await ready();change(document.querySelector('[data-setting=provider]'),'manual');await frames();
+    for(const input of document.querySelectorAll('input[data-device]'))if(input.checked){input.click();await frames();}
+    document.querySelector('[data-action=save-settings]').click();
+    await wait(async()=>{const data=await bootstrap();return data.settings.ai.provider==='manual'&&data.settings.ai.openaiModel==='qa-unsaved-model'&&data.settings.ownedDevices.length===0;},'settings saved');
+    await wait(()=>!document.querySelector('.settings-controls').disabled,'settings form available');
+    await nav('devices');if(document.querySelectorAll('.device-grid .device-card').length)throw new Error('Unowned device still listed');
+    await nav('settings');
+  `);
+  evidence.allViewsHaveLanguageMenu=true;evidence.unsavedDraftPreserved=true;evidence.settingsSaved=true;evidence.ownedDevicesApplied=true;evidence.credentialsNeverDisplayed=true;
+  // Simulate a restart of the renderer after saving; main's settings remain on disk.
+  await evaluate(`
+    await nav('rigs');document.querySelector('.rig-heading .toolbar button.primary').click();
+    await wait(()=>!document.querySelector('.save-indicator.dirty'),'rig draft saved');await ready();await frames();
+  `);
+  const loaded=new Promise<void>(resolve=>window.webContents.once('did-finish-load',()=>resolve()));
+  window.webContents.reload();await loaded;
+  await evaluate(`
+    await ready();await wait(()=>document.documentElement.lang==='de','language restored after reload');await nav('settings');
+    if(document.querySelector('[data-setting=openaiModel]').value!=='qa-unsaved-model')throw new Error('Saved settings not restored');
+    if(document.querySelector('[data-setting=provider]').value!=='manual')throw new Error('Provider not restored');
+  `);
+  evidence.reloadRestored=true;
+  await writeFile(join(outputDirectory,'settings-ui-smoke.json'),JSON.stringify(evidence,null,2));
+}

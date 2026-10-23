@@ -1,4 +1,4 @@
-import type { Bootstrap, Capability, DesignTarget, ExportResult, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Rig, Target, ToneResource, ValetonDonors } from './domain';
+import type { AICredentialStatus, AIKeyAction, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
 
@@ -8,7 +8,9 @@ declare global {
 
 let demo = false;
 const DEMO_KEY = 'rigstudio-explicit-demo-v1';
-interface DemoData { rigs: Rig[]; resources: ToneResource[] }
+interface DemoData { rigs: Rig[]; resources: ToneResource[]; settings?:AppSettings }
+const demoSettings=():AppSettings=>({language:'fr',ownedDevices:['headrush','valeton','tone3000'],revision:0,
+  ai:{provider:'manual',openaiModel:'gpt-5.6-terra',anthropicModel:'claude-sonnet-4-6',webSearch:true}});
 function demoData(): DemoData {
   const raw = localStorage.getItem(DEMO_KEY);
   return raw ? JSON.parse(raw) as DemoData : { rigs: [], resources: [] };
@@ -19,7 +21,12 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
   if (demo) {
     const data = demoData();
     let result: unknown;
-    if (action === 'bootstrap') result = { ...data, equipment: REFERENCE_CATALOG, capabilities: [], ai: { provider: 'Démonstration locale', configured: false }, headrushConnection: { host: '', allowWrite: false, revision: 0 } } satisfies Bootstrap;
+    if (action === 'bootstrap') result = { ...data, settings:data.settings??demoSettings(),aiCredentials:{openai:{configured:false,source:'none'},anthropic:{configured:false,source:'none'}}, equipment: REFERENCE_CATALOG, capabilities: [], ai: { provider: 'Démonstration locale', configured: false }, headrushConnection: { host: '', allowWrite: false, revision: 0 } } satisfies Bootstrap;
+    else if(action==='saveSettings'||action==='setLanguage') {
+      const current=data.settings??demoSettings(),input=payload as AppSettings;
+      if(input.revision!==current.revision)throw new Error('Paramètres modifiés ailleurs. Rechargez avant d’enregistrer.');
+      data.settings={...(action==='saveSettings'?input:{...current,language:input.language}),revision:current.revision+1};saveDemo(data);result=data.settings;
+    }
     else if (action === 'saveRig') {
       const rig = payload as Rig;
       const old = data.rigs.find(item => item.id === rig.id);
@@ -57,6 +64,9 @@ export const client = {
   enableDemo(): void { demo = true; },
   isDemo(): boolean { return demo; },
   bootstrap: () => call<Bootstrap>('bootstrap'),
+  saveSettings: (settings:AppSettings) => call<AppSettings>('saveSettings',settings),
+  setLanguage: (language:Locale,revision:number) => call<AppSettings>('setLanguage',{language,revision}),
+  setAIKey: (action:AIKeyAction) => call<AICredentialStatus>('setAIKey',action),
   saveRig: (rig: Rig) => call<Rig>('saveRig', rig),
   deleteRig: (id: string) => call<void>('deleteRig', { id }),
   importTone: (url: string) => call<ToneResource>('importTone', { url }),

@@ -1,6 +1,6 @@
 [workspace]
 name = "rigstudio-app"
-version = "0.3.5"
+version = "0.3.6"
 channels = ["conda-forge"]
 platforms = ["win-64", "osx-arm64", "osx-64", "linux-64"]
 
@@ -25,6 +25,8 @@ install = "npm ci"
 dev = "npm run dev"
 build = "npm run build"
 test = "npm test"
+check-translations = "npx tsx scripts/check-ui-translations.ts"
+test-settings-ui = { cmd = "powershell -NoProfile -File scripts/check-settings-ui.ps1", depends-on = ["build"] }
 start = "npm start"
 preview = "npm run preview"
 package = "npm run package"

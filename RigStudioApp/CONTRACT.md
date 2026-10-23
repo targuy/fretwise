@@ -24,6 +24,20 @@ an additional active cab/IR must not be generated silently. Unknown roles are ne
 from filenames. Local file import retains immutable hashed copies without installing hardware.
 
 IPC: window.rigStudio.call(action: string, payload?: unknown): Promise<any> (typed client wrapper).
+0.3.6 settings workflow: one Settings page owns AI preferences, credentials and owned devices.
+Language codes are fr, en, zh (Simplified), ja, es, pt (Portugal), de. Language is persisted
+immediately with revision checking; changing it preserves unsaved rig and settings drafts.
+The header language menu is available on every view. UI, PDF labels and newly generated AI
+prose use the selected language. User-authored prose, model identifiers and filenames remain
+unchanged. Unmapped external diagnostics retain their original text.
+bootstrap additionally returns settings and aiCredentials (status/source only, never keys).
+saveSettings persists validated preferences; setLanguage updates language with a revision;
+setAIKey supports save/remove/reuse. New keys use Electron safeStorage encryption and reject
+unavailable or basic_text storage. Explicit removal disables fallback; reuse must be explicit.
+Existing Studio credentials can be read by main only and are never modified. Owned-device
+selection filters creation/adaptation/export destinations without deleting existing rigs,
+resources or installation declarations. Settings are app-owned and survive upgrades.
+
 Actions: bootstrap -> {rigs: Rig[], resources: ToneResource[], equipment: Equipment[], capabilities: Capability[], ai: {provider:string, configured:boolean}};
 saveRig(payload Rig) -> Rig; deleteRig({id}) -> void; importTone({url}) -> ToneResource;
 saveResource(payload ToneResource) -> ToneResource; generate({description,kind:'sound'|'genre'|'song',rig?:Rig}) -> Rig;

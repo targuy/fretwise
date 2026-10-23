@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile, stat, access, readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, basename } from 'node:path';
-import type { Rig, Block, Equipment, Capability, ToneResource, Target } from '../src/domain';
+import type { Rig, Block, Equipment, Capability, ToneResource, Target, Locale } from '../src/domain';
+import { translate, translateMessage } from '../src/i18n.js';
 import definitions from './valeton-catalog.json';
 import { headrushEquipment, exportHeadrushBinding } from './headrush.js';
 import { requestHeadrush } from './headrush-runtime.js';
@@ -367,7 +368,8 @@ async function localStatus(): Promise<Record<string, unknown>> {
 }
 
 /** Bounded read-only presence checks. A running process is not a device connection. */
-export async function probeDevices(): Promise<Capability[]> {
+export async function probeDevices(locale: Locale = 'fr'): Promise<Capability[]> {
+  const t = (text:string,params?:Record<string,string|number>) => translate(locale,text,params);
   const appData = process.env.APPDATA || (process.platform === 'darwin' ? join(homedir(), 'Library/Application Support') : join(homedir(), '.config'));
   const [suite, tone, status] = await Promise.all([
     exists('C:/Program Files/Valeton Suite/Valeton Suite/Valeton Suite.exe'),
@@ -377,19 +379,19 @@ export async function probeDevices(): Promise<Capability[]> {
   try { count = (await readdir(join(appData, 'TONE3000/Presets'))).filter(p => p.endsWith('.t3kpreset')).length; } catch { /* No user presets yet. */ }
   return [
     { id: 'valeton', name: 'Valeton GP-150', read: true, write: false, export: true,
-      status: suite ? 'Valeton Suite détecté' : 'Édition PRST hors ligne',
-      detail: 'Import/export PRST natif, slots 0–199, paramètres bruts qualifiés. NAM/IR par slot déclaré. Connexion USB non interrogée.' },
+      status: t(suite ? 'Valeton Suite détecté' : 'Édition PRST hors ligne'),
+      detail: t('Import/export PRST natif, slots 0–199, paramètres bruts qualifiés. NAM/IR par slot déclaré. Connexion USB non interrogée.') },
     { id: 'headrush', name: 'HeadRush Core', read: status.reachable === true,
       write: status.reachable === true && status.writeEnabled === true && status.catalogCompatible === true && status.firmwareMatches === true && status.uncertainWrite === false,
       export: true, recoveryRequired:status.uncertainWrite === true,
-      status: status.uncertainWrite === true ? 'Résultat précédent à vérifier' : status.reachable === true ? 'Connexion directe au Core' : 'Core indisponible',
+      status: t(status.uncertainWrite === true ? 'Résultat précédent à vérifier' : status.reachable === true ? 'Connexion directe au Core' : 'Core indisponible'),
       detail: status.uncertainWrite === true
-        ? `Un envoi précédent a un résultat incertain. Vérifiez le rig sur le Core avant de lever le blocage. ${String(status.detail ?? '')}`
+        ? `${t('Un envoi précédent a un résultat incertain. Vérifiez le rig sur le Core avant de lever le blocage.')} ${translateMessage(locale,String(status.detail ?? ''))}`
         : status.reachable === true
-          ? `Core ${String(status.deviceName ?? '')} à ${String(status.host ?? '')}. Firmware ${String(status.appVersion ?? 'non fourni')}. ${status.catalogCompatible === true && status.firmwareMatches === true ? 'Catalogue compatible.' : 'Compatibilité non confirmée : transfert refusé.'} ${status.writeEnabled === true ? 'Envoi après aperçu et confirmation.' : 'Lecture seule : écriture désactivée.'}`
-          : `Connexion directe non établie. ${String(status.detail ?? 'Vérifiez l’adresse du Core et sa connexion au réseau.')} La fiche de transfert et la conception restent disponibles.` },
+          ? `${t('Core {name} à {host}. Firmware {version}.',{name:String(status.deviceName??''),host:String(status.host??''),version:String(status.appVersion??t('non fourni'))})} ${t(status.catalogCompatible === true && status.firmwareMatches === true ? 'Catalogue compatible.' : 'Compatibilité non confirmée : transfert refusé.')} ${t(status.writeEnabled === true ? 'Envoi après aperçu et confirmation.' : 'Lecture seule : écriture désactivée.')}`
+          : `${t('Connexion directe non établie.')} ${translateMessage(locale,String(status.detail ?? 'Vérifiez l’adresse du Core et sa connexion au réseau.'))} ${t('La fiche de transfert et la conception restent disponibles.')}` },
     { id: 'tone3000', name: 'Plugin TONE3000', read: true, write: false, export: true,
-      status: tone ? `Installation détectée · ${count} preset(s) utilisateur` : 'Édition de fichiers hors ligne',
-      detail: 'Import .t3kpreset source et export d’une copie native sous un autre nom. Captures NAM/IR et routage conservés ; bypass et réglages qualifiés modifiables. Aucune édition en temps réel du plugin. La fiche PDF reste disponible.' },
+      status: tone ? t('Installation détectée · {count} preset(s) utilisateur',{count}) : t('Édition de fichiers hors ligne'),
+      detail: t('Import .t3kpreset source et export d’une copie native sous un autre nom. Captures NAM/IR et routage conservés ; bypass et réglages qualifiés modifiables. Aucune édition en temps réel du plugin. La fiche PDF reste disponible.') },
   ];
 }

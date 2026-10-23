@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.5/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.6/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,24 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Paramètres et langues — 0.3.6
+
+**Paramètres** centralise le fournisseur IA (OpenAI, Anthropic ou manuel), ses modèles,
+la recherche web et les clés, ainsi que les appareils possédés et la connexion HeadRush.
+Les clés déjà configurées restent réutilisables ; leur contenu n'est jamais affiché.
+Une nouvelle clé est conservée dans les données de l'application avec le chiffrement
+fourni par le système. Retirer une clé désactive son utilisation ; réutiliser la
+configuration précédente demande une action explicite.
+
+Choisir la langue dans **Paramètres**, ou ouvrir le drapeau en haut de n'importe quelle
+page : français, anglais, chinois simplifié, japonais, espagnol, portugais du Portugal,
+allemand. Le choix est conservé au redémarrage et ne perd pas les modifications en cours.
+L'interface, les libellés PDF et les nouvelles descriptions IA suivent cette langue.
+Les textes des rigs existants, noms de modèles et fichiers restent inchangés.
+
+Décocher un appareil retire ses destinations de création et d'export, sans effacer les
+rigs ni les fichiers déclarés installés. **Mes appareils** reste consacré aux inventaires.
 
 ## Catalogue NAM/IR — 0.3.5
 

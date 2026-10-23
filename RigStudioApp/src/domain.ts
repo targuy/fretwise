@@ -1,4 +1,13 @@
 export type Target = 'headrush' | 'valeton' | 'tone3000';
+export type Locale = 'fr' | 'en' | 'zh' | 'ja' | 'es' | 'pt' | 'de';
+export type AIKeyProvider = 'openai' | 'anthropic';
+export interface AppSettings {
+  language: Locale; ownedDevices: Target[];
+  ai: { provider: 'manual' | AIKeyProvider; openaiModel: string; anthropicModel: string; webSearch: boolean };
+  revision: number;
+}
+export type AICredentialStatus = Record<AIKeyProvider, {configured: boolean; source: 'local' | 'legacy' | 'environment' | 'none' | 'disabled'}>;
+export interface AIKeyAction { provider: AIKeyProvider; action: 'save' | 'remove' | 'reuse'; key?: string }
 export type IdeaKind = 'sound' | 'genre' | 'song';
 export type DesignTarget = 'reference' | 'headrush' | 'valeton' | 'tone3000';
 export type Setting = number | string | boolean;
@@ -47,6 +56,7 @@ export interface Bootstrap {
   capabilities: Capability[]; ai: { provider: string; configured: boolean };
   valetonDonors?: ValetonDonors;
   headrushConnection: HeadRushConnection;
+  settings: AppSettings; aiCredentials: AICredentialStatus;
 }
 export interface HeadRushConnection { host: string; allowWrite: boolean; revision: number }
 export interface ValetonDonors {

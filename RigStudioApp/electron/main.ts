@@ -1,11 +1,12 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validateRig, validateResource, object } from './store.js';
-import { generateRig, aiStatus, type GenerationInput } from './ai.js';
+import { generateRig, aiStatus, configureAISettings, type GenerationInput } from './ai.js';
+import { CredentialStore, SettingsStore } from './settings.js';
 import { importTone } from './tone3000.js';
 import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
   previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
@@ -22,9 +23,11 @@ import { rigHtml } from './pdf.js';
 import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone-source-vault.js';
 import { ResourceFileVault, mergeToneRefresh } from './resource-files.js';
 import { runResourceUiSmoke } from './resource-ui-smoke.js';
+import { runSettingsUiSmoke } from './settings-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
+import { translate, translateMessage } from '../src/i18n.js';
 import type { Rig, Equipment, Target } from '../src/domain.js';
 
 const base = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +36,8 @@ app.setPath('userData',process.env.RIGSTUDIO_DATA_DIR || join(app.getPath('appDa
 const dev = process.argv.includes('--serve-dev') && !app.isPackaged;
 const smoke = process.argv.includes('--smoke') && !app.isPackaged;
 const resourceSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'resources';
+const settingsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'languages';
+const isolatedSmoke = resourceSmoke || settingsSmoke;
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -45,6 +50,8 @@ let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
 let toneSources: ToneSourceVault;
 let resourceFiles: ResourceFileVault;
+let appSettings: SettingsStore;
+let credentials: CredentialStore;
 const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
   coverage:valetonReferences.coverage,referenceCount:valetonReferences.donors.length,
   autoSourceName:decodeValetonPrst(valetonReferences.template).name,inventoryCount:valetonReferences.inventory.length});
@@ -53,9 +60,10 @@ const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(
   sources:donors.map(donor=>({sha256:donor.sha256,fileName:donor.fileName,slot:Buffer.from(donor.dataBase64,'base64').readUInt16LE(4),
     protected:valetonReferences.donors.some(reference=>reference.sha256===donor.sha256)}))});
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
+const t=(source:string)=>translate(appSettings?.get().language??'fr',source);
 
 async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:string}|null> {
-  const result = await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),name)});
+  const result = await dialog.showSaveDialog(window,{title:t('Enregistrer une copie'),buttonLabel:t('Enregistrer'),defaultPath:join(app.getPath('documents'),name)});
   if(result.canceled || !result.filePath) return null;
   await assertOutsideValetonReferences(result.filePath,[dirname(valetonReferences.directory)]);
   await writeFile(result.filePath,bytes);
@@ -64,7 +72,7 @@ async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:s
 
 async function saveValetonPreset(name:string,bytes:Uint8Array):Promise<{path:string}|null> {
   const chosen=await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),name),
-    filters:[{name:'Nouveau preset GP-150',extensions:['prst']}]});
+    title:t('Enregistrer une copie'),buttonLabel:t('Enregistrer'),filters:[{name:t('Nouveau preset GP-150'),extensions:['prst']}]});
   if(chosen.canceled||!chosen.filePath)return null;
   await writeNewValetonPreset(chosen.filePath,bytes,[dirname(valetonReferences.directory)]);
   return {path:chosen.filePath};
@@ -79,14 +87,14 @@ async function readToneRig(path: string): Promise<Rig> {
 async function chooseToneRig(): Promise<Rig|null> {
   const chosen = await dialog.showOpenDialog(window,{properties:['openFile'],
     defaultPath:join(app.getPath('appData'),'TONE3000','Presets'),
-    filters:[{name:'Preset TONE3000',extensions:['t3kpreset']}]});
+    title:t('Importer'),buttonLabel:t('Importer'),filters:[{name:t('Preset TONE3000'),extensions:['t3kpreset']}]});
   return chosen.canceled || !chosen.filePaths[0] ? null : readToneRig(chosen.filePaths[0]);
 }
 
 async function saveTonePreset(rig:Rig, name:string, bytes:Uint8Array):Promise<{path:string}|null> {
   const fileName=name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[. ]+$/,'').slice(0,120);
   if(!fileName || /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(fileName)) throw new Error('Choisissez un autre nom de preset TONE3000.');
-  const selected=await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),fileName+'.t3kpreset'),filters:[{name:'Preset TONE3000',extensions:['t3kpreset']}]});
+  const selected=await dialog.showSaveDialog(window,{title:t('Enregistrer une copie'),buttonLabel:t('Enregistrer'),defaultPath:join(app.getPath('documents'),fileName+'.t3kpreset'),filters:[{name:t('Preset TONE3000'),extensions:['t3kpreset']}]});
   if(selected.canceled||!selected.filePath)return null;
   const path=resolve(selected.filePath);
   const inside=relative(resolve(toneSources.directory),path);
@@ -100,7 +108,7 @@ async function saveTonePreset(rig:Rig, name:string, bytes:Uint8Array):Promise<{p
 async function pdfBytes(rig: Rig, target?: 'tone3000'): Promise<Buffer> {
   const print = new BrowserWindow({show:false, webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
   try {
-    await print.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(rigHtml(rig,equipment,store.listResources(),target)));
+    await print.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(rigHtml(rig,equipment,store.listResources(),target,appSettings.get().language)));
     return await print.webContents.printToPDF({pageSize:'A4',printBackground:true,displayHeaderFooter:true,
       headerTemplate:'<span></span>',footerTemplate:'<div style="font-size:8px;text-align:center;width:100%">RigStudio · <span class="pageNumber"></span> / <span class="totalPages"></span></div>'});
   } finally {print.destroy();}
@@ -111,8 +119,12 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
     case 'bootstrap': return {rigs:store.listRigs(),resources:store.listResources(),equipment,
-      capabilities:await probeDevices(),ai:aiStatus(),valetonDonors:donorInfo(),
+      capabilities:await probeDevices(appSettings.get().language),ai:aiStatus(),valetonDonors:donorInfo(),
+      settings:appSettings.get(),aiCredentials:credentials.status(),
       headrushConnection:headrushSettings.get()};
+    case 'saveSettings': return appSettings.save(payload);
+    case 'setLanguage': return appSettings.setLanguage(input.language,input.revision);
+    case 'setAIKey': return credentials.configure(payload);
     case 'saveHeadrushConnection': {
       if(isHeadrushWriting()) throw new Error('Un envoi HeadRush est en cours. Attendre son résultat avant de modifier la connexion.');
       const saved=headrushSettings.save(payload);
@@ -137,7 +149,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'importLocalResources': {
       const chosen=await dialog.showOpenDialog(window,{properties:['openFile','multiSelections'],
-        filters:[{name:'Fichiers NAM et réponses impulsionnelles WAV',extensions:['nam','wav']}]});
+        title:t('Importer'),buttonLabel:t('Importer'),filters:[{name:t('Fichiers NAM et réponses impulsionnelles WAV'),extensions:['nam','wav']}]});
       if(chosen.canceled||!chosen.filePaths.length)return null;
       const imported=await resourceFiles.importFiles(chosen.filePaths,store.listResources());
       return {count:store.saveResources(imported).length};
@@ -147,7 +159,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       if(!resource?.localFile)throw new Error('Cette ressource ne possède pas de fichier conservé localement.');
       const file=resource.localFile,bytes=await resourceFiles.read(file);
       const chosen=await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),file.fileName),
-        filters:[{name:'Copie du fichier local',extensions:[file.format]}]});
+        title:t('Enregistrer une copie'),buttonLabel:t('Enregistrer'),filters:[{name:t('Copie du fichier local'),extensions:[file.format]}]});
       if(chosen.canceled||!chosen.filePath)return {message:'Export annulé.'};
       if(extname(chosen.filePath).toLowerCase()!=='.'+file.format)throw new Error(`Conservez l’extension .${file.format} du fichier original.`);
       await assertOutsideValetonReferences(chosen.filePath,[dirname(valetonReferences.directory),resourceFiles.directory]);
@@ -156,7 +168,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'importLegacyResources': {
       const chosen=await dialog.showOpenDialog(window,{properties:['openFile'],
-        defaultPath:legacyImportDefaultPath(),filters:[{name:'Inventaire Studio',extensions:['json']}]});
+        title:t('Importer'),buttonLabel:t('Importer'),defaultPath:legacyImportDefaultPath(),filters:[{name:t('Inventaire Studio'),extensions:['json']}]});
       if(chosen.canceled||!chosen.filePaths[0]) return null;
       const imported=await importLegacyResources(chosen.filePaths[0],store.listResources());
       return {count:store.saveResources(imported).length};
@@ -189,7 +201,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       }
       return generated;
     }
-    case 'probeDevices': return probeDevices();
+    case 'probeDevices': return probeDevices(appSettings.get().language);
     case 'previewHeadrush': return previewHeadrush(rig(),store.listResources());
     case 'applyHeadrush': return applyHeadrush(rig(),store.listResources(),{
       previewId:String(input.previewId),confirm:input.confirm===true,
@@ -197,7 +209,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     case 'exportPdf': {const value=rig();return saveFile(safeName(value.name)+'.pdf',await pdfBytes(value));}
     case 'exportJson': {const value=rig();return saveFile(safeName(value.name)+'.rig.json',JSON.stringify(value,null,2));}
     case 'importRig': {
-      const chosen = await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Rigs et presets',extensions:['json','prst','t3kpreset']}]});
+      const chosen = await dialog.showOpenDialog(window,{title:t('Importer'),buttonLabel:t('Importer'),properties:['openFile'],filters:[{name:t('Rigs et presets'),extensions:['json','prst','t3kpreset']}]});
       if(chosen.canceled||!chosen.filePaths[0]) return null;
       const path=chosen.filePaths[0];
       let value: Rig;
@@ -230,7 +242,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         if(!donor) throw new Error('Preset source absent de la banque. Actualisez la bibliothèque.');
         source=decodeValetonPrst(Buffer.from(donor.dataBase64,'base64'));
       } else {
-        const chosen=await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Source GP-150',extensions:['prst']}]});
+        const chosen=await dialog.showOpenDialog(window,{title:t('Importer'),buttonLabel:t('Importer'),properties:['openFile'],filters:[{name:t('Source GP-150'),extensions:['prst']}]});
         if(chosen.canceled||!chosen.filePaths[0]) return null;
         source=await importValetonPrst(chosen.filePaths[0]);
       }
@@ -238,7 +250,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'importValetonDonors': {
       const chosen=await dialog.showOpenDialog(window,{properties:['openFile','multiSelections'],
-        filters:[{name:'Presets sources GP-150',extensions:['prst']}]});
+        title:t('Importer'),buttonLabel:t('Importer'),filters:[{name:t('Presets sources GP-150'),extensions:['prst']}]});
       if(chosen.canceled||!chosen.filePaths.length) return null;
       const imported=await importValetonDonors(chosen.filePaths);
       userDonors=await persistDonors(donorPath,userDonors,imported);
@@ -291,17 +303,23 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
 async function start(): Promise<void> {
   equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment(),...tonePresetEquipment()];
   const directory=app.getPath('userData');
-  if(resourceSmoke) {
+  appSettings=new SettingsStore(join(directory,'settings.json'));
+  credentials=new CredentialStore(join(directory,'ai-credentials.json'),{
+    available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
+    encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(Buffer.from(value)),
+  });
+  configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider)});
+  if(isolatedSmoke) {
     const inside=relative(resolve(base,'../artifacts'),resolve(directory));
     if(!process.env.RIGSTUDIO_DATA_DIR||!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw new Error('Le smoke NAM/IR exige une bibliothèque isolée dans artifacts.');
   }
   toneSources=new ToneSourceVault(join(directory,'tone3000-sources'));
   resourceFiles=new ResourceFileVault(join(directory,'resource-files'));
-  headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),resourceSmoke?'qa-offline.invalid':legacyHeadrushHost);
+  headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),isolatedSmoke?'qa-offline.invalid':legacyHeadrushHost);
   if(headrushSettings.get().revision===0) headrushSettings.save(headrushSettings.get());
   const nativeRoot=app.isPackaged?join(process.resourcesPath,'native'):resolve(base,'../native-dist/headrush-worker');
   headrushWorker=new HeadrushWorker(join(nativeRoot,process.platform==='win32'?'headrush-worker.exe':'headrush-worker'));
-  configureHeadrushRuntime({request:resourceSmoke?async()=>{throw new Error('Vérification UI isolée : connexion matériel désactivée.');}:headrushWorker.request,connection:()=>headrushSettings.get(),
+  configureHeadrushRuntime({request:isolatedSmoke?async()=>{throw new Error('Vérification UI isolée : connexion matériel désactivée.');}:headrushWorker.request,connection:()=>headrushSettings.get(),
     dataDirectory:join(directory,'headrush')});
   donorPath=join(directory,'valeton-donors.json');
   userDonors=await loadDonors(donorPath);
@@ -314,16 +332,18 @@ async function start(): Promise<void> {
     valetonReferences.inventory,()=>store.listResources(),resources=>store.saveResources(resources));
   ipcMain.handle('rigstudio',async(event,action:unknown,payload:unknown)=>{
     if(event.sender!==window.webContents || event.senderFrame!==window.webContents.mainFrame || typeof action!=='string') throw new Error('Origine IPC refusée.');
-    return dispatch(action,payload);
+    try {return await dispatch(action,payload);}
+    catch(error) {throw new Error(translateMessage(appSettings.get().language,error instanceof Error?error.message:'Échec.'));}
   });
   window=new BrowserWindow({width:1440,height:960,minWidth:800,minHeight:600,title:'RigStudio',
     backgroundColor:'#101315',show:false,webPreferences:{preload:join(base,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
+  window.removeMenu();window.setMenuBarVisibility(false);
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',event=>event.preventDefault());
   window.webContents.on('will-prevent-unload',event=>{
-    const choice=dialog.showMessageBoxSync(window,{type:'question',title:'Modifications non enregistrées',
-      message:'Quitter RigStudio sans enregistrer les modifications ?',
-      buttons:['Rester dans RigStudio','Quitter sans enregistrer'],defaultId:0,cancelId:0,noLink:true});
+    const choice=dialog.showMessageBoxSync(window,{type:'question',title:t('Modifications non enregistrées'),
+      message:t('Quitter RigStudio sans enregistrer les modifications ?'),
+      buttons:[t('Rester dans RigStudio'),t('Quitter sans enregistrer')],defaultId:0,cancelId:0,noLink:true});
     if(choice===1) event.preventDefault();
   });
   if(dev) {
@@ -336,9 +356,10 @@ async function start(): Promise<void> {
         let size=0;const chunks:Buffer[]=[];
         for await(const chunk of req){size+=chunk.length;if(size>600*1024)throw new Error('Requête trop volumineuse.');chunks.push(chunk);}
         const body=object(JSON.parse(Buffer.concat(chunks).toString()));
+        if(body.action==='setAIKey')throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
         const data=await dispatch(String(body.action),body.payload);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(data??null));
-      }catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:error instanceof Error?error.message:'Échec.'}));}
+      }catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:translateMessage(appSettings.get().language,error instanceof Error?error.message:'Échec.')}));}
     }).listen(5179,'127.0.0.1');
   }
   await window.loadFile(resolve(base,'../dist/index.html'));
@@ -350,9 +371,10 @@ async function start(): Promise<void> {
     const saved=store.saveRig(rig);
     const out=resolve(base,'../artifacts');await mkdir(out,{recursive:true});
     await writeFile(join(out,'smoke.pdf'),await pdfBytes(saved));
-    await writeFile(join(out,'smoke.json'),JSON.stringify({saved:store.listRigs().some(r=>r.id===saved.id),equipment:equipment.length,ai:aiStatus(),capabilities:await probeDevices(),
+    await writeFile(join(out,'smoke.json'),JSON.stringify({saved:store.listRigs().some(r=>r.id===saved.id),equipment:equipment.length,ai:aiStatus(),capabilities:await probeDevices(appSettings.get().language),
       references:referenceInfo(),resources:store.listResources().length,namIRSeeded:referenceResourcesRestored,valetonDonors:{count:donors.length,userCount:userDonors.length,referenceCount:valetonReferences.donors.length}},null,2));
     if(resourceSmoke)await runResourceUiSmoke(window,out);
+    if(settingsSmoke)await runSettingsUiSmoke(window,out);
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }

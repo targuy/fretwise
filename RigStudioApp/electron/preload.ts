@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-const actions = new Set(['bootstrap','saveRig','deleteRig','importTone','saveResource','generate',
+const actions = new Set(['bootstrap','saveSettings','setLanguage','setAIKey','saveRig','deleteRig','importTone','saveResource','generate',
   'exportPdf','exportJson','importRig','exportDevice','probeDevices','openExternal',
   'previewHeadrush','applyHeadrush','importValetonDonors','attachValetonSource','importTonePreset','attachToneSource','importLegacyResources','importLocalResources','exportResourceFile',
   'saveHeadrushConnection','acknowledgeHeadrush']);
