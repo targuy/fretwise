@@ -3,13 +3,13 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import type { Equipment, Rig, ToneResource } from '../src/domain.js';
+import type { DesignTarget, Equipment, Rig, ToneResource } from '../src/domain.js';
 import { object, validateRig } from './store.js';
 import { decodeValetonPrst } from './devices.js';
 import { inferDesignTarget } from '../src/rig-workflow.js';
 
 interface Configuration { provider: string; model: string; key: string; webSearch: boolean }
-export interface GenerationInput { description: string; kind: Rig['kind']; rig?: Rig; target?: 'reference' | 'headrush' | 'valeton' }
+export interface GenerationInput { description: string; kind: Rig['kind']; rig?: Rig; target?: DesignTarget }
 let generating = false;
 
 /** Read bounded private JSON without including its contents in errors. */
@@ -150,18 +150,20 @@ export function parseProviderResponse(provider: string, response: unknown, searc
   return { text: texts.join('\n'), sources: sourcesFrom(sources) };
 }
 
-export async function generateRig(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], allowedEquipmentIds: string[] = []): Promise<Rig> {
+export async function generateRig(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], allowedEquipmentIds: string[] = [], toneTemplate?: Rig): Promise<Rig> {
   if (generating) throw new Error('Une génération IA est déjà en cours.');
   const request = object(input);
   if (typeof request.description !== 'string' || !request.description.trim() || request.description.length > 12000 || !['sound', 'genre', 'song'].includes(String(request.kind))) throw new Error('Description ou type de demande invalide.');
-  if (input.target !== undefined && !['reference', 'headrush', 'valeton'].includes(input.target)) throw new Error('Cible de génération inconnue.');
-  if (input.rig) validateRig(input.rig, equipment, resources);
+  if (input.target !== undefined && !['reference', 'headrush', 'valeton', 'tone3000'].includes(input.target)) throw new Error('Cible de génération inconnue.');
+  if (input.rig) input = { ...input, rig: validateRig(input.rig, equipment, resources) };
   const config = configuration();
   if (config.provider === 'manual') throw new Error('Studio configuré en mode manuel : sélectionner OpenAI ou Anthropic dans les paramètres IA du Studio existant.');
   if (!config.key) throw new Error('Aucune clé disponible pour le fournisseur IA sélectionné dans le Studio.');
   const inferred = input.rig ? inferDesignTarget(input.rig) : 'reference';
   const target = input.target ?? inferred;
   const nativeTemplate = target === 'valeton' ? input.rig?.native : undefined;
+  const toneNative = target === 'tone3000';
+  if (toneNative && (!input.rig?.toneNative || !toneTemplate)) throw new Error('Associez un fichier .t3kpreset local avant la conception TONE3000.');
   if (target === 'valeton' && !nativeTemplate) throw new Error('Importer un preset PRST GP-150 pour servir de source à la conception native.');
   // Switching to a reference/HeadRush design retains the immutable PRST. On a
   // later GP-150 adaptation, recover the usable models/settings from that source.
@@ -172,23 +174,25 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   const catalogue = nativeTemplate ? equipment.filter(item => item.id.startsWith('valeton:') && selectedIds.has(item.id)).map(item => {
     const source = input.rig!.blocks.find(block => block.equipmentId === item.id) ?? sourceRig?.blocks.find(block => block.equipmentId === item.id);
     return source ? { ...item, parameters: item.parameters.filter(parameter => Object.hasOwn(source.settings, parameter.key)) } : item;
-  }) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')) : equipment.filter(item => item.targets.length === 0);
+  }) : toneNative ? equipment.filter(item => item.id.startsWith('tone3000:') && toneTemplate!.blocks.some(block => block.equipmentId === item.id)) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')) : equipment.filter(item => item.targets.length === 0);
   if (!catalogue.length) throw new Error('Aucun équipement compatible disponible pour cette conception.');
   // Opaque binary template bytes are not musical context and never need to leave the PC.
-  const existingRig = input.rig ? { ...input.rig, native: nativeTemplate ? { target: nativeTemplate.target, profile: nativeTemplate.profile, slot: nativeTemplate.slot } : undefined } : undefined;
+  const existingRig = input.rig ? { ...input.rig, native: nativeTemplate ? { target: nativeTemplate.target, profile: nativeTemplate.profile, slot: nativeTemplate.slot } : undefined, toneNative: toneNative ? {profile:input.rig.toneNative!.profile} : undefined } : undefined;
   const promptResources = resources.map(resource => ({
     id: resource.id, name: resource.name, kind: resource.kind, description: resource.description.slice(0, 1200),
     gearType: resource.metadata.gearType ?? 'unknown', url: resource.url,
     bindings: resource.bindings.filter(binding => target === 'reference' || binding.target === target),
   }));
-  const prompt = JSON.stringify({ description: input.description, kind: input.kind, target, rig: existingRig, equipment: catalogue, resources: promptResources });
+  const prompt = JSON.stringify({ description: input.description, kind: input.kind, target, rig: existingRig, equipment: catalogue, resources: toneNative ? [] : promptResources,
+    ...(toneNative ? {fixedSourceChain:toneTemplate!.blocks,sourcePresetName:toneTemplate!.name} : {}) });
   if (Buffer.byteLength(prompt) > 512 * 1024) throw new Error('Catalogue et demande dépassent la taille maximale du contexte.');
   const search = config.webSearch;
   const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum 11 blocs. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Utilise uniquement les modèles source/donneurs fournis. Ne réintroduis jamais de réglage absent des paramètres autorisés. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.' : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
+  const toneInstructions = toneNative ? '\nLa cible est un preset TONE3000 issu de fixedSourceChain. Garde exactement tous ses blocs, leurs id, equipmentId, ordre et resourceId. Les captures NAM/IR et le routage sont fixes. Ne modifie que enabled et les clés settings présentes dans chaque bloc source, selon les limites du catalogue. Ne crée, supprime, réordonne ni remplace aucun bloc/capture. Retourne les id de fixedSourceChain dans chaque bloc. Propose un nouveau nom distinct de sourcePresetName. Si la demande musicale nécessite des effets ou captures absents, indique cette limite dans notes au lieu de prétendre les créer. Les autres appareils dans rig sont un contexte musical, pas une chaîne à copier.' : '';
   const isOpenAI = config.provider === 'openai';
   const payload: Record<string, unknown> = isOpenAI
-    ? { model: config.model, instructions, input: [{ role: 'user', content: prompt }], max_output_tokens: 10000, store: false }
-    : { model: config.model, system: instructions, messages: [{ role: 'user', content: prompt }], max_tokens: 10000 };
+    ? { model: config.model, instructions: instructions + toneInstructions, input: [{ role: 'user', content: prompt }], max_output_tokens: 10000, store: false }
+    : { model: config.model, system: instructions + toneInstructions, messages: [{ role: 'user', content: prompt }], max_tokens: 10000 };
   if (search) {
     if (isOpenAI) Object.assign(payload, { tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: 'required', max_tool_calls: 3, include: ['web_search_call.action.sources'] });
     else payload.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }];
@@ -222,6 +226,16 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
     catch { throw new Error('Le fournisseur n’a pas retourné un rig JSON valide.'); }
     if (JSON.stringify(candidate).includes(config.key)) throw new Error('Réponse IA refusée.');
     if (!Array.isArray(candidate.blocks) || !candidate.blocks.length) throw new Error('Rig IA sans chaîne d’effets.');
+    if (toneNative) {
+      if (candidate.blocks.length !== toneTemplate!.blocks.length) throw new Error('TONE3000 : la proposition doit conserver tous les blocs de la source.');
+      candidate.blocks.forEach((item, index) => {
+        const block = object(item), source = toneTemplate!.blocks[index];
+        if (block.id !== source.id || block.equipmentId !== source.equipmentId || block.resourceId !== source.resourceId) throw new Error('TONE3000 : ajout, suppression, ordre ou changement de capture refusé. Conserver la chaîne source.');
+        const settings = object(block.settings, 'Réglages TONE3000');
+        if (Object.keys(settings).some(key => !Object.hasOwn(source.settings, key))) throw new Error('TONE3000 : réglage absent du preset source.');
+      });
+      if (candidate.name === toneTemplate!.name) throw new Error('TONE3000 : la proposition doit porter un nouveau nom.');
+    }
     if (headrushNative && candidate.blocks.length > 11) throw new Error('La proposition dépasse les 11 blocs HeadRush.');
     if (nativeTemplate) {
       if (typeof candidate.name !== 'string' || !/^[\x20-\x7e]{1,8}$/.test(candidate.name) || !candidate.name.trim()) throw new Error('Nom IA GP-150 invalide : 1 à 8 caractères ASCII attendus.');
@@ -233,10 +247,11 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
     const sourceNotes = result.sources.length ? `\n\nSources consultées par le fournisseur :\n${result.sources.join('\n')}` : '';
     const rig = {
       ...candidate, id: input.rig?.id ?? randomUUID(), kind: input.kind,
-      blocks: candidate.blocks.map(block => ({ ...object(block), id: randomUUID() })),
+      blocks: candidate.blocks.map(block => ({ ...object(block), id: toneNative ? object(block).id : randomUUID() })),
       createdAt: input.rig?.createdAt ?? now, updatedAt: now, revision: input.rig?.revision ?? 0,
       notes: `${notes}\n\nProposition IA ${config.provider} / ${config.model}, ${now}. Réglages à qualifier à l’écoute.${sourceNotes}`,
       native: input.rig?.native,
+      toneNative: input.rig?.toneNative,
     };
     return validateRig(rig, catalogue, resources);
   } finally { generating = false; }

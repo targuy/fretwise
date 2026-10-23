@@ -1,6 +1,6 @@
 export type Target = 'headrush' | 'valeton' | 'tone3000';
 export type IdeaKind = 'sound' | 'genre' | 'song';
-export type DesignTarget = 'reference' | 'headrush' | 'valeton';
+export type DesignTarget = 'reference' | 'headrush' | 'valeton' | 'tone3000';
 export type Setting = number | string | boolean;
 export interface Parameter {
   key: string; label: string; min?: number; max?: number; step?: number;
@@ -18,7 +18,10 @@ export interface Rig {
   id: string; name: string; description: string; kind: IdeaKind; tags: string[];
   notes: string; blocks: Block[]; createdAt: string; updatedAt: string; revision: number;
   native?: { target: 'valeton'; profile: 'gp150_native_1128_capture_01'; dataBase64: string; sha256: string; slot: number };
+  toneNative?: ToneNativeSource;
 }
+export interface ToneNativeSource { profile: 'tone3000-preset-v1'; sha256: string; byteLength: number; fileName: string }
+export const TONE_PRESET_MAX_BYTES = 128 * 1024 * 1024;
 export interface Binding {
   target: Target; slot?: number; fileName?: string; confirmed: boolean; notes?: string;
 }

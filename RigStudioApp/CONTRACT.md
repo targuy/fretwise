@@ -30,10 +30,15 @@ known donor or a native PRST dialog without replacing the rig's effects or ident
 The PRST source survives target adaptations; only a native Valeton chain can compile to PRST.
 Device adaptation saves the original design and generates a separate rig identity. HeadRush
 and Valeton candidates are compiled offline before returning from generation.
-TONE3000 exportDevice format transfer produces a PDF, never an importable plugin preset;
-native TONE3000 output is explicitly refused until its embedded-model format is implemented.
+TONE3000 native export creates a source-based .t3kpreset. The original topology, block IDs,
+embedded NAM/IR bytes and opaque fields are preserved. Supported settings, bypass and name
+are editable; output receives a new preset identity. No source overwrite is permitted.
+Rig.toneNative holds a hash reference to an immutable app-owned source vault, never the raw
+binary in SQLite, renderer IPC or AI prompts. Missing sources must be reimported on another
+machine. Source-based AI generation is compiled and validated before returning a candidate.
+TONE3000 exportDevice format transfer remains a PDF, never an importable plugin preset.
 importLegacyResources() -> {count:number}|null, native inventory dialog and atomic migration.
-generate accepts target?:'reference'|'headrush'|'valeton'; donor whitelist is supplied only by main.
+generate accepts target?:'reference'|'headrush'|'valeton'|'tone3000'; source data is supplied only by main.
 
 Domain JSON uses camelCase. Rig {id:string, name:string, description:string, kind:'sound'|'genre'|'song', tags:string[], notes:string, blocks:Block[], createdAt:string, updatedAt:string, revision:number}.
 Block {id:string, equipmentId:string, name:string, enabled:boolean, settings:Record<string,number|string|boolean>, resourceId?:string}.

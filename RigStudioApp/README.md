@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.2.1/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.0/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -30,12 +30,24 @@ terminaux. L'interface utilise alors le même service SQLite via un pont **local
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
 
-## Corrections 0.2.1
+## Presets TONE3000 — 0.3.0
+
+RigStudio crée désormais des fichiers **`.t3kpreset` natifs depuis un preset source**.
+Importer un preset existant, modifier son nom, ses réglages et le bypass des blocs,
+puis exporter sous un nouveau nom. La conception IA peut adapter ces mêmes réglages
+à une description de son. Les modèles NAM, les IR et le routage du preset source
+restent conservés ; cette version ne remplace pas les captures et ne reconstruit pas
+une nouvelle chaîne d'effets. Choisir un autre preset source pour changer de structure.
+
+Les sources sont copiées dans le stockage privé RigStudio et référencées par SHA-256.
+Un JSON de conception ne transporte pas ces sources : sur un autre ordinateur,
+réimporter aussi le `.t3kpreset` correspondant. Les fichiers d'origine restent intacts.
+
+## Corrections précédentes — 0.2.1
 
 - **TONE3000** : la préparation fournit une fiche PDF lisible, indiquée comme non
-  importable. Une demande de `.t3kpreset` natif est refusée explicitement ; le PDF
-  explique comment reproduire les réglages, sauvegarder dans le plugin et retrouver
-  les vrais presets dans leur dossier utilisateur.
+  importable. Cette ancienne sortie reste une fiche de transfert, distincte du nouvel
+  export `.t3kpreset` natif disponible en 0.3.0.
 - **GP-150** : un PRST source peut être associé au rig courant depuis un fichier,
   la banque de sources ou un rig déjà importé. L'interface distingue cette source
   complète des presets donneurs utilisés pour changer les modèles. L'adaptation
@@ -64,7 +76,7 @@ en modèles propriétaires : choisir la cible avant la conception, ou adapter la
 | Références musicales | 28 équipements physiques/virtuels et leurs réglages | SQLite, JSON, PDF |
 | Valeton GP-150 | 347 définitions natives ; source PRST obligatoire | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 |
 | HeadRush Core | 275 définitions natives observées, génération ciblée | Binding v2, aperçu puis application confirmée directement au Core |
-| Plugin TONE3000 | NAM/IR, description, réglages et emplacements | Fiche de transfert manuel ; sauvegarde native depuis le plugin |
+| Plugin TONE3000 | Réglages et bypass de la chaîne d'un preset source, édition ou IA | Nouveau `.t3kpreset` avec NAM/IR embarqués conservés |
 
 Pour GP-150, **Importer JSON / PRST** ouvre une copie du preset de départ. **Ajouter des
 presets sources** construit une banque locale de 200 exports PRST maximum : elle fournit
@@ -99,11 +111,11 @@ archive l'incident et exige un nouvel aperçu ; elle ne rejoue aucun envoi.
 Changer l'adresse ne lève jamais ce blocage. Pour acquitter l'incident, rétablir
 l'adresse utilisée lors de l'envoi afin de vérifier la même cible.
 
-Le bouton TONE3000 produit une **fiche PDF de réglages**, à reproduire manuellement.
-Ce PDF ne s'importe pas dans le plugin. RigStudio refuse une demande d'export natif
-`.t3kpreset` : les anciens JSON de transfert ne sont pas des presets importables.
-Dans TONE3000, charger les NAM A2 et IR de la fiche, adapter les contrôles disponibles,
-puis utiliser **Save** dans la barre des presets avec un nouveau nom.
+L'export natif TONE3000 exige un `.t3kpreset` source importé ou associé au rig.
+RigStudio crée une nouvelle identité de preset et conserve les données embarquées,
+les identifiants des blocs et le routage de la source. Les réglages non pris en charge
+restent conservés. Une chaîne incompatible est refusée avant création du fichier.
+Le PDF et les anciens JSON de transfert ne sont pas des presets importables.
 
 Les vrais `.t3kpreset` utilisateur se trouvent dans `%APPDATA%\TONE3000\Presets`
 sous Windows. Pour importer un fichier reçu, le copier directement dans ce dossier,

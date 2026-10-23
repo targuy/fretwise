@@ -292,7 +292,7 @@ export function transferSheet(rig: Rig, target: Target, resources: ToneResource[
 export async function exportDevice(rig: Rig, target: Target, options: DeviceOptions = {}): Promise<DeviceExport> {
   if (!['headrush', 'valeton', 'tone3000'].includes(target)) throw new Error('Appareil inconnu.');
   if (options.format === 'transfer') return transferSheet(rig, target, options.resources);
-  if (target === 'tone3000') throw new Error('Export natif .t3kpreset indisponible. Choisir la fiche PDF et enregistrer le preset depuis TONE3000. Sous Windows, les vrais presets se trouvent dans %APPDATA%\\TONE3000\\Presets. Un fichier JSON ou PDF ne peut pas y être importé.');
+  if (target === 'tone3000') throw new Error('Associez un .t3kpreset source et utilisez l’export TONE3000 de RigStudio pour créer une copie native vérifiée. Cet adaptateur seul ne possède pas les captures de la bibliothèque locale. La fiche PDF reste disponible pour le transfert manuel.');
   if (target === 'headrush') return exportHeadrushBinding(rig, options.resources);
   let source: Buffer;
   if (options.sourcePath) source = await boundedRead(options.sourcePath);
@@ -339,8 +339,8 @@ export async function probeDevices(): Promise<Capability[]> {
         : status.reachable === true
           ? `Core ${String(status.deviceName ?? '')} à ${String(status.host ?? '')}. Firmware ${String(status.appVersion ?? 'non fourni')}. ${status.catalogCompatible === true && status.firmwareMatches === true ? 'Catalogue compatible.' : 'Compatibilité non confirmée : transfert refusé.'} ${status.writeEnabled === true ? 'Envoi après aperçu et confirmation.' : 'Lecture seule : écriture désactivée.'}`
           : `Connexion directe non établie. ${String(status.detail ?? 'Vérifiez l’adresse du Core et sa connexion au réseau.')} La fiche de transfert et la conception restent disponibles.` },
-    { id: 'tone3000', name: 'Plugin TONE3000', read: false, write: false, export: true,
-      status: tone ? `Installation détectée · ${count} preset(s) utilisateur` : 'Transfert manuel',
-      detail: 'Fiche PDF des NAM/IR et réglages à reproduire manuellement ; ce PDF ne s’importe pas dans le plugin. Enregistrer le vrai .t3kpreset depuis TONE3000. Windows : %APPDATA%\\TONE3000\\Presets.' },
+    { id: 'tone3000', name: 'Plugin TONE3000', read: true, write: false, export: true,
+      status: tone ? `Installation détectée · ${count} preset(s) utilisateur` : 'Édition de fichiers hors ligne',
+      detail: 'Import .t3kpreset source et export d’une copie native sous un autre nom. Captures NAM/IR et routage conservés ; bypass et réglages qualifiés modifiables. Aucune édition en temps réel du plugin. La fiche PDF reste disponible.' },
   ];
 }

@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { client } from './client';
 import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
-import { adaptationDraft, inferDesignTarget, valetonExportIssue, withValetonSource } from './rig-workflow';
+import { adaptationDraft, inferDesignTarget, toneExportIssue, valetonExportIssue, withValetonSource, withToneSource } from './rig-workflow';
 import type { Binding, Block, Bootstrap, DesignTarget, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, Rig, Target, ToneResource } from './domain';
 
 type View = 'rigs' | 'equipment' | 'resources' | 'devices';
@@ -108,6 +108,7 @@ export default function App() {
   const [targetName, setTargetName] = useState('');
   const [deviceFormat, setDeviceFormat] = useState<'native' | 'transfer'>('native');
   const [sourceChoice, setSourceChoice] = useState('');
+  const [toneSourceChoice, setToneSourceChoice] = useState('');
   const [headrushPreview, setHeadrushPreview] = useState<(HeadRushPreview & { rig: Rig }) | null>(null);
   const [headrushConfirmed, setHeadrushConfirmed] = useState(false);
   const [connectionDraft, setConnectionDraft] = useState<HeadRushConnection | null>(null);
@@ -121,6 +122,9 @@ export default function App() {
   const valetonIssue = valetonExportIssue(rig);
   const valetonNativeExport = target === 'valeton' && deviceFormat === 'native';
   const validValetonName = /^[\x20-\x7e]{1,8}$/.test(targetName.trim());
+  const toneIssue = toneExportIssue(rig);
+  const toneNativeExport = target === 'tone3000' && deviceFormat === 'native';
+  const toneFixedChain = !!rig.toneNative && inferDesignTarget(rig) === 'tone3000';
 
   useEffect(() => { void load(); }, []);
   useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources, connectionDraft, data?.headrushConnection]);
@@ -214,7 +218,14 @@ export default function App() {
   function loadRig(value: Rig, unsaved = false) {
     setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
     setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
-    setDesignTarget(inferDesignTarget(value)); setSourceChoice('');
+    setDesignTarget(inferDesignTarget(value)); setSourceChoice(''); setToneSourceChoice('');
+  }
+  function openExport(destination?: Target) {
+    const inferred = inferDesignTarget(rig);
+    const chosen = destination ?? (inferred === 'reference' ? target : inferred);
+    setTarget(chosen); setExportOpen(true);
+    setTargetName(chosen === 'tone3000' ? `${rig.name.slice(0, 110)} - copie` : rig.name);
+    setTargetSlot(rig.native ? String(rig.native.slot) : '');
   }
   function guard(action: () => void) {
     if (dirty) setConfirm({ title: 'Modifications non enregistrées', text: 'Continuer abandonnera les modifications du rig ouvert. Enregistrez-le pour les conserver.', action });
@@ -241,6 +252,11 @@ export default function App() {
     if (value) setData(await client.bootstrap());
     return value;
   }, value => { if (value) { loadRig(value); setNotice('Rig importé dans la bibliothèque. Ses réglages sont prêts à éditer.'); } })); }
+  function importTonePreset() { guard(() => void run('Import du preset TONE3000', async () => {
+    const value = await client.importTonePreset();
+    if (value) setData(await client.bootstrap());
+    return value;
+  }, value => { if (value) { loadRig(value); setCatalogOpen(false); setTarget('tone3000'); setNotice('Preset TONE3000 importé. Captures archivées localement ; réglages prêts à éditer et à exporter sous un autre nom.'); } })); }
   function importValetonDonors() {
     invalidateHeadRushPreview();
     void run('Import des presets sources GP-150', async () => {
@@ -275,6 +291,31 @@ export default function App() {
       <button className="secondary full-width" disabled={!!busy} onClick={() => attachSource()}><Icon name="download" size={15}/>{rig.native ? 'Choisir un autre PRST source…' : 'Choisir un fichier PRST source…'}</button>
     </section>;
   }
+  function attachToneSource(selection?: string) {
+    void run('Association du preset source TONE3000', async () => {
+      if (selection) {
+        const source = data?.rigs.find(item => item.id === selection);
+        if (!source) throw new Error('Preset source absent de la bibliothèque.');
+        return withToneSource(rig, source);
+      }
+      return client.attachToneSource(rig);
+    }, value => {
+      if (!value) return;
+      setRig(value); setDirty(true); setToneSourceChoice(''); setDesignTarget('tone3000');
+      if (target === 'tone3000' && targetName === rig.name) setTargetName(`${rig.name.slice(0, 110)} - copie`);
+      setNotice('Source .t3kpreset associée. Votre conception est conservée ; adaptez une copie à la chaîne de cette source.');
+    });
+  }
+  function toneSourceControls() {
+    const library = data?.rigs.filter(value => value.toneNative) ?? [];
+    return <section className="donor-panel">
+      <div className="donor-heading"><Icon name="layers" size={16}/><strong>Preset source TONE3000</strong></div>
+      <p>{rig.toneNative ? `${rig.toneNative.fileName} · ${(rig.toneNative.byteLength / 1048576).toLocaleString('fr-FR', {maximumFractionDigits: 1})} Mio conservés sur cet ordinateur` : 'Aucun fichier .t3kpreset associé.'}</p>
+      <p className="small-text muted">Captures NAM/IR, blocs et routage de la source sont conservés. Réglez les contrôles disponibles et le bypass ; les ajouts, suppressions et remplacements de captures nécessitent une nouvelle source créée dans TONE3000.</p>
+      {library.length > 0 && <><label className="field">Réutiliser un preset importé<select value={toneSourceChoice} onChange={event => setToneSourceChoice(event.target.value)}><option value="">Choisir une source…</option>{library.map(source => <option key={source.id} value={source.id}>{source.name} · {source.toneNative!.fileName}</option>)}</select></label><button className="secondary full-width" disabled={!!busy || !toneSourceChoice} onClick={() => attachToneSource(toneSourceChoice)}>Associer cette source</button></>}
+      <button className="secondary full-width" disabled={!!busy} onClick={() => attachToneSource()}><Icon name="download" size={15}/>Choisir un fichier .t3kpreset source…</button>
+    </section>;
+  }
   function importLegacyResources() {
     invalidateHeadRushPreview();
     void run('Import de l’inventaire Studio', async () => {
@@ -296,10 +337,12 @@ export default function App() {
   function generate() {
     if (!idea.trim()) { setError('Décrivez le son, le genre ou indiquez le titre et l’artiste.'); return; }
     if (designTarget === 'valeton' && !rig.native) { setError('Importez un PRST GP-150 d’origine avant de concevoir pour le Valeton.'); return; }
+    if (designTarget === 'tone3000' && !rig.toneNative) { setError('Associez un .t3kpreset d’origine avant de concevoir pour TONE3000.'); return; }
     void run('Conception du rig par l’IA', () => client.generate(idea, ideaKind, rig, designTarget), value => { loadRig(value, true); setNotice('Proposition IA prête à éditer. Écoute et validation sur votre équipement restent nécessaires.'); });
   }
-  function adaptForDevice(destination: 'headrush' | 'valeton') {
+  function adaptForDevice(destination: Target) {
     if (destination === 'valeton' && !rig.native) { setError('Associez d’abord un PRST source au rig.'); return; }
+    if (destination === 'tone3000' && !rig.toneNative) { setError('Associez d’abord un .t3kpreset source au rig.'); return; }
     invalidateHeadRushPreview();
     void run(`Adaptation d’une copie pour ${TARGET_LABELS[destination]}`, async () => {
       let original = rig;
@@ -340,17 +383,17 @@ export default function App() {
     } else setResourceEdit(null);
   }
   const filteredRigs = (data?.rigs ?? []).filter(value => `${value.name} ${value.description} ${value.tags.join(' ')}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-  const scopedEquipment = equipment.filter(item => catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : !item.id.startsWith('valeton:') && !item.id.startsWith('headrush:')));
+  const scopedEquipment = equipment.filter(item => catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : catalogScope === 'tone3000' ? item.id.startsWith('tone3000:') : !/^(valeton|headrush|tone3000):/.test(item.id)));
   const filteredGear = scopedEquipment.filter(item => (category === 'Tous' || item.category === category) && `${item.name} ${item.manufacturer} ${item.description}`.toLocaleLowerCase().includes(gearQuery.toLocaleLowerCase()));
 
   function GearBrowser({ modal = false }: { modal?: boolean }) {
     return <div className={modal ? 'catalog-browser' : 'page-content'}>
       {!modal && <div className="page-heading"><div><span className="eyebrow">LA PALETTE SONORE</span><h1>Équipements de référence</h1><p>Des circuits, des amplis et des textures pour construire votre son.</p></div><span className="count-tag">{equipment.length} références</span></div>}
-      <div className="catalog-tools"><label className="search"><Icon name="search"/><input aria-label="Chercher un équipement" placeholder="Rechercher une pédale, un ampli, une marque…" value={gearQuery} onChange={event => setGearQuery(event.target.value)}/></label><select aria-label="Catalogue cible" value={catalogScope} onChange={event => { setCatalogScope(event.target.value); setCategory('Tous'); }}><option value="references">Références musicales</option><option value="native">Modèles natifs GP-150</option><option value="headrush">Modèles natifs HeadRush</option><option value="all">Tous les modèles</option></select><select aria-label="Catégorie" value={category} onChange={event => setCategory(event.target.value)}>{['Tous', ...new Set(scopedEquipment.map(item => item.category))].map(item => <option key={item}>{item}</option>)}</select></div>
+      <div className="catalog-tools"><label className="search"><Icon name="search"/><input aria-label="Chercher un équipement" placeholder="Rechercher une pédale, un ampli, une marque…" value={gearQuery} onChange={event => setGearQuery(event.target.value)}/></label><select aria-label="Catalogue cible" value={catalogScope} onChange={event => { setCatalogScope(event.target.value); setCategory('Tous'); }}><option value="references">Références musicales</option><option value="native">Modèles natifs GP-150</option><option value="headrush">Modèles natifs HeadRush</option><option value="tone3000">Contrôles natifs TONE3000</option><option value="all">Tous les modèles</option></select><select aria-label="Catégorie" value={category} onChange={event => setCategory(event.target.value)}>{['Tous', ...new Set(scopedEquipment.map(item => item.category))].map(item => <option key={item}>{item}</option>)}</select></div>
       <p className="muted small-text">Dessins schématiques originaux. Références musicales : une équivalence avec un modèle d’appareil doit être vérifiée.</p>
       <div className="gear-grid">{filteredGear.map(item => <article className="gear-card" key={item.id}>
         <div className="gear-visual" style={{ '--gear-color': gearColor(item) } as React.CSSProperties}><PedalArt equipment={item}/><span>{item.category}</span></div>
-        <div className="gear-info"><span className="eyebrow">{item.manufacturer}</span><h3>{item.name}</h3><p>{item.description}</p><button className="secondary" disabled={!!busy} onClick={() => addEquipment(item)}><Icon name="plus" size={15}/>Ajouter au rig</button></div>
+        <div className="gear-info"><span className="eyebrow">{item.manufacturer}</span><h3>{item.name}</h3><p>{item.description}</p><button className="secondary" disabled={!!busy || toneFixedChain} onClick={() => item.id.startsWith('tone3000:') ? importTonePreset() : addEquipment(item)}><Icon name="plus" size={15}/>{item.id.startsWith('tone3000:') ? 'Importer un preset pour éditer' : 'Ajouter au rig'}</button></div>
       </article>)}</div>
       {!filteredGear.length && <div className="empty-state"><Icon name="search" size={30}/><h3>Aucune référence trouvée</h3><p>Essayez une autre marque ou catégorie.</p></div>}
     </div>;
@@ -376,32 +419,34 @@ export default function App() {
       {(error || notice || busy) && <div className={`notification ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{busy ? <><span className="spinner"/>{busy}…</> : <><Icon name={error ? 'close' : 'check'} size={17}/><span>{error || notice}</span><button className="icon-button" aria-label="Fermer le message" onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></>}</div>}
       {view === 'rigs' && <div className="editor-page">
         <label className="mobile-library field">Ouvrir un rig enregistré<select value={data.rigs.some(value => value.id === rig.id) ? rig.id : ''} onChange={event => { const value = data.rigs.find(item => item.id === event.target.value); if (value) guard(() => loadRig(value)); }}><option value="">Sélectionner dans la bibliothèque…</option>{data.rigs.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
-        <div className="page-heading"><div><span className="eyebrow">DU SON QUE VOUS IMAGINEZ AU RIG QUE VOUS JOUEZ</span><h1>Façonnez votre son<span className="accent">.</span></h1><p>Décrivez une intention. Composez la chaîne. Affinez chaque détail.</p></div><button className="secondary" onClick={importRig} disabled={!!busy}><Icon name="download"/>Importer JSON / PRST</button></div>
+        <div className="page-heading"><div><span className="eyebrow">DU SON QUE VOUS IMAGINEZ AU RIG QUE VOUS JOUEZ</span><h1>Façonnez votre son<span className="accent">.</span></h1><p>Décrivez une intention. Composez la chaîne. Affinez chaque détail.</p></div><button className="secondary" onClick={importRig} disabled={!!busy}><Icon name="download"/>Importer un rig / preset</button></div>
         <section className="idea-panel" aria-label="Conception par intelligence artificielle"><div className="idea-heading"><span className="spark-box"><Icon name="spark"/></span><div><h2>Tout commence par une idée</h2><p>Un grain, une ambiance, une chanson. Votre point de départ.</p></div><span className="small-tag">ASSISTANT IA</span></div>
-          <div className="idea-controls"><div className="segmented" aria-label="Type de demande">{([['sound', 'Un son'], ['genre', 'Un genre'], ['song', 'Une chanson']] as const).map(([kind, label]) => <button key={kind} className={ideaKind === kind ? 'active' : ''} onClick={() => setIdeaKind(kind)}>{label}</button>)}</div><label className="design-target">Concevoir pour<select value={designTarget} onChange={event => setDesignTarget(event.target.value as DesignTarget)}><option value="reference">Références musicales</option><option value="headrush">HeadRush Core</option><option value="valeton">Valeton GP-150</option></select></label></div>
+          <div className="idea-controls"><div className="segmented" aria-label="Type de demande">{([['sound', 'Un son'], ['genre', 'Un genre'], ['song', 'Une chanson']] as const).map(([kind, label]) => <button key={kind} className={ideaKind === kind ? 'active' : ''} onClick={() => setIdeaKind(kind)}>{label}</button>)}</div><label className="design-target">Concevoir pour<select value={designTarget} onChange={event => setDesignTarget(event.target.value as DesignTarget)}><option value="reference">Références musicales</option><option value="headrush">HeadRush Core</option><option value="valeton">Valeton GP-150</option><option value="tone3000">Plugin TONE3000</option></select></label></div>
           <label className="sr-only" htmlFor="sound-description">Description du son à créer</label><textarea id="sound-description" value={idea} onChange={event => setIdea(event.target.value)} placeholder={ideaKind === 'song' ? 'Titre et artiste, partie du morceau, guitare utilisée…' : ideaKind === 'genre' ? 'Un blues texan expressif, un post-rock aérien, un funk sec…' : 'Un son clair chaud et ample, un léger chorus, des répétitions discrètes. Guitare avec simples bobinages…'} rows={3}/>
-          <div className="idea-footer"><span><span className="tiny-dot"/>{rig.blocks.length ? 'Affiner le rig ouvert avec votre description' : 'Équipements réels et réglages proposés par l’IA'}</span><button className="primary" onClick={generate} disabled={!!busy || !data.ai.configured || !idea.trim() || (designTarget === 'valeton' && !rig.native)}><Icon name="spark"/>Concevoir le rig<Icon name="arrow" size={16}/></button></div>
+          <div className="idea-footer"><span><span className="tiny-dot"/>{rig.blocks.length ? 'Affiner le rig ouvert avec votre description' : 'Équipements réels et réglages proposés par l’IA'}</span><button className="primary" onClick={generate} disabled={!!busy || !data.ai.configured || !idea.trim() || (designTarget === 'valeton' && !rig.native) || (designTarget === 'tone3000' && !rig.toneNative)}><Icon name="spark"/>Concevoir le rig<Icon name="arrow" size={16}/></button></div>
           {designTarget === 'valeton' && !exportOpen && sourceControls()}
+          {designTarget === 'tone3000' && !exportOpen && toneSourceControls()}
           {!data.ai.configured && <p className="small-text muted">La génération utilise la configuration IA locale du Studio lorsqu’elle est disponible.</p>}
         </section>
-        <section className="rig-workbench" aria-label="Éditeur de rig"><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">Nom du rig</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? 'Modifications non enregistrées' : rig.revision ? `Enregistré · r${rig.revision}` : 'Brouillon'}</span></div><div className="toolbar"><button className="icon-button" title="Dupliquer le rig" aria-label="Dupliquer le rig" onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => { setExportOpen(true); setTargetName(rig.name); setTargetSlot(rig.native ? String(rig.native.slot) : ''); }}><Icon name="download"/>Exporter</button><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>Enregistrer</button></div></div>
+        <section className="rig-workbench" aria-label="Éditeur de rig"><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">Nom du rig</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? 'Modifications non enregistrées' : rig.revision ? `Enregistré · r${rig.revision}` : 'Brouillon'}</span></div><div className="toolbar"><button className="icon-button" title="Dupliquer le rig" aria-label="Dupliquer le rig" onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => openExport()}><Icon name="download"/>Exporter</button><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>Enregistrer</button></div></div>
           <div className="chain-heading"><span className="eyebrow">CHAÎNE DU SIGNAL</span><span>{rig.blocks.length} blocs · {rig.blocks.filter(block => block.enabled).length} actifs</span></div>
-          <div className="signal-chain"><span className="signal-end"><span className="jack-dot"/>IN</span>{rig.blocks.map((block, index) => { const gear = equipment.find(item => item.id === block.equipmentId); return <div className="chain-piece" key={block.id}><button className={`block-card ${activeBlock === block.id ? 'selected' : ''} ${block.enabled ? '' : 'bypassed'}`} onClick={() => setActiveBlock(block.id)} style={{ '--gear-color': gearColor(gear) } as React.CSSProperties}><div className="block-top"><span>{String(index + 1).padStart(2, '0')}</span><span className={`led ${block.enabled ? 'on' : ''}`}/></div><PedalArt equipment={gear} small/><strong>{block.name}</strong><small>{gear?.category ?? 'Modèle importé'}</small></button><span className="connector"/></div>; })}<button className="add-block" onClick={() => setCatalogOpen(true)}><Icon name="plus" size={26}/><span>Ajouter un effet</span></button><span className="signal-end">OUT<span className="jack-dot"/></span></div>
+          <div className="signal-chain"><span className="signal-end"><span className="jack-dot"/>IN</span>{rig.blocks.map((block, index) => { const gear = equipment.find(item => item.id === block.equipmentId); return <div className="chain-piece" key={block.id}><button className={`block-card ${activeBlock === block.id ? 'selected' : ''} ${block.enabled ? '' : 'bypassed'}`} onClick={() => setActiveBlock(block.id)} style={{ '--gear-color': gearColor(gear) } as React.CSSProperties}><div className="block-top"><span>{String(index + 1).padStart(2, '0')}</span><span className={`led ${block.enabled ? 'on' : ''}`}/></div><PedalArt equipment={gear} small/><strong>{block.name}</strong><small>{gear?.category ?? 'Modèle importé'}</small></button><span className="connector"/></div>; })}<button className="add-block" disabled={toneFixedChain} onClick={() => setCatalogOpen(true)}><Icon name="plus" size={26}/><span>Ajouter un effet</span></button><span className="signal-end">OUT<span className="jack-dot"/></span></div>
+          {toneFixedChain && <p className="info-panel">TONE3000 : chaîne et captures du preset source conservées. Réglages disponibles et bypass éditables ; créez une nouvelle source dans le plugin pour changer les blocs ou le routage.</p>}
           {!rig.blocks.length && <div className="chain-hint">Votre chaîne commence ici. Ajoutez un équipement ou laissez l’IA proposer un rig.</div>}
           <div className="workbench-detail"><section className="block-settings">{selectedBlock ? <>
-            <div className="section-heading"><div><span className="eyebrow">{selectedEquipment?.manufacturer ?? 'PARAMÈTRES IMPORTÉS'}</span><h2>{selectedBlock.name}</h2></div><div className="toolbar"><label className="toggle-label"><input type="checkbox" checked={selectedBlock.enabled} onChange={event => updateBlock(selectedBlock.id, { enabled: event.target.checked })}/><span className="toggle"/>{selectedBlock.enabled ? 'Actif' : 'Bypass'}</label><button className="icon-button" disabled={rig.blocks[0]?.id === selectedBlock.id} title="Déplacer avant" aria-label="Déplacer avant" onClick={() => moveBlock(selectedBlock.id, -1)}><Icon name="up"/></button><button className="icon-button" disabled={rig.blocks.at(-1)?.id === selectedBlock.id} title="Déplacer après" aria-label="Déplacer après" onClick={() => moveBlock(selectedBlock.id, 1)}><Icon name="down"/></button><button className="icon-button danger" title="Retirer le bloc" aria-label="Retirer le bloc" onClick={() => removeBlock(selectedBlock.id)}><Icon name="trash"/></button></div></div>
+            <div className="section-heading"><div><span className="eyebrow">{selectedEquipment?.manufacturer ?? 'PARAMÈTRES IMPORTÉS'}</span><h2>{selectedBlock.name}</h2></div><div className="toolbar"><label className="toggle-label"><input type="checkbox" checked={selectedBlock.enabled} disabled={selectedBlock.equipmentId === 'tone3000:master'} onChange={event => updateBlock(selectedBlock.id, { enabled: event.target.checked })}/><span className="toggle"/>{selectedBlock.enabled ? 'Actif' : 'Bypass'}</label><button className="icon-button" disabled={toneFixedChain || rig.blocks[0]?.id === selectedBlock.id} title="Déplacer avant" aria-label="Déplacer avant" onClick={() => moveBlock(selectedBlock.id, -1)}><Icon name="up"/></button><button className="icon-button" disabled={toneFixedChain || rig.blocks.at(-1)?.id === selectedBlock.id} title="Déplacer après" aria-label="Déplacer après" onClick={() => moveBlock(selectedBlock.id, 1)}><Icon name="down"/></button><button className="icon-button danger" disabled={toneFixedChain} title="Retirer le bloc" aria-label="Retirer le bloc" onClick={() => removeBlock(selectedBlock.id)}><Icon name="trash"/></button></div></div>
             <p className="muted small-text">{selectedEquipment?.description ?? 'Les paramètres natifs sont conservés avec le rig.'}</p>
             {selectedBlock.equipmentId.startsWith('valeton:') && <label className="field resource-select">Modèle natif de ce bloc<select value={selectedBlock.equipmentId} onChange={event => {
               const replacement = equipment.find(item => item.id === event.target.value);
               if (replacement) updateBlock(selectedBlock.id, { equipmentId: replacement.id, name: replacement.name, settings: makeBlock(replacement).settings, resourceId: undefined });
             }}>{equipment.filter(item => item.id.startsWith(`valeton:${selectedBlock.equipmentId.split(':')[1]}:`)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-            <div className="parameter-grid">{(selectedEquipment?.parameters ?? Object.entries(selectedBlock.settings).map(([key, value]): Parameter => ({ key, label: key, default: value }))).map(parameter => {
-              if (/^(valeton|headrush):/.test(selectedBlock.equipmentId) && !Object.hasOwn(selectedBlock.settings, parameter.key)) {
+            <div className="parameter-grid">{(selectedEquipment?.parameters ?? Object.entries(selectedBlock.settings).map(([key, value]): Parameter => ({ key, label: key, default: value }))).filter(parameter => !selectedBlock.equipmentId.startsWith('tone3000:') || Object.hasOwn(selectedBlock.settings, parameter.key)).map(parameter => {
+              if (/^(valeton|headrush|tone3000):/.test(selectedBlock.equipmentId) && !Object.hasOwn(selectedBlock.settings, parameter.key)) {
                 return <div className="parameter native-omitted" key={parameter.key}><span>{parameter.label}</span><small>{selectedBlock.equipmentId.startsWith('valeton:') ? 'Valeur native conservée · lecture non qualifiée' : 'Valeur non renseignée · conservée par l’appareil'}</small>{selectedBlock.equipmentId.startsWith('headrush:') && <button className="text-button" onClick={() => updateBlock(selectedBlock.id, { settings: { ...selectedBlock.settings, [parameter.key]: parameter.default } })}>Définir explicitement : {String(parameter.default)} {parameter.unit}</button>}</div>;
               }
               return <ParameterInput key={parameter.key} parameter={parameter} value={selectedBlock.settings[parameter.key] ?? parameter.default} onChange={value => updateBlock(selectedBlock.id, { settings: { ...selectedBlock.settings, [parameter.key]: value } })}/>;
             })}</div>
-            <label className="field resource-select">Ressource NAM / IR associée<select value={selectedBlock.resourceId ?? ''} onChange={event => updateBlock(selectedBlock.id, { resourceId: event.target.value || undefined })}><option value="">Aucune ressource externe</option>{data.resources.map(resource => <option key={resource.id} value={resource.id}>{resource.kind.toUpperCase()} · {resource.name}</option>)}</select></label>{selectedBlock.resourceId && <p className="small-text muted">Emplacements par appareil conservés dans NAM & IR. Vérifiez la nature de la capture avant d’ajouter un baffle.</p>}
+            <label className="field resource-select">Ressource NAM / IR associée<select disabled={toneFixedChain} value={selectedBlock.resourceId ?? ''} onChange={event => updateBlock(selectedBlock.id, { resourceId: event.target.value || undefined })}><option value="">{toneFixedChain ? 'Capture embarquée dans le preset source' : 'Aucune ressource externe'}</option>{data.resources.map(resource => <option key={resource.id} value={resource.id}>{resource.kind.toUpperCase()} · {resource.name}</option>)}</select></label>{selectedBlock.resourceId && <p className="small-text muted">Emplacements par appareil conservés dans NAM & IR. Vérifiez la nature de la capture avant d’ajouter un baffle.</p>}
           </> : <div className="settings-empty"><Icon name="sliders" size={28}/><h3>Chaque détail compte</h3><p>Sélectionnez un bloc pour régler ses paramètres, le déplacer ou lui associer un NAM / IR.</p></div>}</section>
           <aside className="rig-notes"><div className="section-heading"><h3>Intentions & notes</h3><Icon name="music" size={17}/></div><label className="field">Description<textarea rows={3} value={rig.description} onChange={event => updateRig({ description: event.target.value })} placeholder="Caractère, dynamique, guitare, contexte…"/></label><label className="field">Étiquettes<input value={rig.tags.join(', ')} onChange={event => updateRig({ tags: event.target.value.split(',').map(tag => tag.trim()) })} onBlur={() => updateRig({ tags: rig.tags.filter(Boolean) })} placeholder="Blues, lead, Stratocaster"/></label><label className="field">Notes de jeu & de réglage<textarea rows={4} value={rig.notes} onChange={event => updateRig({ notes: event.target.value })} placeholder="Attaque, volume guitare, points à vérifier à l’écoute…"/></label>{rig.native && <p className="native-badge"><Icon name="device" size={15}/>Source PRST GP-150 · slot {rig.native.slot}</p>}{rig.revision > 0 && <button className="text-button danger" disabled={!!busy} onClick={() => deleteRig(rig)}><Icon name="trash" size={14}/>Supprimer de la bibliothèque</button>}</aside></div>
         </section><footer className="editor-foot"><span>Concevoir · Éditer · Jouer</span><span>Les réglages sont un point de départ musical, à ajuster à votre guitare et votre écoute.</span></footer>
@@ -431,7 +476,7 @@ export default function App() {
             <div className="device-illustration"><Icon name={id === 'tone3000' ? 'sliders' : 'device'} size={66}/><span>{id === 'tone3000' ? 'PLUGIN' : id === 'headrush' ? 'CORE' : 'GP-150'}</span></div>
             <span className="eyebrow">{capability?.status ?? 'Non vérifié'}</span><h2>{TARGET_LABELS[id]}</h2><p>{capability?.detail ?? 'Disponibilité à vérifier sur cet ordinateur.'}</p>
             <div className="capabilities"><span>Lecture <b>{capability?.read ? 'Disponible' : 'Non disponible'}</b></span><span>Export fichier <b>{capability?.export ? 'Disponible' : 'Non disponible'}</b></span><span>Écriture directe <b>{capability?.write ? 'Disponible' : 'Non disponible'}</b></span></div>
-            <button className="secondary" onClick={() => { setTarget(id); setTargetName(rig.name); setTargetSlot(rig.native ? String(rig.native.slot) : ''); setExportOpen(true); }}>Préparer le rig ouvert<Icon name="arrow" size={16}/></button>
+            <button className="secondary" onClick={() => openExport(id)}>Préparer le rig ouvert<Icon name="arrow" size={16}/></button>{id === 'tone3000' && <button className="secondary" onClick={importTonePreset}><Icon name="download" size={15}/>Importer un preset .t3kpreset</button>}
             {id === 'valeton' && donorControls()}
           </article>;
         })}</div><p className="muted">Une référence d’équipement décrit un son. Sa conversion nécessite un modèle et des paramètres compatibles avec la cible.</p></div>}
@@ -442,21 +487,22 @@ export default function App() {
         <p className="muted">« {rig.name} » · {rig.blocks.length} blocs. L’export utilise les réglages actuellement ouverts{dirty ? ', même non enregistrés' : ''}.</p>
         <div className="export-options">
           <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export PDF', () => client.exportPdf(rig), result => { if (result) setNotice(`PDF exporté : ${result.path}`); }); }}><Icon name="download"/><span><strong>Fiche PDF</strong><small>Description, chaîne et tous les réglages</small></span><Icon name="arrow"/></button>
-          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export JSON', () => client.exportJson(rig), result => { if (result) setNotice(`Rig exporté : ${result.path}`); }); }}><Icon name="layers"/><span><strong>RigStudio JSON</strong><small>Fichier éditable et réimportable</small></span><Icon name="arrow"/></button>
+          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export JSON', () => client.exportJson(rig), result => { if (result) setNotice(`Rig exporté : ${result.path}`); }); }}><Icon name="layers"/><span><strong>RigStudio JSON</strong><small>{rig.toneNative ? 'Référence locale · captures exclues du JSON' : 'Fichier éditable et réimportable'}</small></span><Icon name="arrow"/></button>
         </div>
         <div className="divider"/><h3>Préparer pour un appareil</h3>
-        <label className="field">Destination<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); }}>{Object.entries(TARGET_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-        {target !== 'tone3000' && <label className="field">Format de préparation<select value={deviceFormat} onChange={event => { invalidateHeadRushPreview(); setDeviceFormat(event.target.value as 'native' | 'transfer'); }}><option value="native">Fichier natif — modèles compatibles requis</option><option value="transfer">Fiche de transfert manuel — tous les rigs</option></select></label>}
+        <label className="field">Destination<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); if (event.target.value === 'tone3000' && targetName === rig.name) setTargetName(`${rig.name.slice(0, 110)} - copie`); }}>{Object.entries(TARGET_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+        <label className="field">Format de préparation<select value={deviceFormat} onChange={event => { invalidateHeadRushPreview(); setDeviceFormat(event.target.value as 'native' | 'transfer'); }}><option value="native">{target === 'tone3000' ? 'Preset TONE3000 (.t3kpreset)' : 'Fichier natif — modèles compatibles requis'}</option><option value="transfer">{target === 'tone3000' ? 'Fiche PDF de réglages' : 'Fiche de transfert manuel — tous les rigs'}</option></select></label>
         <label className="field">Nom du rig exporté<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={valetonNativeExport ? 8 : 120}/>{valetonNativeExport && <small>1 à 8 caractères sans accent. Le nom du rig dans la bibliothèque reste inchangé.</small>}</label>
         {target === 'valeton' && deviceFormat === 'native' && <label className="field">Slot de preset GP-150 (0 à 199)<input type="number" min="0" max="199" step="1" placeholder="Conserver le slot source" value={targetSlot} onChange={event => setTargetSlot(event.target.value)}/><small>Slot du preset, distinct des emplacements NAM et IR.</small></label>}
         {valetonNativeExport && <>{sourceControls()}{valetonIssue && <p className="info-panel">{valetonIssue}</p>}{rig.native && inferDesignTarget(rig) !== 'valeton' && <div className="source-required"><p>Une copie adaptée utilisera les modèles GP-150. Le rig d’origine, avec vos modifications, sera enregistré dans la bibliothèque.</p><button className="secondary full-width" disabled={!!busy || !data.ai.configured} onClick={() => adaptForDevice('valeton')}><Icon name="spark" size={15}/>Adapter une copie pour GP-150</button>{!data.ai.configured && <p className="small-text muted">Configuration IA nécessaire pour cette adaptation.</p>}</div>}{donorControls()}</>}
-        {target === 'tone3000' && <p className="info-panel">La fiche PDF décrit les réglages à reporter dans le plugin. Elle ne s’importe pas comme preset TONE3000. Créez ensuite le preset dans le plugin avec Save ; il apparaîtra dans Your Presets.</p>}
+        {toneNativeExport && <>{toneSourceControls()}{toneIssue && <p className="info-panel">{toneIssue}</p>}{rig.toneNative && <div className="source-required"><p>L’IA règle une copie avec les captures et les blocs de la source. Le rig d’origine sera enregistré dans la bibliothèque.</p><button className="secondary full-width" disabled={!!busy || !data.ai.configured} onClick={() => adaptForDevice('tone3000')}><Icon name="spark" size={15}/>Adapter une copie pour TONE3000</button></div>}<p className="small-text muted">Export sous un nouveau nom, sans écraser un preset existant. Le fichier créé contient les captures de la source.</p></>}
+        {target === 'tone3000' && deviceFormat === 'transfer' && <p className="info-panel">La fiche PDF décrit les réglages à reporter dans le plugin ; ce document ne s’importe pas comme preset.</p>}
         <p className="info-panel">{data.capabilities.find(item => item.id === target)?.detail ?? 'Un fichier natif est produit lorsque la conversion est établie. Sinon, une fiche de transfert explicite les réglages à reporter.'}</p>
-        <button className="primary full-width" disabled={!!busy || !targetName.trim() || (valetonNativeExport && (!!valetonIssue || !validValetonName || (targetSlot !== '' && (!Number.isInteger(Number(targetSlot)) || Number(targetSlot) < 0 || Number(targetSlot) > 199))))} onClick={() => {
+        <button className="primary full-width" disabled={!!busy || !targetName.trim() || (toneNativeExport && !!toneIssue) || (valetonNativeExport && (!!valetonIssue || !validValetonName || (targetSlot !== '' && (!Number.isInteger(Number(targetSlot)) || Number(targetSlot) < 0 || Number(targetSlot) > 199))))} onClick={() => {
           invalidateHeadRushPreview();
-          void run('Préparation de l’export appareil', () => client.exportDevice({ ...rig, name: targetName.trim() }, target, { format: target === 'tone3000' ? 'transfer' : deviceFormat, name: targetName.trim(), ...(valetonNativeExport && targetSlot !== '' ? { slot: Number(targetSlot) } : {}) }), result => setNotice(`${result.message}${result.path ? ` · ${result.path}` : ''}`));
-        }}><Icon name="download"/>{target === 'tone3000' ? 'Fiche PDF · pas un preset plugin' : 'Préparer le fichier'}</button>
-        <p className="small-text muted">Cette préparation de fichier ne transfère rien vers l’appareil. Les ressources NAM / IR doivent être installées et leurs emplacements déclarés.</p>
+          void run('Préparation de l’export appareil', () => client.exportDevice({ ...rig, name: targetName.trim() }, target, { format: deviceFormat, name: targetName.trim(), ...(valetonNativeExport && targetSlot !== '' ? { slot: Number(targetSlot) } : {}) }), result => setNotice(`${result.message}${result.path ? ` · ${result.path}` : ''}`));
+        }}><Icon name="download"/>{toneNativeExport ? 'Créer le fichier .t3kpreset' : target === 'tone3000' ? 'Exporter la fiche PDF' : 'Préparer le fichier'}</button>
+        <p className="small-text muted">{toneNativeExport ? 'Placez le fichier directement dans le dossier Presets de TONE3000, puis rouvrez le plugin : Your Presets. Windows : %APPDATA%\\TONE3000\\Presets. Dans le plugin : Settings → Plugin Settings → Presets → Open presets folder. La session ouverte reste intacte.' : 'Cette préparation de fichier ne transfère rien vers l’appareil. Les ressources NAM / IR doivent être installées et leurs emplacements déclarés.'}</p>
         {target === 'headrush' && <section className="headrush-live">
           <div className="divider"/><h3>Envoyer au HeadRush Core</h3>
           {inferDesignTarget(rig) !== 'headrush' && <div className="source-required"><p>Pour les équipements sans correspondance native, l’IA peut proposer une copie adaptée au Core. Le rig d’origine, avec vos modifications, sera enregistré dans la bibliothèque.</p><button className="secondary full-width" disabled={!!busy || !data.ai.configured} onClick={() => adaptForDevice('headrush')}><Icon name="spark" size={15}/>Adapter une copie pour HeadRush</button>{!data.ai.configured && <p className="small-text muted">Configuration IA nécessaire pour cette adaptation.</p>}</div>}

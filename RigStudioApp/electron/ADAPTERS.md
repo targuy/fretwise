@@ -81,11 +81,25 @@ Installation and factory presets were inspected read-only. The official guide
 documents `.t3kpreset` files and the Windows user preset folder
 `%APPDATA%/TONE3000/Presets`. The official open-source implementation defines
 `T3KB` and `T3KH` containers containing JUCE ValueTrees and model data. Native
-serialization is not implemented in this adapter yet. Native export requests
-are rejected instead of falling back to JSON. The app's explicit transfer action
-produces a PDF including references, controls, user bindings, manual setup steps
-and the real preset folder. The lower-level adapter produces the equivalent inert
-HTML sheet; neither document is importable by the plugin.
+serialization uses a bounded JUCE ValueTree codec, preserving opaque properties
+and embedded binary model data. Source-based export edits only qualified controls,
+bypass and preset identity/name. Block identity, order, lanes and embedded NAM/IR
+data remain unchanged. Generic designs require an explicit source and adaptation;
+an URL alone never supplies model bytes. Transfer sheets remain distinct from
+native `.t3kpreset` output.
+
+Limits: source 128 MiB, v2 header 64 KiB, tree depth 64 and bounded node/property
+counts. Sources are held in the private `tone3000-sources/<sha256>.t3kpreset` vault;
+`Rig.toneNative` contains metadata only. The main process verifies source hash and
+size before use. Export creates a different file and a fresh preset identity.
+Source binary data never enters renderer IPC, SQLite or AI prompts.
+
+Format qualification uses eight locally installed factory files and an independent
+C++ oracle compiled from the official `PresetFile.cpp` at commit
+`ab5e5ae4388753184687d67816815aa481f2cea9`, with JUCE 9.0.3
+(`be29c81492b6151c8ea8d14c840e1311963b3a83`). This development-only oracle is not
+shipped in RigStudio. Reading a generated file with the official parser qualifies
+its container/tree encoding, not audio quality or a live plugin session.
 
 On Windows, actual user `.t3kpreset` files belong directly in
 `%APPDATA%\TONE3000\Presets`, with no Factory or nested directory. Reopen the

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import type { Block, Equipment, Rig, ToneResource } from '../src/domain.js';
+import { TONE_PRESET_MAX_BYTES } from '../src/domain.js';
 
 const MAX_DOCUMENT = 512 * 1024;
 const MAX_DATABASE = 64 * 1024 * 1024;
@@ -73,7 +74,7 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     for (const parameter of model.parameters) {
       // Native omissions represent opaque/synchronized values kept in the source file.
       // Injecting a catalogue default here would change sound during a save/reopen/export.
-      if (/^(?:valeton|headrush):/.test(equipmentId) && !Object.hasOwn(source, parameter.key)) continue;
+      if (/^(?:valeton|headrush|tone3000):/.test(equipmentId) && !Object.hasOwn(source, parameter.key)) continue;
       const current = Object.hasOwn(source, parameter.key) ? source[parameter.key] : parameter.default;
       if (typeof current !== typeof parameter.default) throw new Error(`Type invalide : ${parameter.label}.`);
       if (typeof current === 'number' && (!Number.isFinite(current) || (parameter.min !== undefined && current < parameter.min) || (parameter.max !== undefined && current > parameter.max))) {
@@ -111,6 +112,12 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     const data = Buffer.from(dataBase64, 'base64');
     if (native.target !== 'valeton' || native.profile !== 'gp150_native_1128_capture_01' || data.length !== 1128 || data.toString('base64') !== dataBase64 || native.sha256 !== createHash('sha256').update(data).digest('hex') || !Number.isInteger(native.slot) || Number(native.slot) < 0 || Number(native.slot) > 199) throw new Error('Source PRST invalide.');
     result.native = { target: 'valeton', profile: 'gp150_native_1128_capture_01', dataBase64, sha256: String(native.sha256), slot: Number(native.slot) };
+  }
+  if (row.toneNative !== undefined) {
+    const native = object(row.toneNative, 'Source TONE3000');
+    const fileName = text(native.fileName, 'Nom du fichier source TONE3000', 255);
+    if (Object.keys(native).some(key => !['profile','sha256','byteLength','fileName'].includes(key)) || native.profile !== 'tone3000-preset-v1' || typeof native.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(native.sha256) || !Number.isSafeInteger(native.byteLength) || Number(native.byteLength) < 1 || Number(native.byteLength) > TONE_PRESET_MAX_BYTES || /[\\/]/.test(fileName) || !/\.t3kpreset$/i.test(fileName)) throw new Error('Référence de source TONE3000 invalide. Le binaire reste dans la bibliothèque locale.');
+    result.toneNative = { profile: 'tone3000-preset-v1', sha256: native.sha256, byteLength: Number(native.byteLength), fileName };
   }
   return result;
 }

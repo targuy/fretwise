@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
-import { resolve, dirname, extname, join } from 'node:path';
+import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validateRig, object } from './store.js';
@@ -16,8 +16,10 @@ import { HeadrushConnectionStore, legacyHeadrushHost } from './headrush-connecti
 import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './headrush-runtime.js';
 import { invalidateHeadrushPreviews, isHeadrushWriting } from './headrush.js';
 import { rigHtml } from './pdf.js';
+import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone-source-vault.js';
+import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
-import { inferDesignTarget, withValetonSource } from '../src/rig-workflow.js';
+import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
 import type { Rig, Equipment, Target } from '../src/domain.js';
 
 const base = dirname(fileURLToPath(import.meta.url));
@@ -32,6 +34,7 @@ let donors: ValetonDonor[] = [];
 let donorPath: string;
 let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
+let toneSources: ToneSourceVault;
 const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(donors),
   sources:donors.map(donor=>({sha256:donor.sha256,fileName:donor.fileName,slot:Buffer.from(donor.dataBase64,'base64').readUInt16LE(4)}))});
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
@@ -41,6 +44,32 @@ async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:s
   if(result.canceled || !result.filePath) return null;
   await writeFile(result.filePath,bytes);
   return {path:result.filePath};
+}
+
+async function readToneRig(path: string): Promise<Rig> {
+  const bytes = await readBoundedToneFile(path);
+  const value = decodeTonePresetRig(bytes);
+  return { ...value, toneNative: await toneSources.retain(bytes, basename(path)) };
+}
+
+async function chooseToneRig(): Promise<Rig|null> {
+  const chosen = await dialog.showOpenDialog(window,{properties:['openFile'],
+    defaultPath:join(app.getPath('appData'),'TONE3000','Presets'),
+    filters:[{name:'Preset TONE3000',extensions:['t3kpreset']}]});
+  return chosen.canceled || !chosen.filePaths[0] ? null : readToneRig(chosen.filePaths[0]);
+}
+
+async function saveTonePreset(rig:Rig, name:string, bytes:Uint8Array):Promise<{path:string}|null> {
+  const fileName=name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').replace(/[. ]+$/,'').slice(0,120);
+  if(!fileName || /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(fileName)) throw new Error('Choisissez un autre nom de preset TONE3000.');
+  const selected=await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),fileName+'.t3kpreset'),filters:[{name:'Preset TONE3000',extensions:['t3kpreset']}]});
+  if(selected.canceled||!selected.filePath)return null;
+  const path=resolve(selected.filePath);
+  const inside=relative(resolve(toneSources.directory),path);
+  if(!inside || (inside!=='..'&&!inside.startsWith('..'+sep)&&!isAbsolute(inside)) || basename(path).toLowerCase()===rig.toneNative!.fileName.toLowerCase()) throw new Error('Exportez sous un autre nom : le fichier source TONE3000 doit rester intact.');
+  if(extname(path).toLowerCase()!=='.t3kpreset') throw new Error('Conservez l’extension .t3kpreset pour le fichier exporté.');
+  await writeNewTonePreset(path,bytes);
+  return {path};
 }
 
 async function pdfBytes(rig: Rig, target?: 'tone3000'): Promise<Buffer> {
@@ -87,7 +116,11 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return store.saveResource({...tone,bindings:existing?.bindings??tone.bindings,revision:existing?.revision??0});
     }
     case 'generate': {
-      const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds);
+      const candidate=input.rig?rig():undefined;
+      const destination=input.target ?? (candidate?inferDesignTarget(candidate):'reference');
+      const toneBytes=destination==='tone3000'&&candidate?.toneNative?await toneSources.read(candidate.toneNative):undefined;
+      const toneTemplate=toneBytes?decodeTonePresetRig(toneBytes):undefined;
+      const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate);
       // A generated native candidate must compile locally before it reaches the editor.
       if(generated.blocks.length && inferDesignTarget(generated)==='valeton') await exportDevice(generated,'valeton',{
         resources:store.listResources(),donors,
@@ -95,6 +128,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       else if(generated.blocks.length && inferDesignTarget(generated)==='headrush') await exportDevice(generated,'headrush',{
         resources:store.listResources(),
       });
+      else if(generated.blocks.length && inferDesignTarget(generated)==='tone3000') {
+        if(!generated.toneNative)throw new Error('Source TONE3000 absente. Réimportez un .t3kpreset.');
+        composeTonePresetRig(generated,toneBytes??await toneSources.read(generated.toneNative),{name:generated.name});
+      }
       return generated;
     }
     case 'probeDevices': return probeDevices();
@@ -105,19 +142,30 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     case 'exportPdf': {const value=rig();return saveFile(safeName(value.name)+'.pdf',await pdfBytes(value));}
     case 'exportJson': {const value=rig();return saveFile(safeName(value.name)+'.rig.json',JSON.stringify(value,null,2));}
     case 'importRig': {
-      const chosen = await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Rigs et presets',extensions:['json','prst']}]});
+      const chosen = await dialog.showOpenDialog(window,{properties:['openFile'],filters:[{name:'Rigs et presets',extensions:['json','prst','t3kpreset']}]});
       if(chosen.canceled||!chosen.filePaths[0]) return null;
       const path=chosen.filePaths[0];
       let value: Rig;
       if(extname(path).toLowerCase()==='.prst') {
         value=await importValetonPrst(path);
+      } else if(extname(path).toLowerCase()==='.t3kpreset') {
+        value=await readToneRig(path);
       } else {
         if((await stat(path)).size>512*1024) throw new Error('Fichier trop volumineux.');
         const bytes=await readFile(path);
         if(bytes.byteLength>512*1024) throw new Error('Fichier trop volumineux.');
         value=validateRig(JSON.parse(bytes.toString('utf8')),equipment,store.listResources());
+        if(value.toneNative)await toneSources.read(value.toneNative);
       }
       return store.saveRig({...value,id:randomUUID(),revision:0});
+    }
+    case 'importTonePreset': {
+      const value=await chooseToneRig();
+      return value?store.saveRig({...value,id:randomUUID(),revision:0}):null;
+    }
+    case 'attachToneSource': {
+      const value=rig(),source=await chooseToneRig();
+      return source?validateRig(withToneSource(value,source),equipment,store.listResources()):null;
     }
     case 'attachValetonSource': {
       const value=rig();
@@ -149,6 +197,14 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         const saved=await saveFile(safeName(value.name)+'-tone3000-fiche.pdf',await pdfBytes(value,'tone3000'));
         return saved?{...saved,message:'Fiche PDF créée. Reproduire les réglages puis sauvegarder dans TONE3000 ; ce PDF ne s’importe pas dans le plugin.'}:{message:'Export annulé.'};
       }
+      if(input.target==='tone3000') {
+        if(!value.toneNative)throw new Error('Associez un .t3kpreset source avant de créer un preset TONE3000.');
+        const source=await toneSources.read(value.toneNative);
+        const name=typeof requested.name==='string'?requested.name:value.name;
+        const bytes=composeTonePresetRig(value,source,{name});
+        const saved=await saveTonePreset(value,name,bytes);
+        return saved?{...saved,message:`Preset .t3kpreset créé sous un autre nom. Captures et routage source conservés. Placez le fichier directement dans ${join(app.getPath('appData'),'TONE3000','Presets')}, puis rouvrez TONE3000 : Your Presets. Dossier accessible dans Settings → Plugin Settings → Presets → Open presets folder. Réglages à vérifier à l’écoute.`}:{message:'Export annulé.'};
+      }
       const options={
         name:typeof requested.name==='string'?requested.name:undefined,
         slot:typeof requested.slot==='number'?requested.slot:undefined,
@@ -172,8 +228,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
 }
 
 async function start(): Promise<void> {
-  equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment()];
+  equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment(),...tonePresetEquipment()];
   const directory=app.getPath('userData');
+  toneSources=new ToneSourceVault(join(directory,'tone3000-sources'));
   headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),legacyHeadrushHost);
   if(headrushSettings.get().revision===0) headrushSettings.save(headrushSettings.get());
   const nativeRoot=app.isPackaged?join(process.resourcesPath,'native'):resolve(base,'../native-dist/headrush-worker');

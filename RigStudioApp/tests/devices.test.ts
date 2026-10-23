@@ -124,10 +124,10 @@ test('persisted donor bank supports model replacement and preserves complete don
     assert.deepEqual(await readFile(path),donor);
   } finally {await rm(directory,{recursive:true,force:true});}
 });
-test('TONE3000 rejects native export and produces an inert readable manual sheet',async()=>{
+test('TONE3000 standalone adapter requires source vault for native export and keeps manual sheet fallback',async()=>{
   const rig=decodeValetonPrst(fixture());
-  await assert.rejects(exportDevice(rig,'tone3000'),/Export natif \.t3kpreset indisponible/);
-  await assert.rejects(exportDevice(rig,'tone3000',{format:'native'}),/%APPDATA%\\TONE3000\\Presets/);
+  await assert.rejects(exportDevice(rig,'tone3000'),/Associez un \.t3kpreset source/);
+  await assert.rejects(exportDevice(rig,'tone3000',{format:'native'}),/bibliothèque locale/);
   rig.description='<script>alert(1)</script>';
   const result=await exportDevice(rig,'tone3000',{format:'transfer'});
   const html=Buffer.from(result.data).toString();
