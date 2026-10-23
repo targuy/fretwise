@@ -317,8 +317,17 @@ class Worker:
     def _safe_state(state: dict[str, Any]) -> None:
         if state.get("firmwareMatches") is not True or state.get("catalogCompatible") is not True:
             raise WorkerError("Firmware ou contrat HeadRush incompatible : " + " · ".join(state.get("compatibilityErrors", [])))
-        if any(not isinstance(value, str) or not value for value in Worker._identity(state).values()):
-            raise WorkerError("Identité HeadRush ou rig chargé inconnus.")
+        if any(not isinstance(state.get(key), str) or not state[key]
+               for key in ("host", "appVersion", "deviceName", "product")):
+            raise WorkerError("Identité HeadRush inconnue.")
+        loaded_id, loaded_name = state.get("loadedId"), state.get("loadedRig")
+        # A clean Core may expose no loaded named rig as the exact pair ("", "").
+        # Keep that pair in preview identity; provision_rig loads and verifies the
+        # sandbox/known target before applying parameters. Missing/partial values
+        # remain unknown, and dirty/dialog checks below are still mandatory.
+        if (not isinstance(loaded_id, str) or not isinstance(loaded_name, str)
+                or bool(loaded_id) != bool(loaded_name)):
+            raise WorkerError("Identité du rig chargé inconnue ou incomplète.")
         if state.get("loadedDirty") is not False or state.get("saveDialogOpen") is not False:
             raise WorkerError("Rig modifié, dialogue de sauvegarde ouvert ou état inconnu. Sauvegarder ou annuler sur le HeadRush.")
 

@@ -128,6 +128,84 @@ class WorkerTests(unittest.TestCase):
         self.assertIsNone(status["loadedDirty"])
         self.assertFalse(status["uncertainWrite"])
 
+    def test_clean_empty_loaded_pair_allows_preview_without_writer(self):
+        self.client.rigs.update(loadedID="", loadedName="")
+        preview = self.preview()
+        self.assertEqual(preview["preview"]["mode"], "create")
+        self.assertEqual(preview["preview"]["device"]["loadedId"], "")
+        self.assertEqual(preview["preview"]["device"]["loadedRig"], "")
+        record = self.worker.pending[preview["previewId"]]
+        self.assertEqual((record.device["loadedId"], record.device["loadedRig"]), ("", ""))
+        self.assertEqual(self.write_clients, 0)
+        self.assertEqual(list(Path(self.directory.name).iterdir()), [])
+
+    def test_empty_loaded_pair_does_not_relax_dirty_dialog_or_device_identity(self):
+        self.client.rigs.update(loadedID="", loadedName="")
+        for field, container in (("dirty", self.client.rigs), ("displayDialog", self.client.dialog)):
+            for value in (None, 0, "false", True):
+                with self.subTest(field=field, value=value):
+                    container[field] = value
+                    with self.assertRaisesRegex(worker.WorkerError, "état inconnu"):
+                        self.preview()
+                container[field] = False
+        self.client.gui["DeviceName"] = ""
+        with self.assertRaisesRegex(worker.WorkerError, "Identité HeadRush inconnue"):
+            self.preview()
+        self.assertEqual(self.write_clients, 0)
+
+    def test_missing_partial_or_nonstring_loaded_identity_is_not_clean_empty(self):
+        for loaded_id, loaded_name in ((None, None), (0, 0), (False, False), ([], []),
+                                      ("", None), (None, ""), ("", "Original"), ("original-id", "")):
+            with self.subTest(loaded_id=loaded_id, loaded_name=loaded_name):
+                self.client.rigs.update(loadedID=loaded_id, loadedName=loaded_name)
+                with self.assertRaisesRegex(worker.WorkerError, "rig chargé inconnue ou incomplète"):
+                    self.preview()
+        self.client.rigs.pop("loadedID")
+        self.client.rigs.pop("loadedName")
+        with self.assertRaisesRegex(worker.WorkerError, "rig chargé inconnue ou incomplète"):
+            self.preview()
+        self.assertEqual(self.write_clients, 0)
+
+    def test_empty_loaded_identity_is_pinned_until_apply(self):
+        self.client.rigs.update(loadedID="", loadedName="")
+        preview = self.preview()
+        self.client.rigs.update(loadedID="original-id", loadedName="Original")
+        with self.assertRaisesRegex(worker.WorkerError, "depuis"):
+            self.apply(preview)
+        self.client.rigs.update(loadedID="", loadedName="")
+        with self.assertRaisesRegex(worker.WorkerError, "Aperçu absent"):
+            self.apply(preview)
+        self.assertEqual(self.write_clients, 0)
+
+    def test_vendor_loads_and_verifies_scratch_before_parameter_application_from_empty(self):
+        from fretwise.devices.headrush_core import provision
+        for load_succeeds in (True, False):
+            with self.subTest(load_succeeds=load_succeeds):
+                self.client.rigs.update(loadedID="", loadedName="")
+                events = []
+
+                def invoke(path, method, arguments):
+                    events.append((path, method, arguments))
+                    if load_succeeds:
+                        self.client.rigs.update(loadedID="scratch-id", loadedName="#FW - SCRATCH")
+
+                def apply_parameters(*args, **kwargs):
+                    self.assertEqual(self.client.rigs["loadedID"], "scratch-id")
+                    self.assertEqual(self.client.rigs["loadedName"], "#FW - SCRATCH")
+                    raise worker.WorkerError("parameter application reached after verified load")
+
+                with patch.object(self.client, "invoke", side_effect=invoke, create=True), \
+                     patch.object(provision, "catalog_compatibility_errors", return_value=[]), \
+                     patch.object(provision, "apply_plan", side_effect=apply_parameters) as apply_plan:
+                    expected_error = worker.WorkerError if load_succeeds else provision.DeviceBusy
+                    with self.assertRaisesRegex(expected_error, "verified load" if load_succeeds else "n'a pas été chargé"):
+                        provision.provision_rig(self.worker._document(self.request), self.worker.catalog,
+                            self.client, worker.AtomicBindingStore(Path(self.directory.name) / "unused.json"),
+                            known=None, confirm=True, write_enabled=True, load_wait_s=0, settle_s=0)
+                    self.assertEqual(apply_plan.call_count, 1 if load_succeeds else 0)
+                self.assertEqual(events, [(worker.RIGS, "loadRigConfirm", ["scratch-id", ""])])
+        self.assertEqual(self.write_clients, 0)
+
     def test_changed_guid_same_name_consumes_preview_without_write(self):
         preview = self.preview()
         self.client.rigs["loadedID"] = "other-id"

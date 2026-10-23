@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.0/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.1/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,17 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Correction HeadRush — 0.3.1
+
+Un Core connecté peut renvoyer un nom et un identifiant de rig tous deux vides,
+sans modification en attente. Cet état propre est maintenant accepté pour préparer
+un envoi. Les champs absents, incohérents, les modifications non sauvegardées et les
+dialogues ouverts restent bloquants. Après confirmation, le moteur charge et vérifie
+le rig de départ avant de modifier les paramètres.
+
+Vérification sur le Core connecté : erreur reproduite avant correction, aperçu de
+création accepté après correction, sans écriture matérielle. 24 tests natifs réussis.
 
 ## Presets TONE3000 — 0.3.0
 
