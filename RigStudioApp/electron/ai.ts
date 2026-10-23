@@ -257,6 +257,7 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
       notes: `${notes}\n\nProposition IA ${config.provider} / ${config.model}, ${now}. Réglages à qualifier à l’écoute.${sourceNotes}`,
       native: input.rig?.native,
       toneNative: input.rig?.toneNative,
+      adaptation: input.rig?.adaptation,
     };
     return validateRig(rig, catalogue, resources);
   } finally { generating = false; }

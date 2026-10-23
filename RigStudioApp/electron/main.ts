@@ -11,6 +11,9 @@ import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, local
   previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
   type ValetonDonor } from './devices.js';
 import { loadDonors, persistDonors } from './donor-bank.js';
+import { loadValetonReferences } from './valeton-reference.js';
+import { mergeValetonLibraries, withAutomaticValetonSource, restoreValetonReferences,
+  writeNewValetonPreset, assertOutsideValetonReferences } from './valeton-library.js';
 import { importLegacyResources, legacyImportDefaultPath } from './legacy-resources.js';
 import { HeadrushConnectionStore, legacyHeadrushHost } from './headrush-connection.js';
 import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './headrush-runtime.js';
@@ -31,19 +34,36 @@ let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
 let donors: ValetonDonor[] = [];
+let userDonors: ValetonDonor[] = [];
+let valetonReferences: Awaited<ReturnType<typeof loadValetonReferences>>;
+let referenceResourcesRestored = 0;
 let donorPath: string;
 let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
 let toneSources: ToneSourceVault;
+const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
+  coverage:valetonReferences.coverage,referenceCount:valetonReferences.donors.length,
+  autoSourceName:decodeValetonPrst(valetonReferences.template).name,inventoryCount:valetonReferences.inventory.length});
 const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(donors),
-  sources:donors.map(donor=>({sha256:donor.sha256,fileName:donor.fileName,slot:Buffer.from(donor.dataBase64,'base64').readUInt16LE(4)}))});
+  referenceCount:valetonReferences.donors.length,userCount:userDonors.length,autoSourceName:referenceInfo().autoSourceName,
+  sources:donors.map(donor=>({sha256:donor.sha256,fileName:donor.fileName,slot:Buffer.from(donor.dataBase64,'base64').readUInt16LE(4),
+    protected:valetonReferences.donors.some(reference=>reference.sha256===donor.sha256)}))});
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
 
 async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:string}|null> {
   const result = await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),name)});
   if(result.canceled || !result.filePath) return null;
+  await assertOutsideValetonReferences(result.filePath,[dirname(valetonReferences.directory)]);
   await writeFile(result.filePath,bytes);
   return {path:result.filePath};
+}
+
+async function saveValetonPreset(name:string,bytes:Uint8Array):Promise<{path:string}|null> {
+  const chosen=await dialog.showSaveDialog(window,{defaultPath:join(app.getPath('documents'),name),
+    filters:[{name:'Nouveau preset GP-150',extensions:['prst']}]});
+  if(chosen.canceled||!chosen.filePath)return null;
+  await writeNewValetonPreset(chosen.filePath,bytes,[dirname(valetonReferences.directory)]);
+  return {path:chosen.filePath};
 }
 
 async function readToneRig(path: string): Promise<Rig> {
@@ -68,6 +88,7 @@ async function saveTonePreset(rig:Rig, name:string, bytes:Uint8Array):Promise<{p
   const inside=relative(resolve(toneSources.directory),path);
   if(!inside || (inside!=='..'&&!inside.startsWith('..'+sep)&&!isAbsolute(inside)) || basename(path).toLowerCase()===rig.toneNative!.fileName.toLowerCase()) throw new Error('Exportez sous un autre nom : le fichier source TONE3000 doit rester intact.');
   if(extname(path).toLowerCase()!=='.t3kpreset') throw new Error('Conservez l’extension .t3kpreset pour le fichier exporté.');
+  await assertOutsideValetonReferences(path,[dirname(valetonReferences.directory)]);
   await writeNewTonePreset(path,bytes);
   return {path};
 }
@@ -116,8 +137,12 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return store.saveResource({...tone,bindings:existing?.bindings??tone.bindings,revision:existing?.revision??0});
     }
     case 'generate': {
-      const candidate=input.rig?rig():undefined;
+      let candidate=input.rig?rig():undefined;
       const destination=input.target ?? (candidate?inferDesignTarget(candidate):'reference');
+      if(destination==='valeton') {
+        candidate=validateRig(withAutomaticValetonSource(candidate,valetonReferences.template),equipment,store.listResources());
+        input.rig=candidate;
+      }
       const toneBytes=destination==='tone3000'&&candidate?.toneNative?await toneSources.read(candidate.toneNative):undefined;
       const toneTemplate=toneBytes?decodeTonePresetRig(toneBytes):undefined;
       const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors);
@@ -186,13 +211,18 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         filters:[{name:'Presets sources GP-150',extensions:['prst']}]});
       if(chosen.canceled||!chosen.filePaths.length) return null;
       const imported=await importValetonDonors(chosen.filePaths);
-      donors=await persistDonors(donorPath,donors,imported);
+      userDonors=await persistDonors(donorPath,userDonors,imported);
+      donors=mergeValetonLibraries(userDonors,valetonReferences.donors);
       return donorInfo();
     }
     case 'exportDevice': {
-      const value=rig();
+      let value=rig();
       if(!['headrush','valeton','tone3000'].includes(String(input.target))) throw new Error('Appareil inconnu.');
       const requested=input.options?object(input.options):{};
+      if(input.target==='valeton'&&requested.format!=='transfer') {
+        if(!Number.isInteger(requested.slot)||Number(requested.slot)<0||Number(requested.slot)>199) throw new Error('Choisissez explicitement le slot GP-150 du nouveau preset, de 0 à 199.');
+        value=validateRig(withAutomaticValetonSource(value,valetonReferences.template),equipment,store.listResources());
+      }
       if(input.target==='tone3000' && requested.format==='transfer') {
         const saved=await saveFile(safeName(value.name)+'-tone3000-fiche.pdf',await pdfBytes(value,'tone3000'));
         return saved?{...saved,message:'Fiche PDF créée. Reproduire les réglages puis sauvegarder dans TONE3000 ; ce PDF ne s’importe pas dans le plugin.'}:{message:'Export annulé.'};
@@ -213,7 +243,8 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       };
       const result=await exportDevice(value,input.target as Target,options);
       if(result.data && result.fileName) {
-        const saved=await saveFile(result.fileName,result.data);
+        const saved=input.target==='valeton'&&options.format==='native'
+          ?await saveValetonPreset(result.fileName,result.data):await saveFile(result.fileName,result.data);
         return saved?{...saved,message:result.message}:{message:'Export annulé.'};
       }
       return {message:result.message};
@@ -238,9 +269,14 @@ async function start(): Promise<void> {
   configureHeadrushRuntime({request:headrushWorker.request,connection:()=>headrushSettings.get(),
     dataDirectory:join(directory,'headrush')});
   donorPath=join(directory,'valeton-donors.json');
-  donors=await loadDonors(donorPath);
+  userDonors=await loadDonors(donorPath);
+  const referencesRoot=app.isPackaged?join(process.resourcesPath,'references','valeton-gp150','v1'):resolve(base,'../resources/valeton-gp150/v1');
+  valetonReferences=await loadValetonReferences(referencesRoot);
+  donors=mergeValetonLibraries(userDonors,valetonReferences.donors);
   store=new Store(join(directory,'library.sqlite'),equipment);
   await store.initialize();
+  referenceResourcesRestored=await restoreValetonReferences(join(directory,'reference-restores'),valetonReferences.manifestSha256,
+    valetonReferences.inventory,()=>store.listResources(),resources=>store.saveResources(resources));
   ipcMain.handle('rigstudio',async(event,action:unknown,payload:unknown)=>{
     if(event.sender!==window.webContents || event.senderFrame!==window.webContents.mainFrame || typeof action!=='string') throw new Error('Origine IPC refusée.');
     return dispatch(action,payload);
@@ -279,7 +315,8 @@ async function start(): Promise<void> {
     const saved=store.saveRig(rig);
     const out=resolve(base,'../artifacts');await mkdir(out,{recursive:true});
     await writeFile(join(out,'smoke.pdf'),await pdfBytes(saved));
-    await writeFile(join(out,'smoke.json'),JSON.stringify({saved:store.listRigs().some(r=>r.id===saved.id),equipment:equipment.length,ai:aiStatus(),capabilities:await probeDevices()},null,2));
+    await writeFile(join(out,'smoke.json'),JSON.stringify({saved:store.listRigs().some(r=>r.id===saved.id),equipment:equipment.length,ai:aiStatus(),capabilities:await probeDevices(),
+      references:referenceInfo(),resources:store.listResources().length,namIRSeeded:referenceResourcesRestored,valetonDonors:{count:donors.length,userCount:userDonors.length,referenceCount:valetonReferences.donors.length}},null,2));
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }

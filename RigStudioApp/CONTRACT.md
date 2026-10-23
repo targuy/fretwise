@@ -6,6 +6,12 @@ adapter later. No installed Python or FretWise service is required: the HeadRush
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
+The 0.3.4 workflow separates generic designs, linked device adaptations, and export artifacts.
+GP-150 references ship as versioned, hash-verified installation resources. A validated blank
+template supplies native structure automatically; a source file is optional in ordinary use.
+Bundled sources are read-only to application flows and separate from personal donor imports.
+Recovered NAM/IR inventory records identify historical names/slots, not bundled audio or proof
+of current installation. Seed missing records without replacing user edits or confirmations.
 Use Pixi to manage Node commands. Never expose credentials to renderer. Hardware writes only via
 explicit preview/apply workflow, otherwise offline files or manual transfer sheets.
 

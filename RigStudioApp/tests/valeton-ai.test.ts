@@ -63,6 +63,7 @@ async function withFakeProvider(run:()=>Promise<void>):Promise<void> {
 test('empty source plus 200 real PRST donor records supplies playable models and compiles a nonempty candidate',()=>withFakeProvider(async()=>{
   const source=fixture(),draft=decodeValetonPrst(source);
   draft.blocks=draft.blocks.slice(0,5);draft.name='UKPUNK';draft.notes='Ancienne réponse incorrecte : catalogue limité à None.';
+  draft.adaptation={sourceRigId:'original-punk',sourceName:'British punk',sourceRevision:3,target:'valeton',adaptedAt:new Date().toISOString()};
   const donors=Array.from({length:200},(_,index)=>donor(fixture([index%2?alternateAmp:amp,cab,room],index),index));
   const allowed=valetonDonorEquipmentIds(donors);let requests=0;
   globalThis.fetch=(async(_url,options)=>{
@@ -81,10 +82,11 @@ test('empty source plus 200 real PRST donor records supplies playable models and
       if(item===amp) settings['0']=61;
       return {equipmentId:id(item),name:item.name,enabled:true,settings};
     });
-    return response(output(blocks));
+    return response({...output(blocks),adaptation:{sourceRigId:'provider-forged'}});
   }) as typeof fetch;
   const generated=await generateRig({description:'Punk britannique dynamique',kind:'genre',rig:draft,target:'valeton'},[],equipment,allowed,undefined,donors);
   assert.equal(requests,1);assert.equal(generated.blocks.length,3);assert.ok(generated.blocks.every(block=>block.enabled));
+  assert.deepEqual(generated.adaptation,draft.adaptation);
   const compiled=composeValetonPrst(generated,source,{name:'UKPUNK',slot:105},donors.map(item=>Buffer.from(item.dataBase64,'base64')));
   assert.equal(validatePrst(compiled).readUInt32LE(1092),(1<<4)|(1<<6)|(1<<10));
   assert.equal(compiled.readFloatLE(132+68*4+8),61);

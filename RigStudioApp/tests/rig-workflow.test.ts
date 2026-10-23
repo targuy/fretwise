@@ -36,7 +36,7 @@ test('PRST association preserves the current design and clone keeps the saved or
   assert.deepEqual({...attached,native:undefined},{...original,native:undefined});
   assert.deepEqual(attached.native,source.native);assert.notEqual(attached.native,source.native);
   assert.equal(inferDesignTarget(attached),'reference');assert.match(valetonExportIssue(attached)!,/Adaptez/);
-  assert.match(valetonExportIssue(original)!,/Associez/);assert.equal(valetonExportIssue(source),undefined);
+  assert.match(valetonExportIssue(original)!,/base GP-150/);assert.equal(valetonExportIssue(source),undefined);
   const clone=adaptationDraft(attached);assert.notEqual(clone.id,original.id);assert.equal(clone.revision,0);
   clone.blocks[0].settings.gain=1;assert.equal(original.blocks[0].settings.gain,6);
   assert.deepEqual(clone.native,source.native);assert.notEqual(clone.native,source.native);

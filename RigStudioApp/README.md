@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.3/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.4/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,25 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Références intégrées et parcours — 0.3.4
+
+1. **Conception générique** : décrire le son, conserver les équipements de référence et réglages.
+2. **Adaptation pour un appareil** : créer une copie liée à cette conception, avec ses modèles natifs.
+3. **Fichier d'export** : choisir le nom et, pour le GP-150, le slot de preset 0 à 199.
+   L'export produit un nouveau fichier ; il ne remplace pas la conception ni la bibliothèque de références.
+
+La base GP-150 est livrée dans `resources/references/valeton-gp150/v1/` sous le
+répertoire installé : 200 presets sources, un modèle vierge natif et l'inventaire
+historique de 20 NAM et 20 IR. Les empreintes sont contrôlées au chargement et les
+exports ne peuvent pas écrire dans cette base. Les ajouts personnels restent séparés.
+Le parcours courant choisit automatiquement une source de structure : aucun PRST à retrouver.
+L'import d'un preset personnel et l'ajout de sources restent des options avancées.
+
+Un PRST contient un preset, pas tous les effets ni les fichiers audio NAM/IR. La base
+reconstituée contient les modèles observés dans les exports et les noms/slots des ressources ;
+elle ne reconstitue pas leurs fichiers audio. Les affectations historiques doivent être
+confirmées pour l'appareil actuel avant utilisation. Les données utilisateur existantes sont conservées.
 
 ## Conception GP-150 — 0.3.3
 
@@ -83,7 +102,7 @@ réimporter aussi le `.t3kpreset` correspondant. Les fichiers d'origine restent 
 - **GP-150** : un PRST source peut être associé au rig courant depuis un fichier,
   la banque de sources ou un rig déjà importé. L'interface distingue cette source
   complète des presets donneurs utilisés pour changer les modèles. L'adaptation
-  IA d'une conception vers le GP-150 exige cette association explicite.
+  utilise désormais automatiquement la base installée si aucune source personnelle n'est associée.
 - **HeadRush** : l'accordeur de référence BOSS TU-3 peut être omis du transfert,
   avec omission annoncée dans l'aperçu et l'export. Aucun effet sonore inconnu n'est
   supprimé silencieusement. Une action explicite propose une copie adaptée par l'IA
@@ -97,21 +116,21 @@ réimporter aussi le `.t3kpreset` correspondant. Les fichiers d'origine restent 
 4. Enregistrer : description, notes, chaîne et réglages restent ensemble dans SQLite.
 5. Exporter en PDF, JSON portable, ou via un adaptateur d'appareil.
 
-Le sélecteur **Concevoir pour** choisit les références musicales, les modèles HeadRush
-ou les modèles GP-150. Un rig de références physiques n'est pas converti automatiquement
-en modèles propriétaires : choisir la cible avant la conception, ou adapter la chaîne.
+La conception générique décrit le son avec les références musicales. **Adapter pour un
+appareil** crée une copie distincte avec les modèles propriétaires. Le fichier d'export
+est produit depuis cette copie, sans remplacer la conception d'origine.
 
 ### Appareils
 
 | Cible | Conception et édition | Sortie disponible |
 | --- | --- | --- |
 | Références musicales | 28 équipements physiques/virtuels et leurs réglages | SQLite, JSON, PDF |
-| Valeton GP-150 | 347 définitions natives ; source PRST obligatoire | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 |
+| Valeton GP-150 | 347 définitions natives ; 137 modèles utilisables dans les références livrées | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 |
 | HeadRush Core | 275 définitions natives observées, génération ciblée | Binding v2, aperçu puis application confirmée directement au Core |
 | Plugin TONE3000 | Réglages et bypass de la chaîne d'un preset source, édition ou IA | Nouveau `.t3kpreset` avec NAM/IR embarqués conservés |
 
 Pour GP-150, **Importer JSON / PRST** ouvre une copie du preset de départ. **Ajouter des
-presets sources** construit une banque locale de 200 exports PRST maximum : elle fournit
+presets sources**, dans les options avancées, complète la base intégrée par une banque personnelle de 200 exports PRST maximum : elle fournit
 les enregistrements binaires nécessaires aux changements de modèles. Les sources originales
 restent intactes. Contrôles CRC, tailles, identité, plages et champs opaques sont appliqués.
 Les paramètres synchronisés ou encore non qualifiés restent conservés dans la source.
@@ -286,7 +305,9 @@ macOS et iOS ne sont pas compilés ni testés ici.
 `scripts/prepare-local-library.ts` permet une reprise initiale explicite vers une
 bibliothèque absente. Il refuse tout écrasement d'une base existante. Sur ce poste,
 3 rigs (source GP-150, exemple musical IA, candidat BLUES), 167 ressources historiques
-et 200 presets sources ont été préparés. Aucun de ces contenus privés n'est versionné.
+et 200 presets sources ont été préparés. À la demande de l'utilisateur, la version 0.3.4
+versionne et livre les 200 références GP-150 et leur inventaire NAM/IR historique ;
+les rigs de travail, autres ressources personnelles et clés restent hors du dépôt.
 
 Le packaging utilise la distribution Electron installée par `npm ci` : cela évite une
 seconde extraction temporaire susceptible d'échouer au renommage sous Windows.

@@ -1,4 +1,4 @@
-import type { DesignTarget, Equipment, Rig } from './domain';
+import type { DesignTarget, Equipment, Rig, Target } from './domain';
 
 /** A retained PRST is a source document, not evidence that the current effects are native. */
 export function inferDesignTarget(rig: Rig): DesignTarget {
@@ -44,17 +44,25 @@ export function valetonChainSummary(rig: Rig, equipment: Equipment[]) {
     empty: native.filter(block => models.get(block.equipmentId)?.valetonModel?.kind.toLowerCase() === 'none').length };
 }
 
-export function valetonExportIssue(rig: Rig, equipment?: Equipment[]): string | undefined {
-  if (!rig.native) return 'Associez un PRST source ci-dessous. Un preset déjà présent dans la banque peut être réutilisé.';
-  if (!rig.blocks.length || inferDesignTarget(rig) !== 'valeton') return 'Le PRST source est associé. Adaptez maintenant la chaîne pour le GP-150 : les références musicales ne sont pas des modèles natifs Valeton.';
+export function valetonExportIssue(rig: Rig, equipment?: Equipment[], referenceReady = false): string | undefined {
+  if (!rig.native && !referenceReady) return 'La base GP-150 est indisponible. Vérifiez les références installées dans Mes appareils, ou associez un PRST personnel dans les options avancées.';
+  if (!rig.blocks.length || inferDesignTarget(rig) !== 'valeton') return 'Adaptez d’abord une copie de cette conception au GP-150. Le fichier PRST sera créé à partir de cette version adaptée.';
   if (equipment && valetonChainSummary(rig, equipment).active === 0) return 'La chaîne actuelle ne contient aucun modèle GP-150 utilisable et actif. Le volume seul ne suffit pas : choisissez un ampli ou effet puis activez-le, ou adaptez une copie avec les presets de la banque.';
   return undefined;
 }
 
+/** The destination slot is explicit; an empty field must never inherit a template slot. */
+export function valetonPresetSlot(value: string): number | undefined {
+  if (!/^\d{1,3}$/.test(value.trim())) return undefined;
+  const slot = Number(value.trim());
+  return slot <= 199 ? slot : undefined;
+}
+
 /** Device adaptation creates a new library entry; the original can be saved first. */
-export function adaptationDraft(rig: Rig): Rig {
+export function adaptationDraft(rig: Rig, target?: Target): Rig {
   const now = new Date().toISOString();
-  return { ...structuredClone(rig), id: crypto.randomUUID(), revision: 0, createdAt: now, updatedAt: now };
+  return { ...structuredClone(rig), id: crypto.randomUUID(), revision: 0, createdAt: now, updatedAt: now,
+    ...(target ? { adaptation: {sourceRigId:rig.id,sourceName:rig.name,sourceRevision:rig.revision,target,adaptedAt:now} } : {}) };
 }
 
 export function applicationErrorMessage(cause: unknown): string {

@@ -24,6 +24,8 @@ export interface DeviceOptions {
   donorPaths?: string[]; donors?: ValetonDonor[]; format?: 'native' | 'transfer';
 }
 export interface ValetonDonor { sha256: string; dataBase64: string; fileName: string; modelIds: string[] }
+/** 200 immutable references plus up to 200 explicitly imported personal sources. */
+export const MAX_VALETON_COMBINED_DONORS = 400;
 export interface DeviceExport { data: Uint8Array; fileName: string; message: string }
 const models = definitions.models as NativeModel[];
 const PRST_SIZE = 1128;
@@ -144,7 +146,7 @@ export async function importValetonDonors(paths: string[]): Promise<ValetonDonor
 
 /** Derive allowed IDs from verified bytes, never trusting stored metadata alone. */
 export function valetonDonorEquipmentIds(donors: ValetonDonor[]): string[] {
-  if (!Array.isArray(donors) || donors.length > 200) throw new Error('Banque PRST limitée à 200 sources.');
+  if (!Array.isArray(donors) || donors.length > MAX_VALETON_COMBINED_DONORS) throw new Error('Banques PRST combinées limitées à 400 sources.');
   const ids = new Set<string>();
   for (const donor of donors) {
     const data=donorBytes(donor);
@@ -177,7 +179,7 @@ export function localDeviceEquipment(): Equipment[] {
  * settings that the composer would write into an earlier opaque record.
  */
 export function valetonGenerationEquipment(source: Uint8Array, donors: ValetonDonor[] = []): Equipment[] {
-  if (!Array.isArray(donors) || donors.length > 200) throw new Error('Banque PRST limitée à 200 sources.');
+  if (!Array.isArray(donors) || donors.length > MAX_VALETON_COMBINED_DONORS) throw new Error('Banques PRST combinées limitées à 400 sources.');
   const originals = [validatePrst(source), ...donors.map(donorBytes)];
   const catalogue = new Map(localDeviceEquipment().filter(item => item.id.startsWith('valeton:')).map(item => [item.id, item]));
   const selected = new Map<string, Equipment>();
@@ -345,7 +347,7 @@ export async function exportDevice(rig: Rig, target: Target, options: DeviceOpti
     source = validatePrst(Buffer.from(rig.native.dataBase64, 'base64'));
     if (sha256(source) !== rig.native.sha256) throw new Error('La source native stockée a changé. Réimporter le PRST.');
   } else throw new Error('Importer un PRST source GP-150 pour créer un preset natif.');
-  if ((options.donorPaths?.length ?? 0) + (options.donors?.length ?? 0) > 200) throw new Error('Banque PRST limitée à 200 sources.');
+  if ((options.donorPaths?.length ?? 0) + (options.donors?.length ?? 0) > MAX_VALETON_COMBINED_DONORS) throw new Error('Banques PRST combinées limitées à 400 sources.');
   const donors = [
     ...await Promise.all((options.donorPaths ?? []).map(boundedRead)),
     ...(options.donors ?? []).map(donorBytes),

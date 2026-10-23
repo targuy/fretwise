@@ -106,6 +106,17 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     notes: text(row.notes, 'Notes', 40000, true), blocks,
     createdAt: timestamp(row.createdAt), updatedAt: timestamp(row.updatedAt), revision: revision(row.revision),
   };
+  if (row.adaptation !== undefined) {
+    const source = object(row.adaptation, 'Origine de l’adaptation');
+    if (Object.keys(source).some(key => !['sourceRigId','sourceName','sourceRevision','target','adaptedAt'].includes(key)) || !['headrush','valeton','tone3000'].includes(String(source.target))) throw new Error('Origine de l’adaptation invalide.');
+    result.adaptation = {
+      sourceRigId: identity(source.sourceRigId, 'Rig d’origine'),
+      sourceName: text(source.sourceName, 'Nom d’origine', 160),
+      sourceRevision: revision(source.sourceRevision),
+      target: source.target as NonNullable<Rig['adaptation']>['target'],
+      adaptedAt: timestamp(source.adaptedAt),
+    };
+  }
   if (row.native !== undefined) {
     const native = object(row.native, 'Source PRST');
     const dataBase64 = text(native.dataBase64, 'Source PRST', 1600);
