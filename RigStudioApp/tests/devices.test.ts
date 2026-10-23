@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { composeValetonPrst, crc16, decodeValetonPrst, exportDevice, localDeviceEquipment, validatePrst, importValetonDonors, valetonDonorEquipmentIds } from '../electron/devices.js';
+import { createHash } from 'node:crypto';
+import { composeValetonPrst, crc16, decodeValetonPrst, exportDevice, localDeviceEquipment, validatePrst, importValetonDonors, valetonDonorEquipmentIds, isValetonPlayableEquipment, valetonGenerationEquipment, hasValetonSound, type ValetonDonor } from '../electron/devices.js';
 import { headrushBinding, prepareHeadrushBinding, headrushEquipment, previewHeadrush, applyHeadrush, exportHeadrushBinding, invalidateHeadrushPreviews, isHeadrushWriting } from '../electron/headrush.js';
 import { configureHeadrushRuntime, type HeadRushAction } from '../electron/headrush-runtime.js';
 import { probeDevices } from '../electron/devices.js';
@@ -123,6 +124,48 @@ test('persisted donor bank supports model replacement and preserves complete don
     await assert.rejects(importValetonDonors(Array(201).fill(path)),/entre 1 et 200/);
     assert.deepEqual(await readFile(path),donor);
   } finally {await rm(directory,{recursive:true,force:true});}
+});
+function generationDonor(data:Buffer):ValetonDonor {
+  return {sha256:createHash('sha256').update(data).digest('hex'),dataBase64:data.toString('base64'),fileName:'source.prst',modelIds:['forged:id']};
+}
+test('Valeton generation excludes None/ambiguous models but keeps their import records intact',()=>{
+  const source=fixture(),rig=decodeValetonPrst(source),catalogue=valetonGenerationEquipment(source);
+  assert.equal(rig.blocks.length,12);assert.equal(catalogue.length,2); // effect + volume stage
+  const drive=catalogue.find(item=>item.id==='valeton:2:50331648')!;
+  assert.deepEqual(drive.parameters.map(p=>p.default),[40,70,50]);
+  for(const item of localDeviceEquipment().filter(e=>e.valetonModel?.kind.toLowerCase()==='none')) {
+    assert.equal(item.valetonModel!.usable,false);assert.equal(isValetonPlayableEquipment(item.id),false);
+  }
+  assert.equal(isValetonPlayableEquipment('valeton:3:1'),false);
+  assert.deepEqual(composeValetonPrst(rig,source),source);
+});
+test('Valeton generation is grounded in verified donor bytes, with observed values not caller metadata',()=>{
+  const source=fixture(),donor=fixture();donor.writeUInt32LE(0,136);donor.writeFloatLE(18,140);donor.writeFloatLE(70,144);seal(donor);
+  const entry=generationDonor(donor),catalogue=valetonGenerationEquipment(source,[entry]);
+  const gate=catalogue.find(e=>e.id==='valeton:0:0')!;
+  assert.ok(gate);assert.equal(gate.parameters[0].default,18);
+  assert.ok(!catalogue.some(e=>e.id==='forged:id'));
+  const rig=decodeValetonPrst(source);rig.blocks=[{id:'gate',equipmentId:gate.id,name:gate.name,enabled:true,settings:Object.fromEntries(gate.parameters.map(p=>[p.key,p.default]))}];
+  const output=composeValetonPrst(rig,source,{},[donor]);
+  assert.equal(output.readFloatLE(140),18);assert.equal(output.readFloatLE(144),70);
+  entry.sha256='0'.repeat(64);assert.throws(()=>valetonGenerationEquipment(source,[entry]),/Empreinte/);
+});
+test('Valeton generation respects first donor and source precedence for synchronized settings',()=>{
+  const source=fixture(),first=fixture(),second=fixture(),start=132+68*9;
+  for(const data of [first,second]){data.writeUInt32LE(184549407,start+4);data.writeFloatLE(500,start+12);data.writeFloatLE(60,start+20);}
+  first.writeFloatLE(1,start+32);second.writeFloatLE(0,start+32);seal(first);seal(second);
+  const delay=(entries:ValetonDonor[],data=source)=>valetonGenerationEquipment(data,entries).find(e=>e.id==='valeton:9:184549407')!;
+  assert.ok(!delay([generationDonor(first),generationDonor(second)]).parameters.some(p=>p.key==='1'));
+  assert.ok(delay([generationDonor(second),generationDonor(first)]).parameters.some(p=>p.key==='1'));
+  assert.ok(!delay([generationDonor(second)],first).parameters.some(p=>p.key==='1'));
+});
+test('Valeton native export refuses None-only and Volume-only designs while low-level source roundtrip stays valid',async()=>{
+  const source=fixture(),rig=decodeValetonPrst(source);
+  rig.blocks=rig.blocks.filter(b=>!isValetonPlayableEquipment(b.equipmentId));
+  assert.equal(hasValetonSound(rig),false);await assert.rejects(exportDevice(rig,'valeton'),/aucun modèle sonore/);
+  const volume=localDeviceEquipment().find(e=>e.id.startsWith('valeton:11:')&&e.valetonModel?.usable)!;
+  assert.ok(volume);rig.blocks.push({id:'volume',equipmentId:volume.id,name:volume.name,enabled:true,settings:{}});
+  assert.equal(hasValetonSound(rig),false);await assert.rejects(exportDevice(rig,'valeton'),/volume seul/);
 });
 test('TONE3000 standalone adapter requires source vault for native export and keeps manual sheet fallback',async()=>{
   const rig=decodeValetonPrst(fixture());

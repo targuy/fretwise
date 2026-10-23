@@ -218,26 +218,6 @@ test('AI mock call reuses selected key privately, validates full rig and never l
     const nativeCreated = await generateRig({ description: 'HeadRush clean', kind: 'sound', target: 'headrush' }, [], [...gear, headrushGear]);
     assert.equal(nativeCreated.blocks[0].equipmentId, headrushGear.id);
     await assert.rejects(generateRig({ description: 'Valeton clean', kind: 'sound', target: 'valeton' }, [], gear), /Importer un preset/);
-    const valetonGear = { ...gear[0], id: 'valeton:5:1', targets: ['valeton'], parameters: [...gear[0].parameters, { key: 'time', label: 'Synced Time', default: 500, min: 1, max: 1000 }] };
-    const bytes = Buffer.alloc(1128, 32);
-    const native = { target: 'valeton' as const, profile: 'gp150_native_1128_capture_01' as const, dataBase64: bytes.toString('base64'), sha256: createHash('sha256').update(bytes).digest('hex'), slot: 19 };
-    const valetonRig = { ...rig(), name: 'CLEAN', native, blocks: [{ ...rig().blocks[0], equipmentId: valetonGear.id }] };
-    let nativeCandidate: unknown = valetonRig;
-    globalThis.fetch = (async (_url, options) => {
-      const request = JSON.parse(String(options?.body));
-      const prompt = JSON.parse(request.input[0].content);
-      assert.equal(prompt.target, 'valeton');
-      assert.equal(prompt.rig.native.dataBase64, undefined);
-      assert.deepEqual(prompt.equipment[0].parameters.map((parameter: { key: string }) => parameter.key), ['gain']);
-      return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(nativeCandidate) }] }] }));
-    }) as typeof fetch;
-    const nativeEdited = await generateRig({ description: 'More gain', kind: 'sound', rig: valetonRig, target: 'valeton' }, [], [valetonGear]);
-    assert.deepEqual(nativeEdited.blocks[0].settings, { gain: 6 });
-    assert.deepEqual(nativeEdited.native, native);
-    nativeCandidate = { ...valetonRig, blocks: [{ ...valetonRig.blocks[0], settings: { gain: 6, time: 500 } }] };
-    await assert.rejects(generateRig({ description: 'More gain', kind: 'sound', rig: valetonRig }, [], [valetonGear]), /inconnu/);
-    nativeCandidate = { ...valetonRig, name: 'TOO LONG NAME' };
-    await assert.rejects(generateRig({ description: 'More gain', kind: 'sound', rig: valetonRig }, [], [valetonGear]), /Nom IA GP-150/);
     globalThis.fetch = (async () => new Response(key, { status: 401 })) as typeof fetch;
     await assert.rejects(generateRig({ description: 'Lead', kind: 'sound' }, [], gear), error => error instanceof Error && !error.message.includes(key) && /Clé refusée/.test(error.message));
     globalThis.fetch = (async () => new Response(JSON.stringify({ status: 'completed', secret: key }))) as typeof fetch;

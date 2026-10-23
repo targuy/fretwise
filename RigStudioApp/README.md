@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.2/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.3/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,15 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Conception GP-150 — 0.3.3
+
+La génération utilise les modèles réellement présents dans le PRST source et la banque
+de donneurs validés. `None` représente un emplacement vide, jamais un effet à proposer.
+Les réglages autorisés viennent du même enregistrement natif que celui utilisé à l'export.
+Une chaîne sans effet sonore actif est refusée avant export, avec un message explicite.
+Un ancien brouillon vide peut être adapté de nouveau à partir de sa source et des donneurs ;
+il n'est pas réparé automatiquement en inventant des modèles ou des paramètres.
 
 ## Transfert HeadRush et noms courts — 0.3.2
 

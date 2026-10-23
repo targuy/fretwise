@@ -28,6 +28,10 @@ Donor information additionally exposes sources:{sha256:string,fileName:string,sl
 attachValetonSource({rig,donorSha256?}) -> Rig|null associates validated native bytes from a
 known donor or a native PRST dialog without replacing the rig's effects or identity.
 The PRST source survives target adaptations; only a native Valeton chain can compile to PRST.
+GP-150 generation derives available models and editable defaults from validated source/donor
+bytes, not draft equipment IDs alone. Empty `None` records are preserved for source inspection
+but excluded from sound design choices. Native export rejects chains without an active sound
+model. Re-adapting an empty draft recovers the immutable source and verified donor inventory.
 Device adaptation saves the original design and generates a separate rig identity. HeadRush
 and Valeton candidates are compiled offline before returning from generation.
 TONE3000 native export creates a source-based .t3kpreset. The original topology, block IDs,

@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import type { DesignTarget, Equipment, Rig, ToneResource } from '../src/domain.js';
 import { object, validateRig } from './store.js';
-import { decodeValetonPrst } from './devices.js';
+import { decodeValetonPrst, valetonGenerationEquipment, isValetonPlayableEquipment, hasValetonSound, type ValetonDonor } from './devices.js';
 import { inferDesignTarget } from '../src/rig-workflow.js';
 
 interface Configuration { provider: string; model: string; key: string; webSearch: boolean }
@@ -150,7 +150,7 @@ export function parseProviderResponse(provider: string, response: unknown, searc
   return { text: texts.join('\n'), sources: sourcesFrom(sources) };
 }
 
-export async function generateRig(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], allowedEquipmentIds: string[] = [], toneTemplate?: Rig): Promise<Rig> {
+export async function generateRig(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], _allowedEquipmentIds: string[] = [], toneTemplate?: Rig, valetonDonors: ValetonDonor[] = []): Promise<Rig> {
   if (generating) throw new Error('Une génération IA est déjà en cours.');
   const request = object(input);
   if (typeof request.description !== 'string' || !request.description.trim() || request.description.length > 12000 || !['sound', 'genre', 'song'].includes(String(request.kind))) throw new Error('Description ou type de demande invalide.');
@@ -165,17 +165,18 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   const toneNative = target === 'tone3000';
   if (toneNative && (!input.rig?.toneNative || !toneTemplate)) throw new Error('Associez un fichier .t3kpreset local avant la conception TONE3000.');
   if (target === 'valeton' && !nativeTemplate) throw new Error('Importer un preset PRST GP-150 pour servir de source à la conception native.');
-  // Switching to a reference/HeadRush design retains the immutable PRST. On a
-  // later GP-150 adaptation, recover the usable models/settings from that source.
-  const sourceRig = nativeTemplate && !input.rig!.blocks.some(block => block.equipmentId.startsWith('valeton:'))
-    ? decodeValetonPrst(Buffer.from(nativeTemplate.dataBase64, 'base64')) : input.rig;
-  const selectedIds = new Set([...(input.rig?.blocks.map(block => block.equipmentId) ?? []), ...(sourceRig?.blocks.map(block => block.equipmentId) ?? []), ...allowedEquipmentIds]);
+  // Always recover the immutable source. A prior all-None AI draft must never
+  // conceal its real models or grant availability to arbitrary edited IDs.
+  const sourceRig = nativeTemplate ? decodeValetonPrst(Buffer.from(nativeTemplate.dataBase64, 'base64')) : undefined;
   const headrushNative = target === 'headrush';
-  const catalogue = nativeTemplate ? equipment.filter(item => item.id.startsWith('valeton:') && selectedIds.has(item.id)).map(item => {
-    const source = input.rig!.blocks.find(block => block.equipmentId === item.id) ?? sourceRig?.blocks.find(block => block.equipmentId === item.id);
-    return source ? { ...item, parameters: item.parameters.filter(parameter => Object.hasOwn(source.settings, parameter.key)) } : item;
-  }) : toneNative ? equipment.filter(item => item.id.startsWith('tone3000:') && toneTemplate!.blocks.some(block => block.equipmentId === item.id)) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')) : equipment.filter(item => item.targets.length === 0);
-  if (!catalogue.length) throw new Error('Aucun équipement compatible disponible pour cette conception.');
+  // IDs alone cannot establish donor bytes or safe parameter defaults. The
+  // verified records used here follow the same first-match order as compilation.
+  const catalogue = nativeTemplate ? valetonGenerationEquipment(Buffer.from(nativeTemplate.dataBase64, 'base64'), valetonDonors)
+    .filter(item => equipment.some(model => model.id === item.id))
+    : toneNative ? equipment.filter(item => item.id.startsWith('tone3000:') && toneTemplate!.blocks.some(block => block.equipmentId === item.id)) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')) : equipment.filter(item => item.targets.length === 0);
+  if (!catalogue.length || (nativeTemplate && !hasValetonSound({blocks:catalogue.map(item=>({equipmentId:item.id,enabled:true}))}))) throw new Error(nativeTemplate
+    ? 'Aucun modèle sonore GP-150 qualifié dans le PRST source et ses donneurs. Importer des presets contenant les effets souhaités avant de générer.'
+    : 'Aucun équipement compatible disponible pour cette conception.');
   // Opaque binary template bytes are not musical context and never need to leave the PC.
   const existingRig = input.rig ? { ...input.rig, native: nativeTemplate ? { target: nativeTemplate.target, profile: nativeTemplate.profile, slot: nativeTemplate.slot } : undefined, toneNative: toneNative ? {profile:input.rig.toneNative!.profile} : undefined } : undefined;
   const promptResources = resources.map(resource => ({
@@ -184,10 +185,11 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
     bindings: resource.bindings.filter(binding => target === 'reference' || binding.target === target),
   }));
   const prompt = JSON.stringify({ description: input.description, kind: input.kind, target, rig: existingRig, equipment: catalogue, resources: toneNative ? [] : promptResources,
+    ...(nativeTemplate ? {sourcePreset:{name:sourceRig!.name,blocks:sourceRig!.blocks.filter(block=>isValetonPlayableEquipment(block.equipmentId))}} : {}),
     ...(toneNative ? {fixedSourceChain:toneTemplate!.blocks,sourcePresetName:toneTemplate!.name} : {}) });
   if (Buffer.byteLength(prompt) > 512 * 1024) throw new Error('Catalogue et demande dépassent la taille maximale du contexte.');
   const search = config.webSearch;
-  const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum 11 blocs. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Utilise uniquement les modèles source/donneurs fournis. Ne réintroduis jamais de réglage absent des paramètres autorisés. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.' : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
+  const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum 11 blocs. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Le catalogue equipment est vérifié dans les vrais PRST source et donneurs : choisis les modèles sonores disponibles adaptés au son demandé, avec au moins un bloc sonore enabled:true. Aucun modèle None, emplacement vide ou chaîne entièrement désactivée. Les blocs absents sont bypassés automatiquement : ne représente pas les emplacements vides dans blocks. Les anciens blocs et notes de rig sont un contexte musical, pas la liste des modèles disponibles ; leurs affirmations de catalogue vide ou limité ne remplacent jamais equipment. Les défauts des paramètres viennent du PRST qui sera effectivement utilisé : pars de ces valeurs puis ajuste. Ne réintroduis jamais de réglage absent des paramètres autorisés. Pour remplacer une sélection NAM/IR, associe un resourceId compatible avec slot Valeton confirmé. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.' : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
   const toneInstructions = toneNative ? '\nLa cible est un preset TONE3000 issu de fixedSourceChain. Garde exactement tous ses blocs, leurs id, equipmentId, ordre et resourceId. Les captures NAM/IR et le routage sont fixes. Ne modifie que enabled et les clés settings présentes dans chaque bloc source, selon les limites du catalogue. Ne crée, supprime, réordonne ni remplace aucun bloc/capture. Retourne les id de fixedSourceChain dans chaque bloc. Propose un nouveau nom distinct de sourcePresetName. Si la demande musicale nécessite des effets ou captures absents, indique cette limite dans notes au lieu de prétendre les créer. Les autres appareils dans rig sont un contexte musical, pas une chaîne à copier.' : '';
   const isOpenAI = config.provider === 'openai';
   const payload: Record<string, unknown> = isOpenAI
@@ -241,6 +243,9 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
       if (typeof candidate.name !== 'string' || !/^[\x20-\x7e]{1,8}$/.test(candidate.name) || !candidate.name.trim()) throw new Error('Nom IA GP-150 invalide : 1 à 8 caractères ASCII attendus.');
       const modules = candidate.blocks.map(block => /^valeton:(\d+):/.exec(String(object(block).equipmentId))?.[1]);
       if (modules.length > 12 || modules.some(module => module === undefined || Number(module) > 11) || new Set(modules).size !== modules.length) throw new Error('La proposition GP-150 doit utiliser au maximum une occurrence de chacun des 12 modules.');
+      if (!hasValetonSound({blocks:candidate.blocks.map(item=>{const block=object(item);return {equipmentId:String(block.equipmentId),enabled:block.enabled===true};})})) {
+        throw new Error('Proposition GP-150 vide : au moins un véritable modèle sonore doit être activé. Les blocs None, le volume seul et les chaînes entièrement désactivées sont refusés.');
+      }
     }
     const now = new Date().toISOString();
     const notes = typeof candidate.notes === 'string' ? candidate.notes : '';

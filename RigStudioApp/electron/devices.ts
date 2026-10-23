@@ -43,6 +43,32 @@ const editable = (p: NativeParameter): boolean => [0, 1, 2].includes(p.widget) &
 const unresolved = (module: number, uid: number): boolean =>
   module === 3 && uid !== 0x06000003 && resourceKind(module, uid) !== 'nam';
 
+/** None/ambiguous records remain importable, but cannot describe a new sound. */
+export function isValetonPlayableEquipment(id: string): boolean {
+  const match = /^valeton:(\d{1,2}):(\d{1,10})$/.exec(id);
+  if (!match) return false;
+  const module = Number(match[1]), uid = Number(match[2]);
+  const model = nativeModel(module, uid);
+  return Boolean(model && !unresolved(module, uid) && model.kind.toLowerCase() !== 'none');
+}
+
+/** The always-present volume stage alone does not constitute a designed sound. */
+export function hasValetonSound(rig: { blocks: Pick<Block, 'equipmentId' | 'enabled'>[] }): boolean {
+  return rig.blocks.some(block => block.enabled && isValetonPlayableEquipment(block.equipmentId) &&
+    Number(block.equipmentId.split(':')[1]) !== 11);
+}
+
+/** A source may contain opaque/synchronized words that must not become AI defaults. */
+function qualifiedSettings(data: Buffer, module: number, model: NativeModel): Record<string, number> {
+  const settings: Record<string, number> = {}, start = offset(module);
+  for (const p of model.parameters.filter(editable)) {
+    const value = data.readFloatLE(start + 8 + 4 * p.index);
+    if (Number.isFinite(value) && value >= p.minimum && value <= p.maximum &&
+        (p.sync < 0 || data.readFloatLE(start + 8 + 4 * p.sync) === 0)) settings[String(p.index)] = value;
+  }
+  return settings;
+}
+
 /** Reflected CRC-16/MODBUS, initial 0xffff, no final XOR. */
 export function crc16(bytes: Uint8Array): number {
   let crc = 0xffff;
@@ -133,6 +159,7 @@ export function localDeviceEquipment(): Equipment[] {
   return [...headrushEquipment(), ...distinct.map(model => ({
     id: nativeId(model.module, model.uid), name: `GP-150 ${model.moduleName} · ${model.name}`,
     manufacturer: 'Valeton', category: `GP-150 ${model.moduleName}`,
+    valetonModel: { kind: model.kind, usable: isValetonPlayableEquipment(nativeId(model.module, model.uid)) },
     description: `${model.origin && model.origin !== '/' ? `Référence fabricant : ${model.origin}. ` : ''}` +
       'Paramètres natifs bruts du GP-150. Export exige un PRST donneur contenant ce modèle. ' +
       'Valeurs non converties en unités des pédales physiques.',
@@ -144,22 +171,39 @@ export function localDeviceEquipment(): Equipment[] {
   }))];
 }
 
+/** Actual source/donor records are the generation authority, never their supplied modelIds.
+ * Order deliberately matches composeValetonPrst: source first, then the first donor
+ * containing a model. A later, less synchronized donor cannot silently authorize
+ * settings that the composer would write into an earlier opaque record.
+ */
+export function valetonGenerationEquipment(source: Uint8Array, donors: ValetonDonor[] = []): Equipment[] {
+  if (!Array.isArray(donors) || donors.length > 200) throw new Error('Banque PRST limitée à 200 sources.');
+  const originals = [validatePrst(source), ...donors.map(donorBytes)];
+  const catalogue = new Map(localDeviceEquipment().filter(item => item.id.startsWith('valeton:')).map(item => [item.id, item]));
+  const selected = new Map<string, Equipment>();
+  for (const data of originals) {
+    for (let module = 0; module < 12; module++) {
+      const uid = data.readUInt32LE(offset(module) + 4), id = nativeId(module, uid);
+      if (selected.has(id) || !isValetonPlayableEquipment(id)) continue;
+      const model = nativeModel(module, uid)!, equipment = catalogue.get(id)!;
+      const settings = qualifiedSettings(data, module, model);
+      selected.set(id, { ...equipment,
+        description: equipment.description + ' Modèle présent dans une source PRST vérifiée ; seuls les réglages qualifiés de ce record sont proposés.',
+        parameters: equipment.parameters.filter(parameter => Object.hasOwn(settings, parameter.key))
+          .map(parameter => ({ ...parameter, default: settings[parameter.key] })),
+      });
+    }
+  }
+  return [...selected.values()];
+}
+
 /** Import complete native bytes so opaque data survives database persistence. */
 export function decodeValetonPrst(bytes: Uint8Array): Rig {
   const data = validatePrst(bytes), now = new Date().toISOString();
   const name = data.subarray(44, 60).toString('ascii').replace(/\0.*$/, '').trim() || 'GP-150';
   const blocks: Block[] = [...data.subarray(120, 132)].map(module => {
     const start = offset(module), uid = data.readUInt32LE(start + 4), model = nativeModel(module, uid);
-    const settings: Record<string, number> = {};
-    if (model && !unresolved(module, uid) && model.kind.toLowerCase() !== 'none') {
-      for (const p of model.parameters.filter(editable)) {
-        const value = data.readFloatLE(start + 8 + 4 * p.index);
-        // Synchronized/time conversions and out-of-contract raw words stay only in
-        // the immutable source, never replaced by a guessed UI default.
-        if (Number.isFinite(value) && value >= p.minimum && value <= p.maximum &&
-            (p.sync < 0 || data.readFloatLE(start + 8 + 4 * p.sync) === 0)) settings[String(p.index)] = value;
-      }
-    }
+    const settings = model && isValetonPlayableEquipment(nativeId(module, uid)) ? qualifiedSettings(data, module, model) : {};
     return { id: randomUUID(), equipmentId: nativeId(module, uid),
       name: model?.name || `Module ${module} / ${uid}`, enabled: data.readUInt16LE(start) === 1, settings };
   });
@@ -294,6 +338,7 @@ export async function exportDevice(rig: Rig, target: Target, options: DeviceOpti
   if (options.format === 'transfer') return transferSheet(rig, target, options.resources);
   if (target === 'tone3000') throw new Error('Associez un .t3kpreset source et utilisez l’export TONE3000 de RigStudio pour créer une copie native vérifiée. Cet adaptateur seul ne possède pas les captures de la bibliothèque locale. La fiche PDF reste disponible pour le transfert manuel.');
   if (target === 'headrush') return exportHeadrushBinding(rig, options.resources);
+  if (rig.blocks.every(block => block.equipmentId.startsWith('valeton:')) && !hasValetonSound(rig)) throw new Error('GP-150 : aucun modèle sonore qualifié actif. Les modules None ou le volume seul ne forment pas un rig ; adaptez une copie avec les modèles de la banque.');
   let source: Buffer;
   if (options.sourcePath) source = await boundedRead(options.sourcePath);
   else if (rig.native?.target === 'valeton') {

@@ -1,0 +1,127 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import type { Equipment, Rig } from '../src/domain.js';
+import { generateRig } from '../electron/ai.js';
+import { composeValetonPrst, crc16, decodeValetonPrst, localDeviceEquipment, validatePrst,
+  valetonDonorEquipmentIds, type ValetonDonor } from '../electron/devices.js';
+import definitions from '../electron/valeton-catalog.json';
+
+const equipment=localDeviceEquipment();
+const model=(module:number,name:string)=>definitions.models.find(item=>item.module===module&&item.name===name)!;
+const amp=model(4,'UK 800'),alternateAmp=model(4,'UK 50+'),cab=model(6,'UK Vintage 4x12'),room=model(10,'Room');
+const volume=definitions.models.find(item=>item.module===11)!;
+const id=(item:typeof amp)=>`valeton:${item.module}:${item.uid}`;
+function fixture(selected:typeof amp[]=[],slot=0):Buffer {
+  const bytes=Buffer.alloc(1128);
+  for(const [position,value] of [[0,0x3011],[2,1124],[8,0x3010],[10,1112],[12,0x1500],
+    [16,0xffff],[18,12],[32,0x3020],[34,80],[116,0x3030],[118,828],[948,0x3050],[950,12],
+    [964,0x3060],[966,112],[1080,0x3070],[1082,4],[1088,0x3080],[1090,36]]) bytes.writeUInt16LE(value,position);
+  bytes.writeUInt16LE(slot,4);bytes.write('SOURCE',44,'ascii');
+  let mask=0;
+  for(let module=0;module<12;module++) {
+    bytes[120+module]=module;
+    const chosen=selected.find(item=>item.module===module)??(module===11?volume:model(module,'None'));
+    assert.ok(chosen);
+    const start=132+68*module;bytes.writeUInt32LE(chosen.uid,start+4);
+    for(const parameter of chosen.parameters) bytes.writeFloatLE(parameter.value,start+8+4*parameter.index);
+    if(selected.includes(chosen)) {bytes.writeUInt16LE(1,start);mask|=1<<module;}
+  }
+  bytes.writeUInt32LE(mask,1092);
+  const covered=Buffer.from(bytes.subarray(12,1124));covered.fill(0,2,4);bytes.writeUInt16BE(crc16(covered),14);
+  return validatePrst(bytes);
+}
+function donor(bytes:Buffer,index:number):ValetonDonor {
+  return {sha256:createHash('sha256').update(bytes).digest('hex'),dataBase64:bytes.toString('base64'),fileName:`fixture-${index}.prst`,modelIds:[]};
+}
+function output(blocks:unknown[],name='UKPUNK'):Record<string,unknown> {
+  return {name,description:'British punk guitar',tags:['punk'],notes:'Proposition de réglages à écouter.',blocks};
+}
+function response(candidate:unknown):Response {
+  return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(candidate)}]}]}));
+}
+async function withFakeProvider(run:()=>Promise<void>):Promise<void> {
+  const directory=mkdtempSync(join(tmpdir(),'rigstudio-valeton-ai-'));
+  const previous={fetch:globalThis.fetch,config:process.env.FRETWISE_CONFIG_DIR,secrets:process.env.FRETWISE_RIG_AI_SECRETS_FILE,key:process.env.OPENAI_API_KEY};
+  try {
+    process.env.FRETWISE_CONFIG_DIR=directory;process.env.FRETWISE_RIG_AI_SECRETS_FILE=join(directory,'secrets.json');delete process.env.OPENAI_API_KEY;
+    writeFileSync(join(directory,'rig-ai.json'),JSON.stringify({mode:'openai',openai_model:'fixture-model',web_search:false}));
+    writeFileSync(join(directory,'secrets.json'),JSON.stringify({OPENAI_API_KEY:'fixture-private-key'}));
+    await run();
+  } finally {
+    globalThis.fetch=previous.fetch;
+    for(const [name,value] of [['FRETWISE_CONFIG_DIR',previous.config],['FRETWISE_RIG_AI_SECRETS_FILE',previous.secrets],['OPENAI_API_KEY',previous.key]]) {
+      if(value===undefined)delete process.env[name!];else process.env[name!]=value;
+    }
+    rmSync(directory,{recursive:true,force:true});
+  }
+}
+
+test('empty source plus 200 real PRST donor records supplies playable models and compiles a nonempty candidate',()=>withFakeProvider(async()=>{
+  const source=fixture(),draft=decodeValetonPrst(source);
+  draft.blocks=draft.blocks.slice(0,5);draft.name='UKPUNK';draft.notes='Ancienne réponse incorrecte : catalogue limité à None.';
+  const donors=Array.from({length:200},(_,index)=>donor(fixture([index%2?alternateAmp:amp,cab,room],index),index));
+  const allowed=valetonDonorEquipmentIds(donors);let requests=0;
+  globalThis.fetch=(async(_url,options)=>{
+    requests++;const request=JSON.parse(String(options?.body));const prompt=JSON.parse(request.input[0].content);
+    assert.equal(prompt.target,'valeton');
+    assert.ok(Buffer.byteLength(request.input[0].content)<512*1024);
+    assert.equal(prompt.rig.native.dataBase64,undefined);
+    assert.ok(!JSON.stringify(prompt).includes(draft.native!.dataBase64));
+    assert.deepEqual(new Set(prompt.equipment.map((item:Equipment)=>item.id)),new Set([id(amp),id(alternateAmp),id(cab),id(room),id(volume)]));
+    assert.ok(prompt.equipment.every((item:Equipment)=>!item.name.includes('None')&&item.parameters.length>0));
+    assert.match(request.instructions,/au moins un bloc sonore enabled:true/);
+    assert.match(request.instructions,/ne remplacent jamais equipment/);
+    const blocks=[amp,cab,room].map(item=>{
+      const definition=prompt.equipment.find((entry:Equipment)=>entry.id===id(item));
+      const settings=Object.fromEntries(definition.parameters.map((parameter:{key:string;default:number})=>[parameter.key,parameter.default]));
+      if(item===amp) settings['0']=61;
+      return {equipmentId:id(item),name:item.name,enabled:true,settings};
+    });
+    return response(output(blocks));
+  }) as typeof fetch;
+  const generated=await generateRig({description:'Punk britannique dynamique',kind:'genre',rig:draft,target:'valeton'},[],equipment,allowed,undefined,donors);
+  assert.equal(requests,1);assert.equal(generated.blocks.length,3);assert.ok(generated.blocks.every(block=>block.enabled));
+  const compiled=composeValetonPrst(generated,source,{name:'UKPUNK',slot:105},donors.map(item=>Buffer.from(item.dataBase64,'base64')));
+  assert.equal(validatePrst(compiled).readUInt32LE(1092),(1<<4)|(1<<6)|(1<<10));
+  assert.equal(compiled.readFloatLE(132+68*4+8),61);
+  assert.equal(draft.native!.dataBase64,source.toString('base64'));
+}));
+
+test('a prior all-None draft cannot hide usable models in its immutable source',()=>withFakeProvider(async()=>{
+  const source=fixture([amp,cab]),draft=decodeValetonPrst(source);
+  draft.blocks=decodeValetonPrst(fixture()).blocks.slice(0,5);
+  globalThis.fetch=(async(_url,options)=>{
+    const prompt=JSON.parse(JSON.parse(String(options?.body)).input[0].content);
+    assert.deepEqual(new Set(prompt.equipment.map((item:Equipment)=>item.id)),new Set([id(amp),id(cab),id(volume)]));
+    assert.ok(prompt.sourcePreset.blocks.some((block:{equipmentId:string})=>block.equipmentId===id(amp)));
+    return response(output([{equipmentId:id(amp),name:'UK 800',enabled:true,settings:{'0':57}}]));
+  }) as typeof fetch;
+  const result=await generateRig({description:'Corriger le brouillon vide',kind:'sound',rig:draft,target:'valeton'},[],equipment);
+  assert.equal(result.blocks[0].settings['0'],57);
+}));
+
+test('empty-only source and unproven donor IDs refuse before any provider call',()=>withFakeProvider(async()=>{
+  globalThis.fetch=(async()=>{assert.fail('Provider must not be contacted for an empty catalogue');}) as typeof fetch;
+  await assert.rejects(generateRig({description:'Son punk',kind:'sound',rig:decodeValetonPrst(fixture()),target:'valeton'},[],equipment,[id(amp)]),/Aucun modèle sonore GP-150/);
+}));
+
+test('all-None, all-disabled, unavailable models and invalid native settings are rejected',()=>withFakeProvider(async()=>{
+  const source=decodeValetonPrst(fixture([amp,cab]));
+  const enabled={equipmentId:id(amp),name:'UK 800',enabled:true,settings:{'0':57}};
+  const cases:Array<[unknown,RegExp]>=[
+    [output(decodeValetonPrst(fixture()).blocks.slice(0,5)),/Proposition GP-150 vide/],
+    [output([{...enabled,enabled:false}]),/Proposition GP-150 vide/],
+    [output([{equipmentId:id(volume),name:'Volume',enabled:true,settings:{}}]),/Proposition GP-150 vide/],
+    [output([{...enabled,equipmentId:id(alternateAmp)}]),/absent du catalogue/],
+    [output([{...enabled,settings:{'15':50}}]),/Paramètre inconnu/],
+    [output([enabled],'TOO LONG NAME'),/Nom IA GP-150/],
+  ];
+  for(const [candidate,error] of cases) {
+    globalThis.fetch=(async()=>response(candidate)) as typeof fetch;
+    await assert.rejects(generateRig({description:'Son punk',kind:'sound',rig:source,target:'valeton'},[],equipment),error);
+  }
+}));

@@ -9,6 +9,7 @@ export interface Parameter {
 export interface Equipment {
   id: string; name: string; manufacturer: string; category: string; description: string;
   image?: string; imageSource?: string; parameters: Parameter[]; targets: string[];
+  valetonModel?: { kind: string; usable: boolean };
 }
 export interface Block {
   id: string; equipmentId: string; name: string; enabled: boolean;

@@ -120,7 +120,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       const destination=input.target ?? (candidate?inferDesignTarget(candidate):'reference');
       const toneBytes=destination==='tone3000'&&candidate?.toneNative?await toneSources.read(candidate.toneNative):undefined;
       const toneTemplate=toneBytes?decodeTonePresetRig(toneBytes):undefined;
-      const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate);
+      const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors);
       // A generated native candidate must compile locally before it reaches the editor.
       if(generated.blocks.length && inferDesignTarget(generated)==='valeton') await exportDevice(generated,'valeton',{
         resources:store.listResources(),donors,

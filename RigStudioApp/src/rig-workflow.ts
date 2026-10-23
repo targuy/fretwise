@@ -1,4 +1,4 @@
-import type { DesignTarget, Rig } from './domain';
+import type { DesignTarget, Equipment, Rig } from './domain';
 
 /** A retained PRST is a source document, not evidence that the current effects are native. */
 export function inferDesignTarget(rig: Rig): DesignTarget {
@@ -25,9 +25,29 @@ export function toneExportIssue(rig: Rig): string | undefined {
   return undefined;
 }
 
-export function valetonExportIssue(rig: Rig): string | undefined {
+export function isValetonUsableEquipment(equipment: Equipment | undefined): boolean {
+  return !!equipment?.id.startsWith('valeton:') && equipment.valetonModel?.usable === true;
+}
+
+/** Counts catalogue-qualified models, not empty None records or duplicate donor entries. */
+export function valetonUsableModels(equipment: Equipment[], modelIds: string[]): Equipment[] {
+  const ids = new Set(modelIds);
+  return equipment.filter(item => ids.has(item.id) && isValetonUsableEquipment(item));
+}
+
+/** Inspect the editable chain without claiming it describes the immutable source bytes. */
+export function valetonChainSummary(rig: Rig, equipment: Equipment[]) {
+  const native = rig.blocks.filter(block => block.equipmentId.startsWith('valeton:'));
+  const models = new Map(equipment.map(item => [item.id, item]));
+  const usable = native.filter(block => isValetonUsableEquipment(models.get(block.equipmentId)));
+  return { count: native.length, usable: usable.length, active: usable.filter(block => block.enabled && !block.equipmentId.startsWith('valeton:11:')).length,
+    empty: native.filter(block => models.get(block.equipmentId)?.valetonModel?.kind.toLowerCase() === 'none').length };
+}
+
+export function valetonExportIssue(rig: Rig, equipment?: Equipment[]): string | undefined {
   if (!rig.native) return 'Associez un PRST source ci-dessous. Un preset déjà présent dans la banque peut être réutilisé.';
   if (!rig.blocks.length || inferDesignTarget(rig) !== 'valeton') return 'Le PRST source est associé. Adaptez maintenant la chaîne pour le GP-150 : les références musicales ne sont pas des modèles natifs Valeton.';
+  if (equipment && valetonChainSummary(rig, equipment).active === 0) return 'La chaîne actuelle ne contient aucun modèle GP-150 utilisable et actif. Le volume seul ne suffit pas : choisissez un ampli ou effet puis activez-le, ou adaptez une copie avec les presets de la banque.';
   return undefined;
 }
 
