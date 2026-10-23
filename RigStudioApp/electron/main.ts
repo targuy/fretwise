@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validateRig, validateResource, object } from './store.js';
 import { generateRig, aiStatus, configureAISettings, type GenerationInput } from './ai.js';
+import { configureGenerationTracing } from './ai.js';
+import { GenerationTraceVault } from './generation-trace.js';
+import { reviewGeneration } from './generation-review.js';
+import { enrichResources } from './resource-enrichment.js';
+import { migrateResourceEvidence } from './resource-migration.js';
 import { CredentialStore, SettingsStore } from './settings.js';
 import { importTone } from './tone3000.js';
 import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
@@ -24,6 +29,7 @@ import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone
 import { ResourceFileVault, mergeToneRefresh } from './resource-files.js';
 import { runResourceUiSmoke } from './resource-ui-smoke.js';
 import { runSettingsUiSmoke } from './settings-ui-smoke.js';
+import { runChoiceUiSmoke } from './choice-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
@@ -37,7 +43,8 @@ const dev = process.argv.includes('--serve-dev') && !app.isPackaged;
 const smoke = process.argv.includes('--smoke') && !app.isPackaged;
 const resourceSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'resources';
 const settingsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'languages';
-const isolatedSmoke = resourceSmoke || settingsSmoke;
+const choicesSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'choices';
+const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke;
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -52,6 +59,7 @@ let toneSources: ToneSourceVault;
 let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
 let credentials: CredentialStore;
+let generationTraces: GenerationTraceVault;
 const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
   coverage:valetonReferences.coverage,referenceCount:valetonReferences.donors.length,
   autoSourceName:decodeValetonPrst(valetonReferences.template).name,inventoryCount:valetonReferences.inventory.length});
@@ -138,9 +146,23 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return requestHeadrush('acknowledge',{confirm:true});
     }
     case 'saveRig': return store.saveRig(payload);
+    case 'generationReview': {
+      const current=rig();
+      if(!current.generationTrace) throw new Error('Aucune trace disponible pour cette ancienne génération.');
+      return reviewGeneration(await generationTraces.read(current.generationTrace.id),current);
+    }
+    case 'exportGenerationTrace': {
+      const current=rig();
+      if(!current.generationTrace) throw new Error('Aucune trace disponible pour cette ancienne génération.');
+      const trace=await generationTraces.read(current.generationTrace.id);
+      return saveFile(`${safeName(current.name)}-generation.json`,JSON.stringify(trace,null,2));
+    }
     case 'deleteRig': store.deleteRig(String(input.id)); return null;
     case 'saveResource': {
       const validated=validateResource(payload),file=validated.localFile;
+      const previousResource=store.listResources().find(item=>item.id===validated.id);
+      if(previousResource && validated.role!==previousResource.role) validated.metadata.roleUserConfirmed=true;
+      if(previousResource && validated.description!==previousResource.description) validated.metadata.descriptionUserConfirmed=true;
       if(file) {
         const previous=store.listResources().find(item=>item.id===validated.id)?.localFile;
         if(!previous||file.sha256!==previous.sha256||file.format!==previous.format||file.byteLength!==previous.byteLength)await resourceFiles.read(file);
@@ -152,7 +174,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         title:t('Importer'),buttonLabel:t('Importer'),filters:[{name:t('Fichiers NAM et réponses impulsionnelles WAV'),extensions:['nam','wav']}]});
       if(chosen.canceled||!chosen.filePaths.length)return null;
       const imported=await resourceFiles.importFiles(chosen.filePaths,store.listResources());
-      return {count:store.saveResources(imported).length};
+      return {count:store.saveResources(enrichResources(imported).resources).length};
     }
     case 'exportResourceFile': {
       const resource=store.listResources().find(item=>item.id===input.id);
@@ -171,12 +193,12 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         title:t('Importer'),buttonLabel:t('Importer'),defaultPath:legacyImportDefaultPath(),filters:[{name:t('Inventaire Studio'),extensions:['json']}]});
       if(chosen.canceled||!chosen.filePaths[0]) return null;
       const imported=await importLegacyResources(chosen.filePaths[0],store.listResources());
-      return {count:store.saveResources(imported).length};
+      return {count:store.saveResources(enrichResources(imported).resources).length};
     }
     case 'importTone': {
       const tone = await importTone(String(input.url));
       const existing = store.listResources().find(item=>item.id===tone.id);
-      return store.saveResource(mergeToneRefresh(tone,existing));
+      return store.saveResource(enrichResources([mergeToneRefresh(tone,existing)]).resources[0]);
     }
     case 'generate': {
       let candidate=input.rig?rig():undefined;
@@ -187,19 +209,19 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       }
       const toneBytes=destination==='tone3000'&&candidate?.toneNative?await toneSources.read(candidate.toneNative):undefined;
       const toneTemplate=toneBytes?decodeTonePresetRig(toneBytes):undefined;
-      const generated=await generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors);
-      // A generated native candidate must compile locally before it reaches the editor.
-      if(generated.blocks.length && inferDesignTarget(generated)==='valeton') await exportDevice(generated,'valeton',{
-        resources:store.listResources(),donors,
+      // Compilation belongs to the generation transaction: a failure is archived as rejected.
+      return generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,async generated=>{
+        if(generated.blocks.length && inferDesignTarget(generated)==='valeton') await exportDevice(generated,'valeton',{
+          resources:store.listResources(),donors,
+        });
+        else if(generated.blocks.length && inferDesignTarget(generated)==='headrush') await exportDevice(generated,'headrush',{
+          resources:store.listResources(),
+        });
+        else if(generated.blocks.length && inferDesignTarget(generated)==='tone3000') {
+          if(!generated.toneNative)throw new Error('Source TONE3000 absente. Réimportez un .t3kpreset.');
+          composeTonePresetRig(generated,toneBytes??await toneSources.read(generated.toneNative),{name:generated.name});
+        }
       });
-      else if(generated.blocks.length && inferDesignTarget(generated)==='headrush') await exportDevice(generated,'headrush',{
-        resources:store.listResources(),
-      });
-      else if(generated.blocks.length && inferDesignTarget(generated)==='tone3000') {
-        if(!generated.toneNative)throw new Error('Source TONE3000 absente. Réimportez un .t3kpreset.');
-        composeTonePresetRig(generated,toneBytes??await toneSources.read(generated.toneNative),{name:generated.name});
-      }
-      return generated;
     }
     case 'probeDevices': return probeDevices(appSettings.get().language);
     case 'previewHeadrush': return previewHeadrush(rig(),store.listResources());
@@ -309,6 +331,8 @@ async function start(): Promise<void> {
     encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(Buffer.from(value)),
   });
   configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider)});
+  generationTraces=new GenerationTraceVault(join(directory,'generation-traces'));
+  configureGenerationTracing(trace=>generationTraces.save(trace),{required:true});
   if(isolatedSmoke) {
     const inside=relative(resolve(base,'../artifacts'),resolve(directory));
     if(!process.env.RIGSTUDIO_DATA_DIR||!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw new Error('Le smoke NAM/IR exige une bibliothèque isolée dans artifacts.');
@@ -330,6 +354,7 @@ async function start(): Promise<void> {
   await store.initialize();
   referenceResourcesRestored=await restoreValetonReferences(join(directory,'reference-restores'),valetonReferences.manifestSha256,
     valetonReferences.inventory,()=>store.listResources(),resources=>store.saveResources(resources));
+  await migrateResourceEvidence(store,join(directory,'library.sqlite'));
   ipcMain.handle('rigstudio',async(event,action:unknown,payload:unknown)=>{
     if(event.sender!==window.webContents || event.senderFrame!==window.webContents.mainFrame || typeof action!=='string') throw new Error('Origine IPC refusée.');
     try {return await dispatch(action,payload);}
@@ -375,6 +400,7 @@ async function start(): Promise<void> {
       references:referenceInfo(),resources:store.listResources().length,namIRSeeded:referenceResourcesRestored,valetonDonors:{count:donors.length,userCount:userDonors.length,referenceCount:valetonReferences.donors.length}},null,2));
     if(resourceSmoke)await runResourceUiSmoke(window,out);
     if(settingsSmoke)await runSettingsUiSmoke(window,out);
+    if(choicesSmoke)await runChoiceUiSmoke(window,out);
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }

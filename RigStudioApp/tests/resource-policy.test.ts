@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { withDecisions } from './ai-fixtures.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -114,7 +115,7 @@ test('a known cabinet NAM is considered when a compatible NAM player is availabl
 
 test('manual HeadRush and GP150 exports enforce known combo semantics without treating unchecked as a ban',async()=>{
   const nam=resource({role:'amp_cab',aiEnabled:false,bindings:[{target:'headrush',fileName:'Neural Amp Modeler/User/amp.nam',confirmed:true},{target:'valeton',slot:4,confirmed:true}]});
-  const hr=headrushEquipment(),hrBlock=(id:string)=>({...makeBlock(hr.find(item=>item.id===id)!),settings:{}});
+  const hr=headrushEquipment(),hrBlock=(id:string)=>makeBlock(hr.find(item=>item.id===id)!);
   const native=rig([{...hrBlock('headrush:Neural Amp Modeler'),resourceId:nam.id},hrBlock('headrush:Cab')]);
   assert.throws(()=>headrushBinding(native,[nam]),/contient déjà le baffle/);
   native.blocks[1].enabled=false;assert.doesNotThrow(()=>headrushBinding(native,[nam]));
@@ -147,9 +148,9 @@ test('mock providers apply resource priority to sound, genre and song, preserve 
       assert.deepEqual(prompt.resourcePolicy.ampCandidateIds,[selected.id]);
       assert.ok(!request.input[0].content.includes('PRIVATE MODEL PAYLOAD'));
       assert.ok(!request.input[0].content.includes('private.nam'));
-      assert.ok(!request.input[0].content.includes('DO NOT SELECT'));
+      assert.ok(prompt.excludedResources.some((item:{name:string;excludedReasons:string[]})=>item.name==='DO NOT SELECT'&&item.excludedReasons.includes('ai-disabled')));
       assert.match(request.instructions,/aucune supériorité sonore objective/);
-      return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(candidate)}]}]}));
+      return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(candidate))}]}]}));
     }) as typeof fetch;
     for(const kind of ['sound','genre','song'] as const){
       const generated=await generateRig({description:'Son britannique demandé',kind,target:'reference'},[selected,disabled],REFERENCE_CATALOG);
@@ -192,8 +193,8 @@ test('native HeadRush and GP150 adaptations prioritize only confirmed locations 
         const request=JSON.parse(String(options?.body)),prompt=JSON.parse(request.input[0].content);
         assert.equal(prompt.target,target);assert.equal(prompt.resourcePolicy.installedOnly,true);
         assert.deepEqual(prompt.resources.map((item:ToneResource)=>item.id),[amp.id,cab.id]);
-        assert.ok(!request.input[0].content.includes('NOT INSTALLED'));
-        return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(candidate)}]}]}));
+        assert.ok(prompt.excludedResources.some((item:{name:string;excludedReasons?:string[];exclusionRef?:number})=>item.name==='NOT INSTALLED'&&(item.excludedReasons??prompt.resourceDefinitions[item.exclusionRef!].excludedReasons).includes('installation-not-confirmed')));
+        return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(candidate))}]}]}));
       }) as typeof fetch;
       const generated=await generateRig({description:'Adapter le son avec les captures disponibles',kind:'genre',target,rig:source},[amp,cab,absent],localDeviceEquipment(),[],undefined,target==='valeton'?pack.donors:[]);
       assert.deepEqual(generated.blocks.map(item=>item.resourceId),[amp.id,cab.id]);

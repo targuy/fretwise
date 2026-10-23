@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { withDecisions } from './ai-fixtures.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,7 +42,7 @@ function output(blocks:unknown[],name='UKPUNK'):Record<string,unknown> {
   return {name,description:'British punk guitar',tags:['punk'],notes:'Proposition de réglages à écouter.',blocks};
 }
 function response(candidate:unknown):Response {
-  return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(candidate)}]}]}));
+  return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(candidate))}]}]}));
 }
 async function withFakeProvider(run:()=>Promise<void>):Promise<void> {
   const directory=mkdtempSync(join(tmpdir(),'rigstudio-valeton-ai-'));

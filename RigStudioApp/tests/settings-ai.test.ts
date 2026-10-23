@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { withDecisions } from './ai-fixtures.js';
 import assert from 'node:assert/strict';
 import { aiStatus, configureAISettings, generateRig } from '../electron/ai.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
@@ -26,7 +27,7 @@ test('OpenAI and Anthropic mock requests use local preferences and all seven des
         assert.equal(prompt.language,language);assert.ok(!JSON.stringify(prompt).includes(key));
         assert.match(isOpenAI?payload.instructions:payload.system,new RegExp(`in ${languages[language][0]}`));
         assert.ok(prompt.equipment.some((item:{id:string})=>item.id===model.id));
-        const result={name:'TEST',description:languages[language][1],tags:[],notes:languages[language][1],blocks:[block]};
+        const result=withDecisions({name:'TEST',description:languages[language][1],tags:[],notes:languages[language][1],blocks:[block]});
         return new Response(JSON.stringify(isOpenAI?{status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(result)}]}]}:
           {stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(result)}]}));
       }) as typeof fetch;

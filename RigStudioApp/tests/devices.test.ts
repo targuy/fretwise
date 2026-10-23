@@ -196,7 +196,7 @@ test('real captured PRST can be saved with catalog and re-exported byte-exact',a
 function headrushRig():Rig {
   const rig=decodeValetonPrst(fixture()); delete rig.native;
   const gear=headrushEquipment().find(g=>g.id==='headrush:Amp')!;
-  rig.blocks=[{id:'amp',name:'Amp',equipmentId:gear.id,enabled:true,settings:{Type:'82 Lead 800 100W',GainA:62,Bass:55,Mid:60,Treble:65}}];
+  rig.blocks=[{id:'amp',name:'Amp',equipmentId:gear.id,enabled:true,settings:{Type:'82 Lead 800 100W',Doubling:false,GainA:62,Bass:55,Mid:60,Treble:65}}];
   return rig;
 }
 test('HeadRush binding uses native enums and display values with firmware pin',()=>{
@@ -227,7 +227,7 @@ test('HeadRush omission never relies on names and never silently removes unsuppo
     assert.throws(()=>headrushBinding(rig),/exclure explicitement/);
   }
   const native=headrushRig();
-  native.blocks.unshift({id:'pitch',equipmentId:'headrush:Drop Tune',name:'Accordage entrée',enabled:true,settings:{}});
+  native.blocks.unshift({id:'pitch',equipmentId:'headrush:Drop Tune',name:'Accordage entrée',enabled:true,settings:{Mode:'Down 1'}});
   const prepared=prepareHeadrushBinding(native);
   assert.equal(prepared.omittedBlocks.length,0);
   assert.equal((prepared.binding as {blocks:unknown[]}).blocks.length,2);
@@ -250,7 +250,7 @@ test('all 622 native equipment definitions create valid database records',()=>{
 test('HeadRush NAM requires native NAM module and full confirmed library path',()=>{
   const rig=headrushRig(), gear=headrushEquipment().find(g=>g.name==='HeadRush Neural Amp Modeler')!;
   assert.ok(gear);
-  rig.blocks=[{id:'nam',equipmentId:gear.id,name:'NAM',enabled:true,settings:{},resourceId:'n'}];
+  rig.blocks=[{id:'nam',equipmentId:gear.id,name:'NAM',enabled:true,settings:{Doubling:false},resourceId:'n'}];
   const resource:ToneResource={id:'n',url:'https://www.tone3000.com/tones/sample-1',name:'NAM',kind:'nam',
     description:'',metadata:{},retrievedAt:new Date().toISOString(),bindings:[{target:'headrush',fileName:'Neural Amp Modeler/User/Amp.nam',confirmed:true}]};
   const binding=headrushBinding(rig,[resource]) as {blocks:{files:Record<string,string>}[]};
@@ -352,7 +352,7 @@ test('HeadRush stale rig or connection consumes preview before any transport wri
 test('HeadRush a changed referenced NAM slot invalidates an otherwise identical rig',async()=>{
   const fake=nativeRuntime(),rig=headrushRig(),gear=headrushEquipment().find(g=>g.id==='headrush:Neural Amp Modeler')!;
   const resource:ToneResource={id:'tone3000:9',url:'https://www.tone3000.com/tones/9',name:'Amp',kind:'nam',description:'',metadata:{},retrievedAt:new Date().toISOString(),bindings:[{target:'headrush',fileName:'Neural Amp Modeler/User/Amp.nam',confirmed:true}],revision:1};
-  rig.blocks=[{id:'nam',equipmentId:gear.id,name:gear.name,enabled:true,settings:{},resourceId:resource.id}];
+  rig.blocks=[{id:'nam',equipmentId:gear.id,name:gear.name,enabled:true,settings:{Doubling:false},resourceId:resource.id}];
   const preview=await previewHeadrush(rig,[resource]);
   resource.bindings[0].fileName='Neural Amp Modeler/User/Other.nam';
   await assert.rejects(applyHeadrush(rig,[resource],{previewId:preview.previewId,confirm:true}),/ressources modifiés/);

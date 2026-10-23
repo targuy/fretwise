@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { withDecisions } from './ai-fixtures.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -134,7 +135,7 @@ test('AI uses sanitized source controls only, preserves native identities and re
       for(const forbidden of ['EMBEDDED-MODEL-MUST-STAY-LOCAL','ARBITRARY-OPAQUE-INPUT','ARBITRARY-BLOCK-BYTES',source.toneNative!.sha256,source.toneNative!.fileName]) assert.ok(!raw.includes(forbidden),forbidden);
       assert.deepEqual(prompt.rig.toneNative,{profile:'tone3000-preset-v1'});
       assert.deepEqual(prompt.fixedSourceChain,template.blocks); assert.deepEqual(prompt.resources,[]);
-      return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(candidate)}]}]}));
+      return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(candidate))}]}]}));
     }) as typeof fetch;
     const generate=()=>generateRig({description:'More warmth',kind:'sound',rig:hostile,target:'tone3000'},[],equipment,[],template);
     const generated=await generate();
@@ -154,7 +155,7 @@ test('AI uses sanitized source controls only, preserves native identities and re
     }
     assert.equal(calls,6,'Only the mocked provider was used');
     const reference:Equipment={id:'reference-amp',name:'Amp',manufacturer:'Reference',category:'Amplificateur',description:'',targets:[],parameters:[{key:'gain',label:'Gain',default:5,min:0,max:10}]};
-    globalThis.fetch=(async()=>new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...source,name:'Musical reference',blocks:[{equipmentId:reference.id,name:'Amp',enabled:true,settings:{gain:6}}]})}]}]}))) as typeof fetch;
+    globalThis.fetch=(async()=>new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions({...source,name:'Musical reference',blocks:[{equipmentId:reference.id,name:'Amp',enabled:true,settings:{gain:6}}]}))}]}]}))) as typeof fetch;
     const musical=await generateRig({description:'Describe sound',kind:'sound',rig:source,target:'reference'},[],[...equipment,reference]);
     assert.deepEqual(musical.toneNative,source.toneNative); assert.equal(inferDesignTarget(musical),'reference');
   } finally {

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { withDecisions } from './ai-fixtures.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -72,7 +73,7 @@ test('AI keeps PRST across reference and HeadRush designs, then recovers source 
       const candidate={name:'ADAPTED',description:'Warm lead',tags:[],notes:'Fixture',blocks:[{
         equipmentId:model.id,name:model.name,enabled:true,settings:prompt.target==='valeton'?source.blocks[0].settings:{gain:6},
       }]};
-      return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(candidate)}]}]}));
+      return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(candidate))}]}]}));
     }) as typeof fetch;
     const musical=await generateRig({description:'Describe real equipment',kind:'sound',rig:source,target:'reference'},[],equipment);
     assert.deepEqual(musical.native,source.native);assert.equal(inferDesignTarget(musical),'reference');

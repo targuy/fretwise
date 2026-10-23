@@ -12,14 +12,14 @@ Depuis ce sous-projet (Windows PowerShell) :
 pixi run install
 pixi run -e native build-native
 pixi run test
-pixi run -e native python -m unittest discover -s native -p test_worker.py
+pixi run -e native python -m unittest discover -s native -p "test_*.py"
 pixi run build
 pixi run start
 pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.7/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.9/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,54 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Choix des modèles et preuves de conception — 0.3.9
+
+Qualification et essai réel : [rapport 0.3.9](docs/validation-0.3.9.md).
+
+Spécification : correction de l'audit utilisateur du 23 octobre 2026 sur la conception
+« Back in Black », dans les domaines `gears`/`devices`. Aucun changement de M5.
+
+- HeadRush : les sélecteurs du modèle, du micro et du mode simple/double sont explicites
+  avant génération ou export, y compris pour un bloc placé en bypass. Les valeurs du
+  précédent rig ne remplacent plus une identité absente. Les anciens documents incomplets
+  restent ouvrables pour correction ; les choix requis apparaissent dans l'éditeur.
+- Le catalogue distingue fonctions musicales, orientations indicatives et quelques
+  équivalences documentées. Les intitulés des booléens sont conservés et les commandes
+  du second canal apparaissent lorsque le mode double est activé. Les identifiants natifs
+  des contrôles d'ampli remplacent les libellés capturés sur un autre modèle.
+- Les lecteurs sans liaison de fichier qualifiée et les modules sans métadonnées sont
+  signalés parmi les exclusions. Le moteur contrôle aussi le placement : la capacité de
+  14 blocs ne garantit pas qu'une combinaison de familles soit réalisable.
+- Le nom `PresetName` affiché par le Core peut rester celui d'un ancien preset de bloc.
+  L'identité sonore est le sélecteur natif (`Type`, `CabType`) et, pour NAM/IR, le chemin
+  du fichier. RigStudio expose et vérifie ces valeurs ; il ne réécrit pas une étiquette
+  de preset dont le comportement n'est pas qualifié.
+
+La qualification NAM/IR embarque des déclarations d'auteurs, métadonnées des fichiers
+sources et références constructeur. Elle distingue ampli seul, ampli+baffle et baffle.
+Les noms seuls ne suffisent jamais à classer une capture. Les cas contradictoires ou
+incomplets restent exclus des nouveaux choix automatiques, visibles dans la bibliothèque.
+Les preuves de déclaration ne constituent ni une écoute ni une comparaison binaire avec
+le fichier installé. Les chemins et installations existants restent inchangés.
+
+Au premier lancement, les fiches connues sont enrichies dans une transaction après copie
+de sauvegarde `library.sqlite.before-evidence-v1-<empreinte>`. La migration est idempotente ;
+elle conserve les choix manuels, cases IA et installations. La fiche propose « Rôle confirmé
+manuellement ». Les nouveaux imports NAM lisent les métadonnées utiles, jamais les poids
+dans le contexte IA ; les imports et recherches exploitent aussi titres et mots-clés.
+
+Le contexte IA déduplique tables de paramètres et options, présente tous les candidats
+éligibles et un inventaire des exclusions. Les preuves détaillées restent dans les archives
+locales. Un dépassement de capacité est explicite, sans disparition silencieuse de modèles.
+
+Chaque génération exige raisons et alternatives par bloc. Les traces sont conservées dans
+`generation-traces/<uuid>.json` sous les données utilisateur : requête, réponse, instantanés
+de catalogue/ressources, empreintes, décisions et résultat de validation. Les rejets restent
+auditables ; les clés et octets NAM/IR sont exclus. « Consulter les choix IA » présente
+ces décisions ; « Exporter la trace complète » produit une copie JSON. Une modification
+ultérieure du rig est signalée dans la vue de trace. Les anciennes générations sans trace
+ne reçoivent aucune explication historique reconstruite.
 
 ## Nom automatique du rig — 0.3.7
 

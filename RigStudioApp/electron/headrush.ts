@@ -6,6 +6,8 @@ import type { DeviceExport } from './devices.js';
 import { headrushConnection, requestHeadrush } from './headrush-runtime.js';
 import { headrushRigName } from '../src/headrush-name.js';
 import { assertResourceChain } from '../src/resource-policy.js';
+import { HEADRUSH_FAMILY_DESCRIPTIONS, HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS,
+  headrushModelDescriptions, headrushParameterIsVisible } from '../src/headrush-models.js';
 
 interface Param {
   name: string; type: string; minimum?: number; maximum?: number; default?: Setting;
@@ -18,7 +20,8 @@ const id = (module: string) => `headrush:${module}`;
 
 function exposed(p: Param): boolean {
   return p.name !== 'On' && p.file_type === undefined &&
-    (p.minimum === undefined || p.maximum === undefined || p.minimum <= p.maximum) &&
+    (p.minimum === undefined || p.maximum === undefined || p.minimum <= p.maximum ||
+      (p.type === 'number' && (p.normalize_algo ?? 0) === 0)) &&
     (['boolean', 'integer'].includes(p.type) ||
       (p.type === 'number' && [0, 5, 6, 8, 10].includes(p.normalize_algo ?? 0)));
 }
@@ -37,25 +40,72 @@ function defaultDisplay(p: Param): Setting {
     default: display = min + (max - min) * raw;
   }
   const step = p.grid && p.grid > 0 ? Number(p.grid.toPrecision(6)) : 0.01;
-  return Math.min(max, Math.max(min, Number((min + Math.round((display - min) / step) * step).toFixed(6))));
+  return Math.min(Math.max(min,max), Math.max(Math.min(min,max), Number((min + Math.round((display - min) / step) * step).toFixed(6))));
 }
 
 function parameter(p: Param, model: Model): Parameter {
-  const label = model.labels[model.order.indexOf(p.name)] || p.name;
-  if (p.type === 'boolean') return { key: p.name, label, default: defaultDisplay(p) };
-  if (p.options?.length) return { key: p.name, label, default: defaultDisplay(p), options: p.options };
-  return { key: p.name, label, min: p.minimum, max: p.maximum,
+  const observedLabel = model.labels[model.order.indexOf(p.name)] || p.name;
+  // Amp labels are a union captured at one Type. Do not present one Type's Gain/Master as universal.
+  const variableAmpLabel=model.category==='Amp' && !['Type','Type2','Doubling','DoubleMode'].includes(p.name);
+  const label = variableAmpLabel ? p.name : observedLabel;
+  const hasDoubling=model.params.some(param=>param.name==='Doubling');
+  const secondary=hasDoubling && p.name.endsWith('2') && model.params.some(param=>param.name===p.name.slice(0,-1));
+  const identity=['Type','Type2','CabType','CabType2','MicType','MicType2','Mode'].includes(p.name) && !!p.options?.length;
+  const metadata:Partial<Parameter>={
+    ...(identity || p.name==='Doubling' || p.name==='DoubleMode' ? {required:true} : {}),
+    ...(secondary || p.name==='DoubleMode' ? {visibleWhen:{key:'Doubling',values:[true]}} : {}),
+    ...(variableAmpLabel ? {description:'Contrôle natif partagé entre modèles. Son libellé et son effet peuvent varier selon le modèle sélectionné ; aucun masquage par modèle non documenté n’est appliqué.'} : {}),
+  };
+  if (p.type === 'boolean') return { key: p.name, label, default: defaultDisplay(p), ...metadata,
+    ...(p.options?.length===2 ? {booleanLabels:[p.options[0],p.options[1]] as [string,string]} : {}) };
+  if (p.options?.length) return { key: p.name, label, default: defaultDisplay(p), options: p.options, ...metadata };
+  return { key: p.name, label,
+    min:p.minimum!==undefined && p.maximum!==undefined ? Math.min(p.minimum,p.maximum) : p.minimum,
+    max:p.minimum!==undefined && p.maximum!==undefined ? Math.max(p.minimum,p.maximum) : p.maximum,
     step: p.type === 'integer' ? 1 : p.grid ? Number(p.grid.toPrecision(6)) : 0.01,
-    default: defaultDisplay(p), unit: p.unit_format?.replace(/%\.\d+f/g, '').replace('%%', '%').trim() };
+    default: defaultDisplay(p), unit: p.unit_format?.replace(/%\.\d+f/g, '').replace('%%', '%').trim(), ...metadata };
 }
 
 export function headrushEquipment(): Equipment[] {
-  return models.map(model => ({
+  return models.map(model => {
+    const parameters=model.params.filter(exposed).map(p=>parameter(p,model));
+    // Identity first, then native display order; opaque parameters remain excluded.
+    parameters.sort((a,b)=>Number(Boolean(b.required))-Number(Boolean(a.required)) ||
+      (model.order.indexOf(a.key)<0 ? 999 : model.order.indexOf(a.key))-(model.order.indexOf(b.key)<0 ? 999 : model.order.indexOf(b.key)));
+    return {
     id: id(model.module), name: `HeadRush ${model.module}`, manufacturer: 'HeadRush',
     category: `HeadRush ${model.category}`, targets: ['headrush'],
-    description: `Bloc natif observé sur Core ${catalog.appVersion}. Valeurs affichées par le fabricant. Placement validé par le moteur embarqué de RigStudio ; état du Core vérifié avant transfert direct.`,
-    parameters: model.params.filter(exposed).map(p => parameter(p, model)),
-  }));
+    description: HEADRUSH_FAMILY_DESCRIPTIONS[model.category] ?? 'Bloc natif HeadRush : fonction musicale non qualifiée.',
+    parameters, modelDescriptions:headrushModelDescriptions(model.module,parameters),
+  }; });
+}
+
+/** Models without qualified file bindings stay visible for inspection, never offered as working AI output. */
+export function headrushGenerationEquipment(): Equipment[] {
+  const excluded=new Set(HEADRUSH_UNAVAILABLE_MODELS.map(model=>id(model.module)));
+  return headrushEquipment().filter(model=>!excluded.has(model.id));
+}
+
+/** Names such as “Marshall” or an old PresetName are not native model selections. */
+export function assertHeadRushModelSelections(rig:Pick<Rig,'blocks'>, equipment:Equipment[]=headrushEquipment()):void {
+  for(const block of rig.blocks) {
+    const model=models.find(model=>id(model.module)===block.equipmentId);
+    if(!model) continue; // The binding compiler separately rejects unsupported references.
+    const canonical=model.params.filter(exposed).map(p=>parameter(p,model));
+    const missing=canonical.filter(p=>p.required && headrushParameterIsVisible(p,block.settings) && !Object.hasOwn(block.settings,p.key));
+    if(missing.length) throw new Error(`HeadRush : choisir explicitement ${missing.map(p=>p.key).join(', ')} pour « ${block.name} ». Le nom du bloc ne sélectionne pas son modèle ; aucune valeur héritée du Core n’est utilisée à sa place.`);
+    for(const p of canonical.filter(p=>p.required && headrushParameterIsVisible(p,block.settings))) {
+      validateSetting(model.params.find(param=>param.name===p.key)!,block.settings[p.key]);
+    }
+    const files=model.params.filter(p=>p.file_type!==undefined);
+    if(files.length) {
+      if(files.some(p=>![2,9].includes(p.file_type!))) throw new Error(`HeadRush : le fichier du module ${model.module} ne possède pas de liaison qualifiée dans RigStudio. Choisir un modèle interne ou un lecteur NAM/IR pris en charge.`);
+      if(!block.resourceId) throw new Error(`HeadRush : sélectionner une ressource NAM/IR installée pour « ${block.name} ». Aucun fichier conservé dans le Core n’est choisi implicitement.`);
+      if(block.settings.Doubling===true) throw new Error('HeadRush : le doublage de fichiers NAM/IR exige deux ressources distinctes ; seule la liaison simple est actuellement qualifiée. Choisir Single.');
+    }
+    // Equipment is accepted for callers using the canonical catalogue; it cannot weaken requirements.
+    if(equipment.length && !equipment.some(item=>item.id===block.equipmentId)) throw new Error(`Équipement HeadRush absent du catalogue fourni : ${block.equipmentId}.`);
+  }
 }
 
 function validateSetting(p: Param, value: Setting): void {
@@ -65,7 +115,7 @@ function validateSetting(p: Param, value: Setting): void {
   } else if (p.options?.length) {
     if (typeof value !== 'string' || !p.options.includes(value)) throw new Error(`Choix HeadRush inconnu : ${p.name}.`);
   } else if (typeof value !== 'number' || !Number.isFinite(value) ||
-      value < (p.minimum ?? 0) || value > (p.maximum ?? 1) || (p.type === 'integer' && !Number.isInteger(value))) {
+      value < Math.min(p.minimum ?? 0,p.maximum ?? 1) || value > Math.max(p.minimum ?? 0,p.maximum ?? 1) || (p.type === 'integer' && !Number.isInteger(value))) {
     throw new Error(`Valeur HeadRush hors plage : ${p.name}.`);
   }
 }
@@ -90,13 +140,16 @@ export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [])
   });
   const included = rig.blocks.filter(block => !omittedReference(block));
   if (!included.length) throw new Error('HeadRush : aucun bloc sonore à exporter après omission des accessoires. Ajouter un bloc natif ou adapter ce rig pour HeadRush.');
-  if (included.length > 14) throw new Error('HeadRush : une chaîne contient 1 à 14 blocs sonores.');
+  if (included.length > HEADRUSH_MAX_BLOCKS) throw new Error(`HeadRush : une chaîne contient 1 à ${HEADRUSH_MAX_BLOCKS} blocs sonores.`);
   const unsupported = included.filter(block => !models.some(model => id(model.module) === block.equipmentId));
   if (unsupported.length) {
     throw new Error(`Correspondance HeadRush non définie pour ${unsupported.map(block => `« ${block.name} » (${block.equipmentId})`).join(', ')}. ` +
       'Adapter ce rig pour HeadRush avec l’IA, remplacer ces éléments par des blocs natifs, ou les exclure explicitement de cet export. Aucun effet sonore n’est supprimé automatiquement.');
   }
   const warnings = omittedBlocks.map(block => `« ${block.name} » omis de cet export. ${block.reason}`);
+  if(included.some(block=>models.find(model=>id(model.module)===block.equipmentId)?.params.some(p=>p.name==='Type'||p.name==='CabType'))) {
+    warnings.push('Sur le Core, le nom d’un ancien preset de bloc peut rester affiché après modification. Le modèle réel est celui des sélecteurs Type/CabType vérifiés après transfert ; cette étiquette héritée ne prouve pas le modèle utilisé.');
+  }
   const seen = new Set<string>();
   const blocks = included.map(block => {
     const model = models.find(m => id(m.module) === block.equipmentId)!;
@@ -127,6 +180,7 @@ export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [])
     }
     return result;
   });
+  assertHeadRushModelSelections({blocks:included});
   const binding = { schemaVersion: 'fretwise.device.binding.v2',
     device: {deviceId: 'headrush-core', appVersion: catalog.appVersion},
     rig: {name: headrushRigName(rig.name)},

@@ -105,6 +105,21 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     notes: text(row.notes, 'Notes', 40000, true), blocks,
     createdAt: timestamp(row.createdAt), updatedAt: timestamp(row.updatedAt), revision: revision(row.revision),
   };
+  if (row.generationTrace !== undefined) {
+    const trace = object(row.generationTrace, 'Trace de conception');
+    const keys = ['id','createdAt','provider','model','catalogueSha256','resourcesSha256','rigSha256'];
+    if (Object.keys(trace).some(key => !keys.includes(key)) ||
+        !/^[a-f0-9-]{36}$/.test(String(trace.id)) ||
+        !['catalogueSha256','resourcesSha256','rigSha256'].every(key => /^[a-f0-9]{64}$/.test(String(trace[key])))) {
+      throw new Error('Trace de conception invalide.');
+    }
+    result.generationTrace = {
+      id: String(trace.id), createdAt: timestamp(trace.createdAt),
+      provider: text(trace.provider, 'Fournisseur IA', 80), model: text(trace.model, 'Modèle IA', 128),
+      catalogueSha256: String(trace.catalogueSha256), resourcesSha256: String(trace.resourcesSha256),
+      rigSha256: String(trace.rigSha256),
+    };
+  }
   if (row.adaptation !== undefined) {
     const source = object(row.adaptation, 'Origine de l’adaptation');
     if (Object.keys(source).some(key => !['sourceRigId','sourceName','sourceRevision','target','adaptedAt'].includes(key)) || !['headrush','valeton','tone3000'].includes(String(source.target))) throw new Error('Origine de l’adaptation invalide.');

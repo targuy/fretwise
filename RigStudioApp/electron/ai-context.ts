@@ -1,0 +1,190 @@
+/** Lossless context packing. No model, enum option or resource is silently dropped. */
+import { createHash } from 'node:crypto';
+import type { DesignTarget, Equipment, Locale, Rig, ToneResource, Setting, Parameter } from '../src/domain.js';
+import { generationResourcePolicy, resourceRole, resourceInstalledForTarget, resourceIsAIEnabled, resourceUsableForBlock, equipmentResourceKind } from '../src/resource-policy.js';
+
+export const AI_CONTEXT_VERSION='rigstudio.context.v2';
+export const MAX_AI_PROMPT_BYTES=512*1024;
+export function canonicalJSON(value:unknown):string {
+  const normalize=(item:unknown):unknown=>Array.isArray(item)?item.map(normalize):item&&typeof item==='object'
+    ?Object.fromEntries(Object.entries(item).filter(([,value])=>value!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([key,value])=>[key,normalize(value)])):item;
+  return JSON.stringify(normalize(value));
+}
+export const contentHash=(value:unknown):string=>createHash('sha256').update(canonicalJSON(value)).digest('hex');
+export interface ResourceManifestEntry {
+  id:string; name:string; kind:ToneResource['kind']; role:ReturnType<typeof resourceRole>;
+  eligible:boolean; reasons:string[]; retained:boolean; source?:string; confidence:string;
+  descriptionPresent:boolean; resourceSha256:string;
+}
+export interface ContextManifest {
+  version:typeof AI_CONTEXT_VERSION; catalogueSha256:string; resourcesSha256:string;
+  equipmentIds:string[]; resources:ResourceManifestEntry[];
+  promptBytes:number; equipmentPacked:boolean; resourceTextPacked:boolean;
+  excludedEquipment?:Array<{equipmentId:string;reason:string}>;
+  projection:string[];
+}
+const metadataKeys=['source','gearType','capturedAt','observedAt','provenance','confidence','roleConfidence','descriptionConfidence',
+  'descriptionSource','contentKnown','installationVerified','categories','keywords','tags','gear','amp','cab','microphone','captureSettings','musicalNotes','attribution'] as const;
+function evidence(resource:ToneResource):Record<string,unknown> {
+  const selected=Object.fromEntries(metadataKeys.filter(key=>Object.hasOwn(resource.metadata,key)).map(key=>[key,resource.metadata[key]]));
+  const enrichment=resource.metadata.enrichment;
+  if(enrichment&&typeof enrichment==='object'&&!Array.isArray(enrichment)){
+    const row=enrichment as Record<string,unknown>,classification=row.classification;
+    selected.enrichment={...Object.fromEntries(['description','titles','keywords','sourceLinks','warnings','fileIdentityVerified'].filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]])),
+      classification:classification&&typeof classification==='object'?Object.fromEntries(Object.entries(classification).filter(([key])=>['role','status'].includes(key))):undefined};
+  }
+  return selected;
+}
+function resourceProjection(resource:ToneResource,target:DesignTarget) {
+  const proof=evidence(resource),enrichment=proof.enrichment as Record<string,unknown>|undefined;
+  const generatedDescription=enrichment?.description as {text?:unknown;status?:unknown}|undefined;
+  const musicalEvidence={
+    ...Object.fromEntries(['source','confidence','categories','keywords','tags','gear','amp','cab','microphone','captureSettings','musicalNotes'].filter(key=>Object.hasOwn(proof,key)).map(key=>[key,proof[key]])),
+    ...(enrichment?{classification:enrichment.classification,descriptionStatus:generatedDescription?.status,
+      ...(typeof generatedDescription?.text==='string'&&generatedDescription.text!==resource.description?{sourceDescription:generatedDescription.text}:{}),
+      titles:enrichment.titles,keywords:enrichment.keywords,sourceLinks:enrichment.sourceLinks,warnings:enrichment.warnings,fileIdentityVerified:enrichment.fileIdentityVerified}:{}),
+  };
+  return {id:resource.id,name:resource.name,kind:resource.kind,description:resource.description,
+    role:resourceRole(resource),gearType:resourceRole(resource),url:resource.url,creator:resource.creator,license:resource.license,
+    evidence:musicalEvidence,bindings:resource.bindings.filter(binding=>target==='reference'||binding.target===target)
+      .map(({target,slot,confirmed})=>({target,slot,confirmed})),installedForTarget:resourceInstalledForTarget(resource,target)};
+}
+/** Local evidence keeps installation paths and all public musical text; never NAM/IR bytes or arbitrary opaque metadata. */
+export function generationContextSnapshots(equipment:Equipment[],resources:ToneResource[]) {
+  return {catalogue:equipment,resources:resources.map(({id,url,name,description,kind,creator,license,retrievedAt,bindings,revision,role,aiEnabled,localFile,...rest})=>({
+    id,url,name,description,kind,creator,license,retrievedAt,bindings,revision,role,aiEnabled,localFile,
+    metadata:evidence({...rest,id,url,name,description,kind,retrievedAt,bindings} as ToneResource)}))};
+}
+export function resourceManifest(resources:ToneResource[],equipment:Equipment[],target:DesignTarget,previous?:Rig):ResourceManifestEntry[] {
+  const policy=generationResourcePolicy(resources,equipment,target);
+  return resources.map(resource=>{
+    const reasons:string[]=[];
+    if(!resourceIsAIEnabled(resource))reasons.push('ai-disabled');
+    if(resourceRole(resource)==='unknown')reasons.push('role-unknown');
+    if(resource.kind==='unknown'||resource.kind==='ir'&&resourceRole(resource)!=='cab')reasons.push('kind-role-incompatible');
+    if(target==='tone3000')reasons.push('embedded-captures-fixed');
+    else if(!resourceInstalledForTarget(resource,target))reasons.push('installation-not-confirmed');
+    if(!equipment.some(model=>resourceUsableForBlock(resource,model,{requireInstalled:true})))reasons.push('no-compatible-player');
+    return {id:resource.id,name:resource.name,kind:resource.kind,role:resourceRole(resource),
+      eligible:policy.resources.some(item=>item.id===resource.id)&&!reasons.length,reasons,
+      retained:!!previous?.blocks.some(block=>block.resourceId===resource.id),
+      source:typeof resource.metadata.source==='string'?resource.metadata.source:undefined,
+      confidence:typeof resource.metadata.confidence==='string'?resource.metadata.confidence:'unqualified',
+      descriptionPresent:!!resource.description.trim(),resourceSha256:contentHash(resource)};
+  });
+}
+
+/** Shared parameter definitions retain every enum and conditional/display annotation. */
+export function packEquipment(equipment:Equipment[]) {
+  const enums:string[][]=[],parameters:Record<string,unknown>[]=[],parameterSets:number[][]=[],texts:string[]=[],optionDescriptions:Record<string,unknown>[]=[];
+  const optionMap=new Map<string,number>(),profiles:Record<string,unknown>[]=[],profileMap=new Map<string,number>();
+  const maps=[new Map<string,number>(),new Map<string,number>(),new Map<string,number>(),new Map<string,number>()];
+  function intern<T>(value:T,pool:T[],map:Map<string,number>):number {
+    const key=canonicalJSON(value),found=map.get(key);if(found!==undefined)return found;
+    const index=pool.length;pool.push(value);map.set(key,index);return index;
+  }
+  const text=(value:string)=>intern(value,texts,maps[3]);
+  const models=equipment.map(model=>{
+    const ids=model.parameters.map(parameter=>{
+      const {options,...definition}=parameter;
+      return intern({...definition,...(options?{enumRef:intern(options,enums,maps[0])}:{})},parameters,maps[1]);
+    });
+    const {id,name,parameters:_parameters,description,modelDescriptions,...rest}=model;
+    const profile={...rest,descriptionText:text(description),
+      ...(modelDescriptions?{modelDescriptions:Object.fromEntries(Object.entries(modelDescriptions).map(([key,values])=>[key,
+        intern(Object.fromEntries(Object.entries(values).map(([value,entry])=>[value,{confidence:entry.confidence,descriptionText:text(entry.description),...(entry.source?{sourceText:text(entry.source)}:{})}])),optionDescriptions,optionMap)]))}:{})};
+    return {id,name,profileRef:intern(profile,profiles,profileMap),parameterSet:intern(ids,parameterSets,maps[2])};
+  });
+  const parameterColumns=['key','label','default','min','max','step','unit','enumRef','required','visibleWhen','booleanLabels','description'];
+  for(const parameter of parameters)for(const key of Object.keys(parameter))if(!parameterColumns.includes(key))parameterColumns.push(key);
+  const tuples=parameters.map(parameter=>{const values=parameterColumns.map(key=>parameter[key]??null);while(values.at(-1)===null)values.pop();return values;});
+  return {equipment:models,catalogueDefinitions:{enums,parameterColumns,parameters:tuples,parameterSets,texts,optionDescriptions,profiles}};
+}
+
+export interface ContextInput {
+  description:string;kind:Rig['kind'];target:DesignTarget;language:Locale;rig?:unknown;previous?:Rig;
+  equipment:Equipment[];resources:ToneResource[];additional?:Record<string,unknown>;
+}
+/** Required identities stay directly readable even when the full catalogue is packed.
+ * No defaults: every value must be chosen explicitly in both blocks and alternatives. */
+export function requiredEquipmentChoices(equipment:Equipment[]):Record<string,{
+  requiredSettings:Record<string,{valueType:string;allowedValues?:Setting[];min?:number;max?:number;visibleWhen?:Parameter['visibleWhen']}>;
+  resourceId?:{required:boolean;kind:'nam'|'ir';installedForTarget:boolean};
+}> {
+  return Object.fromEntries(equipment.flatMap(model=>{
+    const kind=equipmentResourceKind(model),required=model.parameters.filter(parameter=>parameter.required);
+    if(!required.length&&!kind)return [];
+    return [[model.id,{
+      requiredSettings:Object.fromEntries(required.map(parameter=>[parameter.key,{
+        valueType:typeof parameter.default,
+        ...(parameter.options?{allowedValues:parameter.options}:typeof parameter.default==='boolean'?{allowedValues:kind&&model.id.startsWith('headrush:')&&parameter.key==='Doubling'?[false]:[false,true]}:{}),
+        ...(parameter.min!==undefined?{min:parameter.min}:{}),...(parameter.max!==undefined?{max:parameter.max}:{}),
+        ...(parameter.visibleWhen?{visibleWhen:parameter.visibleWhen}:{}),
+      }])),
+      ...(kind?{resourceId:{required:true,kind,installedForTarget:true}}:{}),
+    }]];
+  }));
+}
+export function buildAIContext(input:ContextInput):{prompt:string;manifest:ContextManifest} {
+  const catalogueSha256=contentHash(input.equipment),resourcesSha256=contentHash(input.resources);
+  const manifestResources=resourceManifest(input.resources,input.equipment,input.target,input.previous);
+  const policy=generationResourcePolicy(input.resources,input.equipment,input.target);
+  const admitted=new Set(manifestResources.filter(item=>item.eligible).map(item=>item.id));
+  const packed=Buffer.byteLength(JSON.stringify(input.equipment))>64*1024;
+  const payload:Record<string,unknown>={schemaVersion:AI_CONTEXT_VERSION,description:input.description,kind:input.kind,target:input.target,
+    language:input.language,rig:input.rig,...(packed?packEquipment(input.equipment):{equipment:input.equipment}),
+    requiredEquipmentChoices:requiredEquipmentChoices(input.equipment),
+    resources:input.resources.filter(resource=>admitted.has(resource.id)).map(resource=>resourceProjection(resource,input.target)),
+    excludedResources:manifestResources.filter(resource=>!admitted.has(resource.id)).map(({id,name,kind,role,reasons,source,confidence})=>({id,name,kind,role,excludedReasons:reasons,source,confidence})),
+    retainedResources:input.resources.filter(resource=>input.previous?.blocks.some(block=>block.resourceId===resource.id)).map(resource=>resourceProjection(resource,input.target)),
+    resourcePolicy:{ampCandidateIds:policy.ampCandidates.map(resource=>resource.id),cabCandidateIds:policy.cabCandidates.map(resource=>resource.id),
+      preference:'NAM/IR compatibles avec le son demandé avant modèles internes ; sinon justification contrôlée dans resourceDecisions.',
+      installedOnly:input.target!=='reference',fixedEmbeddedCaptures:input.target==='tone3000'},
+    catalogueSha256,resourcesSha256,...input.additional};
+  // Deduplicate descriptions/evidence/bindings without truncation when needed.
+  let prompt=JSON.stringify(payload),resourceTextPacked=false;
+  if(Buffer.byteLength(prompt)>192*1024) {
+    const definitions:unknown[]=[],map=new Map<string,number>(),fragments:string[]=[],fragmentMap=new Map<string,number>();
+    const shapes:string[][]=[],shapeMap=new Map<string,number>();
+    const fragment=(value:string)=>{const found=fragmentMap.get(value);if(found!==undefined)return found;const id=fragments.length;fragments.push(value);fragmentMap.set(value,id);return id;};
+    // Share whole records, nested evidence and exact sentence fragments. Long descriptions
+    // commonly differ only in one model/microphone sentence; no text is summarized away.
+    const intern=(value:unknown):number=>{
+      const key=JSON.stringify(value),found=map.get(key);if(found!==undefined)return found;
+      const id=definitions.length;map.set(key,id);definitions.push(null);
+      const pack=(item:unknown):unknown=>{
+        if(typeof item==='string'&&item.length>3)return ['t',...item.split(/([.!?]\s+)/).filter(Boolean).map(fragment)];
+        if(item&&typeof item==='object')return ['r',intern(item)];
+        return item;
+      };
+      if(Array.isArray(value))definitions[id]=[-1,...value.map(pack)];
+      else if(value&&typeof value==='object'){
+        const entries=Object.entries(value).filter(([,item])=>item!==undefined),keys=entries.map(([key])=>key),shapeKey=JSON.stringify(keys);
+        let shape=shapeMap.get(shapeKey);if(shape===undefined){shape=shapes.length;shapes.push(keys);shapeMap.set(shapeKey,shape);}
+        definitions[id]=[shape,...entries.map(([,item])=>pack(item))];
+      }else definitions[id]=[-2,pack(value)];
+      return id;
+    };
+    for(const key of ['resources','retainedResources']) {
+      payload[key]=(payload[key] as Record<string,unknown>[]).map(({description,evidence,bindings,url,creator,license,kind,role,installedForTarget,gearType:_gearType,...row})=>({...row,
+        detailRef:intern({kind,role,installedForTarget,description,evidence,bindings,url,creator,license})}));
+    }
+    payload.excludedResources=(payload.excludedResources as Record<string,unknown>[]).map(({id,name,...details})=>({id,name,exclusionRef:intern(details)}));
+    payload.resourceDefinitions=definitions;payload.resourceObjectKeys=shapes;payload.resourceTextFragments=fragments;
+    const rows=payload.resources as Array<{id:string}>,resourcePolicy=payload.resourcePolicy as Record<string,unknown>;
+    for(const stage of ['amp','cab']){
+      const ids=resourcePolicy[`${stage}CandidateIds`] as string[];
+      resourcePolicy[`${stage}CandidateIndices`]=ids.map(id=>rows.findIndex(row=>row.id===id));delete resourcePolicy[`${stage}CandidateIds`];
+    }
+    resourceTextPacked=true;prompt=JSON.stringify(payload);
+  }
+  const promptBytes=Buffer.byteLength(prompt);
+  if(promptBytes>MAX_AI_PROMPT_BYTES)throw new Error(`Contexte IA complet trop volumineux (${promptBytes} octets, maximum ${MAX_AI_PROMPT_BYTES}). Aucun choix n’a été supprimé. Réduisez la demande ou les descriptions de la bibliothèque.`);
+  return {prompt,manifest:{version:AI_CONTEXT_VERSION,catalogueSha256,resourcesSha256,equipmentIds:input.equipment.map(item=>item.id),
+    resources:manifestResources,promptBytes,equipmentPacked:packed,resourceTextPacked,
+    ...(Array.isArray(input.additional?.excludedEquipment)?{excludedEquipment:input.additional.excludedEquipment as Array<{equipmentId:string;reason:string}>}:{}),
+    projection:['Every available equipment ID, qualified parameter and enum option retained. Shared data interned without clipping.',
+      'Eligible resources carry full descriptions and allowlisted musical metadata, including enrichment confidence and public sources.',
+      'Excluded resources carry ID, name, role, provenance and explicit reasons. Full musical descriptions remain in local snapshots.',
+      'Local file paths, image URLs and arbitrary opaque metadata are omitted from the prompt; installation paths remain in local snapshots.']}};
+}

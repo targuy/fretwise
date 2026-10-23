@@ -4,6 +4,7 @@ import { lstat, mkdir, open, link, rename, unlink } from 'node:fs/promises';
 import { basename, extname, join, resolve } from 'node:path';
 import type { ToneResource } from '../src/domain.js';
 import { validateResource } from './store.js';
+import { enrichResources, inspectNamEvidence } from './resource-enrichment.js';
 
 export const MAX_RESOURCE_FILE_BYTES=64*1024*1024;
 const MAX_BATCH_BYTES=256*1024*1024;
@@ -56,7 +57,7 @@ function inspect(bytes:Buffer,format:LocalFile['format']):Record<string,unknown>
   catch {throw new Error('Fichier .nam : objet JSON UTF-8 attendu.');}
   if(!model||typeof model!=='object'||Array.isArray(model))throw new Error('Fichier .nam : objet JSON attendu.');
   // Structural JSON validation deliberately does not claim a supported NAM architecture.
-  return {containerValidation:'json-object',compatibilityVerified:false};
+  return {containerValidation:'json-object',compatibilityVerified:false,namEvidence:inspectNamEvidence(bytes)};
 }
 
 export class ResourceFileVault {
@@ -128,12 +129,12 @@ export class ResourceFileVault {
       const id=`local:${file.sha256}`;
       if(seen.has(id))continue;seen.add(id);
       const previous=existing.find(item=>item.id===id);
-      const resource=validateResource(previous??{
+      const resource=validateResource(enrichResources([previous ? {...previous,metadata:{...previous.metadata,...inspection}} : {
         id,url:'',name:file.fileName,description:'Fichier conservé localement. Rôle sonore et compatibilité à renseigner et vérifier.',
         kind:format==='nam'?'nam':'ir',role:'unknown',aiEnabled:true,localFile:file,
         metadata:{source:'local-file',...inspection,contentKnown:false,installationVerified:false},
         retrievedAt:new Date().toISOString(),bindings:[],revision:0,
-      });
+      }]).resources[0]);
       await this.retain(bytes,file);resources.push(resource);
     }
     return resources;
@@ -145,6 +146,11 @@ export function mergeToneRefresh(incoming:ToneResource,previous?:ToneResource):T
   return validateResource({...incoming,bindings:previous?.bindings??incoming.bindings,revision:previous?.revision??0,
     name:previous?.name??incoming.name,description:previous?.description??incoming.description,
     role:previous?.role??incoming.role,aiEnabled:previous?.aiEnabled??incoming.aiEnabled,
+    metadata:{...previous?.metadata,...incoming.metadata,
+      ...(previous?.metadata.enrichment?{enrichment:previous.metadata.enrichment}:{}),
+      ...(previous?.metadata.roleUserConfirmed!==undefined?{roleUserConfirmed:previous.metadata.roleUserConfirmed}:{}),
+      ...(previous?.metadata.descriptionUserConfirmed!==undefined?{descriptionUserConfirmed:previous.metadata.descriptionUserConfirmed}:{}),
+    },
     ...(previous?.localFile?{localFile:previous.localFile}:{}),
   });
 }

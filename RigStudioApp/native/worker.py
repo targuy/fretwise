@@ -480,6 +480,10 @@ class Worker:
         paths = [path for block in document.get("blocks", []) for path in (block.get("files") or {}).values()]
         if not paths:
             return None
+        # Only this guarded standalone workflow opts into an explicitly empty,
+        # clean selection. The collector rechecks dirty and GUID/name before/after;
+        # dispatch rechecks the full state, including the save dialog, afterwards.
+        self._safe_state(state)
         roots = tuple(key for key, (root, _, _) in OBSERVED_ROOTS.items()
                       if any(path.startswith(root + "/") for path in paths))
         if not roots:
@@ -489,7 +493,8 @@ class Worker:
         ir_meta = transport.meta("/Evil/Engine/Patch/IR") if "ir" in roots else None
         return collect_file_inventory(transport,
             expected_device=DeviceIdentity(str(state["appVersion"]), str(state["deviceName"]), str(state["product"])),
-            root_ids=roots, ir_metadata=ir_meta, limits=limits)
+            root_ids=roots, ir_metadata=ir_meta, limits=limits,
+            allow_empty_loaded=state["loadedId"] == "" and state["loadedRig"] == "")
 
     @staticmethod
     def _public_plan(plan: Plan) -> dict[str, Any]:

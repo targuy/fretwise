@@ -23,8 +23,8 @@ for(const file of (await readdir(directory)).filter(n=>n.endsWith('.prst'))) {
 const now=new Date().toISOString();
 const rig:Rig={id:'verify',name:'VERIFY',description:'Verification locale sans sauvegarde',kind:'sound',tags:[],notes:'',
   createdAt:now,updatedAt:now,revision:0,blocks:[
-    {id:'amp',equipmentId:'headrush:Amp',name:'82 Lead 800',enabled:true,settings:{Type:'82 Lead 800 100W',GainA:62,Bass:55,Mid:60,Treble:65}},
-    {id:'cab',equipmentId:'headrush:Cab',name:'Cab',enabled:true,settings:{CabType:'4x12 Green 25W',MicType:'Dyn 57',OnAxis:false}},
+    {id:'amp',equipmentId:'headrush:Amp',name:'82 Lead 800',enabled:true,settings:{Doubling:false,Type:'82 Lead 800 100W',GainA:62,Bass:55,Mid:60,Treble:65}},
+    {id:'cab',equipmentId:'headrush:Cab',name:'Cab',enabled:true,settings:{Doubling:false,CabType:'4x12 Green 25W',MicType:'Dyn 57',OnAxis:false}},
   ]};
 let headrush:string;
 try {headrush=(await exportDevice(rig,'headrush')).message;} catch(error){headrush=String(error);}

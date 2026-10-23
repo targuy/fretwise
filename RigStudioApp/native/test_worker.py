@@ -10,6 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import worker
+from fretwise.devices.headrush_core.catalog import ParamSchema
+from fretwise.devices.headrush_core.params import ParamError, to_display, to_normalized
+from fretwise.rig_research.file_inventory import FileInventoryError
+from test_file_inventory import InventoryFixture
 
 
 def binding() -> dict:
@@ -18,6 +22,24 @@ def binding() -> dict:
             "rig": {"name": "#RS Test"}, "song": {"artist": "Test", "title": "Test"},
             "blocks": [{"module": "Amp", "params": {"On": True, "Type": "82 Lead 800 100W", "GainA": 62}},
                        {"module": "Cab", "params": {"On": True, "CabType": "4x12 Green 25W"}}]}
+
+
+class DescendingRangeTests(unittest.TestCase):
+    def test_revalver_proximity_keeps_native_direction(self) -> None:
+        param = ParamSchema(name="Proximity", type="number", minimum=3, maximum=-3,
+                            normalize_algo=0, grid=0.1)
+        for display, normalized in [(3, 0), (0, 0.5), (-3, 1), (1.5, 0.25)]:
+            self.assertAlmostEqual(to_normalized(param, display), normalized)
+            self.assertAlmostEqual(to_display(param, normalized), display)
+        for value in [-3.1, 3.1, float("nan")]:
+            with self.assertRaises(ParamError):
+                to_normalized(param, value)
+
+    def test_descending_nonlinear_range_is_not_guessed(self) -> None:
+        param = ParamSchema(name="Unknown", type="number", minimum=3, maximum=-3,
+                            normalize_algo=5)
+        with self.assertRaisesRegex(ParamError, "not qualified"):
+            to_normalized(param, 0)
 
 
 class FakeClient:
@@ -138,6 +160,73 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((record.device["loadedId"], record.device["loadedRig"]), ("", ""))
         self.assertEqual(self.write_clients, 0)
         self.assertEqual(list(Path(self.directory.name).iterdir()), [])
+
+    def file_binding(self):
+        document = binding()
+        document["blocks"] = [
+            {"module": "Neural Amp Modeler", "params": {"On": True, "Doubling": False},
+             "files": {"LoadedClone": "Neural Amp Modeler/User/test.nam"}},
+            {"module": "IR", "params": {"On": True, "Doubling": False},
+             "files": {"IR": "Impulse Responses/test.wav"}},
+        ]
+        return document
+
+    def test_clean_empty_selection_previews_real_nam_ir_inventory_without_writer(self):
+        self.client.rigs.update(loadedID="", loadedName="")
+        self.request["binding"] = self.file_binding()
+        inventory = InventoryFixture(self.client)
+        with patch.object(worker, "CoreFileInventoryTransport", return_value=inventory):
+            preview = self.preview()
+        self.assertTrue(preview["preview"]["applicable"])
+        self.assertEqual(preview["preview"]["mode"], "create")
+        paths = {value for step in preview["preview"]["steps"] if step["kind"] == "file"
+                 for value in step["payload"].values()}
+        self.assertEqual(paths, {"Neural Amp Modeler/User/test.nam", "Impulse Responses/test.wav"})
+        record = self.worker.pending[preview["previewId"]]
+        self.assertEqual((record.device["loadedId"], record.device["loadedRig"]), ("", ""))
+        self.assertTrue(any(call[0] == "ls" for call in inventory.calls))
+        self.assertEqual(self.write_clients, 0)
+        self.assertEqual(list(Path(self.directory.name).iterdir()), [])
+
+    def test_empty_file_inventory_never_relaxes_pre_read_guards(self):
+        self.client.rigs.update(loadedID="", loadedName="")
+        self.request["binding"] = self.file_binding()
+        for container, field, invalid in ((self.client.rigs, "dirty", None),
+                                         (self.client.dialog, "displayDialog", True),
+                                         (self.client.rigs, "loadedID", None)):
+            with self.subTest(field=field):
+                original = container[field]
+                container[field] = invalid
+                with patch.object(worker, "CoreFileInventoryTransport") as transport, \
+                     self.assertRaises(worker.WorkerError):
+                    self.preview()
+                transport.assert_not_called()
+                container[field] = original
+        self.assertEqual(self.write_clients, 0)
+        self.assertEqual(self.worker.pending, {})
+
+    def test_empty_file_inventory_rechecks_loaded_pair_dirty_and_dialog(self):
+        self.request["binding"] = self.file_binding()
+        for field in ("loaded", "dirty", "dialog"):
+            with self.subTest(field=field):
+                self.client.rigs.update(loadedID="", loadedName="", dirty=False)
+                self.client.dialog["displayDialog"] = False
+                inventory = InventoryFixture(self.client)
+
+                def change():
+                    if field == "loaded":
+                        self.client.rigs.update(loadedID="original-id", loadedName="Original")
+                    elif field == "dirty":
+                        self.client.rigs["dirty"] = True
+                    else:
+                        self.client.dialog["displayDialog"] = True
+
+                inventory.after_list = change
+                with patch.object(worker, "CoreFileInventoryTransport", return_value=inventory), \
+                     self.assertRaises((FileInventoryError, worker.WorkerError)):
+                    self.preview()
+                self.assertEqual(self.worker.pending, {})
+        self.assertEqual(self.write_clients, 0)
 
     def test_empty_loaded_pair_does_not_relax_dirty_dialog_or_device_identity(self):
         self.client.rigs.update(loadedID="", loadedName="")

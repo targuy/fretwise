@@ -15,11 +15,17 @@ export type ResourceRole = 'amp' | 'cab' | 'amp_cab' | 'unknown';
 export interface Parameter {
   key: string; label: string; min?: number; max?: number; step?: number;
   default: Setting; unit?: string; options?: string[];
+  booleanLabels?: [string, string]; required?: boolean; description?: string;
+  visibleWhen?: { key: string; values: Setting[] };
+}
+export interface ModelDescription {
+  description: string; source?: string; confidence: 'documented' | 'inferred' | 'native-label';
 }
 export interface Equipment {
   id: string; name: string; manufacturer: string; category: string; description: string;
   image?: string; imageSource?: string; parameters: Parameter[]; targets: string[];
   valetonModel?: { kind: string; usable: boolean };
+  modelDescriptions?: Record<string, Record<string, ModelDescription>>;
 }
 export interface Block {
   id: string; equipmentId: string; name: string; enabled: boolean;
@@ -31,6 +37,17 @@ export interface Rig {
   native?: { target: 'valeton'; profile: 'gp150_native_1128_capture_01'; dataBase64: string; sha256: string; slot: number };
   toneNative?: ToneNativeSource;
   adaptation?: { sourceRigId: string; sourceName: string; sourceRevision: number; target: Target; adaptedAt: string };
+  generationTrace?: GenerationTraceSummary;
+}
+export interface GenerationTraceSummary {
+  id: string; createdAt: string; provider: string; model: string;
+  catalogueSha256: string; resourcesSha256: string; rigSha256: string;
+}
+export interface GenerationReview {
+  summary: GenerationTraceSummary; matchesCurrentRig: boolean;
+  offeredResources: number; excludedResources: { name: string; reasons: string[] }[];
+  blocks: { name: string; model: string; resource?: string; reason: string; alternatives: string[] }[];
+  sources: string[];
 }
 export interface ToneNativeSource { profile: 'tone3000-preset-v1'; sha256: string; byteLength: number; fileName: string }
 export const TONE_PRESET_MAX_BYTES = 128 * 1024 * 1024;

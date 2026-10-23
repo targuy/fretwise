@@ -1,4 +1,4 @@
-import type { AICredentialStatus, AIKeyAction, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
+import type { AICredentialStatus, AIKeyAction, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
 
@@ -74,6 +74,8 @@ export const client = {
   generate: (description: string, kind: IdeaKind, rig?: Rig, target?: DesignTarget) => call<Rig>('generate', { description, kind, rig, target }),
   exportPdf: (rig: Rig) => call<{ path: string } | null>('exportPdf', { rig }),
   exportJson: (rig: Rig) => call<{ path: string } | null>('exportJson', { rig }),
+  generationReview: (rig: Rig) => call<GenerationReview>('generationReview', { rig }),
+  exportGenerationTrace: (rig: Rig) => call<{ path: string } | null>('exportGenerationTrace', { rig }),
   importRig: () => call<Rig | null>('importRig'),
   attachValetonSource: (rig: Rig, donorSha256?: string) => call<Rig | null>('attachValetonSource', { rig, donorSha256 }),
   importTonePreset: () => call<Rig | null>('importTonePreset'),

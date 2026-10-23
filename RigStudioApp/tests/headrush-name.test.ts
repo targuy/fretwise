@@ -28,7 +28,7 @@ test('HeadRush compact names stay idempotent and bounded with long words or host
 
 test('Binding changes physical name only, preserving full source title and library identity', () => {
   const rig=newRig(); rig.name='Punk UK 1977–1982 — sec, nerveux et frontal';
-  rig.blocks=[{id:'amp',equipmentId:'headrush:Amp',name:'Amp',enabled:true,settings:{GainA:62}}];
+  rig.blocks=[{id:'amp',equipmentId:'headrush:Amp',name:'Amp',enabled:true,settings:{Type:'82 Lead 800 100W',Doubling:false,GainA:62}}];
   const before=structuredClone(rig);
   const binding=headrushBinding(rig) as {rig:{name:string};song:{title:string}};
   assert.equal(binding.rig.name,'#RS Punk UK 1977-1982');

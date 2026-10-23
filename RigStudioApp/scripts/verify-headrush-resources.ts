@@ -16,7 +16,7 @@ if(paths.some(path=>typeof path!=='string'))throw new Error('Choisir un inventai
 const now=new Date().toISOString();
 const resources:ToneResource[]=paths.map((path,index)=>({id:randomUUID(),url:'',name:'Read-only resource check',description:'Historical path; live presence must be verified.',kind:index===0?'nam':'ir',metadata:{},retrievedAt:now,bindings:[{target:'headrush',fileName:path,confirmed:true}]}));
 const rig:Rig={id:randomUUID(),name:'Resource Preview QA',description:'Read-only NAM/IR preview',kind:'sound',tags:[],notes:'',createdAt:now,updatedAt:now,revision:0,
-  blocks:resources.map((resource,index)=>({id:randomUUID(),name:resource.kind,equipmentId:index===0?'headrush:Neural Amp Modeler':'headrush:IR',enabled:true,settings:{},resourceId:resource.id}))};
+  blocks:resources.map((resource,index)=>({id:randomUUID(),name:resource.kind,equipmentId:index===0?'headrush:Neural Amp Modeler':'headrush:IR',enabled:true,settings:{Doubling:false},resourceId:resource.id}))};
 const runtime=await verificationRuntime();
 try {
   const exported=await exportHeadrushBinding(rig,resources);

@@ -13,8 +13,12 @@ export interface ResourceFilters {
 export const EMPTY_RESOURCE_FILTERS: ResourceFilters = { query: '', kind: 'all', role: 'all', target: 'all', installation: 'all', ai: 'all' };
 function searchable(value: string): string { return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase(); }
 function resourceSearchText(resource: ToneResource): string {
+  const enrichment=resource.metadata.enrichment;
+  const fields=enrichment&&typeof enrichment==='object'?enrichment as Record<string,unknown>:{};
+  const keywords=[fields.keywords,fields.titles,resource.metadata.keywords].flatMap(value=>Array.isArray(value)?value.filter(item=>typeof item==='string'):[]);
   return [resource.name, resource.description, resource.creator, resource.url,
     resource.kind, RESOURCE_ROLE_LABELS[resourceRole(resource)], resource.localFile?.fileName,
+    ...keywords,
     ...resource.bindings.flatMap(binding => [TARGET_LABELS[binding.target], binding.fileName, binding.slot === undefined ? '' : `slot ${binding.slot}`])].join(' ');
 }
 function matchesWords(text: string, query: string): boolean {

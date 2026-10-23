@@ -298,6 +298,7 @@ def collect_file_inventory(
                                  "clone_cloud", "superclone_cloud"),
     ir_metadata: dict[str, object] | None = None,
     limits: FileInventoryLimits = FileInventoryLimits(),
+    allow_empty_loaded: bool = False,
 ) -> dict[str, object]:
     """Collect child names into a traceable local-cache document, without writes.
 
@@ -305,13 +306,16 @@ def collect_file_inventory(
     full rig-state stability or atomic filesystem contents. IR requires the
     supplied archival metadata to match both live metadata reads exactly.
     On failure the exception carries a partial, explicitly incomplete document.
+    The opt-in empty selection is only the exact pair ("", "") with dirty=False
+    on both reads. The caller must separately guard the save dialog and writes.
     """
     if (not isinstance(root_ids, tuple) or not 1 <= len(root_ids) <= 6
             or any(not isinstance(root, str) or root not in OBSERVED_ROOTS for root in root_ids)
             or len(set(root_ids)) != len(root_ids)):
         raise FileInventoryError("Racines observées distinctes requises")
     if (not isinstance(expected_device, DeviceIdentity)
-            or not isinstance(limits, FileInventoryLimits)):
+            or not isinstance(limits, FileInventoryLimits)
+            or type(allow_empty_loaded) is not bool):
         raise FileInventoryError("Identité et limites typées requises")
     if any(not isinstance(value, str) or not value.strip()
            for value in asdict(expected_device).values()):
@@ -385,6 +389,10 @@ def collect_file_inventory(
         if actual != asdict(expected_device):
             raise FileInventoryError("Identité appareil différente de la cible")
         loaded = {"id": rigs.get("loadedID"), "name": rigs.get("loadedName")}
+        if allow_empty_loaded and loaded == {"id": "", "name": ""}:
+            if rigs.get("dirty") is not False:
+                raise FileInventoryError("Sélection vide : état propre du Core inconnu ou modifié")
+            return loaded
         if any(not isinstance(value, str) or not value.strip() for value in loaded.values()):
             raise FileInventoryError("Identité du rig chargé absente")
         return loaded

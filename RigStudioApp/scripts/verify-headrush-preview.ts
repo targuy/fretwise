@@ -11,8 +11,8 @@ const outputDirectory=resolve('artifacts');
 const startedAt=new Date().toISOString();
 const rig:Rig={id:randomUUID(),name:'App Preview QA',description:'Aperçu Amp/Cab uniquement, aucune application sur appareil.',
   kind:'sound',tags:['integration-preview'],notes:'',createdAt:startedAt,updatedAt:startedAt,revision:0,blocks:[
-    {id:'amp',equipmentId:'headrush:Amp',name:'82 Lead 800',enabled:true,settings:{Type:'82 Lead 800 100W',GainA:62,Bass:55,Mid:60,Treble:65}},
-    {id:'cab',equipmentId:'headrush:Cab',name:'4x12 Green 25W',enabled:true,settings:{CabType:'4x12 Green 25W',MicType:'Dyn 57',OnAxis:false}},
+    {id:'amp',equipmentId:'headrush:Amp',name:'82 Lead 800',enabled:true,settings:{Doubling:false,Type:'82 Lead 800 100W',GainA:62,Bass:55,Mid:60,Treble:65}},
+    {id:'cab',equipmentId:'headrush:Cab',name:'4x12 Green 25W',enabled:true,settings:{Doubling:false,CabType:'4x12 Green 25W',MicType:'Dyn 57',OnAxis:false}},
   ]};
 async function status():Promise<Record<string,unknown>> {
   const full=await requestHeadrush('status');

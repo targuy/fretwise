@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { withDecisions } from './ai-fixtures.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -197,9 +198,10 @@ test('AI mock call reuses selected key privately, validates full rig and never l
       assert.ok(!request.input[0].content.includes(key));
       assert.ok(request.input[0].content.includes('Reference amp'));
       assert.ok(!request.input[0].content.includes('Native fixture hidden'));
-      assert.equal(JSON.parse(request.input[0].content).resources[0].gearType, 'amp_cab');
+      assert.equal(JSON.parse(request.input[0].content).excludedResources[0].role, 'amp_cab');
+      assert.ok(JSON.parse(request.input[0].content).excludedResources[0].excludedReasons.includes('no-compatible-player'));
       assert.ok(!request.input[0].content.includes('unnecessary-provenance-hash'));
-      return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(rig()) }] }] }));
+      return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(withDecisions(rig())) }] }] }));
     }) as typeof fetch;
     const generated = await generateRig({ description: 'Warm lead', kind: 'sound' }, [{ ...resource(), metadata: { gearType: 'amp_cab', sourceHash: 'unnecessary-provenance-hash' } }], [...gear, { ...gear[0], id: 'native-only', name: 'Native fixture hidden', targets: ['valeton'] }]);
     assert.equal(generated.blocks[0].settings.gain, 6);
@@ -211,7 +213,7 @@ test('AI mock call reuses selected key privately, validates full rig and never l
       const request = JSON.parse(String(options?.body));
       const prompt = JSON.parse(request.input[0].content);
       assert.deepEqual(prompt.equipment.map((model: Equipment) => model.id), [headrushGear.id]);
-      return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(headrushRig) }] }] }));
+      return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(withDecisions(headrushRig)) }] }] }));
     }) as typeof fetch;
     const edited = await generateRig({ description: 'More gain', kind: 'sound', rig: headrushRig }, [], [...gear, headrushGear]);
     assert.equal(edited.blocks[0].equipmentId, headrushGear.id);

@@ -196,7 +196,11 @@ def to_normalized(param: ParamSchema, display: float) -> float:
             "denormalization entry in the device's own editor — refusing to guess"
         )
     low, high = _bounds(param)
-    if not (low - 1e-9 <= display <= high + 1e-9):
+    # Core ReValver Cab Proximity is a descending linear range (3 to -3).
+    # Validate sorted bounds but preserve native endpoints for normalization.
+    if low > high and algo != LINEAR:
+        raise ParamError(f"{param.name}: descending nonlinear curve is not qualified")
+    if not (min(low, high) - 1e-9 <= display <= max(low, high) + 1e-9):
         raise ParamError(
             f"{param.name}: {display} is outside [{low}, {high}] "
             f"{param.unit_format or ''}".strip()
