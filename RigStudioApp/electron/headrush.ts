@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Rig, Equipment, Parameter, ToneResource, Setting } from '../src/domain.js';
 import type { DeviceExport } from './devices.js';
 import { headrushConnection, requestHeadrush } from './headrush-runtime.js';
+import { headrushRigName } from '../src/headrush-name.js';
 
 interface Param {
   name: string; type: string; minimum?: number; maximum?: number; default?: Setting;
@@ -126,7 +127,7 @@ export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [])
   });
   const binding = { schemaVersion: 'fretwise.device.binding.v2',
     device: {deviceId: 'headrush-core', appVersion: catalog.appVersion},
-    rig: {name: rig.name.startsWith('#FW - ') ? rig.name : `#FW - ${rig.name}`},
+    rig: {name: headrushRigName(rig.name)},
     song: {artist: 'RigStudio', title: rig.name},
     tone: {summary: [rig.description, warnings.length ? 'Éléments non transférés :\n' + warnings.join('\n') : ''].filter(Boolean).join('\n\n')},
     confidence: 'unknown', blocks,

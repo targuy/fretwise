@@ -56,6 +56,10 @@ bounded timeouts, no automatic retries. Tokens expire after five minutes and bin
 and observed device state. Before a hardware effect, persist an uncertainty marker atomically;
 clear it only after verified save, or explicit manual acknowledgement. Runtime state is app-owned.
 Requests are serialized with a bounded 32-request queue and a timeout starting only at dispatch.
+New HeadRush rigs use a short `#RS ` name (32-character product limit). The preview pins
+the target GUID and name. Preparation clears unused slots only in that target's working
+copy, verifies each removal, and checks all 14 slots before saving. SCRATCH is never
+overwritten; an existing app-bound legacy rig retains its physical name.
 Failure rejects both the active request and all queued requests, without replay. The journal,
 writer lock and rig bindings belong to the app's one configured connection, independent of host
 spelling, so IPv4/mDNS changes cannot hide uncertainty or lose existing rig associations.

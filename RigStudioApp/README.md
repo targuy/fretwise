@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.1/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.2/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -29,6 +29,18 @@ En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans d
 terminaux. L'interface utilise alors le même service SQLite via un pont **local de développement**
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
+
+## Transfert HeadRush et noms courts — 0.3.2
+
+Les nouveaux rigs portent un nom court `#RS …`, limité par choix produit à 32 caractères
+préfixe inclus. Le titre complet reste dans la bibliothèque. Exemple :
+`Punk UK 1977–1982 — sec, nerveux et frontal` devient `#RS Punk UK 1977-1982`.
+Un nom déjà utilisé par un autre rig est refusé avant le chargement de la cible.
+
+Le GUID du rig de départ est lié à l'aperçu. Après confirmation et chargement vérifié,
+les slots absents du plan sont vidés dans la copie de travail. Chaque vidage est relu,
+puis les 14 slots sont vérifiés avant sauvegarde. Le modèle `#FW - SCRATCH` n'est jamais
+écrasé : une création utilise une sauvegarde sous le nouveau nom `#RS …`.
 
 ## Correction HeadRush — 0.3.1
 
@@ -109,10 +121,10 @@ Le jeton expire après cinq minutes, ne sert qu'une fois et devient inutilisable
 modification du rig, des ressources ou de la connexion. L'état du Core est relu avant
 application. Aucune écriture USB Valeton n'est proposée.
 
-La création utilise un rig vide préexistant nommé **#FW - SCRATCH**. La mise à jour
-concerne les rigs créés par cette application. Si un effet supprimé reste dans un slot
-du rig physique, le transfert est refusé avant modification de la chaîne : retirer
-cet effet sur le Core puis refaire l'aperçu. Pour renommer un rig déjà envoyé, dupliquer
+La création utilise un rig de départ préexistant nommé **#FW - SCRATCH**. La mise à jour
+concerne les rigs créés par cette application et identifiés par leur GUID enregistré.
+Les effets présents hors du plan sont retirés de la copie de travail avant application,
+avec relecture complète avant sauvegarde. Pour renommer un rig déjà envoyé, dupliquer
 la conception et créer un nouveau rig. Ces limites proviennent du moteur actuel.
 
 Après une interruption d'envoi, RigStudio conserve un blocage persistant. Vérifier

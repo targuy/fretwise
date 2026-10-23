@@ -25,6 +25,54 @@ PROJECTIONS = [
     ("fretwise/rig_research/history.py", "content_hash",
      "import hashlib\nimport json\n\nfrom fretwise.rig_research.dossier import DossierError\n\n"),
 ]
+MODULE_ADAPTATIONS = {
+    "fretwise/devices/headrush_core/plan.py": [
+        ('if not name.startswith(GENERATED_PREFIX):',
+         'if not name.startswith((GENERATED_PREFIX, "#RS ")):'),
+    ],
+    "fretwise/devices/headrush_core/pusher.py": [
+        ('if not loaded.startswith(GENERATED_PREFIX):',
+         'if not loaded.startswith((GENERATED_PREFIX, "#RS ")):'),
+        ('if not name.startswith(GENERATED_PREFIX):',
+         'if not name.startswith((GENERATED_PREFIX, "#RS ")):'),
+    ],
+}
+PREFIX_ADAPTATION = ("Accept #RS names alongside original #FW prefix in native plan/pusher guards. "
+                    "Worker restricts new creation to #RS, legacy #FW to an existing local GUID binding, "
+                    "and source selection to exact pinned SCRATCH/known GUID. No other source edits.")
+
+
+def adapted_module(module: str, raw: bytes) -> bytes:
+    """Apply auditable exact expressions; refuse any drift in the source being adapted."""
+    for before, after in MODULE_ADAPTATIONS.get(module, []):
+        needle = before.encode("utf-8")
+        if raw.count(needle) != 1:
+            raise ValueError(f"Native adaptation source changed: {module}: {before}")
+        raw = raw.replace(needle, after.encode("utf-8"))
+    return raw
+
+
+def adapt_existing_modules() -> None:
+    """Adapt the verified frozen snapshot without reading or replacing dirty parent sources."""
+    manifest = verify()
+    changes = []
+    for item in manifest["files"]:
+        module = str(item["destination"]).removeprefix("vendor/")
+        if module not in MODULE_ADAPTATIONS or item.get("adaptation") == PREFIX_ADAPTATION:
+            continue
+        path = NATIVE / item["destination"]
+        raw = path.read_bytes()
+        projected = adapted_module(module, raw)
+        changes.append((path, projected, item, hashlib.sha256(raw).hexdigest()))
+    for path, projected, item, original_hash in changes:
+        path.write_bytes(projected)
+        item.update(sourceSha256=original_hash, sha256=digest(path), bytes=len(projected),
+                    adaptation=PREFIX_ADAPTATION)
+    manifest["moduleAdaptedAt"] = datetime.now(UTC).isoformat()
+    manifest["sourcePolicy"] = "Working-tree source snapshot with explicitly recorded projections/adaptations; original and destination SHA256 retained. No parent source needed at runtime or normal build."
+    MANIFEST.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    verify()
+    print(json.dumps({"adaptedModules": len(changes), "parentSourcesUnchanged": True}))
 
 
 def digest(path: Path) -> str:
@@ -109,9 +157,14 @@ def snapshot(source: Path, catalog: Path) -> None:
         target = NATIVE / destination
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(origin, target)
+        module = origin.relative_to(source).as_posix()
+        if module in MODULE_ADAPTATIONS:
+            target.write_bytes(adapted_module(module, origin.read_bytes()))
         relative = origin.relative_to(repository).as_posix()
         status = subprocess.run(["git", "status", "--porcelain", "--", relative], cwd=repository, capture_output=True, text=True, check=True).stdout.strip()
         files.append({"source": relative, "destination": destination.as_posix(), "sha256": digest(target), "bytes": target.stat().st_size, "gitStatus": status})
+        if module in MODULE_ADAPTATIONS:
+            files[-1].update(sourceSha256=digest(origin), adaptation=PREFIX_ADAPTATION)
     files.append(project_catalog(catalog, repository))
     # Only the canonical JSON hash and its exact exception class are needed from
     # the dossier subsystem. Preserve their source text, excluding score imports.
@@ -144,14 +197,14 @@ def snapshot(source: Path, catalog: Path) -> None:
                       "symbolSha256": hashlib.sha256(segment.encode("utf-8")).hexdigest(),
                       "adaptation": "Exact selected symbol with minimal imports; unrelated music dossier dependencies omitted."})
     # Original package initializers eagerly import unrelated music parsers. These explicit
-    # packaging shims retain the namespace while leaving all selected business files unchanged.
+    # packaging shims retain the namespace; business changes are explicit adaptations above.
     for package in PACKAGES:
         destination = Path("vendor") / package / "__init__.py"
         target = NATIVE / destination
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text('"""Minimal RigStudio namespace for the verified standalone HeadRush snapshot."""\n', encoding="utf-8")
         files.append({"source": None, "destination": destination.as_posix(), "sha256": digest(target), "bytes": target.stat().st_size, "adaptation": "Namespace-only initializer; no eager score-parser imports."})
-    manifest = {"schema": "rigstudio.native-source.v1", "capturedAt": datetime.now(UTC).isoformat(), "parentCommit": revision, "sourcePolicy": "Exact working-tree module bytes; dirty status is explicit. No parent source is needed at runtime or normal build.", "files": files}
+    manifest = {"schema": "rigstudio.native-source.v1", "capturedAt": datetime.now(UTC).isoformat(), "parentCommit": revision, "sourcePolicy": "Working-tree source snapshot with explicitly recorded projections/adaptations; original and destination SHA256 retained. No parent source needed at runtime or normal build.", "files": files}
     MANIFEST.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     verify()
     print(json.dumps({"snapshotFiles": len(files), "parentCommit": revision, "dirtyInputs": sum(bool(item.get("gitStatus")) for item in files)}))
@@ -163,8 +216,11 @@ if __name__ == "__main__":
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--catalog-only", action="store_true")
+    parser.add_argument("--adapt-modules", action="store_true")
     args = parser.parse_args()
-    if args.check:
+    if args.adapt_modules:
+        adapt_existing_modules()
+    elif args.check:
         verified = verify()
         print(json.dumps({"snapshotVerified": True, "files": len(verified["files"])}))
     elif args.source:

@@ -15,7 +15,7 @@ import worker
 def binding() -> dict:
     return {"schemaVersion": "fretwise.device.binding.v2",
             "device": {"deviceId": "headrush-core", "appVersion": "5.2.0.2a405ee"},
-            "rig": {"name": "#FW - Test"}, "song": {"artist": "Test", "title": "Test"},
+            "rig": {"name": "#RS Test"}, "song": {"artist": "Test", "title": "Test"},
             "blocks": [{"module": "Amp", "params": {"On": True, "Type": "82 Lead 800 100W", "GainA": 62}},
                        {"module": "Cab", "params": {"On": True, "CabType": "4x12 Green 25W"}}]}
 
@@ -271,9 +271,9 @@ class WorkerTests(unittest.TestCase):
         preview = self.preview()
         def success(document, catalog, client, store, **options):
             client.effect()
-            client.rigs.update(loadedID="new-id", loadedName="#FW - Test")
-            return ProvisionResult("create", "new-id", "#FW - Test", None,
-                report=ApplyReport(False, "#FW - Test", verified=["GainA"], saved=False))
+            client.rigs.update(loadedID="new-id", loadedName="#RS Test")
+            return ProvisionResult("create", "new-id", "#RS Test", None,
+                report=ApplyReport(False, "#RS Test", verified=["GainA"], saved=False))
         with patch.object(worker, "provision_rig", side_effect=success):
             result = self.apply(preview)
         self.assertTrue(result["saved"])
@@ -288,12 +288,12 @@ class WorkerTests(unittest.TestCase):
         path, _, _ = self.worker._paths(Path(self.directory.name), state)
         store = worker.AtomicBindingStore(path)
         from fretwise.devices.headrush_core.bindings import binding_hash
-        store.record("RigStudioApp", "test-id", rig_id="known-id", rig_name="#FW - Test",
+        store.record("RigStudioApp", "test-id", rig_id="known-id", rig_name="#RS Test",
                      binding_hash=binding_hash(self.worker._document(self.request)),
                      app_version=self.worker.catalog.app_version)
         store.save()
         self.client.rigs["AllRigIds"].append("known-id")
-        self.client.rigs["AllRigNames"].append("#FW - Test")
+        self.client.rigs["AllRigNames"].append("#RS Test")
         preview = self.preview()
         self.assertEqual(preview["preview"]["mode"], "update")
         with patch.object(worker, "provision_rig", side_effect=worker.WorkerError("stop")) as provision:
@@ -328,19 +328,198 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(worker.UnsafeMethodError):
             transport.set_properties("/Evil/Settings", {"factoryReset": True})
 
-    def test_chain_guard_allows_replacement_but_refuses_orphan_without_effect(self):
-        transport = worker.BoundedWriteClient("localhost", lambda: self.fail("effect started"))
-        chain = {f"ModuleType{slot}": 0 for slot in range(1, 15)}
-        chain["ModuleType6"] = 42
+    def transport_fixture(self):
+        events = []
+        transport = worker.BoundedWriteClient("localhost", lambda: events.append(("journal", transport.effect_phase)))
+        transport.target_id, transport.target_name = "scratch-id", worker.SANDBOX_NAME
+        transport.output_name = "#RS Test"
         transport.planned_slots = {6, 7}
-        with patch.object(transport, "properties", return_value=chain):
-            transport._check_remaining_slots()
-        transport._chain_checked = False
+        transport.planned_modules = {6: 1, 7: 7}
+        chain = {f"ModuleType{slot}": 0 for slot in range(1, 15)}
+        rigs = {"loadedID": "scratch-id", "loadedName": worker.SANDBOX_NAME, "dirty": False,
+                "AllRigIds": ["scratch-id"], "AllRigNames": [worker.SANDBOX_NAME]}
+
+        def properties(path):
+            return copy.deepcopy(chain if path == worker.CHAIN else rigs if path == worker.RIGS
+                                 else {"displayDialog": False})
+
+        def request(endpoint, method="GET", body=None, **kwargs):
+            events.append((endpoint, body))
+            if endpoint.endswith("/setModuleTypeInternal"):
+                slot, module = body["arguments"]
+                chain[f"ModuleType{slot+1}"] = module
+                rigs["dirty"] = True
+            return {"methodReturnValue": None}
+
+        transport.properties = properties
+        transport._request = request
+        return transport, chain, rigs, events
+
+    def test_chain_cleanup_only_outside_plan_zero_based_then_full_readback_before_save(self):
+        transport, chain, rigs, events = self.transport_fixture()
+        chain.update(ModuleType3=1, ModuleType4=7)
+        transport._check_remaining_slots()
+        self.assertEqual(transport.cleared_slots, [3, 4])
+        self.assertEqual([entry[1]["arguments"] for entry in events if entry[0].endswith("setModuleTypeInternal")], [[2, 0], [3, 0]])
+        self.assertEqual(events[0], ("journal", "clear-chain"))
+        self.assertEqual(rigs["AllRigNames"], [worker.SANDBOX_NAME])
+        transport.invoke(worker.CHAIN, "setModuleTypeInternal", [5, 1])
+        transport.invoke(worker.CHAIN, "setModuleTypeInternal", [6, 7])
+        with self.assertRaisesRegex(worker.WorkerError, "SCRATCH"):
+            transport.invoke(worker.RIGS, "saveRig", [])
         chain["ModuleType12"] = 42
-        with patch.object(transport, "properties", return_value=chain):
-            with self.assertRaisesRegex(worker.WorkerError, "slot 12"):
-                transport._check_remaining_slots()
-        self.assertFalse(transport.effects_started)
+        with self.assertRaisesRegex(worker.WorkerError, "14 slots"):
+            transport.invoke(worker.RIGS, "saveRigAs", ["#RS Test", -1])
+        chain["ModuleType12"] = 0
+        chain["ModuleType6"] = 8
+        with self.assertRaisesRegex(worker.WorkerError, "14 slots"):
+            transport.invoke(worker.RIGS, "saveRigAs", ["#RS Test", -1])
+        chain["ModuleType6"] = 1
+        transport.invoke(worker.RIGS, "saveRigAs", ["#RS Test", -1])
+        self.assertEqual(events[-1][1], {"arguments": ["#RS Test", -1]})
+        self.assertFalse(any(entry[0].endswith("/saveRig") for entry in events))
+
+    def test_cleanup_rejects_wrong_target_dirty_unknown_chain_and_failed_readback(self):
+        for defect in ("target", "dirty", "unknown", "readback", "unrelated-change"):
+            transport, chain, rigs, events = self.transport_fixture()
+            chain["ModuleType3"] = 1
+            if defect == "target":
+                rigs["loadedID"] = "personal-id"
+            elif defect == "dirty":
+                rigs["dirty"] = True
+            elif defect == "unknown":
+                chain["ModuleType14"] = False
+            else:
+                original = transport._request
+                def failed(endpoint, method="GET", body=None, **kwargs):
+                    result = original(endpoint, method, body, **kwargs)
+                    if defect == "readback":
+                        chain["ModuleType3"] = 1
+                    else:
+                        chain["ModuleType14"] = 42
+                    return result
+                transport._request = failed
+            with self.subTest(defect=defect), patch.object(worker.time, "monotonic", side_effect=[0, 4]):
+                with self.assertRaises(worker.WorkerError):
+                    transport._check_remaining_slots()
+            self.assertFalse(transport._chain_checked)
+            self.assertEqual(transport.effects_started, defect in ("readback", "unrelated-change"))
+            self.assertFalse(any(entry[0].endswith("/saveRigAs") for entry in events))
+
+    def test_transport_guards_each_parameter_load_save_and_name_collision(self):
+        transport, chain, rigs, events = self.transport_fixture()
+        chain.update(ModuleType6=1, ModuleType7=7)
+        transport._check_remaining_slots()
+        rigs["loadedID"] = "personal-id"
+        with self.assertRaisesRegex(worker.WorkerError, "GUID cible"):
+            transport.set_properties("/Evil/Engine/Patch/Amp", {"On": True})
+        with self.assertRaisesRegex(worker.WorkerError, "GUID différent"):
+            transport.invoke(worker.RIGS, "loadRigConfirm", ["personal-id", ""])
+        rigs["loadedID"] = "scratch-id"
+        rigs["AllRigNames"].append("#RS Test")
+        rigs["AllRigIds"].append("collision-id")
+        with self.assertRaisesRegex(worker.WorkerError, "déjà ce nom"):
+            transport.invoke(worker.RIGS, "saveRigAs", ["#RS Test", -1])
+        with self.assertRaisesRegex(worker.WorkerError, "absent du plan"):
+            transport.invoke(worker.CHAIN, "setModuleTypeInternal", [2, 0])
+        self.assertEqual(events, [])
+
+    def test_preview_pins_scratch_guid_and_refuses_collision_or_duplicate_scratch(self):
+        preview = self.preview()
+        self.assertEqual(preview["preview"]["targetRig"], {"id": "scratch-id", "name": worker.SANDBOX_NAME})
+        self.client.rigs["AllRigIds"][1] = "replaced-scratch-id"
+        with self.assertRaisesRegex(worker.WorkerError, "depuis"):
+            self.apply(preview)
+        self.client.rigs["AllRigIds"].append("duplicate-scratch-id")
+        self.client.rigs["AllRigNames"].append(worker.SANDBOX_NAME)
+        with self.assertRaisesRegex(worker.WorkerError, "unique modèle"):
+            self.preview()
+        self.client.rigs["AllRigNames"][-1] = "#RS Test"
+        with self.assertRaisesRegex(worker.WorkerError, "déjà ce nom"):
+            self.preview()
+        self.assertEqual(self.write_clients, 0)
+
+    def test_legacy_fw_only_allowed_for_exact_known_binding_never_scratch_or_personal(self):
+        self.request["binding"]["rig"]["name"] = "#FW - Legacy"
+        with self.assertRaisesRegex(worker.WorkerError, "nouveau rig"):
+            self.preview()
+        state = self.worker._state(self.client, self.request["host"], True)
+        path, _, _ = self.worker._paths(Path(self.directory.name), state)
+        store = worker.AtomicBindingStore(path)
+        store.record("RigStudioApp", "test-id", rig_id="legacy-id", rig_name="#FW - Legacy",
+                     binding_hash="old", app_version=self.worker.catalog.app_version)
+        store.save()
+        self.client.rigs["AllRigIds"].append("legacy-id")
+        self.client.rigs["AllRigNames"].append("#FW - Legacy")
+        self.assertEqual(self.preview()["preview"]["mode"], "update")
+        self.request["binding"]["rig"]["name"] = "#RS Legacy"
+        migrated = self.preview()["preview"]
+        self.assertEqual(migrated["rigName"], "#FW - Legacy")
+        self.assertIn("ancien nom physique", " ".join(migrated["warnings"]))
+        for rig_id, name in (("scratch-id", worker.SANDBOX_NAME), ("original-id", "Original")):
+            store.record("RigStudioApp", "test-id", rig_id=rig_id, rig_name=name,
+                         binding_hash="old", app_version=self.worker.catalog.app_version)
+            store.save()
+            with self.assertRaisesRegex(worker.WorkerError, "hors espace"):
+                self.preview()
+        self.assertEqual(self.write_clients, 0)
+
+    def test_cleanup_failure_retains_durable_phase_and_target_without_save(self):
+        transport, chain, _, events = self.transport_fixture()
+        chain["ModuleType3"] = 1
+        self.worker.write_factory = lambda host, callback: transport
+
+        def factory(host, callback):
+            transport._on_effect = callback
+            return transport
+
+        self.worker.write_factory = factory
+        def failed_cleanup(document, catalog, writer, store, **options):
+            writer._check_remaining_slots()
+            raise TimeoutError("after cleanup")
+        preview = self.preview()
+        with patch.object(worker, "provision_rig", side_effect=failed_cleanup):
+            with self.assertRaisesRegex(worker.WorkerError, "non confirmé"):
+                self.apply(preview)
+        marker = next(Path(self.directory.name).rglob("uncertain.json"))
+        evidence = json.loads(marker.read_text(encoding="utf-8"))
+        self.assertEqual(evidence["phase"], "clear-chain")
+        self.assertEqual(evidence["targetRig"], {"id": "scratch-id", "name": worker.SANDBOX_NAME})
+        self.assertFalse(any(entry[0].endswith("/saveRigAs") for entry in events))
+        self.assertFalse(list(Path(self.directory.name).rglob("bindings.json")))
+
+    def test_capture_mute_precedes_cleanup_and_restore_does_not_retry_failed_cleanup(self):
+        transport, chain, rigs, events = self.transport_fixture()
+        chain["ModuleType3"] = 1
+        properties = transport.properties
+        transport.properties = lambda path: {"RigVolume": 0.72} if path.endswith("/Output") else properties(path)
+        transport.set_properties("/Evil/Engine/Patch/Output", {"RigVolume": 0.0})
+        self.assertEqual(events[0], ("journal", "mute-output"))
+        self.assertEqual(chain["ModuleType3"], 1)
+        rigs["dirty"] = True  # muting may mark the working copy dirty
+        transport._check_remaining_slots()
+        self.assertEqual(chain["ModuleType3"], 0)
+        self.assertGreater(events.index(("journal", "clear-chain")), 1)
+        transport._chain_checked = False  # exercise pusher finally after a preparation failure
+        count = len(events)
+        transport.set_properties("/Evil/Engine/Patch/Output", {"RigVolume": 0.72})
+        self.assertEqual(events[count], ("journal", "restore-output"))
+        self.assertEqual(len(events), count + 2)
+
+    def test_save_requires_full_known_library_and_exact_numeric_modules(self):
+        for invalid in (None, {}, [None]):
+            transport, chain, rigs, events = self.transport_fixture()
+            chain.update(ModuleType6=1, ModuleType7=7)
+            transport._check_remaining_slots()
+            rigs["AllRigNames"] = invalid
+            with self.assertRaisesRegex(worker.WorkerError, "Liste des rigs"):
+                transport.invoke(worker.RIGS, "saveRigAs", ["#RS Test", -1])
+            self.assertEqual(events, [])
+        transport, chain, _, events = self.transport_fixture()
+        chain.update(ModuleType6=1, ModuleType7=7)
+        with self.assertRaisesRegex(worker.WorkerError, "absent du plan"):
+            transport.invoke(worker.CHAIN, "setModuleTypeInternal", [5, True])
+        self.assertEqual(events, [])
 
     def test_transport_bounds_body_and_disables_proxy(self):
         from io import BytesIO
@@ -386,11 +565,11 @@ class WorkerTests(unittest.TestCase):
         state = self.worker._state(self.client, self.request["host"], True)
         paths = self.worker._paths(Path(self.directory.name), state)
         store = worker.AtomicBindingStore(paths[0])
-        store.record("RigStudioApp", "test-id", rig_id="known-id", rig_name="#FW - Test",
+        store.record("RigStudioApp", "test-id", rig_id="known-id", rig_name="#RS Test",
                      binding_hash="previous", app_version=self.worker.catalog.app_version)
         store.save()
         self.client.rigs["AllRigIds"].append("known-id")
-        self.client.rigs["AllRigNames"].append("#FW - Test")
+        self.client.rigs["AllRigNames"].append("#RS Test")
         original = self.preview()
         alias = {**self.request, "host": "headrushcore.local", "connectionRevision": 2}
         aliased = self.worker.dispatch({**alias, "action": "preview"})
@@ -400,7 +579,7 @@ class WorkerTests(unittest.TestCase):
         alias_state = self.worker._state(self.client, alias["host"], True)
         self.assertEqual(paths, self.worker._paths(Path(self.directory.name), alias_state))
         self.client.rigs["AllRigIds"].remove("known-id")
-        self.client.rigs["AllRigNames"].remove("#FW - Test")
+        self.client.rigs["AllRigNames"].remove("#RS Test")
         with self.assertRaisesRegex(worker.WorkerError, "précédemment créé absent"):
             self.worker.dispatch({**alias, "action": "preview"})
         self.assertEqual(self.write_clients, 0)

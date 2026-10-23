@@ -287,7 +287,7 @@ def build_plan(
         app_version=catalog.app_version,
     )
 
-    if not name.startswith(GENERATED_PREFIX):
+    if not name.startswith((GENERATED_PREFIX, "#RS ")):
         plan.errors.append(
             f"le nom du rig doit commencer par {GENERATED_PREFIX!r} — "
             "garde-fou contre l'écrasement d'un rig fait main"

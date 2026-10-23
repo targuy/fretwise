@@ -49,6 +49,8 @@ MAX_REQUEST = 1024 * 1024
 MAX_RESPONSE = 4 * 1024 * 1024
 PREVIEW_SECONDS = 300
 RIGS = "/Evil/API/Rigs"
+CHAIN = "/Evil/Engine/Patch/Chain"
+APP_PREFIX = "#RS "
 
 
 class WorkerError(ValueError):
@@ -140,31 +142,126 @@ class BoundedWriteClient(BoundedReadClient):
         super().__init__(host)
         self._on_effect = on_effect
         self.effects_started = False
+        self.effect_phase = "not-started"
         self.planned_slots: set[int] = set()
+        self.planned_modules: dict[int, int] = {}
+        self.target_id = ""
+        self.target_name = ""
+        self.output_name = ""
+        self.allow_save_existing = False
+        self.cleared_slots: list[int] = []
         self._chain_checked = False
+        self._pre_mute_chain: dict[int, int] | None = None
+        self._pre_mute_level: float | None = None
+
+    def _verify_target(self) -> None:
+        rigs = self.properties(RIGS)
+        if (not self.target_id or not self.target_name
+                or rigs.get("loadedID") != self.target_id
+                or rigs.get("loadedName") != self.target_name):
+            raise WorkerError("Le rig chargé ne correspond pas au GUID cible de l’aperçu.")
+        if self.properties("/Evil/API/RigSaveDialog").get("displayDialog") is not False:
+            raise WorkerError("Dialogue de sauvegarde ouvert ou inconnu avant modification.")
+
+    def _read_chain(self) -> dict[int, int]:
+        chain = self.properties(CHAIN)
+        values = {slot: chain.get(f"ModuleType{slot}") for slot in range(1, 15)}
+        if any(type(value) is not int or value < 0 for value in values.values()):
+            raise WorkerError("État des 14 slots HeadRush inconnu, modification refusée.")
+        return values
+
+    def _method_effect(self, path: str, method: str, arguments: list[Any], phase: str) -> Any:
+        self._effect(phase)
+        result = self._request("/object-method" + urllib.parse.quote(path, safe="/") + "/" + method,
+                               "POST", {"arguments": arguments})
+        if not isinstance(result, dict) or "methodReturnValue" not in result:
+            raise DeviceProtocolError("Résultat HeadRush incomplet.")
+        if result["methodReturnValue"] is False:
+            raise DeviceProtocolError("Méthode HeadRush refusée : " + method)
+        return result["methodReturnValue"]
 
     def _check_remaining_slots(self) -> None:
         if self._chain_checked:
             return
-        chain = self.properties("/Evil/Engine/Patch/Chain")
+        if (not self.planned_slots or self.planned_slots != set(self.planned_modules)
+                or any(type(slot) is not int or slot not in range(1, 15)
+                       or type(module) is not int or module <= 0
+                       for slot, module in self.planned_modules.items())):
+            raise WorkerError("Plan de chaîne cible absent ou invalide.")
+        self._verify_target()
+        if self._pre_mute_chain is None and self.properties(RIGS).get("dirty") is not False:
+            raise WorkerError("Rig cible modifié avant préparation de la chaîne.")
+        chain = self._read_chain()
+        if self._pre_mute_chain is not None and chain != self._pre_mute_chain:
+            raise WorkerError("Chaîne modifiée entre la sourdine et sa préparation.")
         for slot in range(1, 15):
-            value = chain.get(f"ModuleType{slot}")
-            if type(value) is not int or value < 0:
-                raise WorkerError("État des slots HeadRush inconnu, modification refusée.")
-            if slot not in self.planned_slots and value != 0:
-                raise WorkerError(f"Effet restant dans le slot {slot}, absent du nouveau rig. "
-                                  "Le supprimer sur le Core avant de refaire l’aperçu.")
+            if slot in self.planned_slots or chain[slot] == 0:
+                continue
+            self._verify_target()
+            expected = {**chain, slot: 0}
+            # Native API uses a zero-based slot and module 0 = Empty Slot.
+            # This changes only the loaded working copy, never the source rig in flash.
+            self._method_effect(CHAIN, "setModuleTypeInternal", [slot - 1, 0], "clear-chain")
+            deadline = time.monotonic() + 3.0
+            while True:
+                self._verify_target()
+                observed = self._read_chain()
+                if observed == expected:
+                    chain = observed
+                    self.cleared_slots.append(slot)
+                    break
+                if any(observed[other] != expected[other] for other in range(1, 15) if other != slot):
+                    raise WorkerError("Autre slot modifié pendant le nettoyage de la chaîne.")
+                if time.monotonic() >= deadline:
+                    raise WorkerError(f"Vidage du slot {slot} non confirmé à la relecture.")
+                time.sleep(0.05)
         self._chain_checked = True
 
-    def _effect(self) -> None:
-        if not self.effects_started:
-            self._on_effect()  # durable before the first request can affect hardware
-            self.effects_started = True
+    def _verify_final_chain(self) -> None:
+        self._verify_target()
+        rigs = self.properties(RIGS)
+        ids, names = rigs.get("AllRigIds"), rigs.get("AllRigNames")
+        if (not isinstance(ids, list) or not isinstance(names, list) or len(ids) != len(names)
+                or any(not isinstance(value, str) or not value for value in [*ids, *names])
+                or len(ids) != len(set(ids)) or dict(zip(ids, names)).get(self.target_id) != self.target_name):
+            raise WorkerError("Liste des rigs ou GUID source inconnus avant sauvegarde.")
+        chain = self._read_chain()
+        expected = {slot: self.planned_modules.get(slot, 0) for slot in range(1, 15)}
+        if chain != expected:
+            raise WorkerError("Les 14 slots ne correspondent pas au plan ; sauvegarde refusée.")
+
+    def _effect(self, phase: str = "parameters") -> None:
+        self.effect_phase = phase
+        self._on_effect()  # durable phase before every request that can affect hardware
+        self.effects_started = True
 
     def set_properties(self, path: str, values: dict[str, Any]) -> None:
         if not path.startswith(("/Evil/Engine/Patch/", "/Evil/Engine/Tempo", "/Evil/Engine/FootSwitch")) and path != RIGS:
             raise UnsafeMethodError("Objet HeadRush non autorisé en écriture.")
+        volume_only = path == "/Evil/Engine/Patch/Output" and set(values) == {"RigVolume"}
+        if volume_only and not self._chain_checked and self._pre_mute_chain is None and values["RigVolume"] == 0.0:
+            # The native pusher requests muting before capture/IR work. Preserve
+            # that order: mute first, then clear slots before the first chain step.
+            self._verify_target()
+            if self.properties(RIGS).get("dirty") is not False:
+                raise WorkerError("Rig cible modifié avant sourdine.")
+            previous = self.properties(path).get("RigVolume")
+            if type(previous) not in (int, float):
+                raise WorkerError("Niveau de sortie inconnu avant sourdine.")
+            self._pre_mute_chain = self._read_chain()
+            self._pre_mute_level = float(previous)
+            self._effect("mute-output")
+            self._request("/object-properties" + urllib.parse.quote(path, safe="/"), "PUT", values, allow_empty=True)
+            return
+        if volume_only and self._pre_mute_level is not None and values["RigVolume"] == self._pre_mute_level:
+            # Restore the exact volume even if cleanup failed; never retry cleanup
+            # from pusher's finally block, and never unmute a different loaded rig.
+            self._verify_target()
+            self._effect("restore-output")
+            self._request("/object-properties" + urllib.parse.quote(path, safe="/"), "PUT", values, allow_empty=True)
+            return
         self._check_remaining_slots()
+        self._verify_target()
         self._effect()
         self._request("/object-properties" + urllib.parse.quote(path, safe="/"),
                       "PUT", values, allow_empty=True)
@@ -174,14 +271,31 @@ class BoundedWriteClient(BoundedReadClient):
                    ("/Evil/Engine/Patch/Chain", "setModuleTypeInternal")}
         if (path, method) not in allowed:
             raise UnsafeMethodError("Méthode HeadRush non autorisée en écriture.")
-        if (path, method) != (RIGS, "loadRigConfirm"):
-            self._check_remaining_slots()
-        self._effect()
-        result = self._request("/object-method" + urllib.parse.quote(path, safe="/") + "/" + method,
-                               "POST", {"arguments": arguments})
-        if not isinstance(result, dict) or "methodReturnValue" not in result:
-            raise DeviceProtocolError("Résultat HeadRush incomplet.")
-        return result["methodReturnValue"]
+        if (path, method) == (RIGS, "loadRigConfirm"):
+            if not self.target_id or arguments != [self.target_id, ""]:
+                raise WorkerError("Chargement d’un GUID différent de la cible refusé.")
+            return self._method_effect(path, method, arguments, "load-target")
+        self._check_remaining_slots()
+        self._verify_target()
+        if path == RIGS:
+            self._verify_final_chain()
+            if method == "saveRig":
+                if not self.allow_save_existing or self.target_name == SANDBOX_NAME or arguments:
+                    raise WorkerError("Sauvegarde du modèle SCRATCH ou d’une cible non liée refusée.")
+            elif method == "saveRigAs":
+                if (self.allow_save_existing or len(arguments) != 2
+                        or arguments[0] != self.output_name or not self.output_name.startswith(APP_PREFIX)):
+                    raise WorkerError("Création hors du nom #RS validé refusée.")
+                names = self.properties(RIGS).get("AllRigNames")
+                if not isinstance(names, list) or any(not isinstance(name, str) or not name for name in names):
+                    raise WorkerError("Liste des noms inconnue avant création du rig.")
+                if self.output_name in names:
+                    raise WorkerError("Un rig porte déjà ce nom #RS ; choisir un autre nom.")
+            return self._method_effect(path, method, arguments, "save-rig")
+        if (len(arguments) != 2 or type(arguments[0]) is not int or type(arguments[1]) is not int
+                or self.planned_modules.get(arguments[0] + 1) != arguments[1]):
+            raise WorkerError("Placement de module absent du plan validé.")
+        return self._method_effect(path, method, arguments, "place-module")
 
 
 def atomic_json(path: Path, payload: Any) -> None:
@@ -246,6 +360,7 @@ class Preview:
     device: dict[str, Any]
     token: str
     known_hash: str
+    target: dict[str, str]
 
 
 class Worker:
@@ -312,6 +427,36 @@ class Worker:
     @staticmethod
     def _identity(state: dict[str, Any]) -> dict[str, Any]:
         return {key: state.get(key) for key in ("host", "appVersion", "deviceName", "product", "loadedId", "loadedRig")}
+
+    @staticmethod
+    def _target(client: Any, known: Any, output_name: str) -> dict[str, str]:
+        rigs = client.properties(RIGS)
+        ids, names = rigs.get("AllRigIds"), rigs.get("AllRigNames")
+        if (not isinstance(ids, list) or not isinstance(names, list) or len(ids) != len(names)
+                or any(not isinstance(item, str) or not item for item in [*ids, *names])
+                or len(ids) != len(set(ids))):
+            raise WorkerError("Liste des GUID et noms HeadRush inconnue ou incohérente.")
+        pairs = dict(zip(ids, names))
+        if known:
+            current = pairs.get(known.rig_id)
+            if (not isinstance(current, str) or current == SANDBOX_NAME
+                    or not current.startswith((APP_PREFIX, "#FW - "))):
+                raise WorkerError("Rig précédemment créé absent ou renommé hors espace RigStudio. Vérifier la cible.")
+            if current != known.rig_name or current != output_name:
+                raise WorkerError("Le nom du rig physique diffère. Le noyau HeadRush actuel ne renomme pas les rigs existants : "
+                                  "conserver son nom ou dupliquer le rig dans RigStudioApp avant l’envoi.")
+            target = {"id": known.rig_id, "name": current}
+        else:
+            if not output_name.startswith(APP_PREFIX) or not output_name[len(APP_PREFIX):].strip():
+                raise WorkerError("Un nouveau rig RigStudio doit porter un nom commençant par #RS .")
+            matches = [(rig_id, name) for rig_id, name in pairs.items() if name == SANDBOX_NAME]
+            if len(matches) != 1:
+                raise WorkerError("Un unique modèle nommé #FW - SCRATCH est nécessaire sur le HeadRush.")
+            target = {"id": matches[0][0], "name": matches[0][1]}
+        if any(name == output_name and rig_id != (known.rig_id if known else None)
+               for rig_id, name in pairs.items()):
+            raise WorkerError("Un autre rig porte déjà ce nom. Choisir un nom court #RS distinct.")
+        return target
 
     @staticmethod
     def _safe_state(state: dict[str, Any]) -> None:
@@ -468,42 +613,41 @@ class Worker:
         store_path, lock_path, uncertain = self._paths(root, state)
         if uncertain.exists():
             raise WorkerError("Résultat d’un envoi précédent incertain. Vérification manuelle requise avant tout nouvel envoi : " + str(uncertain))
+        store = self._store(store_path)
+        known = store.get("RigStudioApp", request["rigId"])
+        known_hash = digest(known.to_json() if known else None)
+        legacy_name_preserved = bool(known and known.rig_name.startswith("#FW - ")
+                                     and document.get("rig", {}).get("name") != known.rig_name)
+        if legacy_name_preserved:
+            document["rig"]["name"] = known.rig_name
         inventory = self._inventory(host, document, state)
         plan = build_plan(document, self.catalog, file_inventory=inventory)
+        if legacy_name_preserved:
+            plan.warnings.append("Mise à jour d’un rig déjà lié : son ancien nom physique "
+                                 + known.rig_name + " est conservé. Dupliquer le rig pour créer un nouveau nom #RS.")
         if not plan.is_applicable:
             raise WorkerError("Plan HeadRush refusé : " + " · ".join(plan.errors))
         fresh = self._state(client, host, request["allowWrite"], plan)
         self._safe_state(fresh)
         if self._identity(fresh) != self._identity(state):
             raise WorkerError("HeadRush modifié pendant l’aperçu. Recommencer.")
-        store = self._store(store_path)
-        known = store.get("RigStudioApp", request["rigId"])
-        known_hash = digest(known.to_json() if known else None)
-        if known:
-            rigs = client.properties(RIGS)
-            pairs = dict(zip(rigs.get("AllRigIds") or [], rigs.get("AllRigNames") or []))
-            if known.rig_id not in pairs or not str(pairs[known.rig_id]).startswith("#FW - "):
-                raise WorkerError("Rig précédemment créé absent ou renommé hors espace RigStudio. Vérifier la cible.")
-            if pairs[known.rig_id] != plan.rig_name:
-                raise WorkerError("Le nom du rig physique diffère. Le noyau HeadRush actuel ne renomme pas les rigs existants : "
-                                  "conserver son nom ou dupliquer le rig dans RigStudioApp avant l’envoi.")
-        elif fresh["sandboxPresent"] is not True:
-            raise WorkerError("Créer d’abord un rig vide nommé #FW - SCRATCH sur le HeadRush.")
+        target = self._target(client, known, plan.rig_name)
         if action == "preview":
             preview_id = str(uuid.uuid4())
             if len(self.pending) >= 32:
                 self.pending.pop(next(iter(self.pending)))
             self.pending[preview_id] = Preview(self.clock() + PREVIEW_SECONDS, context, fingerprint,
-                self._identity(fresh), plan_token(plan), known_hash)
+                self._identity(fresh), plan_token(plan), known_hash, target)
             preview = {**self._public_plan(plan), "host": host, "device": fresh,
                        "mode": "update" if known else "create", "writeEnabled": request["allowWrite"],
-                       "knownRigId": known.rig_id if known else None}
+                       "knownRigId": known.rig_id if known else None, "targetRig": target,
+                       "chainPreparation": "Les slots hors du nouveau plan seront vidés en mémoire après chargement de la cible. Le modèle SCRATCH enregistré est conservé."}
             return {"previewId": preview_id,
                     "expiresAt": datetime.fromtimestamp(time.time() + PREVIEW_SECONDS, UTC).isoformat(),
                     "preview": preview}
         assert record is not None
         if (record.device != self._identity(fresh) or record.token != plan_token(plan)
-                or record.known_hash != known_hash):
+                or record.known_hash != known_hash or record.target != target):
             raise WorkerError("État, plan ou table des rigs modifiés depuis l’aperçu.")
         with writer_lock(lock_path):
             current_entries = {key: value.to_json() for key, value in self._store(store_path).entries.items()}
@@ -514,11 +658,21 @@ class Worker:
             self._safe_state(final_state)
             if self._identity(final_state) != record.device:
                 raise WorkerError("Rig chargé modifié avant l’envoi.")
+            if self._target(client, known, plan.rig_name) != record.target:
+                raise WorkerError("GUID cible modifié avant l’envoi.")
             marker = {"schemaVersion": 1, "host": host, "device": record.device,
                       "rigId": request["rigId"], "planHash": record.token,
+                      "targetRig": target,
                       "startedAt": datetime.now(UTC).isoformat(), "state": "uncertain"}
-            writer = self.write_factory(host, lambda: atomic_json(uncertain, marker))
+            writer = self.write_factory(host, lambda: atomic_json(uncertain, {**marker,
+                "phase": getattr(writer, "effect_phase", "unknown"),
+                "clearedSlots": getattr(writer, "cleared_slots", [])}))
             writer.planned_slots = {placement.slot for placement in plan.placements}
+            writer.planned_modules = {placement.slot: self.catalog.module_type_id(placement.module)
+                                      for placement in plan.placements}
+            writer.target_id, writer.target_name = target["id"], target["name"]
+            writer.output_name = plan.rig_name
+            writer.allow_save_existing = known is not None
             try:
                 result = provision_rig(document, self.catalog, writer, store,
                     # Always verify the device; persisted hashes cannot prove its live state.

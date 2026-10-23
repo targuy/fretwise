@@ -20,7 +20,12 @@ https://pyinstaller.org/en/stable/operating-mode.html
 
 `provenance.json` identifies original module hashes, parent revision and dirty input
 status. Namespace-only initializers prevent importing unrelated score parsers.
-Business source files remain byte-for-byte identical to their captured source.
+Business source files remain byte-for-byte identical except three documented
+prefix checks in `plan.py`/`pusher.py`: `#RS ` is accepted alongside `#FW - `.
+The worker restricts new creation to `#RS ` and legacy updates to the exact GUID
+already recorded in its local binding table; SCRATCH is never saved in place.
+`scripts/snapshot-native.py` declares the exact adaptations, while provenance
+retains both original and destination SHA256. No runtime monkeypatch is used.
 Two lightweight dependencies, `history.content_hash` and `dossier.DossierError`,
 retain the exact original symbol text with minimal imports. Provenance records
 their original file hashes, source line ranges and selected-symbol hashes.

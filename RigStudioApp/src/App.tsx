@@ -4,6 +4,7 @@ import { client } from './client';
 import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
 import { adaptationDraft, inferDesignTarget, toneExportIssue, valetonExportIssue, withValetonSource, withToneSource } from './rig-workflow';
+import { headrushRigName, headrushPreviewName } from './headrush-name';
 import type { Binding, Block, Bootstrap, DesignTarget, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, Rig, Target, ToneResource } from './domain';
 
 type View = 'rigs' | 'equipment' | 'resources' | 'devices';
@@ -224,7 +225,7 @@ export default function App() {
     const inferred = inferDesignTarget(rig);
     const chosen = destination ?? (inferred === 'reference' ? target : inferred);
     setTarget(chosen); setExportOpen(true);
-    setTargetName(chosen === 'tone3000' ? `${rig.name.slice(0, 110)} - copie` : rig.name);
+    setTargetName(chosen === 'tone3000' ? `${rig.name.slice(0, 110)} - copie` : chosen === 'headrush' ? headrushRigName(rig.name) : rig.name);
     setTargetSlot(rig.native ? String(rig.native.slot) : '');
   }
   function guard(action: () => void) {
@@ -354,7 +355,7 @@ export default function App() {
       const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${idea || original.description || original.name}`;
       return client.generate(description, original.kind, adaptationDraft(original), destination);
     }, value => {
-      loadRig(value, true); setTarget(destination); setTargetName(value.name); setTargetSlot(value.native ? String(value.native.slot) : '');
+      loadRig(value, true); setTarget(destination); setTargetName(destination === 'headrush' ? headrushRigName(value.name) : value.name); setTargetSlot(value.native ? String(value.native.slot) : '');
       setNotice(`Copie adaptée pour ${TARGET_LABELS[destination]}. Le rig d’origine est conservé dans la bibliothèque. Vérifiez la nouvelle chaîne avant l’export.`);
     });
   }
@@ -490,9 +491,9 @@ export default function App() {
           <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export JSON', () => client.exportJson(rig), result => { if (result) setNotice(`Rig exporté : ${result.path}`); }); }}><Icon name="layers"/><span><strong>RigStudio JSON</strong><small>{rig.toneNative ? 'Référence locale · captures exclues du JSON' : 'Fichier éditable et réimportable'}</small></span><Icon name="arrow"/></button>
         </div>
         <div className="divider"/><h3>Préparer pour un appareil</h3>
-        <label className="field">Destination<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); if (event.target.value === 'tone3000' && targetName === rig.name) setTargetName(`${rig.name.slice(0, 110)} - copie`); }}>{Object.entries(TARGET_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+        <label className="field">Destination<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); if (event.target.value === 'headrush') setTargetName(headrushRigName(rig.name)); else if (target === 'headrush') setTargetName(event.target.value === 'tone3000' ? `${rig.name.slice(0, 110)} - copie` : rig.name); else if (event.target.value === 'tone3000' && targetName === rig.name) setTargetName(`${rig.name.slice(0, 110)} - copie`); }}>{Object.entries(TARGET_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
         <label className="field">Format de préparation<select value={deviceFormat} onChange={event => { invalidateHeadRushPreview(); setDeviceFormat(event.target.value as 'native' | 'transfer'); }}><option value="native">{target === 'tone3000' ? 'Preset TONE3000 (.t3kpreset)' : 'Fichier natif — modèles compatibles requis'}</option><option value="transfer">{target === 'tone3000' ? 'Fiche PDF de réglages' : 'Fiche de transfert manuel — tous les rigs'}</option></select></label>
-        <label className="field">Nom du rig exporté<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={valetonNativeExport ? 8 : 120}/>{valetonNativeExport && <small>1 à 8 caractères sans accent. Le nom du rig dans la bibliothèque reste inchangé.</small>}</label>
+        <label className="field">Nom du rig exporté<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={valetonNativeExport ? 8 : 120}/>{valetonNativeExport && <small>1 à 8 caractères sans accent. Le nom du rig dans la bibliothèque reste inchangé.</small>}{target === 'headrush' && <small>Nom sur le Core : <strong>{headrushRigName(targetName)}</strong> · 32 caractères maximum, préfixe #RS inclus. Le titre de la bibliothèque reste inchangé.</small>}</label>
         {target === 'valeton' && deviceFormat === 'native' && <label className="field">Slot de preset GP-150 (0 à 199)<input type="number" min="0" max="199" step="1" placeholder="Conserver le slot source" value={targetSlot} onChange={event => setTargetSlot(event.target.value)}/><small>Slot du preset, distinct des emplacements NAM et IR.</small></label>}
         {valetonNativeExport && <>{sourceControls()}{valetonIssue && <p className="info-panel">{valetonIssue}</p>}{rig.native && inferDesignTarget(rig) !== 'valeton' && <div className="source-required"><p>Une copie adaptée utilisera les modèles GP-150. Le rig d’origine, avec vos modifications, sera enregistré dans la bibliothèque.</p><button className="secondary full-width" disabled={!!busy || !data.ai.configured} onClick={() => adaptForDevice('valeton')}><Icon name="spark" size={15}/>Adapter une copie pour GP-150</button>{!data.ai.configured && <p className="small-text muted">Configuration IA nécessaire pour cette adaptation.</p>}</div>}{donorControls()}</>}
         {toneNativeExport && <>{toneSourceControls()}{toneIssue && <p className="info-panel">{toneIssue}</p>}{rig.toneNative && <div className="source-required"><p>L’IA règle une copie avec les captures et les blocs de la source. Le rig d’origine sera enregistré dans la bibliothèque.</p><button className="secondary full-width" disabled={!!busy || !data.ai.configured} onClick={() => adaptForDevice('tone3000')}><Icon name="spark" size={15}/>Adapter une copie pour TONE3000</button></div>}<p className="small-text muted">Export sous un nouveau nom, sans écraser un preset existant. Le fichier créé contient les captures de la source.</p></>}
@@ -511,11 +512,11 @@ export default function App() {
           <p className="small-text muted">Préparez un aperçu des blocs, des paramètres et des fichiers à utiliser. La création sur l’appareil nécessite ensuite votre confirmation.</p>
           <button className="secondary full-width" disabled={!!busy || !targetName.trim() || connectionDirty || !data.headrushConnection?.host} onClick={prepareHeadRush}><Icon name="device"/>Préparer l’envoi au Core</button>
           {headrushPreview && <div className="headrush-preview">
-            <div className="preview-heading"><strong>Aperçu · {headrushOperation(headrushPreview.preview) || 'Opération inconnue'} · {headrushPreview.rig.name}</strong><small>Valable jusqu’à {new Date(headrushPreview.expiresAt).toLocaleTimeString('fr-FR')}</small></div>
+            <div className="preview-heading"><strong>Aperçu · {headrushOperation(headrushPreview.preview) || 'Opération inconnue'} · {headrushPreviewName(headrushPreview.preview, headrushPreview.rig.name)}</strong><small>Valable jusqu’à {new Date(headrushPreview.expiresAt).toLocaleTimeString('fr-FR')}</small></div>
             {headrushWarnings(headrushPreview.preview).length > 0 && <div className="info-panel" role="status"><strong>À vérifier avant l’envoi</strong><ul>{headrushWarnings(headrushPreview.preview).map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>}
             <ol>{headrushPreview.rig.blocks.filter(block => !headrushOmittedIds(headrushPreview.preview).has(block.id)).map(block => <li key={block.id}><strong>{block.name}</strong><span>{block.enabled ? 'Actif' : 'Bypass'} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || 'Valeurs non renseignées · comportement natif conservé'}</span></li>)}</ol>
             <details className="metadata-details"><summary>Détails de la préparation HeadRush</summary><pre>{JSON.stringify(headrushPreview.preview, null, 2)}</pre></details>
-            <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>J’autorise cette opération : {headrushOperation(headrushPreview.preview) || 'opération inconnue'} du rig « {headrushPreview.rig.name} » sur le HeadRush Core à {data.headrushConnection?.host}, avec les réglages de cet aperçu.</span></label>
+            <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>J’autorise cette opération : {headrushOperation(headrushPreview.preview) || 'opération inconnue'} du rig « {headrushPreviewName(headrushPreview.preview, headrushPreview.rig.name)} » sur le HeadRush Core à {data.headrushConnection?.host}, avec les réglages de cet aperçu.</span></label>
             <button className="primary full-width" disabled={!!busy || !headrushConfirmed || !headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onClick={applyHeadRush}><Icon name="device"/>{headrushOperation(headrushPreview.preview) === 'création' ? 'Créer sur le Core' : 'Appliquer sur le Core'}</button>
             <p className="small-text muted">Ce bouton écrit réellement sur l’appareil. Toute modification du rig ou des emplacements nécessite un nouvel aperçu.</p>
           </div>}

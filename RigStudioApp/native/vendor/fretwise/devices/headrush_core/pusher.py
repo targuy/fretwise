@@ -198,7 +198,7 @@ def _check_gates(
 
     rigs = transport.properties("/Evil/API/Rigs")
     loaded = str(rigs.get("loadedName", ""))
-    if not loaded.startswith(GENERATED_PREFIX):
+    if not loaded.startswith((GENERATED_PREFIX, "#RS ")):
         raise WriteRefused(
             f"le rig chargé est {loaded!r} : l'applicateur n'écrit que dans un rig "
             f"dont le nom commence par {GENERATED_PREFIX!r}. Charger le bac à sable."
@@ -547,7 +547,7 @@ def promote_loaded_rig(
         WriteRefused: The name lacks the guard prefix, or the device declined.
         DeviceBusy: The device did not report the new rig as loaded afterwards.
     """
-    if not name.startswith(GENERATED_PREFIX):
+    if not name.startswith((GENERATED_PREFIX, "#RS ")):
         raise WriteRefused(
             f"un rig promu doit être nommé {GENERATED_PREFIX!r}… — reçu {name!r}"
         )

@@ -57,7 +57,9 @@ the same Core, a saved rig and a closed dialog, archives the journal, then requi
 a new preview. No write is automatically retried.
 
 The original `params`, `plan`, `provision`, `pusher`, compatibility, binding and
-inventory modules are snapshotted byte-for-byte under `native/vendor`. Source
+inventory modules are snapshotted under `native/vendor`. Three exact, recorded
+prefix-guard adaptations in plan/pusher additionally accept `#RS `; worker policy
+restricts new creations to that prefix and legacy updates to stored GUIDs. Source
 hashes and dirty-source provenance are recorded in `native/provenance.json`.
 Package initializers exclude unrelated score parsers. Two supporting dependencies
 retain exact original function/class text with minimal imports, recorded separately.
@@ -68,10 +70,11 @@ Connection configuration and rig bindings are stored under the application's
 userData, not `~/.fretwise` or the old Studio data directory. Only the old address
 may be read once as an initial default; write permission always defaults to false.
 
-Inherited native limitations: creation requires an existing empty `#FW - SCRATCH`
-rig; update targets only rigs created and mapped by this app. The native planner
-does not remove leftover effects, so occupied slots absent from the new plan are
-refused before chain edits. Clean those slots on the Core first. Existing physical
+Creation requires an existing `#FW - SCRATCH` rig; update targets only rigs created
+and mapped by this app. The preview pins the exact target GUID and name. The adapter
+empties unplanned slots in the verified working copy using the native zero-based
+`setModuleTypeInternal` method, reads every change back, and verifies all 14 slots
+before save/saveAs. It never saves over SCRATCH. Existing physical
 rig names cannot be changed by this adapter: duplicate the design to create a new
 rig with the new name. Format validation and readback do not qualify audio quality.
 
