@@ -1,4 +1,4 @@
-# RigStudioApp implementation contract
+﻿# RigStudioApp implementation contract
 
 User brief 2026-10-23 is the product specification. Standalone Electron + React/TypeScript,
 SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacitor storage/native
@@ -40,6 +40,7 @@ unavailable or basic_text storage. Explicit removal disables fallback; reuse mus
 Existing Studio credentials can be read by main only and are never modified. Owned-device
 selection filters creation/adaptation/export destinations without deleting existing rigs,
 resources or installation declarations. Settings are app-owned and survive upgrades.
+During asynchronous operations, the workspace is disabled under a localized progress overlay until the operation resolves. This covers startup/reload, AI generation, imports/exports, persistence and device communication.
 
 Actions: bootstrap -> {rigs: Rig[], resources: ToneResource[], equipment: Equipment[], capabilities: Capability[], ai: {provider:string, configured:boolean}};
 saveRig(payload Rig) -> Rig; deleteRig({id}) -> void; importTone({url}) -> ToneResource;
@@ -119,3 +120,4 @@ listResources/saveResource methods; export class Store. AI generateRig(input,res
 and aiStatus() exports. Tone importTone(url) export. Devices export functions
 probeDevices(), exportDevice(rig,target,options) returning {data?:Uint8Array,fileName?:string,message:string};
 functions may be async. Communicate contract updates before implementation diverges.
+

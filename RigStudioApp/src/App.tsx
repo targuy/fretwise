@@ -528,7 +528,8 @@ export default function App() {
 
   if (!data) return <main className="startup"><div className="brand-symbol"><Icon name="sliders" size={32}/></div><h1>{'Rig'}<span>{'Studio'}</span></h1><p>{t(locale, "Votre atelier de création sonore.")}</p>{busy ? <div className="loading"><span className="spinner"/>{translateMessage(locale, busy)}</div> : <><p className="error-panel">{translateMessage(locale, error)}</p><button className="primary" onClick={() => void load()}><Icon name="refresh"/>{t(locale, "Réessayer")}</button><button className="text-button" onClick={() => { client.enableDemo(); void load(); }}>{t(locale, "Explorer une démonstration locale")}</button><p className="muted small-text">{t(locale, "Démonstration : données dans ce navigateur uniquement, sans IA ni export vers les appareils.")}</p></>}</main>;
 
-  return <LanguageContext.Provider value={locale}><fieldset className="app-controls" disabled={!!busy}><div className="app-shell">
+  return <LanguageContext.Provider value={locale}><fieldset className="app-controls" disabled={!!busy} aria-busy={!!busy}><div className="app-shell">
+    {busy && <div className="operation-overlay" role="status" aria-live="polite" aria-label={translateMessage(locale,busy)}><span className="spinner"/><span>{translateMessage(locale,busy)}</span></div>}
     <aside className="sidebar">
       <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('rigs'); }}><span className="brand-symbol"><Icon name="sliders" size={23}/></span><span>{'Rig'}<span className="brand-light">{'Studio'}</span><small>{t(locale, "YOUR SOUND, DESIGNED.")}</small></span></a>
       <button className="primary new-rig" disabled={!!busy} onClick={() => guard(() => { loadRig(localizedNewRig(locale), true, true); })}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
