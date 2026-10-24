@@ -10,7 +10,7 @@ import { headrushEquipment, exportHeadrushBinding } from './headrush.js';
 import { requestHeadrush } from './headrush-runtime.js';
 import { rigHtml } from './pdf.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
-import { assertResourceChain } from '../src/resource-policy.js';
+import { assertAdaptationVariant, assertResourceChain } from '../src/resource-policy.js';
 export { previewHeadrush, applyHeadrush } from './headrush.js';
 
 interface NativeParameter {
@@ -255,6 +255,7 @@ function qualifiedFamily(module: number, uid: number): boolean {
 
 /** Compose only verified bindings. Missing rig modules become bypassed, not audible leftovers. */
 export function composeValetonPrst(rig: Rig, source: Uint8Array, options: DeviceOptions = {}, donors: Uint8Array[] = []): Buffer {
+  assertAdaptationVariant(rig,rig.adaptation?.variant,options.resources??[],localDeviceEquipment(),'valeton');
   assertResourceChain(rig,options.resources??[],localDeviceEquipment());
   const data = validatePrst(source), originals = [Buffer.from(data), ...donors.map(validatePrst)];
   const name = options.name ?? rig.name;
@@ -316,6 +317,29 @@ export function composeValetonPrst(rig: Rig, source: Uint8Array, options: Device
   return validatePrst(data);
 }
 
+/** Expose the exact editable values that compilation inherits from a source/donor.
+ * This never fills settings from generic catalogue defaults and never replaces
+ * the immutable source, block identity, resource identity, order or library name.
+ */
+export function hydrateValetonRig(rig:Rig,donors:ValetonDonor[]=[],resources:ToneResource[]=[]):{
+  rig:Rig; inheritedSettings:Array<{blockIndex:number;parameterKeys:string[]}>;
+} {
+  if(!rig.native)throw new Error('Source PRST GP-150 absente pour lire les réglages hérités.');
+  const source=validatePrst(Buffer.from(rig.native.dataBase64,'base64'));
+  if(sha256(source)!==rig.native.sha256)throw new Error('La source native stockée a changé. Réimporter le PRST.');
+  // A descriptive library title can exceed the native export name limit.
+  const bytes=composeValetonPrst(rig,source,{name:'RSREAD',resources},donors.map(donorBytes));
+  const effective=decodeValetonPrst(bytes),inheritedSettings:Array<{blockIndex:number;parameterKeys:string[]}>=[];
+  const blocks=rig.blocks.map((block,blockIndex)=>{
+    const module=parseId(block.equipmentId).module;
+    const decoded=effective.blocks.find(item=>parseId(item.equipmentId).module===module)!;
+    const parameterKeys=Object.keys(decoded.settings).filter(key=>!Object.hasOwn(block.settings,key));
+    if(parameterKeys.length)inheritedSettings.push({blockIndex,parameterKeys});
+    return {...structuredClone(block),equipmentId:decoded.equipmentId,settings:{...decoded.settings,...block.settings}};
+  });
+  return {rig:{...structuredClone(rig),blocks},inheritedSettings};
+}
+
 const safeName = (name: string): string => name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 70) || 'rig';
 
 /** Clearly labelled interchange document; it is never passed off as a native device preset. */
@@ -340,9 +364,9 @@ export function transferSheet(rig: Rig, target: Target, resources: ToneResource[
 
 export async function exportDevice(rig: Rig, target: Target, options: DeviceOptions = {}): Promise<DeviceExport> {
   if (!['headrush', 'valeton', 'tone3000'].includes(target)) throw new Error('Appareil inconnu.');
-  if (options.format === 'transfer') return transferSheet(rig, target, options.resources);
+  if (options.format === 'transfer') return transferSheet({...rig,name:options.name??rig.name}, target, options.resources);
   if (target === 'tone3000') throw new Error('Associez un .t3kpreset source et utilisez l’export TONE3000 de RigStudio pour créer une copie native vérifiée. Cet adaptateur seul ne possède pas les captures de la bibliothèque locale. La fiche PDF reste disponible pour le transfert manuel.');
-  if (target === 'headrush') return exportHeadrushBinding(rig, options.resources);
+  if (target === 'headrush') return exportHeadrushBinding(rig, options.resources,options.name);
   if (rig.blocks.every(block => block.equipmentId.startsWith('valeton:')) && !hasValetonSound(rig)) throw new Error('GP-150 : aucun modèle sonore qualifié actif. Les modules None ou le volume seul ne forment pas un rig ; adaptez une copie avec les modèles de la banque.');
   let source: Buffer;
   if (options.sourcePath) source = await boundedRead(options.sourcePath);

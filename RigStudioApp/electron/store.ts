@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
-import type { Block, Equipment, Rig, ToneResource } from '../src/domain.js';
+import type { AdaptationVariant, Block, Equipment, Rig, ToneResource } from '../src/domain.js';
 import { TONE_PRESET_MAX_BYTES } from '../src/domain.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 
@@ -50,6 +50,11 @@ function timestamp(value: unknown): string {
 function revision(value: unknown): number {
   if (!Number.isSafeInteger(value) || Number(value) < 0) throw new Error('Révision invalide.');
   return Number(value);
+}
+
+function adaptationVariant(value:unknown):AdaptationVariant {
+  if(value!=='internal'&&value!=='nam'&&value!=='source')throw new Error('Variante d’adaptation invalide.');
+  return value;
 }
 
 /** Validate both document shape and references to the active equipment/resource catalogues. */
@@ -107,7 +112,7 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
   };
   if (row.generationTrace !== undefined) {
     const trace = object(row.generationTrace, 'Trace de conception');
-    const keys = ['id','createdAt','provider','model','catalogueSha256','resourcesSha256','rigSha256'];
+    const keys = ['id','createdAt','provider','model','catalogueSha256','resourcesSha256','rigSha256','variant'];
     if (Object.keys(trace).some(key => !keys.includes(key)) ||
         !/^[a-f0-9-]{36}$/.test(String(trace.id)) ||
         !['catalogueSha256','resourcesSha256','rigSha256'].every(key => /^[a-f0-9]{64}$/.test(String(trace[key])))) {
@@ -118,17 +123,22 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
       provider: text(trace.provider, 'Fournisseur IA', 80), model: text(trace.model, 'Modèle IA', 128),
       catalogueSha256: String(trace.catalogueSha256), resourcesSha256: String(trace.resourcesSha256),
       rigSha256: String(trace.rigSha256),
+      ...(trace.variant !== undefined ? {variant: adaptationVariant(trace.variant)} : {}),
     };
   }
   if (row.adaptation !== undefined) {
     const source = object(row.adaptation, 'Origine de l’adaptation');
-    if (Object.keys(source).some(key => !['sourceRigId','sourceName','sourceRevision','target','adaptedAt'].includes(key)) || !['headrush','valeton','tone3000'].includes(String(source.target))) throw new Error('Origine de l’adaptation invalide.');
+    if (Object.keys(source).some(key => !['sourceRigId','sourceName','sourceRevision','target','adaptedAt','variant','preferred'].includes(key)) || !['headrush','valeton','tone3000'].includes(String(source.target))) throw new Error('Origine de l’adaptation invalide.');
+    if(source.preferred!==undefined&&typeof source.preferred!=='boolean')throw new Error('Préférence d’adaptation invalide.');
+    if(source.variant!==undefined&&((source.target==='tone3000')!==(adaptationVariant(source.variant)==='source')))throw new Error('Variante incompatible avec cet appareil.');
     result.adaptation = {
       sourceRigId: identity(source.sourceRigId, 'Rig d’origine'),
       sourceName: text(source.sourceName, 'Nom d’origine', 160),
       sourceRevision: revision(source.sourceRevision),
       target: source.target as NonNullable<Rig['adaptation']>['target'],
       adaptedAt: timestamp(source.adaptedAt),
+      ...(source.variant!==undefined?{variant:adaptationVariant(source.variant)}:{}),
+      ...(source.preferred!==undefined?{preferred:source.preferred as boolean}:{}),
     };
   }
   if (row.native !== undefined) {
@@ -282,8 +292,29 @@ export class Store {
     if (rig.revision !== (current?.revision ?? 0)) throw new Error('Rig modifié depuis son ouverture : recharger avant de sauvegarder.');
     const now = new Date().toISOString();
     const saved = { ...rig, createdAt: current?.createdAt ?? now, updatedAt: now, revision: rig.revision + 1 };
-    this.mutate(database => database.run('INSERT OR REPLACE INTO rigs (id,revision,document) VALUES (?,?,?)', [saved.id, saved.revision, JSON.stringify(saved)]));
+    const siblings=saved.adaptation?.preferred?this.listRigs().filter(item=>item.id!==saved.id&&item.adaptation?.preferred&&item.adaptation.sourceRigId===saved.adaptation!.sourceRigId&&item.adaptation.target===saved.adaptation!.target):[];
+    this.mutate(database => {
+      for(const sibling of siblings){
+        const updated={...sibling,adaptation:{...sibling.adaptation!,preferred:false},revision:sibling.revision+1,updatedAt:now};
+        database.run('UPDATE rigs SET revision=?,document=? WHERE id=?',[updated.revision,JSON.stringify(updated),updated.id]);
+      }
+      database.run('INSERT OR REPLACE INTO rigs (id,revision,document) VALUES (?,?,?)', [saved.id, saved.revision, JSON.stringify(saved)]);
+    });
     return structuredClone(saved);
+  }
+
+  /** A preferred adaptation is unique within its musical source and target family. */
+  setPreferredRig(id:string):Rig[] {
+    identity(id,'Identifiant de rig');
+    const rigs=this.listRigs(),chosen=rigs.find(item=>item.id===id);
+    if(!chosen?.adaptation)throw new Error('Choisissez une adaptation enregistrée pour cet appareil.');
+    const now=new Date().toISOString();
+    const family=rigs.filter(item=>item.adaptation?.sourceRigId===chosen.adaptation!.sourceRigId&&item.adaptation.target===chosen.adaptation!.target);
+    const updated=family.map(item=>item.adaptation!.preferred===(item.id===id)?item:{...item,adaptation:{...item.adaptation!,preferred:item.id===id},revision:item.revision+1,updatedAt:now});
+    this.mutate(database=>{
+      for(const item of updated)database.run('UPDATE rigs SET revision=?,document=? WHERE id=?',[item.revision,JSON.stringify(item),item.id]);
+    });
+    return structuredClone(updated);
   }
 
   deleteRig(id: string): void {

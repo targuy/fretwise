@@ -26,6 +26,9 @@ export function reviewGeneration(trace:GenerationTrace,rig:Rig):GenerationReview
     blocks:trace.selection.blocks.map((block,index)=>{
       const decision=trace.selection.blockDecisions.find(item=>item.blockIndex===index);
       return {name:block.name,model:modelName(block.equipmentId,block.settings),resource:resourceName(block.resourceId),reason:decision?.reason??'',
+        ...(trace.selection.inheritedSettings?.some(item=>item.blockIndex===index)?{inheritedSettings:
+          trace.selection.inheritedSettings.find(item=>item.blockIndex===index)!.parameterKeys.map(key=>
+            trace.snapshots.catalogue.find(model=>model.id===block.equipmentId)?.parameters.find(parameter=>parameter.key===key)?.label??key)}:{}),
         alternatives:decision?.alternatives.length?decision.alternatives.map(item=>
           [modelName(item.equipmentId,item.settings),resourceName(item.resourceId),item.reason].filter(Boolean).join(' — ')):
           decision?.noAlternativeReason?[decision.noAlternativeReason]:[]};

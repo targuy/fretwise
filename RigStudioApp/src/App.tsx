@@ -12,11 +12,15 @@ import { headrushRigName, headrushPreviewName } from './headrush-name';
 import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
+import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
+import { ExportHistoryPanel } from './ExportHistoryPanel';
+import { editableRigIssues, equipmentInsertIssue, nativeBlockName, nativeResourceLocation, navigateHistory, recordEdit, valetonPresetName, visibleBlockParameters } from './adaptation-view';
+import type { EditHistory } from './adaptation-view';
 import { selectableTargets } from './settings-workflow';
 import { equipmentResourceKind, resourceIsAIEnabled, resourceRole, resourceUsableForBlock } from './resource-policy';
 import { bindingLocation, canConfirmBinding, deviceResources, EMPTY_RESOURCE_FILTERS, filterResources, RESOURCE_ROLE_LABELS, resourceMatchesQuery, resourceRoleIssue, rigMatchesQuery } from './resource-workflow';
 import type { ResourceFilters } from './resource-workflow';
-import type { GenerationReview } from './domain';
+import type { AdaptationVariant, GenerationReview } from './domain';
 import type { AppSettings, AICredentialStatus, Locale, Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
 
 type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings';
@@ -118,6 +122,11 @@ export default function App() {
   const [category, setCategory] = useState('Tous');
   const [catalogScope, setCatalogScope] = useState('references');
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogReplaceId, setCatalogReplaceId] = useState<string | undefined>();
+  const [showUnspecified, setShowUnspecified] = useState(false);
+  const [editHistory, setEditHistory] = useState<EditHistory>({past:[],future:[]});
+  const [exportHistoryKey, setExportHistoryKey] = useState(0);
+  const [variantFailures, setVariantFailures] = useState<{sourceRigId:string; target:Target; unavailable:{variant:AdaptationVariant;error:string}[]} | null>(null);
   const [idea, setIdea] = useState('');
   const [ideaKind, setIdeaKind] = useState<IdeaKind>('sound');
   const [designTarget, setDesignTarget] = useState<Target>('valeton');
@@ -133,7 +142,7 @@ export default function App() {
   const [deviceFormat, setDeviceFormat] = useState<'native' | 'transfer'>('native');
   const [sourceChoice, setSourceChoice] = useState('');
   const [toneSourceChoice, setToneSourceChoice] = useState('');
-  const [headrushPreview, setHeadrushPreview] = useState<(HeadRushPreview & { rig: Rig }) | null>(null);
+  const [headrushPreview, setHeadrushPreview] = useState<(HeadRushPreview & { rig: Rig; exportName: string }) | null>(null);
   const [headrushConfirmed, setHeadrushConfirmed] = useState(false);
   const [connectionDraft, setConnectionDraft] = useState<HeadRushConnection | null>(null);
   const [confirm, setConfirm] = useState<{ title: string; text: string; action: () => void; confirmLabel?: string } | null>(null);
@@ -161,6 +170,12 @@ export default function App() {
   const ownedDevices = data?.settings?.ownedDevices ?? ['headrush', 'valeton', 'tone3000'] as Target[];
   const rigTarget = inferDesignTarget(rig);
   const unownedRig = rigTarget !== 'reference' && !ownedDevices.includes(rigTarget);
+  const sourceRigId = rig.adaptation?.sourceRigId ?? rig.id;
+  const familyVariants = (data?.rigs ?? []).filter(value=>value.adaptation?.sourceRigId===sourceRigId && value.adaptation.target===designTarget);
+  const activeRigIssues = editableRigIssues(rig,equipment,data?.resources??[]);
+  const variantLabel = rig.adaptation?.variant ? t(locale,VARIANT_LABELS[rig.adaptation.variant]) : rigTarget==='reference' ? t(locale,'Conception générique') : t(locale,'Preset importé');
+  const nativeExportMismatch = deviceFormat==='native' && rigTarget!==target;
+  const hasInheritedValetonSettings=rigTarget==='valeton'&&rig.blocks.some(block=>equipment.find(item=>item.id===block.equipmentId)?.parameters.some(parameter=>!Object.hasOwn(block.settings,parameter.key)));
 
   useEffect(() => { void load(); }, []);
   useEffect(() => { document.documentElement.lang = locale; document.title = `RigStudio — ${t(locale, 'Atelier de sons')}`; }, [locale]);
@@ -169,7 +184,7 @@ export default function App() {
       ? { ...value, name: t(locale, 'Nouveau rig') } : value);
   }, [locale]);
   useEffect(() => { if (ownedDevices.length && !ownedDevices.includes(designTarget)) setDesignTarget(ownedDevices[0]); }, [data?.settings?.ownedDevices]);
-  useEffect(() => { setBlockResourceQuery(''); }, [activeBlock]);
+  useEffect(() => { setBlockResourceQuery(''); setShowUnspecified(false); }, [activeBlock]);
   useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources, connectionDraft, data?.headrushConnection]);
   useEffect(() => {
     if (!dirty && !resourceDirty && !connectionDirty && !settingsDirty) return;
@@ -213,8 +228,20 @@ export default function App() {
   }
   function updateRig(patch: Partial<Rig>) {
     if (Object.hasOwn(patch, 'name')) automaticTitleRigId.current = null;
+    setEditHistory(previous=>recordEdit(previous,rig));
     setRig(previous => ({ ...previous, ...patch })); setDirty(true);
     if (patch.blocks) { const inferred = inferDesignTarget({ ...rig, ...patch }); if (inferred !== 'reference') setDesignTarget(inferred); }
+  }
+  function travelHistory(direction:'undo'|'redo') {
+    const result=navigateHistory(editHistory,rig,direction);
+    if(!result)return;
+    setRig(result.rig);setEditHistory(result.history);setDirty(true);invalidateHeadRushPreview();
+    if(!result.rig.blocks.some(block=>block.id===activeBlock))setActiveBlock(result.rig.blocks[0]?.id??null);
+  }
+  function openCatalog(replaceId?:string) {
+    setCatalogReplaceId(replaceId);setCategory('Tous');setGearQuery('');
+    setCatalogScope(rigTarget==='valeton'?'native':rigTarget==='reference'?'references':rigTarget);
+    setCatalogOpen(true);
   }
   function invalidateHeadRushPreview() { setHeadrushPreview(null); setHeadrushConfirmed(false); }
   function updateConnection(patch: Partial<Pick<HeadRushConnection, 'host' | 'allowWrite'>>) {
@@ -259,9 +286,9 @@ export default function App() {
     invalidateHeadRushPreview();
     if (!ownedDevices.includes('headrush')) { setError('Sélectionnez HeadRush dans Paramètres pour préparer un envoi.'); return; }
     if (connectionDirty) { setError('Enregistrez ou annulez les modifications de connexion avant de préparer un envoi.'); return; }
-    const submittedRig = { ...structuredClone(rig), name: targetName.trim() };
-    void run('Préparation de l’envoi au Core', () => client.previewHeadrush(submittedRig), preview => {
-      setHeadrushPreview({ ...preview, rig: submittedRig });
+    const submittedRig = structuredClone(rig),exportName=targetName.trim();
+    void run('Préparation de l’envoi au Core', () => client.previewHeadrush(submittedRig,exportName), preview => {
+      setHeadrushPreview({ ...preview, rig: submittedRig,exportName });
       setNotice('Aperçu prêt. Vérifiez les détails avant d’autoriser la création sur le Core.');
     });
   }
@@ -275,30 +302,43 @@ export default function App() {
     }
     const preview = headrushPreview;
     invalidateHeadRushPreview();
-    void run('Création du rig sur le HeadRush Core', () => client.applyHeadrush(preview.rig, preview.previewId), result => {
+    void run('Création du rig sur le HeadRush Core', () => client.applyHeadrush(preview.rig, preview.previewId,preview.exportName), result => {
       if (result.ok !== true) {
         setError(`Résultat HeadRush non confirmé. Vérifiez l’appareil avant une nouvelle tentative. ${result.message ?? ''} ${(result.notes ?? []).join(' ')}`);
         return;
       }
       setNotice(t(locale, 'HeadRush : {p0} · {p1} · {p2} paramètres vérifiés · enregistrement {p3}. {p4}', {
-        p0: result.rigName ?? preview.rig.name, p1: translateMessage(locale, headrushOperation({ mode: result.mode }) || 'opération terminée'),
+        p0: result.rigName ?? preview.exportName, p1: translateMessage(locale, headrushOperation({ mode: result.mode }) || 'opération terminée'),
         p2: result.verified ?? 0, p3: t(locale, result.saved ? 'confirmé' : 'non effectué'), p4: (result.notes ?? []).map(note => translateMessage(locale, note)).join(' '),
       }));
+      setExportHistoryKey(value=>value+1);
     });
   }
   function updateBlock(id: string, patch: Partial<Block>) { updateRig({ blocks: rig.blocks.map(block => block.id === id ? { ...block, ...patch } : block) }); }
+  function chooseBlockResource(block:Block,resourceId:string) {
+    const resource=data?.resources.find(item=>item.id===resourceId);
+    const binding=resource?.bindings.find(item=>item.target==='valeton'&&item.confirmed);
+    if(block.equipmentId.startsWith('valeton:')&&resource&&binding?.slot!==undefined){
+      const module=resource.kind==='nam'?3:6,uid=(resource.kind==='nam'?0x10000000:0x0a100000)+binding.slot-1;
+      const model=equipment.find(item=>item.id===`valeton:${module}:${uid}`);
+      if(!model||!isValetonUsableEquipment(model)){setError('Choisissez un modèle GP-150 qualifié.');return;}
+      const draft={...rig,blocks:rig.blocks.map(value=>value.id===block.id?{...value,resourceId,equipmentId:model.id}:value)};
+      void run('Lecture des réglages du preset donneur',()=>client.resolveValetonSettings(draft),value=>updateRig(value));
+    }else updateBlock(block.id,{resourceId:resourceId||undefined});
+  }
   function loadRig(value: Rig, unsaved = false, automaticTitle = false) {
     automaticTitleRigId.current = automaticTitle ? value.id : null;
     setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
     setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
     const inferred = inferDesignTarget(value); if (inferred !== 'reference') setDesignTarget(inferred);
     setSourceChoice(''); setToneSourceChoice('');
+    setEditHistory({past:[],future:[]});setShowUnspecified(false);setCatalogReplaceId(undefined);invalidateHeadRushPreview();
   }
   function openExport(destination?: Target) {
     const inferred = inferDesignTarget(rig);
     const chosen = destination ?? (inferred === 'reference' ? target : inferred);
     setTarget(chosen); setExportOpen(true);
-    setTargetName(chosen === 'tone3000' ? t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) }) : chosen === 'headrush' ? headrushRigName(rig.name) : rig.name);
+    setTargetName(chosen === 'tone3000' ? t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) }) : chosen === 'headrush' ? headrushRigName(rig.name,rig.adaptation?.variant) : valetonPresetName(rig.name,rig.adaptation?.variant));
     setTargetSlot('');
   }
   function showAdaptation(destination: Target) {
@@ -310,8 +350,26 @@ export default function App() {
     else action();
   }
   function addEquipment(item: Equipment) {
+    const issue=equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[]);
+    if(issue){setError(issue);return;}
     if (item.id.startsWith('valeton:') && !isValetonUsableEquipment(item)) { setError('Cet emplacement GP-150 ne contient pas de modèle utilisable. Choisissez un effet ou un ampli qualifié.'); return; }
-    const block = makeBlock(item); updateRig({ blocks: [...rig.blocks, block] }); setActiveBlock(block.id); setCatalogOpen(false); setView('rigs');
+    const block = makeBlock(item);
+    const old=rig.blocks.find(value=>value.id===catalogReplaceId);
+    if(old){block.id=old.id;block.enabled=old.enabled;}
+    if(item.id.startsWith('valeton:')){
+      block.settings={};
+      const draft={...rig,blocks:old?rig.blocks.map(value=>value.id===old.id?block:value):[...rig.blocks,block]};
+      if(equipmentResourceKind(item)){updateRig(draft);setActiveBlock(block.id);setCatalogOpen(false);setCatalogReplaceId(undefined);setView('rigs');return;}
+      void run('Lecture des réglages du preset donneur',()=>client.resolveValetonSettings(draft),value=>{updateRig(value);setActiveBlock(block.id);setCatalogOpen(false);setCatalogReplaceId(undefined);setView('rigs');});
+      return;
+    }
+    updateRig({ blocks: old ? rig.blocks.map(value=>value.id===old.id?block:value) : [...rig.blocks, block] }); setActiveBlock(block.id); setCatalogOpen(false);setCatalogReplaceId(undefined); setView('rigs');
+  }
+  function replaceValetonModel(block:Block,replacement:Equipment) {
+    const issue=equipmentInsertIssue(rig,replacement,block.id,data?.resources??[]);if(issue){setError(issue);return;}
+    const draft={...rig,blocks:rig.blocks.map(value=>value.id===block.id?{...value,equipmentId:replacement.id,name:replacement.name,settings:{},resourceId:undefined}:value)};
+    if(equipmentResourceKind(replacement)){updateRig(draft);return;}
+    void run('Lecture des réglages du preset donneur',()=>client.resolveValetonSettings(draft),value=>updateRig(value));
   }
   function moveBlock(id: string, delta: number) {
     const blocks = [...rig.blocks]; const index = blocks.findIndex(block => block.id === id); const next = index + delta;
@@ -355,7 +413,7 @@ export default function App() {
       return client.attachValetonSource(rig, selection?.startsWith('donor:') ? selection.slice(6) : undefined);
     }, value => {
       if (!value) return;
-      setRig(value); setDirty(true); setSourceChoice(''); setDesignTarget('valeton');
+      updateRig(value); setSourceChoice(''); setDesignTarget('valeton');
       setNotice('PRST source associé. La chaîne et ses réglages sont conservés. Enregistrez le rig pour conserver cette association.');
     });
   }
@@ -381,7 +439,7 @@ export default function App() {
       return client.attachToneSource(rig);
     }, value => {
       if (!value) return;
-      setRig(value); setDirty(true); setToneSourceChoice(''); setDesignTarget('tone3000');
+      updateRig(value); setToneSourceChoice(''); setDesignTarget('tone3000');
       if (target === 'tone3000' && targetName === rig.name) setTargetName(t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) }));
       setNotice('Source .t3kpreset associée. Votre conception est conservée ; adaptez une copie à la chaîne de cette source.');
     });
@@ -444,17 +502,30 @@ export default function App() {
     if (destination === 'tone3000' && !rig.toneNative) { setError('Associez d’abord un .t3kpreset source au rig.'); return; }
     invalidateHeadRushPreview();
     void run(`Adaptation d’une copie pour ${TARGET_LABELS[destination]}`, async () => {
-      const original = await persistCurrentRig();
-      const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${idea || original.description || original.name}`;
-      const adapted = await client.generate(description, original.kind, adaptationDraft(original, destination), destination);
-      return client.saveRig(adapted);
-    }, value => {
-      setData(previous => previous ? { ...previous, rigs: [value, ...previous.rigs.filter(item => item.id !== value.id)] } : previous);
-      loadRig(value); setTarget(destination); setTargetName(destination === 'headrush' ? headrushRigName(value.name) : value.name); setTargetSlot(''); setExportOpen(false);
-      setNotice(`Copie adaptée pour ${TARGET_LABELS[destination]} enregistrée. La conception d’origine reste dans la bibliothèque. Vérifiez ses réglages, puis créez le fichier d’export à l’étape 3.`);
+      const saved = await persistCurrentRig();
+      const original = saved.adaptation ? data?.rigs.find(value=>value.id===saved.adaptation!.sourceRigId) : saved;
+      if(!original)throw new Error('Conception d’origine introuvable dans la bibliothèque.');
+      const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${original.description || original.name}`;
+      const result=await client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination);
+      return {...result,sourceRigId:original.id};
+    }, result => {
+      setVariantFailures({sourceRigId:result.sourceRigId,target:destination,unavailable:result.unavailable});
+      setData(previous => previous ? { ...previous, rigs: [...result.rigs, ...previous.rigs.filter(item => !result.rigs.some(value=>value.id===item.id))] } : previous);
+      const selected=result.rigs.find(value=>value.adaptation?.variant==='nam')??result.rigs[0];
+      if(selected){loadRig(selected);setTarget(destination);setTargetName(destination==='headrush'?headrushRigName(selected.name,selected.adaptation?.variant):selected.name);setTargetSlot('');setExportOpen(false);setNotice('Les variantes sont enregistrées séparément. Ouvrez une carte pour modifier la chaîne et ses réglages.');requestAnimationFrame(()=>document.getElementById('rig-adaptation')?.scrollIntoView({behavior:'smooth',block:'start'}));}
+      else setError('Aucune variante utilisable. Consultez les explications sous chaque version.');
     });
   }
-  function duplicate() { const value = { ...structuredClone(rig), id: crypto.randomUUID(), name: t(locale, "{p0} — copie", { p0: rig.name }), revision: 0, createdAt: new Date().toISOString() }; guard(() => loadRig(value, true)); }
+  function preferVariant(value:Rig) {
+    void run('Enregistrement de la version préférée',async()=>{
+      if(dirty)await persistCurrentRig();
+      return client.setPreferredRig(value.id);
+    },family=>{
+      setData(previous=>previous?{...previous,rigs:[...family,...previous.rigs.filter(item=>!family.some(value=>value.id===item.id))]}:previous);
+      const current=family.find(value=>value.id===rig.id);if(current){setRig(current);setDirty(false);}
+    });
+  }
+  function duplicate() { const value = { ...structuredClone(rig), id: crypto.randomUUID(), name: t(locale, "{p0} — copie", { p0: rig.name }), revision: 0, createdAt: new Date().toISOString(),...(rig.adaptation?{adaptation:{...rig.adaptation,preferred:false}}:{}) }; guard(() => loadRig(value, true)); }
   function deleteRig(value: Rig) {
     setConfirm({ title: 'Supprimer ce rig ?', text: `« ${value.name} » sera retiré de la bibliothèque.`, action: () => void run('Suppression', () => client.deleteRig(value.id), () => {
       setData(previous => previous ? { ...previous, rigs: previous.rigs.filter(item => item.id !== value.id) } : previous);
@@ -515,7 +586,7 @@ export default function App() {
       <p className="muted small-text">{t(locale, "Dessins schématiques originaux. Références musicales : une équivalence avec un modèle d’appareil doit être vérifiée.")}</p>
       <div className="gear-grid">{filteredGear.map(item => <article className="gear-card" key={item.id}>
         <div className="gear-visual" style={{ '--gear-color': gearColor(item) } as React.CSSProperties}><PedalArt equipment={item}/><span>{t(locale, item.category)}</span></div>
-        <div className="gear-info"><span className="eyebrow">{item.manufacturer}</span><h3>{item.name}</h3><p>{translateMessage(locale, item.description)}</p><button className="secondary" disabled={!!busy || toneFixedChain} onClick={() => item.id.startsWith('tone3000:') ? importTonePreset() : addEquipment(item)}><Icon name="plus" size={15}/>{item.id.startsWith('tone3000:') ? t(locale, "Importer un preset pour éditer") : t(locale, "Ajouter au rig")}</button></div>
+        <div className="gear-info"><span className="eyebrow">{item.manufacturer}</span><h3>{item.name}</h3><p>{translateMessage(locale, item.description)}</p><button className="secondary" title={equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])?t(locale,equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])!):undefined} disabled={!!busy || toneFixedChain || (!item.id.startsWith('tone3000:') && !!equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[]))} onClick={() => item.id.startsWith('tone3000:') ? importTonePreset() : addEquipment(item)}><Icon name="plus" size={15}/>{item.id.startsWith('tone3000:') ? t(locale, "Importer un preset pour éditer") : catalogReplaceId ? t(locale,'Remplacer le bloc') : t(locale, "Ajouter au rig")}</button>{equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])&&<small>{t(locale,equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])!)}</small>}</div>
       </article>)}</div>
       {!filteredGear.length && <div className="empty-state"><Icon name="search" size={30}/><h3>{t(locale, "Aucune référence trouvée")}</h3><p>{t(locale, "Essayez une autre marque ou catégorie.")}</p></div>}
     </div>;
@@ -546,31 +617,37 @@ export default function App() {
     <main className="main">
       <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Appareils'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
+      {view==='rigs'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
       {(error || notice || busy) && <div className={`notification ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{busy ? <><span className="spinner"/>{translateMessage(locale, busy)}…</> : <><Icon name={error ? 'close' : 'check'} size={17}/><span>{translateMessage(locale, error || notice)}</span><button className="icon-button" aria-label={t(locale, "Fermer le message")} onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></>}</div>}
       {view === 'rigs' && <div className="editor-page">
         {unownedRig && <p className="info-panel">{t(locale, 'Ce rig utilise un appareil non sélectionné dans Paramètres. Il reste consultable et modifiable ; activez cet appareil pour adapter ou exporter vers lui.')}</p>}
         <label className="mobile-library field">{t(locale, "Ouvrir un rig enregistré")}<select value={data.rigs.some(value => value.id === rig.id) ? rig.id : ''} onChange={event => { const value = data.rigs.find(item => item.id === event.target.value); if (value) guard(() => loadRig(value)); }}><option value="">{t(locale, "Sélectionner dans la bibliothèque…")}</option>{data.rigs.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
         <div className="page-heading"><div><span className="eyebrow">{t(locale, "UNE CONCEPTION, PLUSIEURS VERSIONS POUR JOUER")}</span><h1>{t(locale, "Façonnez votre son")}<span className="accent">.</span></h1><p>{t(locale, "Concevez librement. Adaptez une copie. Choisissez le fichier à créer.")}</p></div><button className="secondary" onClick={importRig} disabled={!!busy}><Icon name="download"/>{t(locale, "Importer un rig / preset")}</button></div>
-        <nav className="workflow-path" aria-label={t(locale, "Étapes de création")}><a href="#rig-conception"><b>1</b><span>{t(locale, "Concevoir")}<small>{t(locale, "Son et équipements réels")}</small></span></a><a href="#rig-adaptation"><b>2</b><span>{t(locale, "Adapter")}<small>{t(locale, "Une copie par appareil")}</small></span></a><a href="#rig-export"><b>3</b><span>{t(locale, "Exporter")}<small>{t(locale, "Nom, format et emplacement")}</small></span></a></nav>
+        <nav className="workflow-path" aria-label={t(locale, "Étapes de création")}><a href="#rig-conception"><b>1</b><span>{t(locale, "Concevoir")}<small>{t(locale, "Son et équipements réels")}</small></span></a><a href="#rig-adaptation"><b>2</b><span>{t(locale, "Adapter")}<small>{t(locale, "Deux variantes éditables par appareil")}</small></span></a><a href="#rig-export"><b>3</b><span>{t(locale, "Exporter")}<small>{t(locale, "Nom, format et emplacement")}</small></span></a></nav>
         <section id="rig-conception" className="idea-panel" aria-label={t(locale, "Conception générique par intelligence artificielle")}><div className="idea-heading"><span className="spark-box"><Icon name="spark"/></span><div><h2>{t(locale, "1. Concevoir le son")}</h2><p>{t(locale, "Équipements du monde réel, chaîne d’effets et réglages. Aucun appareil imposé.")}</p></div><span className="small-tag">{t(locale, "CONCEPTION GÉNÉRIQUE")}</span></div>
           <div className="idea-controls"><div className="segmented" aria-label={t(locale, "Type de demande")}>{([['sound', t(locale, 'Un son')], ['genre', t(locale, 'Un genre')], ['song', t(locale, 'Une chanson')]] as const).map(([kind, label]) => <button key={kind} className={ideaKind === kind ? 'active' : ''} onClick={() => setIdeaKind(kind)}>{t(locale, label)}</button>)}</div></div>
           <label className="sr-only" htmlFor="sound-description">{t(locale, "Description du son à créer")}</label><textarea id="sound-description" value={idea} onChange={event => setIdea(event.target.value)} placeholder={ideaKind === 'song' ? t(locale, "Titre et artiste, partie du morceau, guitare utilisée…") : ideaKind === 'genre' ? t(locale, "Un blues texan expressif, un post-rock aérien, un funk sec…") : t(locale, "Un son clair chaud et ample, un léger chorus, des répétitions discrètes. Guitare avec simples bobinages…")} rows={3}/>
           <div className="idea-footer"><span><span className="tiny-dot"/>{inferDesignTarget(rig) !== 'reference' || rig.adaptation ? t(locale, "La version appareil ouverte sera conservée ; une nouvelle conception sera créée.") : rig.blocks.length ? t(locale, "Affiner la conception générique ouverte") : t(locale, "L’IA propose une conception musicale indépendante des appareils")}</span><button className="primary" onClick={generate} disabled={!!busy || !data.ai.configured || !idea.trim()}><Icon name="spark"/>{t(locale, "Concevoir le son")}<Icon name="arrow" size={16}/></button></div>
           {!data.ai.configured && <p className="small-text muted">{t(locale, "La génération utilise la configuration IA locale du Studio lorsqu’elle est disponible.")}</p>}
         </section>
-        <section className="rig-workbench" aria-label={t(locale, "Éditeur de rig")}><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">{t(locale, "Nom du rig")}</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? t(locale, "Modifications non enregistrées") : rig.revision ? t(locale, "Enregistré · r{p0}", { p0: rig.revision }) : t(locale, "Brouillon")}</span></div><div className="toolbar"><button className="icon-button" title={t(locale, "Dupliquer le rig")} aria-label={t(locale, "Dupliquer le rig")} onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Exporter")}</button><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>{t(locale, "Enregistrer")}</button></div></div>
+        <section id="rig-workbench" className="rig-workbench" aria-label={t(locale, "Éditeur de rig")}><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">{t(locale, "Nom du rig")}</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? t(locale, "Modifications non enregistrées") : rig.revision ? t(locale, "Enregistré · r{p0}", { p0: rig.revision }) : t(locale, "Brouillon")}</span></div><div className="toolbar"><button className="icon-button" title={t(locale,'Annuler la modification')} aria-label={t(locale,'Annuler la modification')} disabled={!editHistory.past.length||!!busy} onClick={()=>travelHistory('undo')}>↶</button><button className="icon-button" title={t(locale,'Rétablir la modification')} aria-label={t(locale,'Rétablir la modification')} disabled={!editHistory.future.length||!!busy} onClick={()=>travelHistory('redo')}>↷</button><button className="icon-button" title={t(locale, "Dupliquer le rig")} aria-label={t(locale, "Dupliquer le rig")} onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Exporter")}</button><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>{t(locale, "Enregistrer")}</button></div></div>
+          <div className="current-version-banner"><Icon name={rigTarget==='reference'?'music':'device'}/><strong>{t(locale,'Version affichée : {p0}',{p0:rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`})}</strong>{rig.adaptation?.preferred && <span className="preferred-badge">★ {t(locale,'Préférée')}</span>}</div>
           <div className="chain-heading"><span className="eyebrow">{rig.adaptation ? t(locale, "VERSION {p0}", { p0: t(locale, TARGET_LABELS[rig.adaptation.target]).toLocaleUpperCase(locale) }) : inferDesignTarget(rig) === 'reference' ? t(locale, "CONCEPTION GÉNÉRIQUE") : t(locale, "PRESET IMPORTÉ")}{' '}{t(locale, "· CHAÎNE DU SIGNAL")}</span><span>{rig.blocks.length}{' '}{t(locale, "blocs ·")}{' '}{rig.blocks.filter(block => block.enabled).length}{' '}{t(locale, "actifs")}</span></div>
           {rig.adaptation && <div className="adaptation-origin"><Icon name="copy" size={16}/><span>{t(locale, "Adaptation de")}{' '}<strong>{rig.adaptation.sourceName}</strong>{' '}{t(locale, "· version")}{' '}{rig.adaptation.sourceRevision}{t(locale, ". La conception d’origine est conservée.")}</span>{data.rigs.some(value => value.id === rig.adaptation!.sourceRigId) && <button className="text-button" onClick={() => { const original = data.rigs.find(value => value.id === rig.adaptation!.sourceRigId); if (original) guard(() => loadRig(original)); }}>{t(locale, "Ouvrir l’original")}<Icon name="arrow" size={14}/></button>}</div>}
-          <div className="signal-chain"><span className="signal-end"><span className="jack-dot"/>{t(locale, "IN")}</span>{rig.blocks.map((block, index) => { const gear = equipment.find(item => item.id === block.equipmentId); return <div className="chain-piece" key={block.id}><button className={`block-card ${activeBlock === block.id ? 'selected' : ''} ${block.enabled ? '' : 'bypassed'}`} onClick={() => setActiveBlock(block.id)} style={{ '--gear-color': gearColor(gear) } as React.CSSProperties}><div className="block-top"><span>{String(index + 1).padStart(2, '0')}</span><span className={`led ${block.enabled ? 'on' : ''}`}/></div><PedalArt equipment={gear} small/><strong>{block.name}</strong><small>{t(locale, gear?.category ?? "Modèle importé")}</small></button><span className="connector"/></div>; })}<button className="add-block" disabled={toneFixedChain} onClick={() => setCatalogOpen(true)}><Icon name="plus" size={26}/><span>{t(locale, "Ajouter un effet")}</span></button><span className="signal-end">{t(locale, "OUT")}<span className="jack-dot"/></span></div>
+          <div className="signal-chain"><span className="signal-end"><span className="jack-dot"/>{t(locale, "IN")}</span>{rig.blocks.map((block, index) => { const gear = equipment.find(item => item.id === block.equipmentId),resource=data.resources.find(item=>item.id===block.resourceId); return <div className="chain-piece" key={block.id}><button className={`block-card ${activeBlock === block.id ? 'selected' : ''} ${block.enabled ? '' : 'bypassed'}`} onClick={() => setActiveBlock(block.id)} style={{ '--gear-color': gearColor(gear) } as React.CSSProperties}><div className="block-top"><span>{String(index + 1).padStart(2, '0')}</span><span className={`led ${block.enabled ? 'on' : ''}`}/></div><PedalArt equipment={gear?{...gear,name:nativeBlockName(block,gear)}:gear} small/><strong title={nativeBlockName(block,gear)}>{nativeBlockName(block,gear)}</strong>{block.name!==nativeBlockName(block,gear)&&<small>{block.name}</small>}<small>{t(locale, gear?.category ?? "Modèle importé")}</small>{resource&&<span className="block-capture"><b>{resource.name}</b><small>{t(locale,RESOURCE_ROLE_LABELS[resourceRole(resource)])}</small><code>{nativeResourceLocation(resource,rigTarget)}</code></span>}</button><span className="connector"/></div>; })}<button className="add-block" disabled={toneFixedChain || (rigTarget==='headrush'&&rig.blocks.length>=14) || (rigTarget==='valeton'&&rig.blocks.length>=12)} onClick={() => openCatalog()}><Icon name="plus" size={26}/><span>{t(locale, "Ajouter un effet")}</span></button><span className="signal-end">{t(locale, "OUT")}<span className="jack-dot"/></span></div>
+          {!!activeRigIssues.length && <ul className="info-panel variant-issues" role="status">{activeRigIssues.map(issue=><li key={issue}>{t(locale,issue)}</li>)}</ul>}
+          {hasInheritedValetonSettings&&<div className="info-panel"><p>{t(locale,'Les valeurs récupérées proviennent des sources PRST et sont ajoutées à cette version éditable.')}</p><button className="secondary" disabled={!!busy} onClick={()=>void run('Lecture des réglages du preset donneur',()=>client.resolveValetonSettings(rig),value=>updateRig(value))}><Icon name="sliders"/>{t(locale,'Afficher les réglages hérités')}</button></div>}
           {rig.generationTrace && <div className="info-panel toolbar"><span>{rig.generationTrace.provider} · {rig.generationTrace.model} · {new Date(rig.generationTrace.createdAt).toLocaleString(locale)}</span><button className="text-button" disabled={!!busy} onClick={() => void run('Lecture des choix IA',()=>client.generationReview(rig),setGenerationReview)}><Icon name="search"/>{t(locale, "Consulter les choix IA")}</button><button className="text-button" disabled={!!busy} onClick={() => void run('Export de la trace IA',()=>client.exportGenerationTrace(rig),result=>{if(result)setNotice(result.path);})}><Icon name="download"/>{t(locale, "Exporter la trace complète")}</button></div>}
+          {dirty&&rig.generationTrace&&<p className="info-panel">{t(locale,'Modifications locales : la trace IA décrit la proposition initiale.')}</p>}
           {toneFixedChain && <p className="info-panel">{t(locale, "TONE3000 : chaîne et captures du preset source conservées. Réglages disponibles et bypass éditables ; créez une nouvelle source dans le plugin pour changer les blocs ou le routage.")}</p>}
           {!rig.blocks.length && <div className="chain-hint">{t(locale, "Votre chaîne commence ici. Ajoutez un équipement ou laissez l’IA proposer un rig.")}</div>}
           <div className="workbench-detail"><section className="block-settings">{selectedBlock ? <>
             <div className="section-heading"><div><span className="eyebrow">{selectedEquipment?.manufacturer ?? t(locale, "PARAMÈTRES IMPORTÉS")}</span><h2>{selectedBlock.name}</h2></div><div className="toolbar"><label className="toggle-label"><input type="checkbox" checked={selectedBlock.enabled} disabled={selectedBlock.equipmentId === 'tone3000:master' || (!selectedBlock.enabled && selectedBlock.equipmentId.startsWith('valeton:') && !isValetonUsableEquipment(selectedEquipment))} onChange={event => updateBlock(selectedBlock.id, { enabled: event.target.checked })}/><span className="toggle"/>{selectedBlock.enabled ? t(locale, "Actif") : t(locale, "Bypass")}</label><button className="icon-button" disabled={toneFixedChain || rig.blocks[0]?.id === selectedBlock.id} title={t(locale, "Déplacer avant")} aria-label={t(locale, "Déplacer avant")} onClick={() => moveBlock(selectedBlock.id, -1)}><Icon name="up"/></button><button className="icon-button" disabled={toneFixedChain || rig.blocks.at(-1)?.id === selectedBlock.id} title={t(locale, "Déplacer après")} aria-label={t(locale, "Déplacer après")} onClick={() => moveBlock(selectedBlock.id, 1)}><Icon name="down"/></button><button className="icon-button danger" disabled={toneFixedChain} title={t(locale, "Retirer le bloc")} aria-label={t(locale, "Retirer le bloc")} onClick={() => removeBlock(selectedBlock.id)}><Icon name="trash"/></button></div></div>
             <p className="muted small-text">{translateMessage(locale, selectedEquipment?.description ?? "Les paramètres natifs sont conservés avec le rig.")}</p>
+            <div className="native-identity"><span>{t(locale,'Modèle réellement utilisé')}</span><strong>{nativeBlockName(selectedBlock,selectedEquipment)}</strong>{currentBlockResource&&<><span>{currentBlockResource.name}</span><code>{nativeResourceLocation(currentBlockResource,rigTarget)}</code></>}<button className="secondary" disabled={toneFixedChain} title={toneFixedChain?t(locale,'La chaîne TONE3000 se modifie dans le preset source du plugin.'):undefined} onClick={()=>openCatalog(selectedBlock.id)}><Icon name="refresh" size={15}/>{t(locale,'Remplacer le bloc')}</button></div>
             {selectedBlock.equipmentId.startsWith('valeton:') && <label className="field resource-select">{t(locale, "Modèle natif de ce bloc")}<select value={selectedBlock.equipmentId} onChange={event => {
               const replacement = equipment.find(item => item.id === event.target.value);
-              if (replacement && isValetonUsableEquipment(replacement)) updateBlock(selectedBlock.id, { equipmentId: replacement.id, name: replacement.name, settings: makeBlock(replacement).settings, resourceId: undefined });
+              if (replacement && isValetonUsableEquipment(replacement)) replaceValetonModel(selectedBlock,replacement);
             }}>{!isValetonUsableEquipment(selectedEquipment) && <option value={selectedBlock.equipmentId} disabled>{selectedEquipment?.valetonModel?.kind.toLowerCase() === 'none' ? t(locale, "Emplacement vide (None)") : t(locale, "Modèle source non qualifié")}{' '}{t(locale, "· choisir un modèle")}</option>}{equipment.filter(item => item.id.startsWith(`valeton:${selectedBlock.equipmentId.split(':')[1]}:`) && isValetonUsableEquipment(item)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><small>{t(locale, "Le modèle choisi doit être présent dans le PRST source ou dans les presets de la banque.")}</small></label>}
             {selectedEquipment?.modelDescriptions && <section className="info-panel" aria-label={t(locale, "Modèle sonore sélectionné")}><strong>{t(locale, "Modèle sonore sélectionné")}</strong>{Object.entries(selectedEquipment.modelDescriptions).filter(([key])=>{
               const condition=selectedEquipment.parameters.find(parameter=>parameter.key===key)?.visibleWhen;
@@ -580,7 +657,8 @@ export default function App() {
               const info = descriptions[String(value)];
               return <div key={key}><b>{typeof value === 'string' ? value : t(locale, "Modèle obligatoire · choisir ci-dessous")}</b>{info && <p className="small-text">{info.description}{info.source && (info.source.startsWith('https://') ? <button className="text-button" onClick={() => void run('Ouverture de la source', () => client.openExternal(info.source!))}>{t(locale, "Source")}</button> : <small> · {info.source}</small>)}</p>}</div>;
             })}</section>}
-            <div className="parameter-grid">{(selectedEquipment?.parameters ?? Object.entries(selectedBlock.settings).map(([key, value]): Parameter => ({ key, label: key, default: value })))
+            {/^(headrush|valeton):/.test(selectedBlock.equipmentId) && <label className="checkbox-line parameter-display"><input type="checkbox" checked={showUnspecified} onChange={event=>setShowUnspecified(event.target.checked)}/>{t(locale,'Afficher les réglages non renseignés')}</label>}
+            <div className="parameter-grid">{visibleBlockParameters(selectedBlock,selectedEquipment,showUnspecified)
               .filter(parameter => !selectedBlock.equipmentId.startsWith('tone3000:') || Object.hasOwn(selectedBlock.settings, parameter.key))
               .filter(parameter => !parameter.visibleWhen || parameter.visibleWhen.values.includes(selectedBlock.settings[parameter.visibleWhen.key]))
               .sort((a,b) => Number(!!b.required) - Number(!!a.required)).map(parameter => {
@@ -594,7 +672,7 @@ export default function App() {
             {(blockResourceKind || selectedBlock.resourceId) && <section className="block-resource-picker" aria-label={t(locale, "Choix du fichier NAM ou IR")}>
               <label className="field resource-select">{toneFixedChain ? t(locale, "Capture du preset source") : t(locale, "Fichier {p0} compatible", { p0: blockResourceKind?.toUpperCase() ?? 'associé' })}
                 {!toneFixedChain && <input type="search" aria-label={t(locale, "Rechercher un fichier compatible")} value={blockResourceQuery} onChange={event => setBlockResourceQuery(event.target.value)} placeholder={t(locale, "Rechercher un nom, un rôle, un slot…")}/>}
-                <select disabled={toneFixedChain} value={selectedBlock.resourceId ?? ''} onChange={event => updateBlock(selectedBlock.id, { resourceId: event.target.value || undefined })}>
+                <select disabled={toneFixedChain} value={selectedBlock.resourceId ?? ''} onChange={event => chooseBlockResource(selectedBlock,event.target.value)}>
                   <option value="">{toneFixedChain ? t(locale, "Capture embarquée dans le preset source") : t(locale, "Aucune ressource externe")}</option>
                   {selectedBlock.resourceId && !visibleBlockResources.some(resource => resource.id === selectedBlock.resourceId) && <option value={selectedBlock.resourceId} disabled>{currentBlockResource?.name ?? t(locale, "Ressource absente")} · {compatibleBlockResources.some(resource => resource.id === selectedBlock.resourceId) ? t(locale, "hors filtre actuel") : t(locale, "affectation à vérifier")}</option>}
                   {visibleBlockResources.map(resource => <option key={resource.id} value={resource.id}>{resource.name} · {t(locale, RESOURCE_ROLE_LABELS[resourceRole(resource)])}{resourceIsAIEnabled(resource) ? '' : t(locale, " · choix manuel uniquement")}</option>)}
@@ -608,7 +686,8 @@ export default function App() {
           <aside className="rig-notes"><div className="section-heading"><h3>{t(locale, "Intentions & notes")}</h3><Icon name="music" size={17}/></div><label className="field">{t(locale, "Description")}<textarea rows={3} value={rig.description} onChange={event => updateRig({ description: event.target.value })} placeholder={t(locale, "Caractère, dynamique, guitare, contexte…")}/></label><label className="field">{t(locale, "Étiquettes")}<input value={rig.tags.join(', ')} onChange={event => updateRig({ tags: event.target.value.split(',').map(tag => tag.trim()) })} onBlur={() => updateRig({ tags: rig.tags.filter(Boolean) })} placeholder={t(locale, "Blues, lead, Stratocaster")}/></label><label className="field">{t(locale, "Notes de jeu & de réglage")}<textarea rows={4} value={rig.notes} onChange={event => updateRig({ notes: event.target.value })} placeholder={t(locale, "Attaque, volume guitare, points à vérifier à l’écoute…")}/></label>{rig.native && <p className="native-badge"><Icon name="device" size={15}/>{t(locale, "Source PRST GP-150 · slot")}{' '}{rig.native.slot}</p>}{rig.revision > 0 && <button className="text-button danger" disabled={!!busy} onClick={() => deleteRig(rig)}><Icon name="trash" size={14}/>{t(locale, "Supprimer de la bibliothèque")}</button>}</aside></div>
         </section>
         <section id="rig-adaptation" className="workflow-panel"><div className="section-heading"><div><span className="eyebrow">{t(locale, "UNE NOUVELLE VERSION, ORIGINAL CONSERVÉ")}</span><h2>{t(locale, "2. Adapter à votre équipement")}</h2></div><Icon name="device" size={24}/></div><p>{t(locale, "RigStudio enregistre la conception ouverte, puis crée une copie avec les modèles et réglages compatibles. Cette adaptation reste liée à son original dans la bibliothèque.")}</p>
-          <div className="adaptation-actions"><label className="field">{t(locale, "Équipement cible")}<select value={designTarget} disabled={!ownedDevices.length} onChange={event => setDesignTarget(event.target.value as Target)}>{ownedDevices.map(id => <option key={id} value={id}>{t(locale, TARGET_LABELS[id])}</option>)}</select></label><button className="primary" disabled={!!busy || !ownedDevices.includes(designTarget) || !data.ai.configured || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => adaptForDevice(designTarget)}><Icon name="spark"/>{t(locale, "Créer la copie")}{' '}{t(locale, TARGET_LABELS[designTarget])}</button></div>
+          <div className="adaptation-actions"><label className="field">{t(locale, "Équipement cible")}<select value={designTarget} disabled={!ownedDevices.length} onChange={event => setDesignTarget(event.target.value as Target)}>{ownedDevices.map(id => <option key={id} value={id}>{t(locale, TARGET_LABELS[id])}</option>)}</select></label><button className="primary" disabled={!!busy || !ownedDevices.includes(designTarget) || !data.ai.configured || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => adaptForDevice(designTarget)}><Icon name="spark"/>{t(locale, designTarget==='tone3000'?'Créer la version TONE3000':'Créer les deux variantes')}</button></div>
+          <AdaptationComparison locale={locale} target={designTarget} rigs={familyVariants} current={rig} equipment={equipment} resources={data.resources} unavailable={variantFailures?.sourceRigId===sourceRigId&&variantFailures.target===designTarget?variantFailures.unavailable:[]} busy={!!busy} onPreferred={preferVariant} onSelect={value=>guard(()=>{loadRig(value);requestAnimationFrame(()=>document.getElementById('rig-workbench')?.scrollIntoView({behavior:'smooth',block:'start'}));})}/>
           {!ownedDevices.length && <p className="info-panel">{t(locale, 'Sélectionnez vos appareils dans Paramètres pour créer une adaptation.')}</p>}
           {!rig.blocks.length && <p className="small-text muted">{t(locale, "Commencez par concevoir un son ou ajoutez des équipements à votre rig.")}</p>}
           {designTarget === 'valeton' && valetonReferencePanel()}{designTarget === 'tone3000' && toneSourceControls()}{designTarget === 'headrush' && <p className="small-text muted">{t(locale, "La création de la copie utilise le catalogue HeadRush. La connexion au Core et la confirmation d’envoi interviennent ensuite, séparément.")}</p>}
@@ -660,16 +739,18 @@ export default function App() {
         })}</div><p className="muted">{t(locale, "Une référence d’équipement décrit un son. Sa conversion nécessite un modèle et des paramètres compatibles avec la cible.")}</p></div>}
       <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} connection={connectionPanel}/></div>
     </main>
-    {catalogOpen && <Modal title={t(locale, "Ajouter un équipement")} wide onClose={() => setCatalogOpen(false)}>{GearBrowser({ modal: true })}</Modal>}
+    {catalogOpen && <Modal title={t(locale, catalogReplaceId?'Remplacer le bloc':'Ajouter un équipement')} wide onClose={() => {setCatalogOpen(false);setCatalogReplaceId(undefined);}}>{GearBrowser({ modal: true })}</Modal>}
     {exportOpen && <Modal title={t(locale, "3. Créer le fichier d’export")} onClose={() => { invalidateHeadRushPreview(); setExportOpen(false); }}>
       <div className="modal-body">
         <p className="muted">« {rig.name} » · {rig.blocks.length}{' '}{t(locale, "blocs. L’export utilise les réglages actuellement ouverts")}{dirty ? t(locale, ", même non enregistrés") : ''}.</p>
+        <RigExportSummary rig={rig} equipment={equipment} resources={data.resources} locale={locale}/>
+        <ExportHistoryPanel rig={rig} locale={locale} refreshKey={exportHistoryKey}/>
         <div className="export-options">
-          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export PDF', () => client.exportPdf(rig), result => { if (result) setNotice(`PDF exporté : ${result.path}`); }); }}><Icon name="download"/><span><strong>{t(locale, "Fiche PDF")}</strong><small>{t(locale, "Description, chaîne et tous les réglages")}</small></span><Icon name="arrow"/></button>
-          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export JSON', () => client.exportJson(rig), result => { if (result) setNotice(`Rig exporté : ${result.path}`); }); }}><Icon name="layers"/><span><strong>{t(locale, "RigStudio JSON")}</strong><small>{rig.toneNative ? t(locale, "Référence locale · captures exclues du JSON") : t(locale, "Fichier éditable et réimportable")}</small></span><Icon name="arrow"/></button>
+          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export PDF', () => client.exportPdf(rig), result => { if (result){setNotice(result.message??`PDF exporté : ${result.path}`);setExportHistoryKey(value=>value+1);} }); }}><Icon name="download"/><span><strong>{t(locale, "Fiche PDF")}</strong><small>{t(locale, "Description, chaîne et tous les réglages")}</small></span><Icon name="arrow"/></button>
+          <button className="export-choice" disabled={!!busy} onClick={() => { invalidateHeadRushPreview(); void run('Export JSON', () => client.exportJson(rig), result => { if (result){setNotice(result.message??`Rig exporté : ${result.path}`);setExportHistoryKey(value=>value+1);} }); }}><Icon name="layers"/><span><strong>{t(locale, "RigStudio JSON")}</strong><small>{rig.toneNative ? t(locale, "Référence locale · captures exclues du JSON") : t(locale, "Fichier éditable et réimportable")}</small></span><Icon name="arrow"/></button>
         </div>
         <div className="divider"/><h3>{t(locale, "Fichier pour un appareil")}</h3>
-        <label className="field">{t(locale, "Destination")}<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); setTargetSlot(''); if (event.target.value === 'headrush') setTargetName(headrushRigName(rig.name)); else if (target === 'headrush') setTargetName(event.target.value === 'tone3000' ? t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) }) : rig.name); else if (event.target.value === 'tone3000' && targetName === rig.name) setTargetName(t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) })); }}>{selectableTargets(ownedDevices, target).map(id => <option key={id} value={id} disabled={!ownedDevices.includes(id)}>{t(locale, TARGET_LABELS[id])}{!ownedDevices.includes(id) ? ` · ${t(locale, 'Non possédé')}` : ''}</option>)}</select></label>
+        <label className="field">{t(locale, "Destination")}<select value={target} onChange={event => { invalidateHeadRushPreview(); setTarget(event.target.value as Target); setTargetSlot(''); if(event.target.value==='valeton')setTargetName(valetonPresetName(rig.name,rig.adaptation?.variant)); else if (event.target.value === 'headrush') setTargetName(headrushRigName(rig.name,rig.adaptation?.variant)); else if (target === 'headrush') setTargetName(event.target.value === 'tone3000' ? t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) }) : rig.name); else if (event.target.value === 'tone3000' && targetName === rig.name) setTargetName(t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) })); }}>{selectableTargets(ownedDevices, target).map(id => <option key={id} value={id} disabled={!ownedDevices.includes(id)}>{t(locale, TARGET_LABELS[id])}{!ownedDevices.includes(id) ? ` · ${t(locale, 'Non possédé')}` : ''}</option>)}</select></label>
         {!ownedDevices.includes(target) && <p className="info-panel">{t(locale, 'Activez cet appareil dans Paramètres pour créer un fichier destiné à cet équipement. Les exports PDF et JSON restent disponibles.')}</p>}
         <label className="field">{t(locale, "Format de préparation")}<select value={deviceFormat} onChange={event => { invalidateHeadRushPreview(); setDeviceFormat(event.target.value as 'native' | 'transfer'); }}><option value="native">{target === 'tone3000' ? t(locale, "Preset TONE3000 (.t3kpreset)") : t(locale, "Fichier natif — modèles compatibles requis")}</option><option value="transfer">{target === 'tone3000' ? t(locale, "Fiche PDF de réglages") : t(locale, "Fiche de transfert manuel — tous les rigs")}</option></select></label>
         <label className="field">{t(locale, "Nom du rig exporté")}<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={valetonNativeExport ? 8 : 120}/>{valetonNativeExport && <small>{t(locale, "1 à 8 caractères sans accent. Le nom du rig dans la bibliothèque reste inchangé.")}</small>}{target === 'headrush' && <small>{t(locale, "Nom sur le Core :")}{' '}<strong>{headrushRigName(targetName)}</strong>{' '}{t(locale, "· 32 caractères maximum, préfixe #RS inclus. Le titre de la bibliothèque reste inchangé.")}</small>}</label>
@@ -678,10 +759,13 @@ export default function App() {
         {toneNativeExport && <>{toneIssue && <div className="source-required"><p>{translateMessage(locale, toneIssue)}</p><button className="secondary full-width" disabled={!!busy} onClick={() => showAdaptation('tone3000')}><Icon name="arrow" size={15}/>{t(locale, "Étape 2 · adapter à TONE3000")}</button></div>}<p className="small-text muted">{t(locale, "Export sous un nouveau nom, sans écraser un preset existant. Le fichier créé contient les captures de la source.")}</p></>}
         {target === 'tone3000' && deviceFormat === 'transfer' && <p className="info-panel">{t(locale, "La fiche PDF décrit les réglages à reporter dans le plugin ; ce document ne s’importe pas comme preset.")}</p>}
         <p className="info-panel">{translateMessage(locale, data.capabilities.find(item => item.id === target)?.detail ?? "Un fichier natif est produit lorsque la conversion est établie. Sinon, une fiche de transfert explicite les réglages à reporter.")}</p>
-        <button className="primary full-width" disabled={!!busy || !ownedDevices.includes(target) || !targetName.trim() || (toneNativeExport && !!toneIssue) || (valetonNativeExport && (!!valetonIssue || !validValetonName || selectedPresetSlot === undefined))} onClick={() => {
+        {nativeExportMismatch&&<p className="source-required">{t(locale,'Adaptez ce rig à l’appareil choisi avant son export natif.')} <button className="text-button" onClick={()=>showAdaptation(target)}>{t(locale,'2. Adapter à votre équipement')}</button></p>}
+        {deviceFormat==='native'&&activeRigIssues.length>0&&<ul className="error-panel">{activeRigIssues.map(issue=><li key={issue}>{t(locale,issue)}</li>)}</ul>}
+        <p className="export-destination">{t(locale,'Destination {p0} · nom {p1}',{p0:TARGET_LABELS[target],p1:target==='headrush'?headrushRigName(targetName):targetName})}{valetonNativeExport&&selectedPresetSlot!==undefined&&<> · {t(locale,'Slot de preset GP-150 (0 à 199) · obligatoire')} : {selectedPresetSlot}</>}</p>
+        <button className="primary full-width" disabled={!!busy || !ownedDevices.includes(target) || !targetName.trim() || nativeExportMismatch || (deviceFormat==='native'&&activeRigIssues.length>0) || (toneNativeExport && !!toneIssue) || (valetonNativeExport && (!!valetonIssue || !validValetonName || selectedPresetSlot === undefined))} onClick={() => {
           invalidateHeadRushPreview();
           if (valetonNativeExport && selectedPresetSlot === undefined) { setError('Choisissez explicitement un slot de preset entre 0 et 199.'); return; }
-          void run('Création du fichier d’export', () => client.exportDevice({ ...rig, name: targetName.trim() }, target, { format: deviceFormat, name: targetName.trim(), ...(valetonNativeExport ? { slot: selectedPresetSlot } : {}) }), result => setNotice(`${translateMessage(locale, result.message)}${result.path ? ` · ${result.path}` : ''}`));
+          void run('Création du fichier d’export', () => client.exportDevice(rig, target, { format: deviceFormat, name: targetName.trim(), ...(valetonNativeExport ? { slot: selectedPresetSlot } : {}) }), result => {setNotice(`${translateMessage(locale, result.message)}${result.path ? ` · ${result.path}` : ''}`);setExportHistoryKey(value=>value+1);});
         }}><Icon name="download"/>{toneNativeExport ? t(locale, "Créer le fichier .t3kpreset") : valetonNativeExport ? t(locale, "Créer le fichier .prst") : target === 'tone3000' ? t(locale, "Exporter la fiche PDF") : t(locale, "Créer le fichier")}</button>
         <p className="small-text muted">{toneNativeExport ? t(locale, "Placez le fichier directement dans le dossier Presets de TONE3000, puis rouvrez le plugin : Your Presets. Windows : %APPDATA%\\TONE3000\\Presets. Dans le plugin : Settings → Plugin Settings → Presets → Open presets folder. La session ouverte reste intacte.") : t(locale, "Cette préparation de fichier ne transfère rien vers l’appareil. Les ressources NAM / IR doivent être installées et leurs emplacements déclarés.")}</p>
         {target === 'headrush' && ownedDevices.includes('headrush') && <section className="headrush-live">
@@ -690,13 +774,13 @@ export default function App() {
           <p className="small-text muted">{t(locale, "Connexion directe :")}{' '}{data.headrushConnection?.host || t(locale, "adresse à configurer")} · {data.headrushConnection?.allowWrite ? t(locale, "écriture autorisée après confirmation") : t(locale, "lecture seule")}</p>
           {(!data.headrushConnection?.allowWrite || connectionDirty) && <div className="connection-required"><p>{connectionDirty ? t(locale, "Les modifications de connexion doivent être enregistrées avant un nouvel aperçu.") : t(locale, "Activez l’autorisation d’écriture dans Paramètres pour envoyer ce rig au Core.")}</p><button className="text-button" onClick={() => { invalidateHeadRushPreview(); setExportOpen(false); setView('settings'); }}>{t(locale, "Configurer la connexion")}<Icon name="arrow" size={14}/></button></div>}
           <p className="small-text muted">{t(locale, "Préparez un aperçu des blocs, des paramètres et des fichiers à utiliser. La création sur l’appareil nécessite ensuite votre confirmation.")}</p>
-          <button className="secondary full-width" disabled={!!busy || !targetName.trim() || connectionDirty || !data.headrushConnection?.host} onClick={prepareHeadRush}><Icon name="device"/>{t(locale, "Préparer l’envoi au Core")}</button>
+          <button className="secondary full-width" disabled={!!busy || rigTarget!=='headrush' || activeRigIssues.length>0 || !targetName.trim() || connectionDirty || !data.headrushConnection?.host} onClick={prepareHeadRush}><Icon name="device"/>{t(locale, "Préparer l’envoi au Core")}</button>
           {headrushPreview && <div className="headrush-preview">
-            <div className="preview-heading"><strong>{t(locale, "Aperçu ·")}{' '}{translateMessage(locale, headrushOperation(headrushPreview.preview) || "Opération inconnue")} · {headrushPreviewName(headrushPreview.preview, headrushPreview.rig.name)}</strong><small>{t(locale, "Valable jusqu’à")}{' '}{new Date(headrushPreview.expiresAt).toLocaleTimeString(locale)}</small></div>
+            <div className="preview-heading"><strong>{t(locale, "Aperçu ·")}{' '}{translateMessage(locale, headrushOperation(headrushPreview.preview) || "Opération inconnue")} · {headrushPreviewName(headrushPreview.preview, headrushPreview.exportName)}</strong><small>{t(locale, "Valable jusqu’à")}{' '}{new Date(headrushPreview.expiresAt).toLocaleTimeString(locale)}</small></div>
             {headrushWarnings(headrushPreview.preview).length > 0 && <div className="info-panel" role="status"><strong>{t(locale, "À vérifier avant l’envoi")}</strong><ul>{headrushWarnings(headrushPreview.preview).map((warning, index) => <li key={index}>{translateMessage(locale, warning)}</li>)}</ul></div>}
             <ol>{headrushPreview.rig.blocks.filter(block => !headrushOmittedIds(headrushPreview.preview).has(block.id)).map(block => <li key={block.id}><strong>{block.name}</strong><span>{block.enabled ? t(locale, "Actif") : t(locale, "Bypass")} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || t(locale, "Valeurs non renseignées · comportement natif conservé")}</span></li>)}</ol>
             <details className="metadata-details"><summary>{t(locale, "Détails de la préparation HeadRush")}</summary><pre>{JSON.stringify(headrushPreview.preview, null, 2)}</pre></details>
-            <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>{t(locale, "J’autorise cette opération :")}{' '}{translateMessage(locale, headrushOperation(headrushPreview.preview) || "opération inconnue")}{' '}{t(locale, "du rig «")}{' '}{headrushPreviewName(headrushPreview.preview, headrushPreview.rig.name)}{' '}{t(locale, "» sur le HeadRush Core à")}{' '}{data.headrushConnection?.host}{t(locale, ", avec les réglages de cet aperçu.")}</span></label>
+            <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>{t(locale, "J’autorise cette opération :")}{' '}{translateMessage(locale, headrushOperation(headrushPreview.preview) || "opération inconnue")}{' '}{t(locale, "du rig «")}{' '}{headrushPreviewName(headrushPreview.preview, headrushPreview.exportName)}{' '}{t(locale, "» sur le HeadRush Core à")}{' '}{data.headrushConnection?.host}{t(locale, ", avec les réglages de cet aperçu.")}</span></label>
             <button className="primary full-width" disabled={!!busy || !headrushConfirmed || !headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onClick={applyHeadRush}><Icon name="device"/>{headrushOperation(headrushPreview.preview) === 'création' ? t(locale, "Créer sur le Core") : t(locale, "Appliquer sur le Core")}</button>
             <p className="small-text muted">{t(locale, "Ce bouton écrit réellement sur l’appareil. Toute modification du rig ou des emplacements nécessite un nouvel aperçu.")}</p>
           </div>}
@@ -735,7 +819,7 @@ export default function App() {
     {generationReview && <Modal title={t(locale, "Choix de conception")} wide onClose={()=>setGenerationReview(null)}><div className="modal-body generation-review">
       <p>{generationReview.summary.provider} · {generationReview.summary.model} · {new Date(generationReview.summary.createdAt).toLocaleString(locale)}</p>
       {!generationReview.matchesCurrentRig && <p className="info-panel">{t(locale, "Ce rig a été modifié après la génération. La trace décrit la proposition initiale.")}</p>}
-      {generationReview.blocks.map((block,index)=><section className="info-panel" key={index}><h3>{index+1}. {block.name}</h3><p><strong>{block.model}</strong>{block.resource && <> · {block.resource}</>}</p><p>{block.reason}</p>{block.alternatives.length>0&&<details><summary>{t(locale, "Alternatives examinées")}</summary><ul>{block.alternatives.map((alternative,i)=><li key={i}>{alternative}</li>)}</ul></details>}</section>)}
+      {generationReview.blocks.map((block,index)=><section className="info-panel" key={index}><h3>{index+1}. {block.name}</h3><p><strong>{block.model}</strong>{block.resource && <> · {block.resource}</>}</p><p>{block.reason}</p>{!!block.inheritedSettings?.length&&<p className="small-text muted">{t(locale,'Réglages hérités de la source ou du preset donneur : {p0}',{p0:block.inheritedSettings.join(', ')})}</p>}{block.alternatives.length>0&&<details><summary>{t(locale, "Alternatives examinées")}</summary><ul>{block.alternatives.map((alternative,i)=><li key={i}>{alternative}</li>)}</ul></details>}</section>)}
       <p>{t(locale, "Ressources proposées à l’IA")} : {generationReview.offeredResources}</p>
       {generationReview.excludedResources.length>0&&<details><summary>{t(locale, "Ressources exclues")} ({generationReview.excludedResources.length})</summary><ul>{generationReview.excludedResources.map((resource,index)=><li key={index}>{resource.name} · {resource.reasons.map(reason=>translateMessage(locale,reason)).join(', ')}</li>)}</ul></details>}
       {generationReview.sources.map(url=><p key={url}><button className="text-button" onClick={()=>void run('Ouverture de la source',()=>client.openExternal(url))}>{url}</button></p>)}

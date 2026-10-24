@@ -5,9 +5,11 @@ import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } 
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validateRig, validateResource, object } from './store.js';
-import { generateRig, aiStatus, configureAISettings, type GenerationInput } from './ai.js';
+import { generateRig, generateRigVariants, aiStatus, configureAISettings, type GenerationInput } from './ai.js';
 import { configureGenerationTracing } from './ai.js';
 import { GenerationTraceVault } from './generation-trace.js';
+import { ExportHistoryVault, exportRecord } from './export-history.js';
+import type { RigExportRecord } from '../src/export-history.js';
 import { reviewGeneration } from './generation-review.js';
 import { enrichResources } from './resource-enrichment.js';
 import { migrateResourceEvidence } from './resource-migration.js';
@@ -15,7 +17,7 @@ import { CredentialStore, SettingsStore } from './settings.js';
 import { importTone } from './tone3000.js';
 import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
   previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
-  type ValetonDonor } from './devices.js';
+  hydrateValetonRig, type ValetonDonor } from './devices.js';
 import { loadDonors, persistDonors } from './donor-bank.js';
 import { loadValetonReferences } from './valeton-reference.js';
 import { mergeValetonLibraries, withAutomaticValetonSource, restoreValetonReferences,
@@ -30,6 +32,7 @@ import { ResourceFileVault, mergeToneRefresh } from './resource-files.js';
 import { runResourceUiSmoke } from './resource-ui-smoke.js';
 import { runSettingsUiSmoke } from './settings-ui-smoke.js';
 import { runChoiceUiSmoke } from './choice-ui-smoke.js';
+import { runWorkbenchUiSmoke } from './workbench-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
@@ -44,7 +47,8 @@ const smoke = process.argv.includes('--smoke') && !app.isPackaged;
 const resourceSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'resources';
 const settingsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'languages';
 const choicesSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'choices';
-const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke;
+const workbenchSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'workbench';
+const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke;
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -60,6 +64,7 @@ let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
 let credentials: CredentialStore;
 let generationTraces: GenerationTraceVault;
+let exportHistory: ExportHistoryVault;
 const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
   coverage:valetonReferences.coverage,referenceCount:valetonReferences.donors.length,
   autoSourceName:decodeValetonPrst(valetonReferences.template).name,inventoryCount:valetonReferences.inventory.length});
@@ -69,6 +74,15 @@ const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(
     protected:valetonReferences.donors.some(reference=>reference.sha256===donor.sha256)}))});
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
 const t=(source:string)=>translate(appSettings?.get().language??'fr',source);
+
+async function rememberExport(value:Rig,outcome:Pick<RigExportRecord,'target'|'mode'|'exportName'|'presetSlot'|'filePath'> & {bytes?:Uint8Array}):Promise<string|undefined> {
+  try {await exportHistory.append(exportRecord(value,equipment,store.listResources(),outcome));return undefined;}
+  catch(error) {
+    console.error('Export journal:',error instanceof Error?error.message:'unavailable');
+    // The export already succeeded. Never turn a journal failure into a retryable device error.
+    return t('Export réussi, mais l’historique n’a pas pu être enregistré.');
+  }
+}
 
 async function saveFile(name: string, bytes: Uint8Array|string): Promise<{path:string}|null> {
   const result = await dialog.showSaveDialog(window,{title:t('Enregistrer une copie'),buttonLabel:t('Enregistrer'),defaultPath:join(app.getPath('documents'),name)});
@@ -146,6 +160,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return requestHeadrush('acknowledge',{confirm:true});
     }
     case 'saveRig': return store.saveRig(payload);
+    case 'setPreferredRig': return store.setPreferredRig(String(input.id));
     case 'generationReview': {
       const current=rig();
       if(!current.generationTrace) throw new Error('Aucune trace disponible pour cette ancienne génération.');
@@ -200,7 +215,8 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       const existing = store.listResources().find(item=>item.id===tone.id);
       return store.saveResource(enrichResources([mergeToneRefresh(tone,existing)]).resources[0]);
     }
-    case 'generate': {
+    case 'generate':
+    case 'generateVariants': {
       // Reference regeneration validates a musical projection in generateRig;
       // removed resources from an old adaptation must not block that projection.
       let candidate=input.rig&&input.target!=='reference'?rig():undefined;
@@ -212,7 +228,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       const toneBytes=destination==='tone3000'&&candidate?.toneNative?await toneSources.read(candidate.toneNative):undefined;
       const toneTemplate=toneBytes?decodeTonePresetRig(toneBytes):undefined;
       // Compilation belongs to the generation transaction: a failure is archived as rejected.
-      return generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,async generated=>{
+      const validateCandidate=async(generated:Rig)=>{
         if(generated.blocks.length && inferDesignTarget(generated)==='valeton') await exportDevice(generated,'valeton',{
           resources:store.listResources(),donors,
         });
@@ -223,15 +239,33 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
           if(!generated.toneNative)throw new Error('Source TONE3000 absente. Réimportez un .t3kpreset.');
           composeTonePresetRig(generated,toneBytes??await toneSources.read(generated.toneNative),{name:generated.name});
         }
-      });
+      };
+      if(action==='generateVariants') {
+        if(!candidate||!['headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Choisissez une conception et un appareil pour créer ses adaptations.');
+        return generateRigVariants({...input,rig:candidate,target:destination} as GenerationInput & {rig:Rig;target:Target},store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate,generated=>store.saveRig(generated));
+      }
+      return generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate);
     }
     case 'probeDevices': return probeDevices(appSettings.get().language);
-    case 'previewHeadrush': return previewHeadrush(rig(),store.listResources());
-    case 'applyHeadrush': return applyHeadrush(rig(),store.listResources(),{
-      previewId:String(input.previewId),confirm:input.confirm===true,
-    });
-    case 'exportPdf': {const value=rig();return saveFile(safeName(value.name)+'.pdf',await pdfBytes(value));}
-    case 'exportJson': {const value=rig();return saveFile(safeName(value.name)+'.rig.json',JSON.stringify(value,null,2));}
+    case 'previewHeadrush': return previewHeadrush(rig(),store.listResources(),typeof input.name==='string'?input.name:undefined);
+    case 'exportHistory': return exportHistory.list(String(input.rigId));
+    case 'resolveValetonSettings': {
+      const value=validateRig(withAutomaticValetonSource(rig(),valetonReferences.template),equipment,store.listResources());
+      return validateRig(hydrateValetonRig(value,donors,store.listResources()).rig,equipment,store.listResources());
+    }
+    case 'applyHeadrush': {
+      const value=rig(),result=await applyHeadrush(value,store.listResources(),{previewId:String(input.previewId),confirm:input.confirm===true,exportName:typeof input.name==='string'?input.name:undefined});
+      const warning=await rememberExport(value,{target:'headrush',mode:'device',exportName:String(result.rigName??value.name)});
+      return warning?{...result,notes:[...(Array.isArray(result.notes)?result.notes:[]),warning]}:result;
+    }
+    case 'exportPdf':
+    case 'exportJson': {
+      const value=rig(),pdf=action==='exportPdf',bytes=pdf?await pdfBytes(value):Buffer.from(JSON.stringify(value,null,2));
+      const saved=await saveFile(safeName(value.name)+(pdf?'.pdf':'.rig.json'),bytes);
+      if(!saved)return null;
+      const warning=await rememberExport(value,{target:pdf?'pdf':'json',mode:'file',exportName:value.name,filePath:saved.path,bytes});
+      return {...saved,...(warning?{message:warning}:{})};
+    }
     case 'importRig': {
       const chosen = await dialog.showOpenDialog(window,{title:t('Importer'),buttonLabel:t('Importer'),properties:['openFile'],filters:[{name:t('Rigs et presets'),extensions:['json','prst','t3kpreset']}]});
       if(chosen.canceled||!chosen.filePaths[0]) return null;
@@ -290,8 +324,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         value=validateRig(withAutomaticValetonSource(value,valetonReferences.template),equipment,store.listResources());
       }
       if(input.target==='tone3000' && requested.format==='transfer') {
-        const saved=await saveFile(safeName(value.name)+'-tone3000-fiche.pdf',await pdfBytes(value,'tone3000'));
-        return saved?{...saved,message:'Fiche PDF créée. Reproduire les réglages puis sauvegarder dans TONE3000 ; ce PDF ne s’importe pas dans le plugin.'}:{message:'Export annulé.'};
+        const bytes=await pdfBytes(value,'tone3000'),saved=await saveFile(safeName(value.name)+'-tone3000-fiche.pdf',bytes);
+        if(!saved)return {message:'Export annulé.'};
+        const warning=await rememberExport(value,{target:'tone3000',mode:'file',exportName:value.name,filePath:saved.path,bytes});
+        return {...saved,message:['Fiche PDF créée. Reproduire les réglages puis sauvegarder dans TONE3000 ; ce PDF ne s’importe pas dans le plugin.',warning].filter(Boolean).join(' ')};
       }
       if(input.target==='tone3000') {
         if(!value.toneNative)throw new Error('Associez un .t3kpreset source avant de créer un preset TONE3000.');
@@ -299,7 +335,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         const name=typeof requested.name==='string'?requested.name:value.name;
         const bytes=composeTonePresetRig(value,source,{name});
         const saved=await saveTonePreset(value,name,bytes);
-        return saved?{...saved,message:`Preset .t3kpreset créé sous un autre nom. Captures et routage source conservés. Placez le fichier directement dans ${join(app.getPath('appData'),'TONE3000','Presets')}, puis rouvrez TONE3000 : Your Presets. Dossier accessible dans Settings → Plugin Settings → Presets → Open presets folder. Réglages à vérifier à l’écoute.`}:{message:'Export annulé.'};
+        if(!saved)return {message:'Export annulé.'};
+        const warning=await rememberExport(value,{target:'tone3000',mode:'file',exportName:name,filePath:saved.path,bytes});
+        return {...saved,message:[`Preset .t3kpreset créé sous un autre nom. Captures et routage source conservés. Placez le fichier directement dans ${join(app.getPath('appData'),'TONE3000','Presets')}, puis rouvrez TONE3000 : Your Presets. Dossier accessible dans Settings → Plugin Settings → Presets → Open presets folder. Réglages à vérifier à l’écoute.`,warning].filter(Boolean).join(' ')};
       }
       const options={
         name:typeof requested.name==='string'?requested.name:undefined,
@@ -309,9 +347,14 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       };
       const result=await exportDevice(value,input.target as Target,options);
       if(result.data && result.fileName) {
+        const actualName=input.target==='headrush'&&options.format==='native'
+          ?String((JSON.parse(Buffer.from(result.data).toString('utf8')) as {rig:{name:string}}).rig.name)
+          :options.name??value.name;
         const saved=input.target==='valeton'&&options.format==='native'
           ?await saveValetonPreset(result.fileName,result.data):await saveFile(result.fileName,result.data);
-        return saved?{...saved,message:result.message}:{message:'Export annulé.'};
+        if(!saved)return {message:'Export annulé.'};
+        const warning=await rememberExport(value,{target:input.target as Target,mode:'file',exportName:actualName,presetSlot:input.target==='valeton'&&options.format==='native'?options.slot:undefined,filePath:saved.path,bytes:result.data});
+        return {...saved,message:[result.message,warning].filter(Boolean).join(' ')};
       }
       return {message:result.message};
     }
@@ -334,6 +377,7 @@ async function start(): Promise<void> {
   });
   configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider)});
   generationTraces=new GenerationTraceVault(join(directory,'generation-traces'));
+  exportHistory=new ExportHistoryVault(join(directory,'export-history'));
   configureGenerationTracing(trace=>generationTraces.save(trace),{required:true});
   if(isolatedSmoke) {
     const inside=relative(resolve(base,'../artifacts'),resolve(directory));
@@ -403,6 +447,7 @@ async function start(): Promise<void> {
     if(resourceSmoke)await runResourceUiSmoke(window,out);
     if(settingsSmoke)await runSettingsUiSmoke(window,out);
     if(choicesSmoke)await runChoiceUiSmoke(window,out);
+    if(workbenchSmoke)await runWorkbenchUiSmoke(window,out);
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }

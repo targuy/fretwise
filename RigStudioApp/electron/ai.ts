@@ -1,10 +1,10 @@
 /** Main-process AI connector: reuses Studio configuration, never sends secrets through IPC. */
 import { randomUUID } from 'node:crypto';
-import type { AIKeyProvider, AppSettings, DesignTarget, Equipment, Locale, Rig, ToneResource } from '../src/domain.js';
+import type { AIKeyProvider, AdaptationVariant, AppSettings, DesignTarget, Equipment, GeneratedVariants, Locale, Rig, Target, ToneResource } from '../src/domain.js';
 import { object, validateRig } from './store.js';
-import { decodeValetonPrst, valetonGenerationEquipment, isValetonPlayableEquipment, hasValetonSound, type ValetonDonor } from './devices.js';
+import { decodeValetonPrst, hydrateValetonRig, valetonGenerationEquipment, isValetonPlayableEquipment, hasValetonSound, type ValetonDonor } from './devices.js';
 import { inferDesignTarget } from '../src/rig-workflow.js';
-import { equipmentResourceKind, validateGeneratedResourcePolicy } from '../src/resource-policy.js';
+import { assertAdaptationVariant, equipmentResourceKind, generationResourcePolicy, validateGeneratedResourcePolicy } from '../src/resource-policy.js';
 import { legacyPreferences, legacyCredential } from './settings.js';
 import { translate } from '../src/i18n.js';
 import { buildAIContext, contentHash, generationContextSnapshots } from './ai-context.js';
@@ -14,8 +14,9 @@ import { assertTraceSafe, assertTraceBudget, generationTraceSummary, rigGenerati
 export { readPrivateJson } from './settings.js';
 
 interface Configuration { provider: string; model: string; key: string; webSearch: boolean; language:Locale }
-export interface GenerationInput { description: string; kind: Rig['kind']; rig?: Rig; target?: DesignTarget }
+export interface GenerationInput { description: string; kind: Rig['kind']; rig?: Rig; target?: DesignTarget; variant?:AdaptationVariant }
 let generating = false;
+let generatingVariants = false;
 let runtime:{settings:()=>AppSettings;key:(provider:AIKeyProvider)=>string}|undefined;
 let traceSink:GenerationTraceSink|undefined;
 let traceRequired=false;
@@ -180,8 +181,11 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   if(traceRequired&&!traceSink)throw new Error('Stockage de la trace IA indisponible. Aucune génération lancée.');
   const inferred = input.rig ? inferDesignTarget(input.rig) : 'reference';
   const target = input.target ?? inferred;
+  const variant=input.variant??(input.rig?.adaptation?.target===target?input.rig.adaptation.variant:undefined);
+  if(variant!==undefined&&(!['internal','nam','source'].includes(variant)||target==='reference'||(target==='tone3000')!==(variant==='source')))
+    throw new Error('Variante incompatible avec cette cible.');
   // Availability must not influence the musical design, its validation or its archived context.
-  if(target==='reference')resources=[];
+  if(target==='reference'||variant==='internal')resources=[];
   const nativeTemplate = target === 'valeton' ? input.rig?.native : undefined;
   const toneNative = target === 'tone3000';
   if (toneNative && (!input.rig?.toneNative || !toneTemplate)) throw new Error('Associez un fichier .t3kpreset local avant la conception TONE3000.');
@@ -192,17 +196,21 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   const headrushNative = target === 'headrush';
   // IDs alone cannot establish donor bytes or safe parameter defaults. The
   // verified records used here follow the same first-match order as compilation.
-  const catalogue = nativeTemplate ? valetonGenerationEquipment(Buffer.from(nativeTemplate.dataBase64, 'base64'), valetonDonors)
+  let catalogue = nativeTemplate ? valetonGenerationEquipment(Buffer.from(nativeTemplate.dataBase64, 'base64'), valetonDonors)
     .filter(item => equipment.some(model => model.id === item.id))
     : toneNative ? equipment.filter(item => item.id.startsWith('tone3000:') && toneTemplate!.blocks.some(block => block.equipmentId === item.id)) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')&&!HEADRUSH_UNAVAILABLE_MODELS.some(excluded=>item.id===`headrush:${excluded.module}`)) : equipment.filter(item => item.targets.length === 0&&!equipmentResourceKind(item));
+  if(variant==='internal')catalogue=catalogue.filter(model=>!equipmentResourceKind(model));
+  if(variant==='nam'&&!generationResourcePolicy(resources,catalogue,target).ampCandidates.length)
+    throw new Error('Variante NAM indisponible : aucune capture ampli ou ampli + baffle installée et qualifiée pour cet appareil.');
   if (!catalogue.length || (nativeTemplate && !hasValetonSound({blocks:catalogue.map(item=>({equipmentId:item.id,enabled:true}))}))) throw new Error(nativeTemplate
     ? 'Aucun modèle sonore GP-150 qualifié dans le PRST source et ses donneurs. Importer des presets contenant les effets souhaités avant de générer.'
     : 'Aucun équipement compatible disponible pour cette conception.');
   // Opaque binary template bytes are not musical context and never need to leave the PC.
-  const existingRig = input.rig ? { ...input.rig, generationTrace:undefined, native: nativeTemplate ? { target: nativeTemplate.target, profile: nativeTemplate.profile, slot: nativeTemplate.slot } : undefined, toneNative: toneNative ? {profile:input.rig.toneNative!.profile} : undefined } : undefined;
-  const context=buildAIContext({description:input.description,kind:input.kind,target,language:config.language,rig:existingRig,previous:input.rig,equipment:catalogue,resources,additional:{
+  const existingRig = input.rig ? { ...input.rig, generationTrace:undefined, native: nativeTemplate ? { target: nativeTemplate.target, profile: nativeTemplate.profile, slot: nativeTemplate.slot } : undefined, toneNative: toneNative ? {profile:input.rig.toneNative!.profile} : undefined,
+    ...(variant==='internal'?{blocks:input.rig.blocks.filter(block=>!block.resourceId&&!equipmentResourceKind({id:block.equipmentId}))}:{}) } : undefined;
+  const context=buildAIContext({description:input.description,kind:input.kind,target,variant,language:config.language,rig:existingRig,previous:input.rig,equipment:catalogue,resources,additional:{
     ...(headrushNative?{excludedEquipment:HEADRUSH_UNAVAILABLE_MODELS.map(item=>({equipmentId:`headrush:${item.module}`,reason:item.reason})),placementPolicy:HEADRUSH_PLACEMENT_POLICY}:{}),
-    ...(nativeTemplate ? {sourcePreset:{name:sourceRig!.name,blocks:sourceRig!.blocks.filter(block=>isValetonPlayableEquipment(block.equipmentId))}} : {}),
+    ...(nativeTemplate ? {sourcePreset:{name:sourceRig!.name,blocks:sourceRig!.blocks.filter(block=>isValetonPlayableEquipment(block.equipmentId)&&(variant!=='internal'||!equipmentResourceKind({id:block.equipmentId})))}} : {}),
     ...(toneNative ? {fixedSourceChain:toneTemplate!.blocks,sourcePresetName:toneTemplate!.name,retainedResources:[]} : {}) }});
   const prompt=context.prompt;
   const search = config.webSearch;
@@ -210,7 +218,8 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   const toneInstructions = toneNative ? '\nLa cible est un preset TONE3000 issu de fixedSourceChain. Garde exactement tous ses blocs, leurs id, equipmentId, ordre et resourceId. Les captures NAM/IR et le routage sont fixes. Ne modifie que enabled et les clés settings présentes dans chaque bloc source, selon les limites du catalogue. Ne crée, supprime, réordonne ni remplace aucun bloc/capture. Retourne les id de fixedSourceChain dans chaque bloc. Propose un nouveau nom distinct de sourcePresetName. Si la demande musicale nécessite des effets ou captures absents, indique cette limite dans notes au lieu de prétendre les créer. Les autres appareils dans rig sont un contexte musical, pas une chaîne à copier.' : '';
   const outputLanguages:Record<Locale,string>={fr:'French',en:'English',zh:'Simplified Chinese',ja:'Japanese',es:'Spanish',pt:'Portuguese',de:'German'};
   const stageInstructions=target==='reference' ? '\nÉtape 1 : conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus. Choisis exclusivement des équipements de référence, leurs rôles et leurs réglages selon le son demandé. Aucun resourceId ni lecteur NAM/IR, même dans les alternatives. Aucune priorité aux captures, aucune justification resourceDecisions requise. La sélection des fichiers installés appartient uniquement à une adaptation ultérieure. Ne limite pas les choix à un appareil. Pour une chanson, distingue équipement documenté et approximation disponible dans le catalogue.' : '';
-  const languageInstructions=stageInstructions+CONTEXT_INSTRUCTIONS+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
+  const variantInstructions=variant==='internal'?'\nVariante « Modèles internes » : utilise exclusivement ampli, cabinet et pédales internes disponibles. Aucun lecteur NAM/IR, aucun resourceId, même désactivé ou dans une alternative. Les règles de priorité aux captures et resourceDecisions ne s’appliquent pas à cette variante. Conserve la même intention musicale que la conception d’origine.':variant==='nam'?'\nVariante « Captures NAM » : au moins une capture NAM ampli ou ampli + baffle installée, qualifiée et active est obligatoire. Choisis la capture pertinente à partir des métadonnées, sans prétendre avoir écouté le fichier. N’ajoute aucun ampli interne actif. Pour un NAM ampli + baffle, aucun cabinet/IR supplémentaire actif. Pour un NAM ampli seul, choisis le baffle/IR pertinent. Complète avec les pédales internes nécessaires. Si aucune capture ne correspond raisonnablement au son demandé, retourne JSON {unavailableReason:"explication musicale précise"} plutôt que fabriquer une équivalence.':'';
+  const languageInstructions=stageInstructions+CONTEXT_INSTRUCTIONS+variantInstructions+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
   const isOpenAI = config.provider === 'openai';
   const payload: Record<string, unknown> = isOpenAI
     ? { model: config.model, instructions: instructions + toneInstructions + languageInstructions, input: [{ role: 'user', content: prompt }], max_output_tokens: 10000, store: false }
@@ -255,6 +264,8 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
     try { candidate = object(JSON.parse(result.text.trim().replace(/^```json\s*([\s\S]*?)\s*```$/, '$1'))); }
     catch { throw new Error('Le fournisseur n’a pas retourné un rig JSON valide.'); }
     if (JSON.stringify(candidate).includes(config.key)) throw new Error('Réponse IA refusée.');
+    if(variant&&typeof candidate.unavailableReason==='string'&&candidate.unavailableReason.trim().length>=20)
+      throw new Error(`Variante indisponible : ${candidate.unavailableReason.trim().slice(0,1600)}`);
     if (!Array.isArray(candidate.blocks) || !candidate.blocks.length) throw new Error('Rig IA sans chaîne d’effets.');
     if (toneNative) {
       if (candidate.blocks.length !== toneTemplate!.blocks.length) throw new Error('TONE3000 : la proposition doit conserver tous les blocs de la source.');
@@ -285,20 +296,26 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
       notes: `${notes}\n\n${translate(config.language,'Proposition IA {provider} / {model}, {date}. Réglages à qualifier à l’écoute.',{provider:config.provider,model:config.model,date:now})}${sourceNotes}`,
       native: input.rig?.native,
       toneNative: input.rig?.toneNative,
-      adaptation: input.rig?.adaptation,
+      adaptation: input.rig?.adaptation?{...input.rig.adaptation,...(variant?{variant}:{})}:undefined,
     };
-    const validated=validateRig(rig,catalogue,resources);
+    let validated=validateRig(rig,catalogue,resources);
+    let inheritedSettings:Array<{blockIndex:number;parameterKeys:string[]}>|undefined;
+    if(nativeTemplate){
+      const hydrated=hydrateValetonRig(validated,valetonDonors,resources);
+      validated=validateRig(hydrated.rig,catalogue,resources);inheritedSettings=hydrated.inheritedSettings;
+    }
+    assertAdaptationVariant(validated,variant,resources,catalogue,target);
     if(headrushNative)assertHeadRushModelSelections(validated,catalogue);
     const decisions=validateGeneratedResourcePolicy(validated,resources,catalogue,target,candidate.resourceDecisions,input.rig);
     if(decisions.length)validated.notes+=`\n\n${translate(config.language,'Choix des ressources :')}\n${decisions.join('\n')}`;
     const blockDecisions=validateBlockDecisions(candidate.blockDecisions,validated,catalogue,resources,target);
     const finalRig=validateRig(validated,catalogue,resources);
     if(validateCandidate)await validateCandidate(finalRig);
-    const trace:GenerationTrace={schemaVersion:'rigstudio.generation.v1',id:traceId,createdAt:traceCreatedAt,provider:config.provider,model:config.model,target,
+    const trace:GenerationTrace={schemaVersion:'rigstudio.generation.v1',id:traceId,createdAt:traceCreatedAt,provider:config.provider,model:config.model,target,...(variant?{variant}:{}),
       status:'accepted',rigId:finalRig.id,rigSha256:rigGenerationHash(finalRig),
       validation:{schema:true,native:target!=='reference'&&!!validateCandidate},
       request:traceRequest,response:{raw,sources:result.sources,httpStatus:responseStatus,sha256:contentHash(raw)},manifest:context.manifest,snapshots:traceSnapshots,
-      selection:{blocks:finalRig.blocks,blockDecisions,resourceDecisions:candidate.resourceDecisions??[]}};
+      selection:{blocks:finalRig.blocks,blockDecisions,resourceDecisions:candidate.resourceDecisions??[],...(inheritedSettings?.length?{inheritedSettings}:{})}};
     assertTraceSafe(trace,[config.key]);
     if(traceSink){archiveAttempted=true;await traceSink(trace);finalRig.generationTrace=generationTraceSummary(trace);}
     return finalRig;
@@ -307,7 +324,7 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
       let decoded=responseRaw;try{decoded=JSON.stringify(JSON.parse(responseRaw));}catch { /* Keep malformed provider text for diagnostics. */ }
       const secretPresent=responseRaw.includes(config.key)||decoded.includes(config.key);
       const message=(error instanceof Error?error.message:'Génération IA rejetée.').split(config.key).join('[REDACTED]').slice(0,2000);
-      const trace:GenerationTrace={schemaVersion:'rigstudio.generation.v1',id:traceId,createdAt:traceCreatedAt,provider:config.provider,model:config.model,target,
+      const trace:GenerationTrace={schemaVersion:'rigstudio.generation.v1',id:traceId,createdAt:traceCreatedAt,provider:config.provider,model:config.model,target,...(variant?{variant}:{}),
         status:'rejected',rigId:traceRigId,rigSha256:'',errors:[message],request:traceRequest,
         response:{raw:secretPresent?'[Réponse masquée : donnée confidentielle détectée.]':responseRaw,sources:secretPresent?[]:responseSources,
           httpStatus:responseStatus,redacted:secretPresent,sha256:contentHash(responseRaw)},manifest:context.manifest,snapshots:traceSnapshots,
@@ -316,4 +333,27 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
     }
     throw error;
   } finally { generating = false; }
+}
+
+/** Generate independent device documents. A failed variant never becomes an empty saved rig. */
+export async function generateRigVariants(input:GenerationInput & {rig:Rig;target:Target},resources:ToneResource[],equipment:Equipment[],allowedEquipmentIds:string[]=[],toneTemplate?:Rig,valetonDonors:ValetonDonor[]=[],validateCandidate?:(rig:Rig)=>Promise<void>,saveCandidate?:(rig:Rig)=>Rig):Promise<GeneratedVariants> {
+  if(generatingVariants||generating)throw new Error('Une génération IA est déjà en cours.');
+  if(!['headrush','valeton','tone3000'].includes(input.target)||!input.rig)throw new Error('Choisissez une conception et un appareil pour créer ses adaptations.');
+  const source=structuredClone(input.rig),result:GeneratedVariants={rigs:[],unavailable:[]};
+  const variants:AdaptationVariant[]=input.target==='tone3000'?['source']:['internal','nam'];
+  generatingVariants=true;
+  try {
+    for(const variant of variants){
+      const now=new Date().toISOString();
+      const draft:Rig={...structuredClone(source),id:randomUUID(),revision:0,createdAt:now,updatedAt:now,generationTrace:undefined,
+        adaptation:{sourceRigId:source.id,sourceName:source.name,sourceRevision:source.revision,target:input.target,adaptedAt:now,variant,preferred:false}};
+      try {
+        const generated=await generateRig({...input,rig:draft,variant},resources,equipment,allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate);
+        result.rigs.push(saveCandidate?saveCandidate(generated):generated);
+      } catch(error) {
+        result.unavailable.push({variant,error:error instanceof Error?error.message:'Variante indisponible.'});
+      }
+    }
+    return result;
+  } finally {generatingVariants=false;}
 }

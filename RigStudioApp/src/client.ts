@@ -1,6 +1,7 @@
-import type { AICredentialStatus, AIKeyAction, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
+import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
+import type { RigExportRecord } from './export-history';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -71,9 +72,13 @@ export const client = {
   deleteRig: (id: string) => call<void>('deleteRig', { id }),
   importTone: (url: string) => call<ToneResource>('importTone', { url }),
   saveResource: (resource: ToneResource) => call<ToneResource>('saveResource', resource),
-  generate: (description: string, kind: IdeaKind, rig?: Rig, target?: DesignTarget) => call<Rig>('generate', { description, kind, rig, target }),
-  exportPdf: (rig: Rig) => call<{ path: string } | null>('exportPdf', { rig }),
-  exportJson: (rig: Rig) => call<{ path: string } | null>('exportJson', { rig }),
+  generate: (description: string, kind: IdeaKind, rig?: Rig, target?: DesignTarget, variant?: AdaptationVariant) => call<Rig>('generate', { description, kind, rig, target, variant }),
+  generateVariants: (description: string, kind: IdeaKind, rig: Rig, target: Target) => call<GeneratedVariants>('generateVariants', { description, kind, rig, target }),
+  setPreferredRig: (id: string) => call<Rig[]>('setPreferredRig', { id }),
+  exportPdf: (rig: Rig) => call<{ path: string; message?: string } | null>('exportPdf', { rig }),
+  exportJson: (rig: Rig) => call<{ path: string; message?: string } | null>('exportJson', { rig }),
+  exportHistory: (rigId:string) => call<RigExportRecord[]>('exportHistory',{rigId}),
+  resolveValetonSettings: (rig:Rig) => call<Rig>('resolveValetonSettings',{rig}),
   generationReview: (rig: Rig) => call<GenerationReview>('generationReview', { rig }),
   exportGenerationTrace: (rig: Rig) => call<{ path: string } | null>('exportGenerationTrace', { rig }),
   importRig: () => call<Rig | null>('importRig'),
@@ -85,8 +90,8 @@ export const client = {
   importLocalResources: () => call<{ count: number } | null>('importLocalResources'),
   exportResourceFile: (id: string) => call<ExportResult>('exportResourceFile', { id }),
   exportDevice: (rig: Rig, target: Target, options?: Record<string, unknown>) => call<ExportResult>('exportDevice', { rig, target, options }),
-  previewHeadrush: (rig: Rig) => call<HeadRushPreview>('previewHeadrush', { rig }),
-  applyHeadrush: (rig: Rig, previewId: string) => call<HeadRushApplyResult>('applyHeadrush', { rig, previewId, confirm: true }),
+  previewHeadrush: (rig: Rig, name?:string) => call<HeadRushPreview>('previewHeadrush', { rig, name }),
+  applyHeadrush: (rig: Rig, previewId: string, name?:string) => call<HeadRushApplyResult>('applyHeadrush', { rig, previewId, name, confirm: true }),
   probeDevices: () => call<Capability[]>('probeDevices'),
   saveHeadrushConnection: (value: HeadRushConnection) => call<HeadRushConnection>('saveHeadrushConnection', value),
   acknowledgeHeadrush: () => call<{ message?: string }>('acknowledgeHeadrush'),

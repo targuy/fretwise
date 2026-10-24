@@ -1,6 +1,6 @@
 /** Lossless context packing. No model, enum option or resource is silently dropped. */
 import { createHash } from 'node:crypto';
-import type { DesignTarget, Equipment, Locale, Rig, ToneResource, Setting, Parameter } from '../src/domain.js';
+import type { AdaptationVariant, DesignTarget, Equipment, Locale, Rig, ToneResource, Setting, Parameter } from '../src/domain.js';
 import { generationResourcePolicy, resourceRole, resourceInstalledForTarget, resourceIsAIEnabled, resourceUsableForBlock, equipmentResourceKind } from '../src/resource-policy.js';
 
 export const AI_CONTEXT_VERSION='rigstudio.context.v3';
@@ -103,6 +103,7 @@ export function packEquipment(equipment:Equipment[]) {
 
 export interface ContextInput {
   description:string;kind:Rig['kind'];target:DesignTarget;language:Locale;rig?:unknown;previous?:Rig;
+  variant?:AdaptationVariant;
   equipment:Equipment[];resources:ToneResource[];additional?:Record<string,unknown>;
 }
 /** Only musical reference blocks enter first-stage design, including when editing an old adaptation. */
@@ -142,19 +143,21 @@ export function buildAIContext(input:ContextInput):{prompt:string;manifest:Conte
     input={...input,equipment,resources:[],previous:undefined,additional:undefined,
       rig:referenceRigContext(input.rig,equipment)};
   }
+  if(input.variant==='internal')input={...input,resources:[],previous:undefined,
+    equipment:input.equipment.filter(model=>!equipmentResourceKind(model))};
   const catalogueSha256=contentHash(input.equipment),resourcesSha256=contentHash(input.resources);
   const manifestResources=resourceManifest(input.resources,input.equipment,input.target,input.previous);
   const policy=generationResourcePolicy(input.resources,input.equipment,input.target);
   const admitted=new Set(manifestResources.filter(item=>item.eligible).map(item=>item.id));
   const packed=Buffer.byteLength(JSON.stringify(input.equipment))>64*1024;
-  const payload:Record<string,unknown>={schemaVersion:AI_CONTEXT_VERSION,stage:reference?'musical-design':'device-adaptation',description:input.description,kind:input.kind,target:input.target,
+  const payload:Record<string,unknown>={schemaVersion:AI_CONTEXT_VERSION,stage:reference?'musical-design':'device-adaptation',description:input.description,kind:input.kind,target:input.target,...(input.variant?{variant:input.variant}:{}),
     language:input.language,rig:input.rig,...(packed?packEquipment(input.equipment):{equipment:input.equipment}),
     requiredEquipmentChoices:requiredEquipmentChoices(input.equipment),
     resources:input.resources.filter(resource=>admitted.has(resource.id)).map(resource=>resourceProjection(resource,input.target)),
     excludedResources:manifestResources.filter(resource=>!admitted.has(resource.id)).map(({id,name,kind,role,reasons,source,confidence})=>({id,name,kind,role,excludedReasons:reasons,source,confidence})),
     retainedResources:input.resources.filter(resource=>input.previous?.blocks.some(block=>block.resourceId===resource.id)).map(resource=>resourceProjection(resource,input.target)),
     resourcePolicy:{ampCandidateIds:policy.ampCandidates.map(resource=>resource.id),cabCandidateIds:policy.cabCandidates.map(resource=>resource.id),
-      preference:reference?'Conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus.':
+      preference:reference?'Conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus.':input.variant==='internal'?'Variante modèles internes exclusivement : aucun NAM/IR ni priorité aux captures.':
         'NAM/IR compatibles avec le son demandé avant modèles internes ; sinon justification contrôlée dans resourceDecisions.',
       installedOnly:input.target!=='reference',fixedEmbeddedCaptures:input.target==='tone3000'},
     catalogueSha256,resourcesSha256,...input.additional};

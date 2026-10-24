@@ -16,10 +16,11 @@ pixi run -e native python -m unittest discover -s native -p "test_*.py"
 pixi run build
 pixi run start
 pixi run package
+pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.11/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.0/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -30,7 +31,40 @@ terminaux. L'interface utilise alors le même service SQLite via un pont **local
 sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
 
-## Choix des modèles et preuves de conception — 0.3.9
+## Atelier des variantes — 0.4.0
+
+Le parcours distingue trois objets : **conception musicale**, **adaptation éditable à un
+appareil**, puis **fichier ou transfert issu de cette adaptation**. La conception reste
+indépendante des captures disponibles. Depuis cette conception, choisissez HeadRush ou
+GP-150 et créez deux variantes : **Modèles internes** (ampli, baffle et effets internes)
+et **Captures NAM** (capture installée pertinente et effets complémentaires). Une capture
+AMP+CAB interdit un cabinet/IR actif supplémentaire. Une variante impossible explique
+son indisponibilité sans créer de rig vide ni effacer la variante réussie.
+
+La comparaison affiche les chaînes natives, les modèles exacts, les paramètres explicites,
+les captures et leurs emplacements. **Ouvrir et modifier** charge la variante dans l'éditeur
+graphique : sélection, ajout/remplacement/suppression, ordre, bypass et réglages, avec
+annulation/rétablissement. Les contraintes propres à l'appareil restent appliquées.
+La version préférée est conservée par conception et appareil ; les autres restent accessibles.
+Les modifications non enregistrées sont signalées avant un changement de version.
+
+Pour **TONE3000**, une seule version dérive du preset source. Les paramètres qualifiés et
+le bypass sont éditables ; ajout, suppression, ordre et remplacement des captures restent
+à effectuer dans le plugin source tant que ces opérations ne sont pas qualifiées dans son
+format. L'application explique cette limite et conserve le source intact.
+
+L'export résume la version ouverte. Un PRST nécessite un **slot de preset 0–199**, distinct
+du **slot de capture NAM/IR**. Une modification invalide l'aperçu HeadRush. Les transferts
+restent soumis à l'aperçu connecté et à la confirmation dans l'application.
+Le journal local `export-history/` conserve un instantané indépendant après chaque fichier
+créé ou transfert confirmé : révision, chaîne, réglages explicites, identités des captures,
+nom de sortie, emplacement et empreinte du fichier. Les valeurs natives non renseignées
+restent héritées du source ; elles ne deviennent pas des mesures de l'appareil.
+
+Architecture : [atelier 0.4](docs/MAJOR_0_4.md). Qualification :
+[Back in Black et installateur 0.4.0](docs/validation-0.4.0.md).
+
+## Choix des modèles et preuves de conception - 0.3.9
 
 ### Conception et adaptation séparées — 0.3.11
 

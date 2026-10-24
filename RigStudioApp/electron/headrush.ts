@@ -5,7 +5,7 @@ import type { Rig, Equipment, Parameter, ToneResource, Setting } from '../src/do
 import type { DeviceExport } from './devices.js';
 import { headrushConnection, requestHeadrush } from './headrush-runtime.js';
 import { headrushRigName } from '../src/headrush-name.js';
-import { assertResourceChain } from '../src/resource-policy.js';
+import { assertAdaptationVariant, assertResourceChain } from '../src/resource-policy.js';
 import { HEADRUSH_FAMILY_DESCRIPTIONS, HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS,
   headrushModelDescriptions, headrushParameterIsVisible } from '../src/headrush-models.js';
 
@@ -132,7 +132,8 @@ function omittedReference(block: Rig['blocks'][number]): string | undefined {
 }
 
 /** Keep omissions visible in both the user preview and the exported recipe itself. */
-export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = []): HeadRushPreparation {
+export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [], exportName?:string): HeadRushPreparation {
+  assertAdaptationVariant(rig,rig.adaptation?.variant,resources,headrushEquipment(),'headrush');
   assertResourceChain(rig,resources,headrushEquipment());
   const omittedBlocks = rig.blocks.flatMap(block => {
     const reason = omittedReference(block);
@@ -183,7 +184,7 @@ export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [])
   assertHeadRushModelSelections({blocks:included});
   const binding = { schemaVersion: 'fretwise.device.binding.v2',
     device: {deviceId: 'headrush-core', appVersion: catalog.appVersion},
-    rig: {name: headrushRigName(rig.name)},
+    rig: {name: headrushRigName(exportName??rig.name,exportName===undefined?rig.adaptation?.variant:undefined)},
     song: {artist: 'RigStudio', title: rig.name},
     tone: {summary: [rig.description, warnings.length ? 'Éléments non transférés :\n' + warnings.join('\n') : ''].filter(Boolean).join('\n\n')},
     confidence: 'unknown', blocks,
@@ -192,17 +193,17 @@ export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [])
 }
 
 /** Produce a binding, not a .rig binary. The embedded engine checks placement and device state. */
-export function headrushBinding(rig: Rig, resources: ToneResource[] = []): object {
-  return prepareHeadrushBinding(rig, resources).binding;
+export function headrushBinding(rig: Rig, resources: ToneResource[] = [], exportName?:string): object {
+  return prepareHeadrushBinding(rig, resources, exportName).binding;
 }
 
-export async function exportHeadrushBinding(rig: Rig, resources: ToneResource[] = []): Promise<DeviceExport> {
-  const {binding, warnings} = prepareHeadrushBinding(rig, resources);
+export async function exportHeadrushBinding(rig: Rig, resources: ToneResource[] = [], exportName?:string): Promise<DeviceExport> {
+  const {binding, warnings} = prepareHeadrushBinding(rig, resources,exportName);
   // Validation is local to the bundled engine: neither network request nor instrument write.
   const validation = await requestHeadrush('validate', { binding });
   if (validation.applicable !== true && validation.exportable !== true) throw new Error(`Binding HeadRush non applicable : ${JSON.stringify(validation.errors ?? 'validation incomplète').slice(0, 1800)}`);
   return { data: Buffer.from(JSON.stringify(binding, null, 2)),
-    fileName: `${rig.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 70) || 'rig'}-headrush.binding.json`,
+    fileName: `${headrushRigName(exportName??rig.name,exportName===undefined?rig.adaptation?.variant:undefined).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 70) || 'rig'}-headrush.binding.json`,
     message: 'Binding HeadRush validé hors ligne par le moteur embarqué. ' +
       (validation.inventoryRequired === true ? 'Présence des NAM/IR non vérifiée : elle sera contrôlée sur le Core pendant l’aperçu. ' : '') +
       'Le transfert direct au Core exige ensuite un aperçu et votre confirmation dans RigStudio.' +
@@ -217,8 +218,8 @@ const pending = new Map<string, PreviewRecord>();
 let writeInFlight = false;
 let previewEpoch = 0;
 const connectionKey = () => JSON.stringify(headrushConnection());
-const fingerprint = (rig: Rig, resources: ToneResource[]) => createHash('sha256')
-  .update(JSON.stringify({rig, resources: resources.filter(resource => rig.blocks.some(block => block.resourceId === resource.id))})).digest('hex');
+const fingerprint = (rig: Rig, resources: ToneResource[],exportName?:string) => createHash('sha256')
+  .update(JSON.stringify({rig,exportName, resources: resources.filter(resource => rig.blocks.some(block => block.resourceId === resource.id))})).digest('hex');
 export interface HeadRushPreview { previewId: string; expiresAt: string; preview: Record<string, unknown> }
 
 /** Connection changes and explicit recovery invalidate all main-process capabilities. */
@@ -230,9 +231,9 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 
 /** Reads the Core and prepares an isolated embedded-engine plan, without a hardware write. */
-export async function previewHeadrush(rig: Rig, resources: ToneResource[] = []): Promise<HeadRushPreview> {
+export async function previewHeadrush(rig: Rig, resources: ToneResource[] = [],exportName?:string): Promise<HeadRushPreview> {
   if (writeInFlight) throw new Error('Un envoi HeadRush est déjà en cours.');
-  const {binding, warnings, omittedBlocks} = prepareHeadrushBinding(rig, resources);
+  const {binding, warnings, omittedBlocks} = prepareHeadrushBinding(rig, resources,exportName);
   const config = connectionKey();
   const epoch = previewEpoch;
   for (const [key, value] of pending) if (value.expiresAt < Date.now()) pending.delete(key);
@@ -253,7 +254,7 @@ export async function previewHeadrush(rig: Rig, resources: ToneResource[] = []):
     throw new Error(`Aperçu HeadRush non applicable : ${JSON.stringify(preview.errors ?? 'identité, compatibilité ou état incomplet').slice(0, 1200)}`);
   }
   const previewId = randomUUID();
-  pending.set(previewId, {fingerprint:fingerprint(rig,resources), workerPreviewId:response.previewId, expiresAt, connectionKey:config,
+  pending.set(previewId, {fingerprint:fingerprint(rig,resources,exportName), workerPreviewId:response.previewId, expiresAt, connectionKey:config,
     host:preview.host, deviceName:device.deviceName, firmware:device.appVersion, loadedRig:device.loadedRig,
     loadedId:typeof device.loadedId === 'string' ? device.loadedId : undefined});
   const {token: _token, previewId: _workerId, ...publicPreview} = preview;
@@ -263,7 +264,7 @@ export async function previewHeadrush(rig: Rig, resources: ToneResource[] = []):
 }
 
 /** User-confirmed application only. Tokens are single-use, including an uncertain network result. */
-export async function applyHeadrush(rig: Rig, resources: ToneResource[], options: {previewId: string; confirm: boolean}): Promise<Record<string, unknown>> {
+export async function applyHeadrush(rig: Rig, resources: ToneResource[], options: {previewId: string; confirm: boolean;exportName?:string}): Promise<Record<string, unknown>> {
   if (options.confirm !== true) throw new Error('Confirmation explicite requise pour écrire sur le HeadRush.');
   if (writeInFlight) throw new Error('Un envoi HeadRush est déjà en cours.');
   const record = pending.get(options.previewId);
@@ -271,8 +272,8 @@ export async function applyHeadrush(rig: Rig, resources: ToneResource[], options
   pending.delete(options.previewId);
   if (!headrushConnection().allowWrite) throw new Error('Écriture HeadRush désactivée dans la connexion.');
   if (record.connectionKey !== connectionKey()) throw new Error('Connexion HeadRush modifiée depuis l’aperçu.');
-  if (record.fingerprint !== fingerprint(rig,resources)) throw new Error('Rig ou ressources modifiés depuis l’aperçu. Refaire l’aperçu.');
-  const binding = headrushBinding(rig, resources);
+  if (record.fingerprint !== fingerprint(rig,resources,options.exportName)) throw new Error('Rig ou ressources modifiés depuis l’aperçu. Refaire l’aperçu.');
+  const binding = headrushBinding(rig, resources,options.exportName);
   writeInFlight = true;
   try {
     const status = await requestHeadrush('status');

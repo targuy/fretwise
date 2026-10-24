@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, writeFile, link, unlink } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
-import type { DesignTarget, Equipment, GenerationTraceSummary, Rig, Setting, ToneResource } from '../src/domain.js';
+import type { AdaptationVariant, DesignTarget, Equipment, GenerationTraceSummary, Rig, Setting, ToneResource } from '../src/domain.js';
 import { contentHash, type ContextManifest, type generationContextSnapshots } from './ai-context.js';
 import { resourceEligibleForAI, resourceUsableForBlock, equipmentStage, equipmentResourceKind, resourceRole } from '../src/resource-policy.js';
 import { assertHeadRushModelSelections } from './headrush.js';
@@ -11,12 +11,13 @@ export interface GenerationAlternative { equipmentId:string; resourceId?:string;
 export interface GenerationBlockDecision { blockIndex:number; reason:string; alternatives:GenerationAlternative[]; noAlternativeReason?:string }
 export interface GenerationTrace {
   schemaVersion:'rigstudio.generation.v1'; id:string; createdAt:string; provider:string; model:string; target:DesignTarget;
+  variant?:AdaptationVariant;
   status:'accepted'|'rejected'; rigId:string; rigSha256:string; errors?:string[];
   validation?:{schema:boolean;native:boolean};
   request:{instructions:string;prompt:string;payload:Record<string,unknown>};
   response:{raw:string;sources:string[];httpStatus?:number;redacted?:boolean;sha256?:string}; manifest:ContextManifest;
   snapshots:ReturnType<typeof generationContextSnapshots>;
-  selection:{blocks:Rig['blocks'];blockDecisions:GenerationBlockDecision[];resourceDecisions:unknown};
+  selection:{blocks:Rig['blocks'];blockDecisions:GenerationBlockDecision[];resourceDecisions:unknown;inheritedSettings?:Array<{blockIndex:number;parameterKeys:string[]}>};
 }
 export type GenerationTraceSink=(trace:GenerationTrace)=>Promise<void>;
 const MAX_TRACE_BYTES=16*1024*1024;
@@ -33,12 +34,14 @@ const ID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 export function rigGenerationHash(rig:Rig):string {
   return contentHash({name:rig.name,description:rig.description,kind:rig.kind,tags:rig.tags,notes:rig.notes,
     blocks:rig.blocks.map(({id:_id,...block})=>block),native:rig.native?{sha256:rig.native.sha256,slot:rig.native.slot}:undefined,
-    toneNative:rig.toneNative?{sha256:rig.toneNative.sha256}:undefined});
+    toneNative:rig.toneNative?{sha256:rig.toneNative.sha256}:undefined,
+    ...(rig.adaptation?.variant?{variant:rig.adaptation.variant}:{})});
 }
 export function generationTraceSummary(trace:GenerationTrace):GenerationTraceSummary {
   if(trace.status!=='accepted')throw new Error('Une génération rejetée ne peut pas être associée à un rig.');
   return {id:trace.id,createdAt:trace.createdAt,provider:trace.provider,model:trace.model,
-    catalogueSha256:trace.manifest.catalogueSha256,resourcesSha256:trace.manifest.resourcesSha256,rigSha256:trace.rigSha256};
+    catalogueSha256:trace.manifest.catalogueSha256,resourcesSha256:trace.manifest.resourcesSha256,rigSha256:trace.rigSha256,
+    ...(trace.variant?{variant:trace.variant}:{})};
 }
 function reason(value:unknown):string {
   if(typeof value!=='string'||value.trim().length<20||value.length>1600)throw new Error('Justification IA absente ou trop courte : expliquer chaque choix et ses alternatives.');

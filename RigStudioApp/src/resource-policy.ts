@@ -1,5 +1,5 @@
 /** Shared musical-resource policy. No files, audio payloads, device calls or name guessing. */
-import type { Block, DesignTarget, Equipment, Rig, ToneResource } from './domain';
+import type { AdaptationVariant, Block, DesignTarget, Equipment, Rig, ToneResource } from './domain';
 
 export type ResourceRole = 'amp' | 'cab' | 'amp_cab' | 'unknown';
 export function resourceRole(resource:ToneResource):ResourceRole {
@@ -81,6 +81,27 @@ export function assertResourceChain(rig:Pick<Rig,'blocks'>,resources:ToneResourc
   }
 }
 export const assertNoCabinetStacking=assertResourceChain;
+
+/** A displayed variant is a contract, never a label applied to an arbitrary chain. */
+export function assertAdaptationVariant(rig:Pick<Rig,'blocks'>,variant:AdaptationVariant|undefined,resources:ToneResource[],equipment:Equipment[],target:DesignTarget):void {
+  if(!variant)return;
+  if(variant==='source') {
+    if(target!=='tone3000')throw new Error('La variante source est réservée à TONE3000.');
+    return;
+  }
+  if(target!=='headrush'&&target!=='valeton')throw new Error('Les variantes internes et NAM nécessitent HeadRush ou GP-150.');
+  if(variant==='internal') {
+    if(rig.blocks.some(block=>block.resourceId||equipmentResourceKind({id:block.equipmentId})))
+      throw new Error('La variante modèles internes ne peut contenir aucun lecteur NAM/IR ni capture associée.');
+    if(!rig.blocks.some(block=>block.enabled))throw new Error('La variante modèles internes doit contenir au moins un bloc actif.');
+    return;
+  }
+  const activeCapture=rig.blocks.some(block=>block.enabled&&equipmentResourceKind({id:block.equipmentId})==='nam'&&
+    resources.some(resource=>resource.id===block.resourceId&&resource.kind==='nam'&&resourceInstalledForTarget(resource,target)&&
+      ['amp','amp_cab'].includes(resourceRole(resource))&&resourceUsableForBlock(resource,{id:block.equipmentId},{requireInstalled:true})));
+  if(!activeCapture)throw new Error('La variante NAM nécessite une capture ampli ou ampli + baffle installée, qualifiée et active.');
+  assertResourceChain(rig,resources,equipment);
+}
 
 export interface ResourceDecision { stage:'amp'|'cab'; reason:string; consideredResourceIds:string[] }
 export interface GenerationResourcePolicy { resources:ToneResource[]; ampCandidates:ToneResource[]; cabCandidates:ToneResource[] }

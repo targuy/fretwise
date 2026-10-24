@@ -1,0 +1,217 @@
+/** Isolated Electron workflow evidence. No personal database, API request or device transport. */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import type { BrowserWindow } from 'electron';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { decodeValetonPrst, localDeviceEquipment, valetonGenerationEquipment } from './devices.js';
+import { headrushEquipment } from './headrush.js';
+import { loadValetonReferences } from './valeton-reference.js';
+import { REFERENCE_CATALOG } from '../src/catalog.js';
+import { makeBlock, newRig, type Equipment, type Rig, type ToneResource } from '../src/domain.js';
+import { nativeBlockName, visibleBlockParameters } from '../src/adaptation-view.js';
+import { translateMessage } from '../src/i18n.js';
+import { equipmentResourceKind } from '../src/resource-policy.js';
+import { adaptationDraft } from '../src/rig-workflow.js';
+
+interface Fixture { source: Rig; rigs: Rig[]; resources: ToneResource[]; origin: string }
+
+async function loadFixture(): Promise<Fixture> {
+  const directory = process.env.RIGSTUDIO_WORKBENCH_FIXTURES;
+  if (directory) {
+    const report = JSON.parse(await readFile(join(directory, 'report.json'), 'utf8')) as {
+      success: boolean; stages: { target: string; variant: string; success: boolean;
+        selected: { id: string; name: string; role: ToneResource['role']; binding: ToneResource['bindings'][number] }[] }[];
+    };
+    assert.equal(report.success, true, 'Live campaign must contain four accepted variants.');
+    const source = JSON.parse(await readFile(join(directory, 'musical-design.json'), 'utf8')) as Rig;
+    const rigs: Rig[] = [], resourceMap = new Map<string, ToneResource>();
+    for (const target of ['headrush', 'valeton']) for (const variant of ['internal', 'nam']) {
+      const stage = report.stages.find(item => item.target === target && item.variant === variant);
+      assert.equal(stage?.success, true);
+      const rig = JSON.parse(await readFile(join(directory, `${target}-${variant}.rig.json`), 'utf8')) as Rig;
+      rigs.push(rig);
+      for (const selected of stage!.selected) {
+        const block = rig.blocks.find(item => item.resourceId === selected.id);
+        assert.ok(block);
+        const kind = equipmentResourceKind({ id: block.equipmentId });
+        assert.ok(kind);
+        const resource = resourceMap.get(selected.id) ?? { id: selected.id, name: selected.name, kind,
+          role: selected.role, aiEnabled: true, description: 'Copie isolée des métadonnées de la campagne. Aucun fichier audio copié.',
+          url: '', metadata: { source: 'isolated-ui-campaign-copy' }, retrievedAt: new Date().toISOString(), bindings: [] };
+        if (!resource.bindings.some(binding => JSON.stringify(binding) === JSON.stringify(selected.binding))) resource.bindings.push(selected.binding);
+        resourceMap.set(resource.id, resource);
+      }
+    }
+    return { source, rigs, resources: [...resourceMap.values()], origin: resolve(directory) };
+  }
+  const pack = await loadValetonReferences(resolve('resources/valeton-gp150/v1'));
+  const source: Rig = { ...newRig(), name: 'Back in Black QA', kind: 'song', description: 'Fixture isolée de quatre adaptations ; pas de validation sonore.',
+    blocks: ['marshall-jcm800', 'marshall-1960a'].map(id => makeBlock(REFERENCE_CATALOG.find(model => model.id === id)!)) };
+  const resource: ToneResource = { id: 'qa:workbench:jcm800', name: 'QA JCM800 + V30', kind: 'nam', role: 'amp_cab', aiEnabled: true,
+    description: 'Capture synthétique déclarée pour le test UI uniquement.', url: '', metadata: { source: 'synthetic-ui-fixture' },
+    retrievedAt: new Date().toISOString(), bindings: [{ target: 'headrush', fileName: 'Neural Amp Modeler/User/QA JCM800.nam', confirmed: true },
+      { target: 'valeton', slot: 8, confirmed: true }] };
+  const hr = headrushEquipment(), gp = valetonGenerationEquipment(pack.template, pack.donors), rigs: Rig[] = [];
+  const block = (catalogue: Equipment[], id: string) => makeBlock(catalogue.find(model => model.id === id)!);
+  for (const target of ['headrush', 'valeton'] as const) for (const variant of ['internal', 'nam'] as const) {
+    const rig = adaptationDraft(source, target);
+    rig.name = `${target === 'headrush' ? 'HR' : 'GP'}${variant === 'internal' ? 'INT' : 'NAM'}QA`;
+    rig.adaptation = { ...rig.adaptation!, variant, preferred: false };
+    rig.blocks = target === 'headrush'
+      ? variant === 'internal' ? [block(hr, 'headrush:Amp'), block(hr, 'headrush:Cab')] : [block(hr, 'headrush:Neural Amp Modeler')]
+      : variant === 'internal' ? [block(gp, 'valeton:4:117440576'), block(gp, 'valeton:6:436207888')] : [block(gp, 'valeton:3:268435463')];
+    if (target === 'headrush') {
+      rig.blocks[0].settings.Doubling = false;
+      if (variant === 'internal') rig.blocks[0].settings.Type = '69 Plexiglas 100W';
+    } else rig.native = decodeValetonPrst(pack.template).native;
+    if (variant === 'nam') rig.blocks[0].resourceId = resource.id;
+    rigs.push(rig);
+  }
+  return { source, rigs, resources: [resource], origin: 'synthetic fixtures; no AI calls' };
+}
+
+export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirectory: string): Promise<void> {
+  assert.equal(process.env.RIGSTUDIO_SMOKE_VIEW, 'workbench');
+  assert.ok(process.env.RIGSTUDIO_DATA_DIR);
+  const directory = await realpath(process.env.RIGSTUDIO_DATA_DIR);
+  const artifacts = await realpath(resolve('artifacts')), inside = relative(artifacts, directory);
+  assert.ok(inside && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside), 'Isolated artifacts library required.');
+  const fixture = await loadFixture();
+  // A UI clone declares installations without copying personal local-file vaults.
+  // Retain original IDs as provenance; give clones valid, isolated inventory identities.
+  for (const resource of fixture.resources) {
+    const originalId = resource.id, identity = `workbench-ui:${originalId}`;
+    resource.id = `studio:headrush:${createHash('sha256').update(identity).digest('hex').slice(0, 32)}`;
+    resource.metadata = { ...resource.metadata, source: 'studio-headrush-inventory', identity, originalId };
+    for (const rig of fixture.rigs) for (const block of rig.blocks) if (block.resourceId === originalId) block.resourceId = resource.id;
+  }
+  const initialFetch = globalThis.fetch;
+  let attemptedRequests = 0;
+  globalThis.fetch = (async () => { attemptedRequests++; throw new Error('UI smoke blocks all API/network requests.'); }) as typeof fetch;
+  const report: Record<string, unknown> = { isolatedDirectory: directory, fixtureOrigin: fixture.origin,
+    personalDatabaseUsed: false, hardwareTransportDisabled: true, paidRequests: 0, variants: [] };
+  const evaluate = <T>(body: string, value: unknown = undefined): Promise<T> => window.webContents.executeJavaScript(`(async()=>{
+    const fixture=${JSON.stringify(value) ?? 'null'};
+    const pause=()=>new Promise(resolve=>setTimeout(resolve,25));
+    const wait=async(fn,label)=>{for(let n=0;n<320;n++){if(await fn())return;await pause();}throw new Error('Workbench smoke: '+label);};
+    const frames=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const ready=()=>wait(()=>document.querySelector('.app-controls')&&!document.querySelector('.app-controls').disabled,'ready');
+    const change=(element,value)=>{if(!element)throw new Error('Missing UI control');Object.getOwnPropertyDescriptor(element.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,String(value));element.dispatchEvent(new Event(element.tagName==='SELECT'?'change':'input',{bubbles:true}));};
+    const openRig=async(id)=>{await ready();document.querySelector('nav button[data-view=rigs]').click();await frames();change(document.querySelector('.mobile-library select'),id);await wait(()=>document.querySelector('.mobile-library select')?.value===id,'load rig');await frames();};
+    const snapshot=()=>window.rigStudio.call('bootstrap');
+    ${body}
+  })()`);
+  const screenshot = async (name: string) => writeFile(join(directory, name), (await window.webContents.capturePage()).toPNG(), { flag: 'wx' });
+  const reload = async () => {
+    await new Promise<void>(resolveLoaded => { window.webContents.once('did-finish-load', () => resolveLoaded()); window.webContents.reload(); });
+    await evaluate('await ready();');
+  };
+  try {
+    const seeded = await evaluate<{ source: Rig; rigs: Rig[] }>(`
+      await ready();const before=await snapshot();
+      const settings={...before.settings,language:'fr',ownedDevices:['headrush','valeton'],ai:{...before.settings.ai,provider:'manual'}};
+      await window.rigStudio.call('saveSettings',settings);
+      for(const resource of fixture.resources)await window.rigStudio.call('saveResource',{...resource,revision:0});
+      const source=await window.rigStudio.call('saveRig',{...fixture.source,revision:0,generationTrace:undefined});
+      const rigs=[];
+      for(const item of fixture.rigs)rigs.push(await window.rigStudio.call('saveRig',{...item,revision:0,generationTrace:undefined,adaptation:{...item.adaptation,sourceRevision:source.revision}}));
+      return {source,rigs};
+    `, fixture);
+    await reload();
+    const equipment = [...REFERENCE_CATALOG, ...localDeviceEquipment()];
+    const expected = new Map(seeded.rigs.map(rig => [rig.id, structuredClone(rig)]));
+    for (const rig of seeded.rigs) {
+      const identity = rig.blocks.map(block => nativeBlockName(block, equipment.find(item => item.id === block.equipmentId)));
+      const editableBlocks = rig.blocks.map((block, index) => ({ block, index })).sort((a, b) =>
+        Number(equipmentResourceKind({ id: b.block.equipmentId }) === 'nam') - Number(equipmentResourceKind({ id: a.block.equipmentId }) === 'nam'));
+      let editable = editableBlocks.flatMap(({ block, index }) => visibleBlockParameters(block, equipment.find(item => item.id === block.equipmentId))
+        .filter(parameter => typeof block.settings[parameter.key] === 'number' && !parameter.options && parameter.min !== undefined && parameter.max !== undefined &&
+          (!parameter.visibleWhen || parameter.visibleWhen.values.includes(block.settings[parameter.visibleWhen.key])))
+        .map(parameter => ({ blockIndex: index, key: parameter.key, label: translateMessage('fr', parameter.label),
+          before: Number(block.settings[parameter.key]), step: parameter.step ?? 1, min: parameter.min!, max: parameter.max! })))[0];
+      let explicitDefinition = false;
+      if (!editable && rig.adaptation!.target === 'headrush') {
+        editable = editableBlocks.flatMap(({ block, index }) => visibleBlockParameters(block, equipment.find(item => item.id === block.equipmentId), true)
+          .filter(parameter => !Object.hasOwn(block.settings, parameter.key) && typeof parameter.default === 'number' && !parameter.options &&
+            parameter.min !== undefined && parameter.max !== undefined &&
+            (!parameter.visibleWhen || parameter.visibleWhen.values.includes(block.settings[parameter.visibleWhen.key])))
+          .map(parameter => ({ blockIndex: index, key: parameter.key, label: translateMessage('fr', parameter.label),
+            before: Number(parameter.default), step: parameter.step ?? 1, min: parameter.min!, max: parameter.max! })))[0];
+        explicitDefinition = !!editable;
+      }
+      assert.ok(editable, 'Each fixture needs a visible numeric edit.');
+      const after = Number((editable.before + editable.step <= editable.max ? editable.before + editable.step : editable.before - editable.step).toFixed(6));
+      assert.ok(after >= editable.min && after <= editable.max && after !== editable.before);
+      const spec = { id: rig.id, name: rig.name, target: rig.adaptation!.target, variant: rig.adaptation!.variant,
+        identity, ...editable, after, explicitDefinition };
+      const result = await evaluate<Rig>(`
+        await openRig(fixture.id);
+        change(document.querySelector('#rig-adaptation .adaptation-actions select'),fixture.target);await frames();
+        const cards=Array.from(document.querySelectorAll('.variant-card'));
+        if(cards.length!==2||cards.some(card=>!card.querySelector('.variant-name')))throw new Error('Missing 2x2 comparison family');
+        if(!document.querySelector('.variant-card[data-variant="'+fixture.variant+'"].current'))throw new Error('Wrong current variant');
+        const blocks=Array.from(document.querySelectorAll('.block-card'));
+        if(blocks.length!==fixture.identity.length)throw new Error('Incomplete editor chain');
+        for(let i=0;i<blocks.length;i++){
+          blocks[i].click();await frames();
+          if(document.querySelector('.native-identity strong')?.textContent.trim()!==fixture.identity[i])throw new Error('Wrong exact model '+i);
+        }
+        document.querySelectorAll('.block-card')[fixture.blockIndex].click();await frames();
+        const control=()=>Array.from(document.querySelectorAll('.parameter-grid input[type=number]')).find(input=>input.getAttribute('aria-label')===fixture.label);
+        if(fixture.explicitDefinition){
+          if(control())throw new Error('Omitted HeadRush parameter must not pretend to know current device value');
+          const advanced=document.querySelector('.parameter-display input[type=checkbox]');
+          if(!advanced)throw new Error('Missing advanced unspecified controls');
+          if(!advanced.checked)advanced.click();await frames();
+          const row=Array.from(document.querySelectorAll('.parameter.native-omitted')).find(item=>item.querySelector(':scope > span')?.textContent.trim()===fixture.label);
+          if(!row?.querySelector('button'))throw new Error('Missing explicit-definition action');
+          row.querySelector('button').click();await frames();
+        }
+        if(Number(control()?.value)!==fixture.before)throw new Error('Initial parameter mismatch');
+        change(control(),fixture.after);await frames();
+        if(Number(control()?.value)!==fixture.after)throw new Error('Parameter change missing');
+        document.querySelector('button[aria-label="Annuler la modification"]').click();await frames();
+        if(Number(control()?.value)!==fixture.before)throw new Error('Undo mismatch');
+        document.querySelector('button[aria-label="Rétablir la modification"]').click();await frames();
+        if(Number(control()?.value)!==fixture.after)throw new Error('Redo mismatch');
+        document.querySelector('.rig-heading .toolbar button.primary').click();await ready();
+        await wait(()=>!document.querySelector('.save-indicator.dirty'),'save variant');
+        const saved=(await snapshot()).rigs.find(item=>item.id===fixture.id);
+        if(saved.blocks[fixture.blockIndex].settings[fixture.key]!==fixture.after)throw new Error('Edit not persisted');
+        document.querySelector('.rig-heading .toolbar button.secondary').click();await wait(()=>document.querySelector('.export-rig-summary'),'export recap');
+        const summary=document.querySelector('.export-rig-summary').textContent;
+        if(!summary.includes(fixture.name)||!summary.includes(fixture.variant==='nam'?'Captures NAM':'Modèles internes')||fixture.identity.some(name=>!summary.includes(name)))throw new Error('Export recap not selected variant');
+        document.querySelector('.modal > header button').click();await wait(()=>!document.querySelector('.modal'),'close export');
+        document.querySelector('.variant-comparison').scrollIntoView({block:'start'});await frames();
+        return saved;
+      `, spec);
+      expected.set(rig.id, result);
+      const state = await evaluate<{ rigs: Rig[] }>('return snapshot();');
+      assert.deepEqual(state.rigs.find(item => item.id === seeded.source.id), seeded.source, 'Original conception changed.');
+      for (const [id, document] of expected) assert.deepEqual(state.rigs.find(item => item.id === id), document, 'Another variant changed.');
+      (report.variants as unknown[]).push({ ...spec, undoRedo: true, savedRevision: result.revision, otherVariantsPreserved: true, exportRecap: true });
+      await screenshot(`${spec.target}-${spec.variant}.png`);
+      await evaluate("document.querySelector('.block-settings').scrollIntoView({block:'start'});await frames();");
+      await screenshot(`${spec.target}-${spec.variant}-editor.png`);
+    }
+    await reload();
+    for (const document of expected.values()) {
+      await evaluate('await openRig(fixture.id); if(document.querySelector("#rig-name").value!==fixture.name)throw new Error("Reload selected rig mismatch");', document);
+      const state = await evaluate<{ rigs: Rig[] }>('return snapshot();');
+      assert.deepEqual(state.rigs.find(item => item.id === document.id), document, 'Saved document changed after renderer reload.');
+    }
+    report.reloadPreservedAllVariants = true;
+    assert.equal(attemptedRequests, 0, 'No API/network request should be attempted by editor smoke.');
+    report.success = true;
+  } catch (error) {
+    report.success = false;
+    report.error = error instanceof Error ? error.message : String(error);
+    await screenshot('failure.png');
+    throw error;
+  } finally {
+    globalThis.fetch = initialFetch;
+    report.attemptedNetworkRequests = attemptedRequests;
+    await writeFile(join(directory, 'workbench-ui-smoke.json'), JSON.stringify(report, null, 2), { flag: 'wx' });
+  }
+}

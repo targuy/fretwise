@@ -10,6 +10,8 @@ export type AICredentialStatus = Record<AIKeyProvider, {configured: boolean; sou
 export interface AIKeyAction { provider: AIKeyProvider; action: 'save' | 'remove' | 'reuse'; key?: string }
 export type IdeaKind = 'sound' | 'genre' | 'song';
 export type DesignTarget = 'reference' | 'headrush' | 'valeton' | 'tone3000';
+export type AdaptationVariant = 'internal' | 'nam' | 'source';
+export interface GeneratedVariants { rigs: Rig[]; unavailable: {variant: AdaptationVariant; error: string}[] }
 export type Setting = number | string | boolean;
 export type ResourceRole = 'amp' | 'cab' | 'amp_cab' | 'unknown';
 export interface Parameter {
@@ -36,17 +38,18 @@ export interface Rig {
   notes: string; blocks: Block[]; createdAt: string; updatedAt: string; revision: number;
   native?: { target: 'valeton'; profile: 'gp150_native_1128_capture_01'; dataBase64: string; sha256: string; slot: number };
   toneNative?: ToneNativeSource;
-  adaptation?: { sourceRigId: string; sourceName: string; sourceRevision: number; target: Target; adaptedAt: string };
+  adaptation?: { sourceRigId: string; sourceName: string; sourceRevision: number; target: Target; adaptedAt: string; variant?: AdaptationVariant; preferred?: boolean };
   generationTrace?: GenerationTraceSummary;
 }
 export interface GenerationTraceSummary {
   id: string; createdAt: string; provider: string; model: string;
   catalogueSha256: string; resourcesSha256: string; rigSha256: string;
+  variant?: AdaptationVariant;
 }
 export interface GenerationReview {
   summary: GenerationTraceSummary; matchesCurrentRig: boolean;
   offeredResources: number; excludedResources: { name: string; reasons: string[] }[];
-  blocks: { name: string; model: string; resource?: string; reason: string; alternatives: string[] }[];
+  blocks: { name: string; model: string; resource?: string; reason: string; alternatives: string[]; inheritedSettings?: string[] }[];
   sources: string[];
 }
 export interface ToneNativeSource { profile: 'tone3000-preset-v1'; sha256: string; byteLength: number; fileName: string }
