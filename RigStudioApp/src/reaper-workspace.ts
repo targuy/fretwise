@@ -1,5 +1,12 @@
-import type { Equipment } from './domain';
+import type { Equipment, Rig } from './domain';
 import type { ReaperFx, ReaperMidiBinding, ReaperPlugin, ReaperScene } from './reaper-domain';
+import { toneExportIssue } from './rig-workflow';
+
+/** Prefer the current editor draft over its saved version; generic source attachments are not native presets. */
+export function reaperToneSources(library: Rig[], draft?: Rig | null): Rig[] {
+  const sources = draft ? [draft, ...library.filter(rig => rig.id !== draft.id)] : library;
+  return sources.filter(rig => !toneExportIssue(rig));
+}
 
 /** Search host names and identifiers without interpreting plugin identity. */
 export function filterReaperPlugins(plugins: ReaperPlugin[], query: string): ReaperPlugin[] {

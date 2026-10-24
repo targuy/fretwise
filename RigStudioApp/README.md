@@ -6,6 +6,17 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.19 : **PC · REAPER** charge TONE3000, ReaEQ, ReaDelay et ReaVerbate,
+avec chaîne éditable, paramètres, scènes PC/CC et bibliothèque de projets REAPER.
+Depuis un preset natif TONE3000 ouvert, **Jouer dans REAPER** reprend les réglages
+du brouillon. Depuis PC, importer un `.t3kpreset` ou choisir un preset déjà conservé.
+Le chargement vérifie l'identité du preset dans l'état natif du plugin ; les copies
+créées gardent les NAM/IR intégrés et ne remplacent aucun preset personnel.
+L'écoute démarre désactivée : choisir l'entrée guitare puis l'activer après
+configuration audio de REAPER. Cette version réunit l'intégration PC et les ajouts
+GP-150 de 0.4.18. [Utilisation et limites](docs/REAPER.md),
+[vérification de la version installée](docs/RELEASE-VERIFICATION.md).
+
 Version 0.4.18 : **Supprimer un fichier du GP-150**, depuis NAM & IR ou le panneau
 Bluetooth, permet de choisir un NAM, une IR ou un SnapTone et son emplacement.
 L'aperçu affiche les presets du pédalier et les rigs locaux concernés, y compris
@@ -130,7 +141,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.18/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.19/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

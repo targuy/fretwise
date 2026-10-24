@@ -1,19 +1,21 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import type { Locale } from './domain';
+import type { Locale, Rig } from './domain';
 import { client } from './client';
 import { GenericPictogram } from './GenericPictogram';
 import { t, translateMessage } from './i18n';
 import type { ReaperMidiBinding, ReaperParameter, ReaperPlugin, ReaperScene, ReaperSnapshot, ReaperStatus, ReaperUserCommand } from './reaper-domain';
-import { filterReaperPlugins, normalizedReaperValue, reaperIllustration, reaperMidiIssue, reaperSwitchGuard } from './reaper-workspace';
+import { filterReaperPlugins, normalizedReaperValue, reaperIllustration, reaperMidiIssue, reaperSwitchGuard, reaperToneSources } from './reaper-workspace';
 import './reaper.css';
 
-type SwitchIntent = { kind: 'new'; name: string; starter: boolean } | { kind: 'open'; id: string };
+type SwitchIntent = { kind: 'new'; name: string; starter: boolean } | { kind: 'tone'; rig: Rig } | { kind: 'open'; id: string };
 type SceneDraft = { id: string; name: string; type: 'none' | 'pc' | 'cc'; channel: number; number: number; device: number };
 const ReaperErrorContext = createContext('');
 
 /** Real host workspace: native REAPER projects own plugins, opaque state and audio. */
-export function ReaperWorkspace({ locale, active, onPendingChange }: {
+export function ReaperWorkspace({ locale, active, onPendingChange, toneRigs = [], pendingSourceRig, onSourceConsumed, onImportTonePreset }: {
   locale: Locale; active: boolean; onPendingChange: (pending: boolean) => void;
+  toneRigs?: Rig[]; pendingSourceRig?: Rig | null; onSourceConsumed?: () => void;
+  onImportTonePreset?: () => void;
 }) {
   const [status, setStatus] = useState<ReaperStatus | null>(null);
   const statusRef = useRef<ReaperStatus | null>(null);
@@ -29,6 +31,7 @@ export function ReaperWorkspace({ locale, active, onPendingChange }: {
   const [parameterQuery, setParameterQuery] = useState('');
   const [newName, setNewName] = useState('');
   const [starter, setStarter] = useState(true);
+  const [toneSourceId, setToneSourceId] = useState('');
   const [switchIntent, setSwitchIntent] = useState<SwitchIntent | null>(null);
   const [sceneDraft, setSceneDraft] = useState<SceneDraft | null>(null);
   const [removeFx, setRemoveFx] = useState<string | null>(null);
@@ -38,6 +41,12 @@ export function ReaperWorkspace({ locale, active, onPendingChange }: {
   const hasProject = !!snapshot?.projectId;
   const connected = !!status?.connected;
   const fx = snapshot?.effects.find(item => item.guid === selected) ?? snapshot?.effects[0];
+  const toneSources = reaperToneSources(toneRigs, pendingSourceRig);
+  const toneSource = toneSources.find(item => item.id === toneSourceId);
+
+  useEffect(() => {
+    if (pendingSourceRig) { setToneSourceId(pendingSourceRig.id); setNewName(pendingSourceRig.name.slice(0, 100)); }
+  }, [pendingSourceRig]);
 
   function accept(value: ReaperStatus) { statusRef.current = value; setStatus(value); }
   function acceptSnapshot(value: ReaperSnapshot) {
@@ -73,9 +82,10 @@ export function ReaperWorkspace({ locale, active, onPendingChange }: {
   }, [active]);
 
   async function executeSwitch(intent: SwitchIntent) {
-    if (intent.kind === 'new') {
-      acceptSnapshot(await client.reaperCreate(intent.name, intent.starter));
+    if (intent.kind !== 'open') {
+      acceptSnapshot(intent.kind === 'tone' ? await client.reaperCreateFromToneRig(intent.rig) : await client.reaperCreate(intent.name, intent.starter));
       accept(await client.reaperStatus()); setNewName('');
+      if (intent.kind === 'tone') { setToneSourceId(''); onSourceConsumed?.(); }
     } else accept(await client.reaperOpen(intent.id));
     setSelected(''); setSceneDraft(null); setSwitchIntent(null); setCatalogOpen(false);
   }
@@ -106,22 +116,29 @@ export function ReaperWorkspace({ locale, active, onPendingChange }: {
       <section className="connection-panel reaper-connection">
         <div><h2>{t(locale, 'Connexion locale')}</h2><p>{t(locale, 'REAPER exécute les plugins et gère votre interface audio. RigStudio pilote les réglages.')}</p></div>
         <div className="reaper-actions"><button className="secondary" disabled={busy} onClick={() => void run(async () => accept(await client.reaperStatus()))}>{t(locale, 'Actualiser')}</button>
-          <button className="primary" disabled={busy || !status?.installed} onClick={() => void run(async () => accept(await client.reaperLaunch()))}>{t(locale, 'Lancer REAPER')}</button>
-          <button className="secondary" disabled={busy} onClick={() => void run(async () => { await client.reaperShowBridge(); })}>{t(locale, 'Afficher le script de connexion')}</button></div>
-        {!connected && <div className="info-panel"><p>{t(locale, 'Dans REAPER : Actions → Show action list… → ReaScript → Load… ; sélectionnez RigStudio.lua puis Run. Gardez le script actif.')}</p>
+          <button className="primary" disabled={busy || !status?.installed} onClick={() => void run(async () => accept(await client.reaperLaunch()))}>{t(locale, 'Lancer REAPER')}</button></div>
+        {!connected && <div className="info-panel"><p>{t(locale, 'Lancez REAPER, terminez ses fenêtres de démarrage, puis actualisez. RigStudio ouvre une session PC dédiée ; votre projet personnel reste séparé.')}</p>
           {!status?.installed && <p>{t(locale, 'Installez REAPER sur ce PC, puis actualisez la connexion.')}</p>}
-          {status?.bridgePath && <code>{status.bridgePath}</code>}</div>}
+          <details className="reaper-advanced"><summary>{t(locale, 'Connexion manuelle si nécessaire')}</summary><p>{t(locale, 'Dans REAPER : Actions → Show action list… → ReaScript → Load… ; sélectionnez RigStudio.lua puis Run. Gardez le script actif.')}</p>
+            <button className="secondary" disabled={busy} onClick={() => void run(async () => { await client.reaperShowBridge(); })}>{t(locale, 'Afficher le script de connexion')}</button>
+            {status?.bridgePath && <code>{status.bridgePath}</code>}</details></div>}
         {status?.detail && <small className="muted">{translateMessage(locale, status.detail)}</small>}
       </section>
       <div className="reaper-library-layout">
-        <section className="reaper-panel"><h2>{t(locale, 'Bibliothèque PC')}</h2>
-          <p className="small-text muted">{t(locale, 'Projets REAPER locaux. Les fichiers NAM et IR restent nécessaires à leur emplacement.')}</p>
+        <section className="reaper-panel"><div className="reaper-section-heading"><h2>{t(locale, 'Bibliothèque PC')}</h2>{onImportTonePreset && <button className="text-button" disabled={busy} title={t(locale, 'Importer un preset .t3kpreset')} aria-label={t(locale, 'Importer un preset .t3kpreset')} onClick={onImportTonePreset}>{t(locale, 'Importer')}</button>}</div>
+          <p className="small-text muted">{t(locale, 'Projets REAPER locaux. Les ressources externes des plugins restent nécessaires à leur emplacement.')}</p>
           <div className="reaper-rigs">{status?.rigs.map(rig => <button key={rig.id} className={`reaper-rig ${snapshot?.projectId === rig.id ? 'selected' : ''}`} disabled={!connected || busy} onClick={() => requestSwitch({ kind: 'open', id: rig.id })} title={rig.path}><strong>{rig.name}</strong><small>{new Date(rig.savedAt).toLocaleString(locale)}</small></button>)}
             {!status?.rigs.length && <p className="muted">{t(locale, 'Aucun rig PC enregistré.')}</p>}</div>
-          <form onSubmit={event => { event.preventDefault(); if (newName.trim()) requestSwitch({ kind: 'new', name: newName.trim(), starter }); }}>
+          <form onSubmit={event => { event.preventDefault(); if (newName.trim() && (!toneSourceId || toneSource)) requestSwitch(toneSource ? { kind: 'tone', rig: { ...structuredClone(toneSource), name: newName.trim() } } : { kind: 'new', name: newName.trim(), starter }); }}>
             <label className="field">{t(locale, 'Nom du nouveau rig PC')}<input value={newName} maxLength={100} disabled={!connected || busy} onChange={event => setNewName(event.target.value)}/></label>
-            <label className="checkbox-line"><input type="checkbox" checked={starter} disabled={!connected || busy} onChange={event => setStarter(event.target.checked)}/>{t(locale, 'Démarrer avec TONE3000, delay et réverbération')}</label>
-            <button className="primary" disabled={!connected || busy || !newName.trim()}>{t(locale, 'Créer le rig PC')}</button>
+            {!toneSource && <label className="checkbox-line"><input type="checkbox" checked={starter} disabled={!connected || busy} onChange={event => setStarter(event.target.checked)}/>{t(locale, 'Démarrer avec TONE3000, delay et réverbération')}</label>}
+            {!!toneSources.length && <details className="reaper-tone-source" open={!!toneSourceId}><summary>{t(locale, 'Partir d’un preset TONE3000')}</summary>
+              <label className="field">{t(locale, 'Preset TONE3000 à charger')}<select value={toneSourceId} disabled={busy} onChange={event => { const id = event.target.value; setToneSourceId(id); if (id) setNewName(toneSources.find(item => item.id === id)!.name.slice(0, 100)); }}>
+                <option value="">{t(locale, 'Sans preset source')}</option>{toneSources.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select></label>
+              {toneSource && <><p className="small-text muted">{t(locale, 'Charge les captures et réglages de ce preset dans TONE3000, avec EQ, delay et réverbération dans REAPER. Écoute désactivée au départ.')}</p>
+                <button type="button" className="text-button" disabled={busy} onClick={() => { setToneSourceId(''); onSourceConsumed?.(); }}>{t(locale, 'Retirer la source')}</button></>}
+            </details>}
+            <button className="primary" disabled={!connected || busy || !newName.trim() || (!!toneSourceId && !toneSource)}>{t(locale, toneSource ? 'Créer avec ce preset' : 'Créer le rig PC')}</button>
           </form>
         </section>
         <section className="reaper-panel reaper-session"><div className="reaper-section-heading"><div><span className="eyebrow">{t(locale, 'PROJET OUVERT')}</span><h2>{snapshot?.name || t(locale, 'Créez ou ouvrez un rig PC')}</h2></div>

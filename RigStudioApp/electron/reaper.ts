@@ -167,6 +167,7 @@ export function validateReaperSnapshot(value: unknown): ReaperSnapshot {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) throw new Error('Paramètre REAPER hors limites.');
   };
   const seen = new Set<string>();
+  if (data.bridgeVersion !== undefined) integer(data.bridgeVersion, 1, 1_000_000);
   for (const item of data.effects) {
     const fx = record(item), guid = identity(fx.guid);
     if (seen.has(guid)) throw new Error('Identité d’effet REAPER dupliquée.');
@@ -237,6 +238,9 @@ export class ReaperService {
     if (!source.includes('__RIGSTUDIO_BRIDGE_DIR__')) throw new Error('Connecteur REAPER incomplet.');
     const script = source.replaceAll('__RIGSTUDIO_BRIDGE_DIR__', JSON.stringify(this.directory.replaceAll('\\', '/')));
     await writeFile(this.scriptPath, script, { mode: 0o600 });
+    await this.detectExecutable();
+  }
+  private async detectExecutable(): Promise<void> {
     if (!this.executable) {
       const candidates = process.platform === 'win32'
         ? [join(process.env.ProgramFiles ?? 'C:/Program Files', 'REAPER (x64)', 'reaper.exe'), join(process.env.ProgramFiles ?? 'C:/Program Files', 'REAPER', 'reaper.exe')]
@@ -262,6 +266,7 @@ export class ReaperService {
 
   async status(): Promise<ReaperStatus> {
     await this.prepare();
+    await this.detectExecutable();
     const rigs = await this.list();
     const base = { installed: !!this.executable, executable: this.executable, bridgePath: this.scriptPath, rigs };
     // Do not make the disconnected page wait for an ordinary command timeout.
@@ -326,6 +331,12 @@ export class ReaperService {
   }
   async command(value: unknown): Promise<ReaperSnapshot> {
     return snapshot(await this.bridge.request(validateReaperUserCommand(value)));
+  }
+  async loadTonePreset(payload: Extract<ReaperCommand, { action: 'loadTonePreset' }>['payload']): Promise<ReaperSnapshot> {
+    return snapshot(await this.bridge.request({ action: 'loadTonePreset', payload: {
+      guid: identity(payload.guid), presetName: text(payload.presetName), presetId: text(payload.presetId),
+      primerName: text(payload.primerName), primerId: text(payload.primerId),
+    } }));
   }
   private projectPath(id: string): string {
     if (!/^[a-zA-Z0-9-]{1,128}$/.test(id)) throw new Error('Projet REAPER invalide.');

@@ -22,6 +22,25 @@ local function event(status, first, second, device)
   sequence = sequence + 1
   table.insert(history, 1, { sequence = sequence, bytes = string.char(status, first) .. (second and string.char(second) or ''), device = device or 0 })
 end
+local function base64(bytes)
+  local chars, output = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', {}
+  for index = 1, #bytes, 3 do
+    local a, b, c = bytes:byte(index, index + 2); local packed = (a << 16) | ((b or 0) << 8) | (c or 0)
+    output[#output + 1] = chars:sub(((packed >> 18) & 63) + 1, ((packed >> 18) & 63) + 1)
+      .. chars:sub(((packed >> 12) & 63) + 1, ((packed >> 12) & 63) + 1)
+      .. (b and chars:sub(((packed >> 6) & 63) + 1, ((packed >> 6) & 63) + 1) or '=')
+      .. (c and chars:sub((packed & 63) + 1, (packed & 63) + 1) or '=')
+  end
+  return table.concat(output)
+end
+local function native_state(fx)
+  local function property(key, raw) return key .. '\0' .. string.char(1, #raw) .. raw end
+  local state = 'T3KBTONE3000State\0' .. string.char(1, 3)
+    .. property('schemaVersion', string.char(1) .. string.pack('<i4', 1))
+    .. property('activePresetId', string.char(5) .. (fx.activePresetId or '') .. '\0')
+    .. property('activePresetName', string.char(5) .. (fx.activePresetName or '') .. '\0') .. '\0'
+  return base64(string.pack('<I4I4', #state, 1) .. state)
+end
 io.open = function(path, mode)
   if mode == 'rb' then
     if not files[path] then return nil end
@@ -53,6 +72,7 @@ reaper = {
   TrackFX_GetNamedConfigParm = function(value, index, key, buffer)
     assert(type(buffer) == 'string')
     if key == 'fx_ident' then return true, value.fx[index + 1].ident end
+    if key == 'vst_chunk' then return true, value.fx[index + 1].nativeState or native_state(value.fx[index + 1]) end
     local parameter = key:match('^param%.(%d+)%.automatable$')
     if parameter then
       local item = value.fx[index + 1].params[tonumber(parameter) + 1]
@@ -72,6 +92,19 @@ reaper = {
   TrackFX_GetFormattedParamValue = function(value, index, param, buffer) assert(type(buffer) == 'string'); return true, tostring(value.fx[index + 1].params[param + 1].value) end,
   TrackFX_GetParamNormalized = function(value, index, param) return value.fx[index + 1].params[param + 1].value end,
   TrackFX_GetParameterStepSizes = function() return true, 0.01, 0.01, 0.1, false end,
+  TrackFX_GetPreset = function(value, index, buffer)
+    assert(type(buffer) == 'string'); return true, value.fx[index + 1].presetName or 'Factory default'
+  end,
+  TrackFX_GetPresetIndex = function(value, index) return value.fx[index + 1].presetIndex or 0, 128 end,
+  TrackFX_SetPreset = function(value, index, name)
+    local fx = value.fx[index + 1]; fx.presetCalls = (fx.presetCalls or 0) + 1
+    local target = (fx.programs or {})[name]; if not target then return false end
+    fx.presetName, fx.presetIndex = name, target.index
+    if fx.presetMode == 'swallow0' and (fx.activePresetId or '') == '' and target.index == 0 then return true end
+    fx.activePresetId = (fx.presetMode == 'wrong-id' or target.badId) and 'user:wrong' or target.id
+    fx.activePresetName = fx.presetMode == 'wrong-name' and 'Wrong name' or name
+    dirty(value); return true
+  end,
   TrackFX_SetParamNormalized = function(value, index, param, amount)
     if fail_setter and fail_setter(index, param, amount) then return false end
     value.fx[index + 1].params[param + 1].value = amount; dirty(value); return true
@@ -156,6 +189,7 @@ test('qualified native VST suffix preserves full path and rejects substitutions'
 end)
 test('empty snapshot is connected without claiming a foreign project', function()
   local state = call('snapshot'); assert(state.projectId == '' and #state.effects == 0 and #state.audioInputs == 2)
+  assert(state.bridgeVersion == 2, 'Capability version distinguishes an older running bridge')
   rejects(function() call('setEnabled', { guid = 'other', enabled = true }) end, 'Aucun projet')
   assert(foreign_track.values.I_RECARM == 0)
 end)
@@ -238,6 +272,66 @@ test('plugin substitution is rejected and added mismatch removed', function()
   rejects(function() call('addFx', { ident = plugins[2].ident }) end, 'Identité')
   assert(#current_track().fx == count); mismatch_add = false
 end)
+
+local tone_payload = { guid = '', presetName = 'RigStudio Test', presetId = 'user:' .. string.rep('a', 32),
+  primerName = 'RigStudio Primer', primerId = 'user:' .. string.rep('b', 32) }
+local function tone_fixture(mode)
+  local item = fx()
+  item.activePresetId, item.activePresetName, item.presetName, item.presetIndex = '', '', nil, nil
+  item.presetCalls, item.presetMode, item.nativeState = 0, mode, nil
+  item.programs = { [tone_payload.presetName] = { id = tone_payload.presetId, index = 0 },
+    [tone_payload.primerName] = { id = tone_payload.primerId, index = 1 } }
+  local payload = clone(tone_payload); payload.guid = item.guid; return payload
+end
+
+test('native TONE state header confirms active identity and rejects malformed framing', function()
+  local header = bridge.tone_state_header(native_state({ activePresetId = tone_payload.presetId, activePresetName = tone_payload.presetName }))
+  assert(header.activePresetId == tone_payload.presetId and header.activePresetName == tone_payload.presetName)
+  rejects(function() bridge.tone_state_header('!' .. native_state({}):sub(2)) end, 'base64')
+  rejects(function() bridge.tone_state_header(base64(string.pack('<I4I4', 128, 2) .. string.rep('x', 128))) end, 'Conteneur')
+  rejects(function() bridge.tone_state_header(native_state({}):sub(1, 40)) end)
+end)
+
+test('TONE preset loads directly and validates native active identity rather than dropdown alone', function()
+  local payload = tone_fixture()
+  local state = call('loadTonePreset', payload)
+  assert(not state.monitoring and fx().presetCalls == 1 and fx().activePresetId == payload.presetId)
+end)
+
+test('only qualified empty program-zero no-op permits app primer then target', function()
+  local payload = tone_fixture('swallow0')
+  call('loadTonePreset', payload)
+  assert(fx().presetCalls == 3 and fx().activePresetId == payload.presetId and fx().activePresetName == payload.presetName)
+  payload = tone_fixture('swallow0'); fx().programs[payload.primerName].badId = true
+  rejects(function() call('loadTonePreset', payload) end, 'Amorçage')
+  assert(fx().presetCalls == 2, 'unconfirmed primer must never select target again')
+end)
+
+test('TONE preset mismatch has no automatic retry and invalid state rejects before setter', function()
+  for _, mode in ipairs({ 'wrong-id', 'wrong-name' }) do
+    local payload = tone_fixture(mode)
+    rejects(function() call('loadTonePreset', payload) end, 'aucun rejeu')
+    assert(fx().presetCalls == 1)
+  end
+  local payload = tone_fixture(); fx().nativeState = string.rep('A', 100)
+  rejects(function() call('loadTonePreset', payload) end, 'Conteneur')
+  assert(fx().presetCalls == 0); fx().nativeState = nil
+end)
+
+test('TONE loading requires fresh unarmed project with no scenes and exact plugin identity', function()
+  local payload = tone_fixture(); local before = writes
+  active.path = 'C:/RigStudioTest/projects/saved.rpp'
+  rejects(function() call('loadTonePreset', payload) end, 'nouveau rig'); active.path = ''
+  current_track().values.I_RECMON = 1
+  rejects(function() call('loadTonePreset', payload) end, 'Désactivez'); current_track().values.I_RECMON = 0
+  current_track().values.I_RECARM = 1
+  rejects(function() call('loadTonePreset', payload) end, 'Désactivez'); current_track().values.I_RECARM = 0
+  local saved = active.ext.scenes; active.ext.scenes = '[{"id":"existing"}]'
+  rejects(function() call('loadTonePreset', payload) end, 'sans scène'); active.ext.scenes = saved
+  local name = fx().name; fx().name = 'VST3: Another plugin (TONE3000)'
+  rejects(function() call('loadTonePreset', payload) end, 'exact'); fx().name = name
+  assert(fx().presetCalls == 0 and writes == before)
+end)
 test('capture overwrites same scene and mapping collisions include all-device wildcard', function()
   call('captureScene', { id = 'clean', name = 'Clean', midi = { type = 'pc', channel = 1, number = 0, device = -1 } })
   call('setParam', { guid = fx().guid, ident = 'gain', value = 0.8 })
@@ -318,6 +412,17 @@ test('scene metadata update removes omitted MIDI binding without recapturing con
   assert(state.scenes[2].midi == nil and state.scenes[2].fx[1].parameters[1].value == 0.4)
   call('deleteScene', { id = 'lead' }); assert(#call('snapshot').scenes == 1)
 end)
+test('input selection persists while monitoring is off and missing devices do not prevent stopping', function()
+  local state = call('setMonitoring', { enabled = false, input = 1 })
+  assert(state.input == 1 and not state.monitoring)
+  assert(current_track().values.I_RECARM == 0 and current_track().values.I_RECMON == 0)
+  local available = reaper.GetNumAudioInputs; reaper.GetNumAudioInputs = function() return 0 end
+  state = call('setMonitoring', { enabled = false, input = 0 })
+  assert(state.input == 1 and not state.monitoring and current_track().values.I_RECARM == 0)
+  rejects(function() call('setMonitoring', { enabled = true, input = 0 }) end, 'Aucune entrée')
+  reaper.GetNumAudioInputs = available
+end)
+
 test('monitoring is explicit; save retains it and requires native clean state', function()
   assert(call('setMonitoring', { enabled = true, input = 1 }).monitoring)
   local path = 'C:/RigStudioTest/projects/rig-1.rpp'

@@ -5,6 +5,18 @@ SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacit
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
+0.4.19, user request 2026-10-24: deliver the REAPER workspace in the installed
+desktop application, together with existing GP-150 features. Native TONE3000 rigs
+can be imported in the PC workspace or sent from the editor with unsaved settings.
+Compose new uniquely identified native presets from immutable retained sources;
+preserve embedded model bytes and require the plugin's actual active preset ID
+and name to match before reporting successful loading. Native program labels alone
+are insufficient proof. REAPER owns audio, plugin state and MIDI scene execution;
+RigStudio owns an isolated host configuration, local project library and controller.
+The packaged application carries Git/source provenance, and installed binaries are
+compared against the verified release. See docs/REAPER.md for the bridge contract
+and distinction between host validation, persistence and physical audio/MIDI tests.
+
 User request 2026-10-24: implement direct GP-150 Bluetooth discovery, inventory,
 preset reading and an explicitly confirmed temporary rig test. The test must back
 up the exact stored target slot and selected preset before any mutation, verify

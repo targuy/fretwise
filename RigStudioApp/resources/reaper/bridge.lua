@@ -3,6 +3,7 @@
 local BRIDGE_DIR = __RIGSTUDIO_BRIDGE_DIR__
 local R = reaper
 local SECTION = 'RigStudio'
+local BRIDGE_VERSION = 2
 local MAX_JSON, MAX_FX, MAX_PARAMS, MAX_SCENES = 4 * 1024 * 1024, 32, 4096, 32
 local array_mt = { __json_array = true }
 local null = {}
@@ -213,6 +214,66 @@ local function find_plugin(ident)
   for _, plugin in ipairs(catalog()) do if same_plugin_ident(plugin.ident, ident) then return plugin end end
   fail('Plugin absent du catalogue REAPER : ' .. ident)
 end
+local function tone_state_header(encoded)
+  -- REAPER 7.76 VST3 chunk: little-endian component byte length and version 1,
+  -- followed by T3KB + JUCE ValueTree. Decode only its bounded metadata prefix;
+  -- embedded NAM/IR bytes never cross IPC or need parsing here.
+  check(type(encoded) == 'string' and #encoded > 32 and #encoded <= 180 * 1024 * 1024 and #encoded % 4 == 0, 'État TONE3000 hors limites.')
+  local chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  local values = {}; for index = 1, #chars do values[chars:sub(index, index)] = index - 1 end
+  local prefix, output = encoded:sub(1, 8192), {}
+  for index = 1, #prefix, 4 do
+    local a, b, c, d = prefix:sub(index, index), prefix:sub(index + 1, index + 1), prefix:sub(index + 2, index + 2), prefix:sub(index + 3, index + 3)
+    check(values[a] and values[b] and (values[c] or c == '=') and (values[d] or d == '=')
+      and (c ~= '=' or d == '=') and (c ~= '=' and d ~= '=' or index + 3 == #encoded), 'État TONE3000 base64 invalide.')
+    local packed = (values[a] << 18) | (values[b] << 12) | ((values[c] or 0) << 6) | (values[d] or 0)
+    output[#output + 1] = string.char((packed >> 16) & 255)
+    if c ~= '=' then output[#output + 1] = string.char((packed >> 8) & 255) end
+    if d ~= '=' then output[#output + 1] = string.char(packed & 255) end
+  end
+  local bytes = table.concat(output)
+  local component_size, version = string.unpack('<I4I4', bytes)
+  local padding = encoded:sub(-2) == '==' and 2 or encoded:sub(-1) == '=' and 1 or 0
+  check(component_size >= 32 and component_size <= 128 * 1024 * 1024 and version == 1
+    and component_size + 8 <= #encoded // 4 * 3 - padding, 'Conteneur VST3 TONE3000 non qualifié.')
+  check(bytes:sub(9, 12) == 'T3KB', 'État TONE3000 T3KB absent.')
+  local position, limit = 13, math.min(#bytes, component_size + 8)
+  local function take(size)
+    check(integer(size, 0, 4096) and position + size - 1 <= limit, 'Métadonnées TONE3000 tronquées.')
+    local result = bytes:sub(position, position + size - 1); position = position + size; return result
+  end
+  local function string_value()
+    local last = bytes:find('\0', position, true)
+    check(last and last - position <= 1024 and last <= limit, 'Chaîne TONE3000 invalide.')
+    local result = take(last - position); take(1); return result
+  end
+  local function compressed()
+    local width = take(1):byte(); check(width <= 4, 'Compteur TONE3000 invalide.')
+    local value, data = 0, take(width)
+    for index = 1, width do value = value | (data:byte(index) << ((index - 1) * 8)) end
+    return value
+  end
+  check(string_value() == 'TONE3000State', 'Racine TONE3000 non qualifiée.')
+  local count, result, seen = compressed(), {}, {}
+  check(count <= 64, 'Trop de métadonnées TONE3000.')
+  for _ = 1, count do
+    local key = string_value(); check(not seen[key], 'Métadonnée TONE3000 dupliquée.'); seen[key] = true
+    local raw = take(compressed())
+    if key == 'activePresetId' or key == 'activePresetName' then
+      check(#raw >= 2 and raw:byte(1) == 5 and raw:sub(-1) == '\0' and not raw:sub(2, -2):find('\0', 1, true), 'Identité preset TONE3000 invalide.')
+      result[key] = raw:sub(2, -2)
+    elseif key == 'schemaVersion' then
+      check(#raw == 5 and raw:byte(1) == 1 and string.unpack('<i4', raw, 2) == 1, 'Schéma TONE3000 non qualifié.')
+      result.schemaVersion = 1
+    end
+  end
+  check(result.schemaVersion == 1 and result.activePresetId ~= nil and result.activePresetName ~= nil, 'Identité preset TONE3000 indisponible.')
+  return result
+end
+local function tone_state(track, index)
+  local available, chunk = R.TrackFX_GetNamedConfigParm(track, index, 'vst_chunk', '')
+  check(available, 'Lecture de l’état TONE3000 indisponible.'); return tone_state_header(chunk)
+end
 local function fx_index(track, guid)
   check(text(guid, 128), 'GUID effet invalide.')
   for index = 0, R.TrackFX_GetCount(track) - 1 do if R.TrackFX_GetFXGUID(track, index) == guid then return index end end
@@ -389,7 +450,7 @@ local function project_path(project)
 end
 local function snapshot()
   local audio, midi = inputs()
-  local result = { protocol = 1, version = R.GetAppVersion(), projectId = '', name = '', projectPath = '', trackGuid = '',
+  local result = { protocol = 1, bridgeVersion = BRIDGE_VERSION, version = R.GetAppVersion(), projectId = '', name = '', projectPath = '', trackGuid = '',
     effects = array(), scenes = array(), dirty = false, monitoring = false, input = 0, audioInputs = audio, midiInputs = midi, warnings = array() }
   if last_midi then result.lastMidi = last_midi end
   if midi_warning then result.warnings[#result.warnings + 1] = midi_warning end
@@ -484,7 +545,44 @@ local function command(action, payload)
     reset_midi_cursor(); midi_warning = nil; return snapshot()
   end
   local project, track = own_track()
-  if action == 'saveProject' then
+  if action == 'loadTonePreset' then
+    check(text(payload.presetName, 256) and text(payload.primerName, 256) and payload.presetName ~= payload.primerName,
+      'Noms de presets TONE3000 invalides.')
+    for _, id in ipairs({ payload.presetId or '', payload.primerId or '' }) do
+      check(type(id) == 'string' and #id == 37 and id:match('^user:%x+$'), 'Identité de preset TONE3000 invalide.')
+    end
+    check(payload.presetId ~= payload.primerId, 'Identités de presets TONE3000 dupliquées.')
+    check(project_path(project) == '' and #scenes(project) == 0, 'Le chargement TONE3000 nécessite un nouveau rig sans scène.')
+    check(R.GetMediaTrackInfo_Value(track, 'I_RECMON') == 0 and R.GetMediaTrackInfo_Value(track, 'I_RECARM') == 0,
+      'Désactivez l’écoute avant de charger le preset TONE3000.')
+    local index = fx_index(track, payload.guid); usable_fx(track, index)
+    local _, fx_name = R.TrackFX_GetFXName(track, index, '')
+    check(fx_name == 'VST3: TONE3000 (TONE3000)', 'Cette commande nécessite le plugin TONE3000 VST3 exact.')
+    local before = tone_state(track, index) -- qualify the native header before any program change
+    local function select(name)
+      check(R.TrackFX_SetPreset(track, index, name), 'Preset TONE3000 absent de la liste REAPER : ' .. name)
+      local has_name, observed_name = R.TrackFX_GetPreset(track, index, '')
+      local observed_index, count = R.TrackFX_GetPresetIndex(track, index)
+      check(has_name and observed_name == name and integer(observed_index, 0, count - 1),
+        'Sélection du preset TONE3000 non confirmée ; aucun rejeu automatique.')
+      return tone_state(track, index), observed_index
+    end
+    local state, selected_index = select(payload.presetName)
+    if state.activePresetId ~= payload.presetId or state.activePresetName ~= payload.presetName then
+      -- JUCE suppresses the very first program 0 while no preset is active.
+      -- Only that observed no-op permits selecting the app-published duplicate
+      -- with a distinct ID. No personal preset is used as an intermediate.
+      check(before.activePresetId == '' and state.activePresetId == '' and selected_index == 0,
+        'Preset TONE3000 non chargé ; état incertain, aucun rejeu automatique.')
+      local primed = select(payload.primerName)
+      check(primed.activePresetId == payload.primerId and primed.activePresetName == payload.primerName,
+        'Amorçage TONE3000 non confirmé ; aucun rejeu automatique.')
+      state = select(payload.presetName)
+    end
+    check(state.activePresetId == payload.presetId and state.activePresetName == payload.presetName,
+      'Identité du preset TONE3000 chargé non confirmée ; aucun rejeu automatique.')
+    clear_scene(project)
+  elseif action == 'saveProject' then
     local path = safe_project_path(payload.path)
     -- Saving never interrupts audio. Explicit opening restores the native monitoring state.
     R.Main_SaveProjectEx(project, path, 8)
@@ -509,13 +607,17 @@ local function command(action, payload)
   elseif action == 'showFx' then R.TrackFX_Show(track, fx_index(track, payload.guid), 3)
   elseif action == 'setMonitoring' then
     check(type(payload.enabled) == 'boolean', 'Activation audio invalide.')
+    local input_count = R.GetNumAudioInputs()
+    local valid_input = integer(payload.input, 0, input_count - 1)
     if payload.enabled then
-      check(integer(payload.input, 0, math.max(0, R.GetNumAudioInputs() - 1)), 'Entrée audio invalide.')
-      check(R.GetNumAudioInputs() > 0, 'Aucune entrée audio configurée dans REAPER.')
+      check(input_count > 0, 'Aucune entrée audio configurée dans REAPER.')
+      check(valid_input, 'Entrée audio invalide.')
       for index = 0, R.TrackFX_GetCount(track) - 1 do usable_fx(track, index) end
       check(R.EnumProjects(-1, '') == project, 'Sélectionnez l’onglet RigStudio dans REAPER avant d’écouter.')
     end
-    if payload.enabled then R.SetMediaTrackInfo_Value(track, 'I_RECINPUT', payload.input) end
+    -- Selecting an input while listening is off must not arm the track. An
+    -- explicit stop still works if the device disappeared: retain its input.
+    if valid_input then R.SetMediaTrackInfo_Value(track, 'I_RECINPUT', payload.input) end
     R.SetMediaTrackInfo_Value(track, 'I_RECARM', payload.enabled and 1 or 0)
     R.SetMediaTrackInfo_Value(track, 'I_RECMON', payload.enabled and 1 or 0)
   elseif action == 'captureScene' or action == 'updateScene' then
@@ -657,7 +759,8 @@ check(ledger_ok and type(loaded) == 'table', 'Journal du pont illisible : relanc
 
 if RIGSTUDIO_TEST then
   return { decode = decode, encode = encode, array = array, command = command, snapshot = snapshot,
-    poll_midi = poll_midi, poll_request = poll_request, safe_project_path = safe_project_path, same_plugin_ident = same_plugin_ident }
+    poll_midi = poll_midi, poll_request = poll_request, safe_project_path = safe_project_path, same_plugin_ident = same_plugin_ident,
+    tone_state_header = tone_state_header }
 end
 
 check(type(BRIDGE_DIR) == 'string' and BRIDGE_DIR ~= '', 'Installer le pont depuis RigStudio.')
@@ -680,7 +783,7 @@ local function loop()
   if not ok then fatal_warning = tostring(reason) end
   local timestamp = R.time_precise()
   if timestamp - last_heartbeat >= 1 then
-    local heartbeat_ok, heartbeat_reason = pcall(atomic_write, BRIDGE_DIR .. '/heartbeat.json', encode({ protocol = 1, version = R.GetAppVersion() }))
+    local heartbeat_ok, heartbeat_reason = pcall(atomic_write, BRIDGE_DIR .. '/heartbeat.json', encode({ protocol = 1, bridgeVersion = BRIDGE_VERSION, version = R.GetAppVersion() }))
     if heartbeat_ok then last_heartbeat, heartbeat_failure_since = timestamp, nil
     else
       heartbeat_failure_since = heartbeat_failure_since or timestamp

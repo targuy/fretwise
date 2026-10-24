@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { filterReaperPlugins, normalizedReaperValue, reaperIllustration, reaperMidiIssue, reaperSwitchGuard } from '../src/reaper-workspace';
+import { filterReaperPlugins, normalizedReaperValue, reaperIllustration, reaperMidiIssue, reaperSwitchGuard, reaperToneSources } from '../src/reaper-workspace';
+import { newRig, type Rig } from '../src/domain';
 import type { ReaperMidiBinding, ReaperScene } from '../src/reaper-domain';
 import { messagesFromSource } from '../scripts/extract-ui-messages';
 import { missingMessages, placeholders } from '../scripts/check-ui-translations';
@@ -46,6 +47,19 @@ test('catalog searches preserve exact host identifiers, illustration does not cl
   assert.deepEqual(art.targets, []);
   assert.equal(reaperIllustration({ guid: '2', name: 'VST: ReaDelay' }).category, 'Delay');
   assert.equal(reaperIllustration({ guid: '3', name: 'VST: ReaVerbate (Cockos)' }).category, 'Réverbération');
+});
+
+test('PC source picker excludes generic attachments and preserves unsaved native draft settings', () => {
+  const native: Rig = { ...newRig(), id: 'tone-source', name: 'Native',
+    toneNative: { profile: 'tone3000-preset-v1', sha256: 'a'.repeat(64), byteLength: 500, fileName: 'Source.t3kpreset' },
+    blocks: [{ id: 'nam', equipmentId: 'tone3000:nam', name: 'Capture', enabled: true, settings: { outputGain: -3 } }] };
+  const generic = { ...native, id: 'attached-only', blocks: [{ ...native.blocks[0], equipmentId: 'reference-amp' }] };
+  const missing = { ...native, id: 'no-vault', toneNative: undefined };
+  const edited = structuredClone(native); edited.blocks[0].settings.outputGain = -6;
+  assert.deepEqual(reaperToneSources([native, generic, missing]), [native]);
+  assert.deepEqual(reaperToneSources([native, generic, missing], edited), [edited]);
+  assert.equal(reaperToneSources([native], edited)[0].blocks[0].settings.outputGain, -6);
+  assert.equal(native.blocks[0].settings.outputGain, -3);
 });
 
 test('every PC workspace message is available in all seven languages', async () => {

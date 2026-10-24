@@ -18,6 +18,8 @@ export interface ReaperScene {
   fx: { guid: string; enabled: boolean; parameters: { ident: string; value: number }[] }[];
 }
 export interface ReaperSnapshot {
+  /** Absent in the first bridge; native preset identity verification requires version 2. */
+  bridgeVersion?: number;
   protocol: 1; version: string; projectId: string; name: string; projectPath: string;
   trackGuid: string; effects: ReaperFx[]; scenes: ReaperScene[]; activeSceneId?: string;
   dirty: boolean; monitoring: boolean; input: number; audioInputs: string[];
@@ -34,6 +36,7 @@ export type ReaperCommand =
   | { action: 'snapshot' }
   | { action: 'catalog' }
   | { action: 'createRig'; payload: { id: string; name: string; starter: boolean } }
+  | { action: 'loadTonePreset'; payload: { guid: string; presetName: string; presetId: string; primerName: string; primerId: string } }
   | { action: 'addFx'; payload: { ident: string } }
   | { action: 'removeFx'; payload: { guid: string } }
   | { action: 'moveFx'; payload: { guid: string; delta: -1 | 1 } }
@@ -49,4 +52,4 @@ export type ReaperCommand =
   | { action: 'openProject'; payload: { path: string } };
 
 export type ReaperUserCommand = Exclude<ReaperCommand,
-  { action: 'saveProject' | 'openProject' | 'createRig' | 'catalog' | 'snapshot' }>;
+  { action: 'saveProject' | 'openProject' | 'createRig' | 'loadTonePreset' | 'catalog' | 'snapshot' }>;

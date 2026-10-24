@@ -31,6 +31,7 @@ import { ValetonResourceUploads, valetonDeletionUpdates } from './valeton-resour
 import { createValetonResourceUploadSmokeDispatch, createValetonResourceUploadSmokeRequest, runValetonResourceUploadUiSmoke } from './valeton-resource-upload-ui-smoke.js';
 import { createValetonResourceDeleteSmokeDispatch, createValetonResourceDeleteSmokeRequest, runValetonResourceDeleteUiSmoke } from './valeton-resource-delete-ui-smoke.js';
 import { ReaperService } from './reaper.js';
+import { createToneRigInReaper } from './tone-reaper.js';
 import { createValetonBluetoothSmokeRequest, runValetonBluetoothUiSmoke } from './valeton-bluetooth-ui-smoke.js';
 import { rigHtml } from './pdf.js';
 import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone-source-vault.js';
@@ -134,8 +135,11 @@ async function readToneRig(path: string): Promise<Rig> {
 }
 
 async function chooseToneRig(): Promise<Rig|null> {
+  const factory = join(process.env.ProgramData ?? 'C:/ProgramData', 'TONE3000', 'Presets', 'Factory');
+  const defaultPath = process.platform === 'win32' && await stat(factory).then(value => value.isDirectory(), () => false)
+    ? factory : join(app.getPath('appData'), 'TONE3000', 'Presets');
   const chosen = await dialog.showOpenDialog(window,{properties:['openFile'],
-    defaultPath:join(app.getPath('appData'),'TONE3000','Presets'),
+    defaultPath,
     title:t('Importer'),buttonLabel:t('Importer'),filters:[{name:t('Preset TONE3000'),extensions:['t3kpreset']}]});
   return chosen.canceled || !chosen.filePaths[0] ? null : readToneRig(chosen.filePaths[0]);
 }
@@ -179,6 +183,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     case 'reaperLaunch': return reaper.launch();
     case 'reaperCatalog': return reaper.catalog();
     case 'reaperCreate': return reaper.create(input.name, input.starter);
+    case 'reaperCreateFromToneRig': return createToneRigInReaper(reaper, toneSources, rig(), join(app.getPath('appData'), 'TONE3000', 'Presets'));
     case 'reaperCommand': return reaper.command(payload);
     case 'reaperSave': return reaper.save();
     case 'reaperOpen': return reaper.open(input.id);

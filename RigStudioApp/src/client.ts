@@ -75,6 +75,7 @@ export const client = {
   reaperLaunch: () => call<ReaperStatus>('reaperLaunch'),
   reaperCatalog: () => call<ReaperPlugin[]>('reaperCatalog'),
   reaperCreate: (name: string, starter: boolean) => call<ReaperSnapshot>('reaperCreate', { name, starter }),
+  reaperCreateFromToneRig: (rig: Rig) => call<ReaperSnapshot>('reaperCreateFromToneRig', { rig }),
   reaperCommand: (command: ReaperUserCommand) => call<ReaperSnapshot>('reaperCommand', command),
   reaperSave: () => call<ReaperStatus>('reaperSave'),
   reaperOpen: (id: string) => call<ReaperStatus>('reaperOpen', { id }),

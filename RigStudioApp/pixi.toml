@@ -1,6 +1,6 @@
 [workspace]
 name = "rigstudio-app"
-version = "0.4.18"
+version = "0.4.19"
 channels = ["conda-forge"]
 platforms = ["win-64", "osx-arm64", "osx-64", "linux-64"]
 
@@ -29,10 +29,14 @@ install = "npm ci"
 dev = "npm run dev"
 build = "npm run build"
 test = "npm test"
+test-release-payload = "node --test tests/release-payload.test.mjs"
+verify-release = "node scripts/verify-release.mjs"
+verify-installed = "node scripts/verify-installed.mjs"
 test-reaper = "npx tsx --test tests/reaper-bridge.test.ts tests/reaper-workspace.test.ts"
 test-reaper-lua = "pixi exec --spec lua lua tests/reaper-lua.test.lua"
 test-reaper-ui = { cmd = "node scripts/check-reaper-ui.mjs", depends-on = ["build"] }
 verify-reaper-host = "npx tsx scripts/verify-reaper.ts"
+verify-tone-reaper = "npx tsx scripts/verify-tone-reaper.ts"
 check-translations = "npx tsx scripts/check-ui-translations.ts"
 build-generic-cartoon = "node scripts/build-generic-cartoon.mjs"
 test-settings-ui = { cmd = "powershell -NoProfile -File scripts/check-settings-ui.ps1", depends-on = ["build"] }
