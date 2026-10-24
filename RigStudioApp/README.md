@@ -6,6 +6,16 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.17 : **Envoyer un fichier au GP-150** importe un fichier NAM/NAMB,
+WAV IR ou SnapTone CLO/VTSI depuis NAM & IR. Choisir le slot et le nom, examiner
+la conversion et les presets concernés, puis confirmer. Un slot occupé exige une
+copie récupérable du fichier précédent, ou son original fourni et confirmé par
+l'utilisateur. Sources, conversions et 200 presets sont sauvegardés avant envoi.
+La vérification relit **nom et emplacement**, pas le contenu binaire audio.
+L'interface indique cette limite, conserve les preuves et bloque les nouveaux
+envois après un résultat incertain. Les noms illisibles n'interrompent plus la
+connexion et restent considérés occupés. Voir [formats, protections et limites](docs/GP150_RESOURCE_UPLOAD_RESEARCH.md).
+
 Version 0.4.16 : l'envoi GP-150 est accessible depuis le rig et son étape d'export.
 Le choix de destination est obligatoire, sans slot présélectionné : **Preset 001**
 correspond à l'**index 0**. Chaque lecture d'inventaire actualise les installations
@@ -109,7 +119,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.16/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.17/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

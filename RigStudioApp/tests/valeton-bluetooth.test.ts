@@ -29,6 +29,17 @@ function service(request: (action: ValetonBleAction, payload: Record<string, unk
 const report = (verified = true, restored = true) => ({ ok: verified && restored, verified, restored,
   backupPath: join(directory, 'session', 'original.prst'), reportPath: join(directory, 'session', 'report.json') });
 
+test('GP150 unreadable resource names retain escaped evidence and occupied slot without breaking healthy tables', async () => {
+  const corrupted = '\ufffd\u00078\ufffd\u0003\u0001@\u0010@\u0010\u0002';
+  const result = await service(async () => ({ device: { id: address, name: 'GP-150', firmware: '1.1.1' },
+    presets: [{ slot: 0, name: 'New GEN.' }], nams: [{ slot: 8, name: 'Marshall Jcm800', empty: false }],
+    irs: [{ slot: 0, name: corrupted, empty: false }, { slot: 1, name: 'BognerShiv', empty: false }], snaptones: [] })).inventory(address);
+  assert.equal(result.irs[0].invalidName, true); assert.equal(result.irs[0].empty, false);
+  assert.equal(result.irs[0].rawNameEscaped, JSON.stringify(corrupted)); assert.match(result.irs[0].name, /illisible/);
+  assert.equal(result.irs[1].name, 'BognerShiv'); assert.equal(result.nams[0].rigSlot, 8);
+  assert.match(result.warnings!.join(' '), /IR, index 0/);
+});
+
 test('GP150 discovery and inventory issue only read actions with observed labels', async () => {
   const calls: string[] = [];
   const ble = service(async (action, payload) => {

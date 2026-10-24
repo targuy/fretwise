@@ -16,6 +16,7 @@ from bleak.backends.scanner import AdvertisementData
 from gp150_protocol import (GP150Session, ProtocolError, preset_name, preset_slot,
                             ble_to_sysex, sysex_to_ble, validate_prst)
 from gp150_transaction import GP150PreflightError, save_rig, test_rig, validate_save_name
+from gp150_resource_transaction import inspect_resource, preview_resource, apply_resource
 
 DATA_CHARACTERISTIC = "0000af40-0000-1000-8000-00805f9b34fb"
 MIDI_CHARACTERISTIC = "7772e5db-3868-4112-a1a9-f2669d106bf3"
@@ -142,7 +143,7 @@ async def run(request: dict[str, object]) -> dict[str, object]:
     except GP150PreflightError as error:
         return {"preflightFailed": True, "writeStarted": False, "message": str(error)}
     except Exception as error:
-        if request.get("action") in ("gp150.test", "gp150.save") and not transaction_entered[0]:
+        if request.get("action") in ("gp150.test", "gp150.save", "gp150.resource.apply") and not transaction_entered[0]:
             return {"preflightFailed": True, "writeStarted": False, "message": str(error)}
         raise
 
@@ -152,7 +153,10 @@ async def _run(request: dict[str, object], transaction_entered: list[bool]) -> d
     action = request.get("action")
     if action == "gp150.scan":
         return await scan()
-    if action not in ("gp150.inventory", "gp150.read", "gp150.test", "gp150.save"):
+    if action == "gp150.resource.inspect":
+        return inspect_resource(request)
+    if action not in ("gp150.inventory", "gp150.read", "gp150.test", "gp150.save",
+                      "gp150.resource.preview", "gp150.resource.apply"):
         raise ValueError("Opération Bluetooth GP-150 non disponible")
     address = request.get("address")
     if not isinstance(address, str) or not re.fullmatch(
@@ -184,6 +188,11 @@ async def _run(request: dict[str, object], transaction_entered: list[bool]) -> d
         session = GP150Session(transport.send, transport.recv)
         identity = await session.connect()
         device = {"id": address, "name": transport.name, **identity}
+        if action == "gp150.resource.preview":
+            return await preview_resource(session, request, device)
+        if action == "gp150.resource.apply":
+            transaction_entered[0] = True
+            return await apply_resource(session, request)
         if action == "gp150.inventory":
             result = await session.inventory()
             return {**result, "device": device, "observedAt": observed_at,

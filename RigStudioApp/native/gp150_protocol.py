@@ -508,6 +508,49 @@ class GP150Session:
                 output[name] = decode_names(command, reply.payload)
             return output
 
+    async def read_resource_names(self, kind: str) -> list[NameEntry]:
+        """Read a fresh resource name table, never binary resource contents."""
+        from gp150_resources import RESOURCE_NAME_COMMANDS
+
+        if kind not in RESOURCE_NAME_COMMANDS:
+            raise ProtocolError("Unknown resource namespace")
+        command = RESOURCE_NAME_COMMANDS[kind]
+        async with self._lock:
+            result = await self._exchange(query_message(command), command)
+            return decode_names(command, result.payload)
+
+    async def write_resource(self, kind: str, slot: int, name: str, data: bytes) -> NameEntry:
+        """Upload once, require DONE and a fresh matching name, not binary readback.
+
+        Caller owns the complete dependency scan, explicit replacement agreement,
+        durable source backup and uncertainty journal. No resource-read command is
+        inferred from an upload command: even QUERY operation 3 can mutate an IR
+        when combined with 1040 on GP-150 1.1.1. Only name-list reads are qualified.
+        The returned name proves an observed entry, never the resource's content.
+        """
+        from gp150_resources import (RESOURCE_COMMANDS, RESOURCE_NAME_COMMANDS,
+                                     encode_resource_record, resource_wire_slot)
+
+        payload = encode_resource_record(kind, slot, name, data)
+        if self.identity.get("productVerified") is not True:
+            raise ProtocolError("Read a valid GP-150 preset before any memory write")
+        command = RESOURCE_COMMANDS[kind]
+        list_command = RESOURCE_NAME_COMMANDS[kind]
+        wire_slot = resource_wire_slot(kind, slot)
+        async with self._lock:
+            await self._exchange(encode_message(UPLOAD, command, payload), command,
+                                 operation=DONE, timeout=self.upload_timeout,
+                                 accept=lambda reply: reply.category == 1 and not reply.payload)
+            response = await self._exchange(query_message(list_command), list_command)
+            entries = decode_names(list_command, response.payload)
+            expected_count = 20 if kind == "ir" else 101
+            if len(entries) != expected_count or {entry["slot"] for entry in entries} != set(range(expected_count)):
+                raise ProtocolError("Resource upload acknowledged, but fresh name table is incomplete")
+            found = next(entry for entry in entries if entry["slot"] == wire_slot)
+            if found["empty"] or found["name"] != name:
+                raise ProtocolError("Resource upload acknowledged, but observed slot/name does not match")
+            return found
+
     async def _read_preset(self, slot: int, select: bool) -> bytes:
         args = struct.pack("<HB", slot, 0 if select else 1)
 

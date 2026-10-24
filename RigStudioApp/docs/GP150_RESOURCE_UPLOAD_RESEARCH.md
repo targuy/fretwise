@@ -2,7 +2,8 @@
 
 Recherche du 24 octobre 2026. Périmètre : fichiers locaux téléchargés notamment
 depuis TONE3000, compatibilité, protocole, protection des slots et synchronisation.
-Aucune connexion au pédalier ni écriture matérielle réalisée pendant cette étude.
+La recherche initiale et le développement du codec sont réalisés hors matériel.
+Les essais matériels ultérieurs sont distingués explicitement ci-dessous.
 Les constats du corpus USB GP-180 ne sont pas une qualification d'upload Bluetooth
 sur le GP-150. Le transfert PRST déjà qualifié reste une opération différente.
 
@@ -17,6 +18,27 @@ sur le GP-150. Le transfert PRST déjà qualifié reste une opération différen
   après l'envoi ne prouve pas son contenu et ne sauvegarde pas ce qu'on remplace.
 - Un import ne doit jamais remplacer silencieusement une ressource référencée.
   Il faut distinguer fichier local, dérivé converti, slot distant et dépendances.
+
+## Incident de qualification : une opération QUERY peut écrire
+
+Un essai matériel ultérieur a envoyé l'opération `QUERY` (`3`) avec la commande
+d'upload IR `0x1040` et une charge courte supposée demander un slot. Le GP-150 a
+acquitté la trame, sans réponse applicative, **mais le nom de l'IR du slot protocole
+0 a changé**. Les sondes ont été arrêtées et l'utilisateur informé. Preuve locale :
+`artifacts/resource-read-probe/1040-wire.jsonl`. La restauration de cette ressource
+fait l'objet d'une qualification séparée par l'agent pilote du matériel.
+
+Conséquence : l'opération `QUERY` ne suffit pas à rendre une commande sans effet.
+Le firmware semble interpréter la commande d'upload malgré cette opération ;
+l'ordre exact de son dispatch reste inconnu. **Ne jamais sonder `0x1040`, `0x1050`
+ou `0x1090` comme commandes de lecture**, même avec un numéro de slot seul.
+Le codec RigStudio interdit ces trois commandes dans `query_message` ; aucun
+helper de lecture binaire spéculatif n'est livré. Les listes `0x1042`, `0x1052` et
+`0x1092` restent les seules lectures de ressources utilisées.
+
+Il n'existe toujours aucune commande de lecture binaire qualifiée. Un acquittement,
+un timeout ou la relecture d'un nom ne permettent donc ni de prouver l'absence de
+mutation, ni de sauvegarder le contenu distant.
 
 ## Capacités et formats : niveaux de preuve
 
@@ -73,7 +95,7 @@ octet pour octet à au moins un fichier `.namb` du cache Suite fourni dans le m�
 dépôt. Les 212 octets restants sont nuls. Ce résultat porte sur ces modèles ; la
 limite de 8192 n'autorise pas à tronquer un NAMB plus gros.
 
-## IR : écart à résoudre avant livraison d'un convertisseur
+## IR : profil observé et limites de conversion
 
 L'analyse statique Android Suite 2.1.0 du chemin `Import150IRHelper` révèle un
 contrôle 24 bits/44100 Hz, sinon appel de conversion WAV. La boucle transforme
@@ -87,9 +109,62 @@ Ne pas confondre ces trois choses : moteur annoncé 48 kHz, capacité annoncée
 1024/2048 points, conversion Suite observée à 44,1 kHz avec ce tronquage. Une IR
 48 kHz envoyée directement sans validation peut modifier son spectre. Une réduction
 stéréo ou un rééchantillonnage implicite doit être visible et conservé dans la
-provenance du dérivé. Avant d'activer l'upload IR général : comparer impulsions
-contrôlées 1024/2048, fréquences, format et conversion Suite GP-150, puis qualifier
-le chargement et l'audio séparément. Aucun résultat sonore n'est établi ici.
+provenance du dérivé. La prise en charge d'autres profils 1024/2048 exige encore
+des impulsions contrôlées, une comparaison avec Suite GP-150 et une qualification
+séparée du chargement et de l'audio. Aucun résultat sonore n'est établi ici.
+
+Le convertisseur livré dans `native/gp150_resources.py` applique un profil limité
+et explicite `suite-mobile-ir-683-v1` : WAV PCM16/24/32 ou float32 fini, mono/stéréo,
+fréquence 8–192 kHz ; moyenne des deux canaux si stéréo, rééchantillonnage à 44100 Hz
+si nécessaire, quantification PCM24, conservation de 683 échantillons au maximum,
+puis remplissage nul jusqu'à 8192 octets. Le rééchantillonneur indépendant est un
+sinc fenêtré Blackman de rayon 32. Il n'est **pas** démontré identique à celui de
+Suite. La valeur `audioQualified` reste `false`.
+
+L'aperçu doit afficher canaux et fréquence source/destination, nombre de samples
+conservés/supprimés, réduction stéréo, éventuel écrêtage et hash du dérivé. L'original
+reste immuable. Aucun rééchantillonnage, mélange ou tronquage n'est qualifié de
+transparent acoustiquement. Le nom du profil décrit le conteneur et la longueur
+observés, pas une équivalence sonore vérifiée.
+
+## Codec indépendant implémenté et vérifié hors matériel
+
+- `prepare_resource` valide les sources, produit exactement 8192 octets et
+  conserve hashes, conversion et avertissements. Noms ASCII : IR 10 caractères,
+  NAM/SnapTone 14 ; numéros affichés 1–20 IR/NAM, 1–100 SnapTone.
+- NAM : format public NAMB au commit
+  `92c9e85bb7903ccbfd3264d3f7bcb5fee6c0892d`, notice MIT conservée. Implémentation
+  indépendante, sans convertisseur externe embarqué. Le seul profil accepté est
+  celui observé : A2 Lite/WaveNet mono 48 kHz, 3 canaux, 23 dilatations,
+  1871 poids finis, sortie NAMB 7980 octets. Choix explicite du premier sous-modèle
+  d'un SlimmableContainer. Autres architectures rejetées, jamais tronquées.
+  **37 couples NAM/NAMB du corpus public correspondent octet pour octet** à la
+  conversion RigStudio. Cela ne qualifie pas leur exécution audio sur GP-150.
+- IR : valeurs PCM24 stockées en int32 little-endian, fin nulle et bornes vérifiées.
+  Les tests couvrent PCM16/24/32, float32, stéréo, rééchantillonnage, découpage,
+  NaN/infini, dépassements, RIFF incomplet et en-têtes incohérents.
+- SnapTone : format VTSI de 2696 octets uniquement, complété par zéro. Validation
+  structurelle, sans prétendre valider le modèle audio ou un checksum interne
+  encore opaque. Les fixtures synthétiques ne sont jamais envoyées au matériel.
+- Les **38 messages d'upload USB** indépendants sont reconstruits exactement,
+  avec leur double en-tête et la réponse DONE correspondante. Les 17 tests du
+  codec passent, dont les comparaisons facultatives du corpus public présent.
+- `GP150Session.write_resource` attend DONE de la bonne commande et catégorie,
+  puis une liste fraîche complète avec nom/slot attendus. Son résultat reste
+  de niveau `name`, jamais `binary`. Aucun nouvel upload automatique du candidat.
+- Les **24 tests transactionnels indépendants** vérifient notamment les 200
+  sauvegardes, le scan avant/après, le plan altéré, les références bypassées,
+  l'original manuel, la perte de DONE, l'annulation, la restauration unique,
+  un autre slot modifié pendant cette restauration et les erreurs disque.
+  L'ensemble Bluetooth natif passe **105 tests** à cette révision. Les doubles
+  de matériel ne valident ni radio, ni DSP, ni fidélité sonore.
+
+Tests reproductibles dans l'environnement natif Pixi :
+
+```powershell
+pixi run -e native python -m unittest discover -s native -p test_gp150_resources.py -v
+pixi run -e native python -m unittest discover -s native -p test_gp150_resource_transaction.py -v
+```
 
 ## Protocole retrouvé
 
@@ -204,6 +279,26 @@ Un backup PRST ne protège pas son NAM/IR. Trois cas doivent rester visibles :
   Préférer un autre slot ; tant que le parcours matériel n'est pas qualifié,
   refuser l'écrasement plutôt que présenter un faux backup.
 
+L'implémentation transactionnelle accepte deux provenances de copie locale :
+fichier préparé d'un précédent envoi RigStudio dont le nom distant n'a pas changé,
+ou original fourni et confirmé explicitement par l'utilisateur. Ces copies ne
+sont jamais présentées comme téléchargées depuis le GP-150. Une conversion de
+l'original peut différer des octets précédemment chargés par Suite.
+
+Avant envoi : sauvegarde des 200 PRST, source et dérivé immuables, ancien fichier
+si disponible, état courant, inventaire complet, confirmation liée au hash exact
+du plan. Nouvelle lecture complète avant écriture et après. Toute variation de
+slot, nom, preset, sélection courante ou preuve locale invalide l'aperçu. Un slot
+occupé sans copie conservée est refusé ; les références bypassées requièrent
+également une confirmation.
+
+À l'échec, le candidat n'est jamais renvoyé automatiquement. Si une copie locale
+préalablement confirmée existe, une seule tentative de restauration peut la
+réenvoyer, suivie des listes et des 200 PRST. Le compte rendu distingue restauration
+du nom/emplacement et contenu non relu. Sans copie, en cas de restauration ambiguë
+ou de défaut de journalisation, le verrou persiste. Aucun PRST n'est réécrit pour
+compenser une modification de ressource.
+
 Même sans référence locale, un preset enregistré sur le GP-150 peut utiliser le
 slot. Même sans référence active, un bloc bypassé peut en dépendre. Si la liste
 de noms n'a pas changé mais que Suite a remplacé le fichier avec le même nom,
@@ -222,8 +317,13 @@ n'est pas une preuve d'identité.
 | Transaction simulée | Pas d'effet sans confirmation exacte ; changement entre aperçu/envoi bloqué ; erreur disque avant mutation ; ACK perdu sans nouvel upload ; journal persistant après timeout |
 | Qualification GP-150 réelle | Slot explicitement choisi, état précédent récupérable, preuve d'import et usage ; restauration documentée ; autorisation séparée pour toute écriture non encore couverte |
 
-Aucun upload NAM/IR/SnapTone GP-150 réel n'est qualifié par cette étude. La lecture
-actuelle des listes et le test PRST restauré ne doivent pas débloquer ces commandes.
+Les tests hors matériel et l'incident QUERY ne qualifient aucun upload complet
+NAM/IR/SnapTone sur GP-150. Toute qualification réelle ultérieure doit ajouter
+son rapport, ses niveaux de preuve et les éventuelles limites acoustiques ; la
+lecture des listes et le test PRST restauré ne constituent pas cette qualification.
+
+Résultats réellement exécutés depuis cette recherche, dont la remise en état
+de l'IR : [qualification 0.4.17](GP150_RESOURCE_UPLOAD_QUALIFICATION.md).
 
 ## Sources et reproduction
 

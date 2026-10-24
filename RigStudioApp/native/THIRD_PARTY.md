@@ -9,6 +9,32 @@ The source snapshot and its provenance are shipped with RigStudioApp source; pro
 code remains private under the enclosing application's UNLICENSED designation.
 No NAM, IR audio files or manufacturer's executable is bundled.
 
+The resource converter independently implements the NAMB file format documented
+by TONE3000's `nam-binary-loader`, commit
+`92c9e85bb7903ccbfd3264d3f7bcb5fee6c0892d`. Its MIT notice follows:
+
+MIT License
+
+Copyright (c) 2026 TONE3000
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 The GP-150 Bluetooth adapter uses Bleak under the MIT license. Windows builds
 also include PyWinRT runtime and projection packages under their MIT licenses;
 Linux uses dbus-fast and macOS uses the corresponding PyObjC packages. Exact

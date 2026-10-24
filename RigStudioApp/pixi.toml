@@ -1,6 +1,6 @@
 [workspace]
 name = "rigstudio-app"
-version = "0.4.16"
+version = "0.4.17"
 channels = ["conda-forge"]
 platforms = ["win-64", "osx-arm64", "osx-64", "linux-64"]
 
@@ -38,3 +38,7 @@ test-valeton-bluetooth-ui = { cmd = "powershell -NoProfile -File scripts/check-v
 start = "npm start"
 preview = "npm run preview"
 package = "npm run package"
+
+[tasks.test-valeton-resource-upload-ui]
+cmd = "powershell -NoProfile -File scripts/check-valeton-resource-upload-ui.ps1"
+depends-on = ["build"]

@@ -3,7 +3,9 @@
 Spécification produit : demande du 24 octobre 2026 et contrat
 [CONTRACT.md](../CONTRACT.md). Cette fonction ajoute la détection, la lecture, un
 test temporaire avec restauration et l'enregistrement permanent explicitement
-confirmé d'une adaptation GP-150. Elle ne gère pas l'installation de fichiers NAM/IR.
+confirmé d'une adaptation GP-150. Depuis 0.4.17, elle inclut aussi l'envoi de
+fichiers locaux NAM, IR et SnapTone : voir
+[protocole, formats et limites](GP150_RESOURCE_UPLOAD_RESEARCH.md).
 
 ## Chemin d'exécution
 
@@ -21,6 +23,13 @@ confirmé d'une adaptation GP-150. Elle ne gère pas l'installation de fichiers 
   sur le slot choisi de 0 à 199, après confirmation explicite. Le preset reste
   chargé sur le GP-150 après une réussite vérifiée. Le test temporaire reste une
   action distincte ; il ne remplace pas cette commande.
+- `gp150.resource.inspect` valide le fichier local, sans ouvrir le Bluetooth.
+- `gp150.resource.preview` conserve une copie source, la conversion et les
+  200 presets, relève les dépendances et exige une copie récupérable avant de
+  proposer le remplacement d'un fichier occupé.
+- `gp150.resource.apply` vérifie l'aperçu, effectue un seul envoi, puis relit
+  le nom et le slot. Le contenu audio distant n'est pas téléchargeable par ce
+  protocole qualifié : aucune comparaison binaire n'est annoncée.
 
 Le processus principal choisit le répertoire de preuve `valeton-bluetooth` sous le
 répertoire de données RigStudio. Aucun chemin fourni par le renderer n'est utilisé.
@@ -192,7 +201,8 @@ l'import de fichiers NAM/IR/SnapTone ni leur identité audio.
   pendant une opération : aucune transaction logicielle ne verrouille ses commandes physiques.
 - Qualification réelle limitée au GP-150 1.1.1 observé. GP-180, autres firmwares,
   macOS et Linux ne sont pas qualifiés par ce test Windows.
-- Aucun upload NAM/IR, effacement, firmware, réglage global ou réinitialisation.
+- Les fichiers locaux acceptés et leurs conversions sont décrits dans le document
+  d'upload. Aucun effacement, firmware, réglage global ou réinitialisation.
 - Le rig temporaire `RSTEST` ne reste pas installé après réussite. L'enregistrement
   permanent conserve le rig nommé uniquement après vérification ; sa confirmation
   et son rapport restent distincts de ceux du test temporaire.

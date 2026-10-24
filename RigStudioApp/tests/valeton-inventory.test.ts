@@ -68,6 +68,16 @@ test('IR index zero becomes slot one; NAM sentinel and nonplayable indices never
   assert.equal(result.updates.filter(item => item.kind === 'snaptone').length, 50);
 });
 
+test('unreadable occupied slot deactivates old association without inventing a new installed resource', () => {
+  const source = inventory(), original = installed('Bogner212E', 'ir', 1);
+  source.irs[0] = { slot: 0, name: 'Nom illisible (slot 0)', empty: false, invalidName: true, rawNameEscaped: JSON.stringify('\ufffd\u0007broken') };
+  const plan = planValetonInventorySync([original], source), retained = plan.updates.find(row => row.id === original.id)!;
+  assert.equal(plan.inventory.irs[0].empty, false); assert.equal(plan.inventory.irs[0].invalidName, true);
+  assert.equal(plan.inventory.irs[0].rigSlot, undefined); assert.equal(plan.summary.installed.ir, 19);
+  assert.equal(valeton(retained)?.confirmed, false); assert.equal(retained.role, original.role);
+  assert.equal(plan.updates.some(row => row.kind === 'ir' && valeton(row)?.slot === 1 && valeton(row)?.confirmed), false);
+});
+
 test('partial, duplicated, missing or out-of-range tables never authorize absence changes', () => {
   for (const key of ['presets', 'nams', 'irs', 'snaptones'] as const) {
     const partial = inventory(); partial[key].pop();

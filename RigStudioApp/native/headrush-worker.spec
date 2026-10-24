@@ -9,7 +9,7 @@ native = Path(SPECPATH).resolve()
 app_root = native.parent
 bluetooth_data = collect_data_files("bleak") + copy_metadata("bleak")
 bluetooth_binaries = []
-bluetooth_imports = ["gp150_ble", "gp150_protocol", "gp150_transaction", "bleak"]
+bluetooth_imports = ["gp150_ble", "gp150_protocol", "gp150_transaction", "gp150_resources", "gp150_resource_transaction", "bleak"]
 backend = "winrt" if sys.platform == "win32" else "corebluetooth" if sys.platform == "darwin" else "bluezdbus"
 bluetooth_imports += collect_submodules("bleak.backends." + backend)
 if sys.platform == "win32":

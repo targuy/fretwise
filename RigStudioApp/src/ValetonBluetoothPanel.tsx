@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { client } from './client';
 import type { Locale, Rig, ToneResource, ValetonBleInventory, ValetonBleScanResult, ValetonBleTestResult, ValetonBleSaveResult } from './domain';
 import { t, translateMessage } from './i18n';
+import { ValetonResourceUploadPanel } from './ValetonResourceUploadPanel';
 
 interface Props {
   locale: Locale;
@@ -27,12 +28,13 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
   const [saveResult, setSaveResult] = useState<ValetonBleSaveResult | null>(null);
   const [nameDraft, setNameDraft] = useState<{ rigId: string; sourceName: string; value: string } | null>(null);
   const [error, setError] = useState('');
+  const [resourceWriteUncertain, setResourceWriteUncertain] = useState(false);
   const pending = useRef(false);
   const locked = busy || pending.current;
   const currentInventory = inventory?.device.id === address ? inventory : null;
   const selectedPreset = currentInventory?.presets.find(preset => String(preset.slot) === slot);
   const validSlot = selectedPreset && Number.isInteger(selectedPreset.slot) && selectedPreset.slot >= 0 && selectedPreset.slot <= 199;
-  const restorationUncertain = !!result && (!result.restored || result.recoveryRequired === true) ||
+  const restorationUncertain = resourceWriteUncertain || !!result && (!result.restored || result.recoveryRequired === true) ||
     !!saveResult && (saveResult.recoveryRequired === true || (!(saveResult.saved && saveResult.verified) && !saveResult.restored));
   const saveName = nameDraft?.rigId === rig.id && nameDraft.sourceName === rig.name ? nameDraft.value : rig.name;
   const validName = /^[\x20-\x7e]{1,8}$/.test(saveName) && saveName.trim() === saveName && !!saveName.trim();
@@ -136,7 +138,7 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
       <summary>{title} · {named.length}</summary>
       <p className="small-text muted">{t(locale, 'Index lu : numéro renvoyé par le pédalier, sans conversion automatique en emplacement de rig.')}</p>
       {named.length ? <ol>{named.map(entry => <li key={entry.slot} data-ble-index={entry.slot}>
-        <span>{t(locale, 'Index lu')} {entry.slot}</span><div><strong>{entry.name}</strong>
+        <span>{t(locale, 'Index lu')} {entry.slot}</span><div><strong>{entry.invalidName ? translateMessage(locale, entry.name) : entry.name}</strong>
           {showRigSlots && entry.rigSlot !== undefined && <small>{t(locale, 'Slot NAM utilisable dans les rigs : {p0}', { p0: entry.rigSlot })}</small>}
         </div></li>)}</ol> : <p className="muted">{t(locale, 'Aucun fichier relevé.')}</p>}
     </details>;
@@ -189,6 +191,9 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
       </section>
       <div className="valeton-ble-inventory">{resourceList(t(locale, 'Fichiers NAM'), currentInventory.nams, 'nam')}{resourceList(t(locale, 'Fichiers IR'), currentInventory.irs, 'ir')}{!!currentInventory.snaptones?.length && resourceList('SnapTone', currentInventory.snaptones, 'snaptone')}</div>
     </>}
+    <ValetonResourceUploadPanel locale={locale} busy={locked} address={address} inventory={currentInventory}
+      connected={freshInventory} writeBlocked={restorationUncertain} run={run} confirm={confirm}
+      onUncertain={() => setResourceWriteUncertain(true)} onSynced={(resources, snapshot) => { setInventory(snapshot); onSynced(resources, snapshot); }}/>
     {error && <p className="error-panel" role="alert">{translateMessage(locale, error)}</p>}
     {saveResult && <section data-ble-save-result className={saveResult.ok ? 'info-panel' : 'error-panel'} role="status">
       <h3>{saveResult.saved && saveResult.verified ? t(locale, 'Preset enregistré et vérifié') : saveResult.restored ? t(locale, 'Enregistrement échoué · preset d’origine restauré') : t(locale, 'Enregistrement non confirmé')}</h3>

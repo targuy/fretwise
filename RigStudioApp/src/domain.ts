@@ -97,6 +97,7 @@ export interface ValetonBleScanResult { devices: ValetonBleDevice[]; message?: s
 export interface ValetonBleSlot {
   /** Index reported by the device's names table, not an inferred resource binding. */
   slot: number; name: string; empty?: boolean;
+  invalidName?: boolean; rawNameEscaped?: string;
   /** Qualified PRST NAM slot (1..20). Absent for empty or unqualified table entries. */
   rigSlot?: number;
 }
@@ -124,6 +125,31 @@ export interface ValetonBleTestResult {
 /** A saved candidate remains in device memory; restored refers only to rollback after failure. */
 export interface ValetonBleSaveResult extends ValetonBleTestResult {
   saved: boolean; slot: number; name: string;
+}
+export type ValetonResourceVerification = 'binary' | 'ack-name-slot' | 'none';
+export interface ValetonBleResourceSource {
+  fileName: string; kind: 'nam' | 'ir' | 'snaptone'; byteLength: number; sha256: string;
+  format: 'nam' | 'namb' | 'wav' | 'clo' | 'vtsi'; conversion?: string;
+}
+export interface ValetonBleResourcePicked {
+  fileId: string; source: ValetonBleResourceSource; suggestedName: string;
+}
+export interface ValetonBleResourcePreview {
+  id: string; expiresAt: string; source: ValetonBleResourceSource; device: ValetonBleDevice;
+  slot: number; displaySlot: number; name: string; occupied: boolean; occupiedName?: string; backupAvailable: boolean;
+  dependentPresets: { slot: number; name: string }[]; verificationLevel: ValetonResourceVerification;
+  dependentLibraryRigs?: { id: string; name: string; revision: number; enabled: boolean }[];
+  backupSource?: ValetonBleResourceSource;
+  backupRestoreName?: string;
+  backupProvenance?: 'empty-slot' | 'previous-rigstudio-upload' | 'user-supplied-original' | 'unavailable';
+  allowed: boolean; blockedReason?: string; warnings: string[];
+}
+export interface ValetonBleResourceUploadResult {
+  ok: boolean; uploaded: boolean; verified: boolean; verificationLevel: ValetonResourceVerification;
+  writeStarted?: boolean; preflightFailed?: boolean; contentVerified?: boolean;
+  restored?: boolean; recoveryRequired?: boolean; sourcePath?: string; backupPath?: string; reportPath?: string; pendingPath?: string;
+  message: string; warnings?: string[]; inventory?: ValetonBleInventory; resources?: ToneResource[];
+  sync?: ValetonInventorySyncSummary;
 }
 export const TARGET_LABELS: Record<Target, string> = {
   headrush: 'HeadRush', valeton: 'Valeton GP-150', tone3000: 'Plugin TONE3000',

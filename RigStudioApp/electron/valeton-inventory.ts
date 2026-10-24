@@ -32,13 +32,19 @@ export function validateValetonInventory(value: unknown): ValetonBleInventory {
     const rows = values.map(value => {
       const row = record(value), slot = Number(row.slot);
       if (!Number.isInteger(row.slot) || slot < 0 || slot >= size || seen.has(slot)
-          || !text(row.name, 300) || (row.empty !== undefined && typeof row.empty !== 'boolean')) {
+          || !text(row.name, 300) || (row.empty !== undefined && typeof row.empty !== 'boolean')
+          || (row.invalidName !== undefined && typeof row.invalidName !== 'boolean')
+          || (row.rawNameEscaped !== undefined && !text(row.rawNameEscaped, 24000))) {
         throw new Error(`Inventaire GP-150 invalide ou dupliqué : ${key}.`);
       }
       seen.add(slot);
       const result: ValetonBleSlot = { slot, name: row.name, empty: row.empty === true || !row.name.trim() };
-      if (!result.empty && (key === 'nams' && slot >= 1 && slot <= 20 || key === 'snaptones' && slot >= 1)) result.rigSlot = slot;
-      if (!result.empty && key === 'irs') result.rigSlot = slot + 1;
+      if (row.invalidName) {
+        result.empty = false; result.invalidName = true;
+        if (typeof row.rawNameEscaped === 'string') result.rawNameEscaped = row.rawNameEscaped;
+      }
+      if (!result.invalidName && !result.empty && (key === 'nams' && slot >= 1 && slot <= 20 || key === 'snaptones' && slot >= 1)) result.rigSlot = slot;
+      if (!result.invalidName && !result.empty && key === 'irs') result.rigSlot = slot + 1;
       return result;
     });
     return rows.sort((a, b) => a.slot - b.slot);
@@ -79,7 +85,7 @@ export function planValetonInventorySync(resources: readonly ToneResource[], val
   const observations: ObservedResource[] = [];
   for (const [kind, rows] of [['nam', inventory.nams], ['ir', inventory.irs], ['snaptone', inventory.snaptones]] as const) {
     for (const row of rows) {
-      if (row.empty || !row.name.trim() || kind !== 'ir' && row.slot === 0) continue;
+      if (row.invalidName || row.empty || !row.name.trim() || kind !== 'ir' && row.slot === 0) continue;
       if (kind === 'nam' && row.slot > 20) {
         summary.warnings.push(`NAM observé à l’index ${row.slot}, hors des 20 slots NAM qualifiés : aucune affectation créée.`);
         continue;
@@ -103,6 +109,7 @@ export function planValetonInventorySync(resources: readonly ToneResource[], val
     const sameSlot = candidates.filter(resource => {
       const binding = resource.bindings.find(binding => binding.target === 'valeton');
       const prior = record(resource.metadata.valetonObservation);
+      if (prior.status === 'replaced-by-upload' && !binding?.confirmed) return false;
       if (binding?.slot !== row.slot || !(binding.confirmed || prior.present === true || prior.reportedName === row.name)) return false;
       return aliases(resource).some(alias => alias === label || Math.min(alias.length, label.length) >= 6 && (alias.startsWith(label) || label.startsWith(alias)));
     });

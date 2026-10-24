@@ -21,6 +21,27 @@ application shutdown during a write/restore transaction. Packaging, simulations,
 radio discovery, protocol replies, full preset readback and audio qualification
 remain distinct evidence levels; never describe a transport ACK as a saved rig.
 
+0.4.17: upload local NAM/NAMB, WAV IR and CLO/VTSI SnapTone resources from NAM & IR
+or the connected GP-150 panel. Source files and prepared derivatives are immutable
+and hashed. Native names, resource namespace and destination are explicit. Scan all
+200 stored presets, including bypassed references, and the saved active buffer;
+also show local library dependencies. No free-slot assumption from an incomplete
+scan. A ten-minute, single-use preview binds device, source and prepared hashes,
+slot, name, inventory, preset hashes and local-library revision. Changed evidence
+requires a new preview. An occupied slot needs either a prior RigStudio upload copy
+or an original file explicitly attested by the user; a PRST is never an audio backup.
+Recheck and durably archive before writing, share the global GP-150 pending guard,
+never retry a candidate, and attempt at most one rollback to the accepted original.
+Successful verification is DONE plus fresh exact name/slot and unchanged surrounding
+preset/inventory state; it is NOT binary audio readback. No resource download or
+delete command is exposed. In particular QUERY operation 3 with upload opcode 1040
+can mutate firmware 1.1.1 and MUST NOT be probed as a read operation.
+NAM conversion is restricted to the corpus-verified A2 Lite profile; WAV conversion
+uses the explicitly previewed Suite-observed mono/44.1kHz/24-bit/683-sample profile,
+not a claim of unchanged sound. SnapTone is existing VTSI only, not NAM training.
+Unreadable device names keep their raw escaped evidence and occupied state, are
+excluded from confirmed associations, and no longer break the complete inventory.
+
 0.4.16: integrate direct GP-150 saving in the rig workflow alongside local-library
 saving and file export. Never preselect a destination; show pedal preset 001..200
 and protocol index 0..199 together beside the final save action. A complete fresh
@@ -31,7 +52,7 @@ and other-device bindings survive. Truncated names are observation evidence, nev
 proof of identical audio bytes. SnapTone appears as its own resource kind and remains
 excluded from automatic rig generation until its player/format is qualified.
 Previously observed inventory is date-stamped and never presented as a live link.
-Resource-file upload is research only in this release: neither PRST backup nor a
+Resource-file upload was research only in 0.4.16: neither PRST backup nor a
 remote name constitutes a recoverable copy of an overwritten NAM/IR/SnapTone file.
 
 0.4.15, subsequent user request: add a separate "Enregistrer sur le GP-150" action.

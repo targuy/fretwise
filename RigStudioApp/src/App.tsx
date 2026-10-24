@@ -361,6 +361,10 @@ export default function App() {
     setExportOpen(false); setValetonSendOpen(true); setView('rigs');
     requestAnimationFrame(() => document.getElementById('valeton-bluetooth')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
+  function openValetonResourceUpload() {
+    setView('devices');
+    requestAnimationFrame(() => document.getElementById('valeton-resource-upload')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
   function showAdaptation(destination: Target) {
     invalidateHeadRushPreview(); setExportOpen(false); setView('rigs'); setDesignTarget(destination);
     requestAnimationFrame(() => document.getElementById('rig-adaptation')?.scrollIntoView({behavior:'smooth',block:'start'}));
@@ -760,7 +764,7 @@ export default function App() {
       </div>}
       {view === 'library' && <LibraryManager locale={locale} rigs={data.rigs} resources={data.resources} busy={!!busy} onDelete={deleteLibraryItems} onOpen={value => guard(() => loadRig(value))}/>}
       {view === 'equipment' && GearBrowser({})}
-      {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "VOTRE COLLECTION SONORE")}</span><h1>{t(locale, "Catalogue NAM & IR")}</h1><p>{t(locale, "Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.")}</p></div><button className="primary" onClick={importLocalResources}><Icon name="plus"/>{t(locale, "Importer des fichiers NAM / WAV")}</button></div>
+      {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "VOTRE COLLECTION SONORE")}</span><h1>{t(locale, "Catalogue NAM & IR")}</h1><p>{t(locale, "Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.")}</p></div><div className="export-stage-actions"><button className="primary" onClick={importLocalResources}><Icon name="plus"/>{t(locale, "Importer des fichiers NAM / WAV")}</button>{ownedDevices.includes('valeton') && <button className="secondary" data-action="upload-valeton-resource" disabled={!!busy} onClick={openValetonResourceUpload}><Icon name="device"/>{t(locale, "Installer un fichier sur le GP-150")}</button>}</div></div>
         <form className="tone-import" onSubmit={event => { event.preventDefault(); void run('Lecture des métadonnées TONE3000', () => client.importTone(toneUrl), resource => { setData(previous => previous ? { ...previous, resources: [resource, ...previous.resources.filter(item => item.id !== resource.id)] } : previous); setResourceEdit(structuredClone(resource)); setToneUrl(''); }); }}><div className="spark-box"><Icon name="link"/></div><label className="field"><span>{t(locale, "Ajouter depuis TONE3000")}</span><input type="url" required value={toneUrl} onChange={event => setToneUrl(event.target.value)} placeholder={t(locale, "https://www.tone3000.com/tones/soldano-slo100-90311")}/></label><button className="primary" disabled={!!busy || !toneUrl.trim()} type="submit"><Icon name="plus"/>{t(locale, "Importer la fiche")}</button></form>
         <div className="resource-principles"><p><strong>{t(locale, "Choix IA")}</strong>{' '}{t(locale, "Autorise la ressource pour concevoir un son, un genre ou une chanson. Votre préférence sera prise en compte ; ce n’est pas une mesure de qualité sonore.")}</p><p><strong>{t(locale, "Installation confirmée")}</strong>{' '}{t(locale, "Vous avez chargé le fichier dans l’appareil et vérifié son slot ou son chemin. Importer une fiche ou un fichier ici ne l’installe pas dans un appareil.")}</p></div>
         <div className="resource-filters" aria-label={t(locale, "Filtres du catalogue NAM et IR")}>

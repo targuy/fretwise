@@ -6,7 +6,12 @@ import { decodeValetonPrst, exportDevice, validatePrst, type ValetonDonor } from
 import { withAutomaticValetonSource } from './valeton-library.js';
 import { inferDesignTarget } from '../src/rig-workflow.js';
 
-export type ValetonBleAction = 'gp150.scan' | 'gp150.inventory' | 'gp150.read' | 'gp150.test' | 'gp150.save';
+export type ValetonBleAction = 'gp150.scan' | 'gp150.inventory' | 'gp150.read' | 'gp150.test' | 'gp150.save'
+  | 'gp150.resource.inspect' | 'gp150.resource.preview' | 'gp150.resource.apply';
+export interface ValetonResourceOperation {
+  request: Runtime['request']; evidenceDirectory: string;
+  beginWrite: () => void; finishWrite: (recoveryRequired: boolean) => void;
+}
 interface Runtime {
   request: (action: ValetonBleAction, payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
   evidenceDirectory: string; template: Uint8Array;
@@ -47,7 +52,7 @@ function device(value: unknown): ValetonBleDevice {
   }
   return result;
 }
-function slots(value: unknown, maximum: number): ValetonBleSlot[] {
+function slots(value: unknown, maximum: number, table: string): ValetonBleSlot[] {
   if (!Array.isArray(value) || value.length > maximum + 1) throw new Error('Inventaire Bluetooth GP-150 invalide.');
   const seen = new Set<number>();
   return value.map(item => {
@@ -55,6 +60,13 @@ function slots(value: unknown, maximum: number): ValetonBleSlot[] {
     if (!Number.isInteger(slot) || Number(slot) < 0 || Number(slot) > maximum || seen.has(Number(slot))) throw new Error('Slot Bluetooth GP-150 invalide ou dupliqué.');
     seen.add(Number(slot));
     if (input.empty !== undefined && typeof input.empty !== 'boolean') throw new Error('État de slot Bluetooth GP-150 invalide.');
+    if (typeof input.name !== 'string' || input.name.length > 4096) throw new Error(`Libellé Bluetooth GP-150 invalide : ${table}, slot ${slot}, type ou longueur inattendu.`);
+    if (input.name.length > 256 || /[\x00-\x1f\x7f\ufffd]/.test(input.name)) {
+      // An unreadable name is not an empty slot and cannot identify installed content.
+      // Retain escaped evidence instead of stripping bytes into a plausible model name.
+      return { slot: Number(slot), name: `Nom illisible (slot ${slot})`, empty: false,
+        invalidName: true, rawNameEscaped: JSON.stringify(input.name) };
+    }
     return { slot: Number(slot), name: label(input.name), ...(input.empty === undefined ? {} : { empty: input.empty as boolean }) };
   });
 }
@@ -70,6 +82,26 @@ export class ValetonBluetooth {
   /** Closing the application must not terminate an upload or its restoration. */
   isTesting(): boolean { return this.testInFlight; }
   isWriting(): boolean { return this.testInFlight; }
+  /** Trusted main-process resource service shares every BLE and shutdown guard. */
+  resourceOperation<T>(writing: boolean, task: (operation: ValetonResourceOperation) => Promise<T>): Promise<T> {
+    if (writing && this.recoveryRequired) throw new Error('Un résultat Bluetooth GP-150 reste incertain. Vérifiez le pédalier et les fichiers de récupération avant tout nouvel envoi.');
+    return this.exclusive(async () => {
+      let started = false;
+      if (writing) this.testInFlight = true;
+      try {
+        return await task({ request: this.runtime.request, evidenceDirectory: this.runtime.evidenceDirectory,
+          beginWrite: () => {
+            if (!writing || started) throw new Error('Frontière d’écriture de ressource GP-150 invalide.');
+            started = true; this.recoveryRequired = true;
+          },
+          finishWrite: recoveryRequired => {
+            if (!writing || !started || typeof recoveryRequired !== 'boolean') throw new Error('Résultat d’écriture de ressource GP-150 invalide.');
+            this.recoveryRequired = recoveryRequired;
+          },
+        });
+      } finally { if (writing) this.testInFlight = false; }
+    });
+  }
   private async exclusive<T>(task: () => Promise<T>): Promise<T> {
     if (this.busy) throw new Error('Une opération Bluetooth GP-150 est déjà en cours.');
     this.busy = true;
@@ -96,12 +128,16 @@ export class ValetonBluetooth {
       if (found.id.toLowerCase() !== selectedAddress.toLowerCase()) throw new Error('L’identité Bluetooth a changé pendant la lecture.');
       // The GP-150 reports 101 NAM/SnapTone records, including unused slots.
       // Preserve raw indices; the PRST compiler still supports NAM slots 1..20.
-      const nams = slots(result.nams, 100).map(entry => ({ ...entry,
-        ...(!entry.empty && entry.name.trim() && entry.slot >= 1 && entry.slot <= 20
+      const nams = slots(result.nams, 100, 'NAM').map(entry => ({ ...entry,
+        ...(!entry.invalidName && !entry.empty && entry.name.trim() && entry.slot >= 1 && entry.slot <= 20
           ? { rigSlot: entry.slot } : {}) }));
-      return { device: found, presets: slots(result.presets, 199), nams,
-        irs: slots(result.irs, 19), snaptones: slots(result.snaptones, 100),
-        ...(typeof result.observedAt === 'string' ? { observedAt: label(result.observedAt) } : {}), warnings: strings(result.warnings) };
+      const presets = slots(result.presets, 199, 'presets'), irs = slots(result.irs, 19, 'IR'), snaptones = slots(result.snaptones, 100, 'SnapTone');
+      const unreadable = [['presets', presets], ['NAM', nams], ['IR', irs], ['SnapTone', snaptones]] as const;
+      return { device: found, presets, nams, irs, snaptones,
+        ...(typeof result.observedAt === 'string' ? { observedAt: label(result.observedAt) } : {}), warnings: [
+          ...strings(result.warnings) ?? [], ...unreadable.flatMap(([table, rows]) => rows.filter(row => row.invalidName)
+            .map(row => `Nom illisible dans ${table}, index ${row.slot}. Emplacement conservé comme occupé ; aucune ressource confirmée depuis ce nom.`)),
+        ] };
     });
   }
   readPreset(selected: unknown, destination: unknown): Promise<ValetonBleReadResult> {

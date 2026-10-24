@@ -27,6 +27,8 @@ import { HeadrushConnectionStore, legacyHeadrushHost } from './headrush-connecti
 import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './headrush-runtime.js';
 import { invalidateHeadrushPreviews, isHeadrushWriting } from './headrush.js';
 import { ValetonBluetooth } from './valeton-bluetooth.js';
+import { ValetonResourceUploads } from './valeton-resource-upload.js';
+import { createValetonResourceUploadSmokeDispatch, createValetonResourceUploadSmokeRequest, runValetonResourceUploadUiSmoke } from './valeton-resource-upload-ui-smoke.js';
 import { createValetonBluetoothSmokeRequest, runValetonBluetoothUiSmoke } from './valeton-bluetooth-ui-smoke.js';
 import { rigHtml } from './pdf.js';
 import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone-source-vault.js';
@@ -53,7 +55,8 @@ const choicesSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'choices';
 const workbenchSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'workbench';
 const adaptationActionsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'adaptation-actions';
 const valetonBluetoothSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'valeton-bluetooth';
-const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || adaptationActionsSmoke || valetonBluetoothSmoke;
+const valetonResourceUploadSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'valeton-resource-upload';
+const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || adaptationActionsSmoke || valetonBluetoothSmoke || valetonResourceUploadSmoke;
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -65,6 +68,8 @@ let donorPath: string;
 let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
 let valetonBluetooth: ValetonBluetooth;
+let valetonResourceUploads: ValetonResourceUploads;
+let valetonResourceSmokeDispatch: ReturnType<typeof createValetonResourceUploadSmokeDispatch> | undefined;
 let toneSources: ToneSourceVault;
 let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
@@ -154,6 +159,10 @@ async function pdfBytes(rig: Rig, target?: 'tone3000'): Promise<Buffer> {
 }
 
 async function dispatch(action: string, payload: unknown): Promise<unknown> {
+  if (valetonResourceSmokeDispatch) {
+    const result = await valetonResourceSmokeDispatch(action, object(payload ?? {}));
+    if (result.handled) return result.value;
+  }
   const input = payload === undefined ? {} : object(payload);
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
@@ -270,6 +279,36 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'probeDevices': return probeDevices(appSettings.get().language);
     case 'valetonBleScan': return valetonBluetooth.scan();
+    case 'valetonBlePickResource': {
+      const selected = await dialog.showOpenDialog(window, { properties: ['openFile'], title: t('Importer'), buttonLabel: t('Importer'),
+        filters: [{ name: 'GP-150 NAM / IR / SnapTone', extensions: ['nam', 'namb', 'wav', 'clo', 'vtsi'] }] });
+      return selected.canceled || !selected.filePaths[0] ? null : valetonResourceUploads.pick(selected.filePaths[0]);
+    }
+    case 'valetonBlePreviewResource': return valetonResourceUploads.preview({ fileId: input.fileId, address: input.address, slot: input.slot, name: input.name,
+      backupFileId: input.backupFileId, backupOriginalConfirmed: input.backupOriginalConfirmed });
+    case 'valetonBleUploadResource': {
+      const outcome = await valetonResourceUploads.apply({ previewId: input.previewId, confirmed: input.confirmed, acknowledgementOccupied: input.acknowledgementOccupied });
+      const { result, association } = outcome;
+      if (association && result.uploaded && result.verified && !result.recoveryRequired) try {
+        const synced = store.syncValetonInventory(await valetonBluetooth.inventory(association.address));
+        const current = store.listResources(); let proposed = association.resource;
+        const previous = current.find(resource => resource.id === proposed.id);
+        if (previous) proposed = { ...previous, kind: proposed.kind, revision: previous.revision,
+          metadata: { ...previous.metadata, valetonUpload: proposed.metadata.valetonUpload, valetonObservation: proposed.metadata.valetonObservation },
+          bindings: [...previous.bindings.filter(binding => binding.target !== 'valeton'), ...proposed.bindings.filter(binding => binding.target === 'valeton')] };
+        const replaced = current.filter(resource => resource.id !== proposed.id && resource.kind === association.kind
+          && resource.bindings.some(binding => binding.target === 'valeton' && binding.slot === association.slot && binding.confirmed))
+          .map(resource => ({ ...resource, bindings: resource.bindings.map(binding => binding.target === 'valeton' ? { ...binding, confirmed: false } : binding),
+            metadata: { ...resource.metadata, valetonObservation: { ...(resource.metadata.valetonObservation as Record<string, unknown> ?? {}),
+              present: false, status: 'replaced-by-upload' } } }));
+        store.saveResources([...replaced, proposed]);
+        result.inventory = synced.inventory; result.resources = store.listResources(); result.sync = synced.summary;
+      } catch (error) {
+        result.warnings = [...result.warnings ?? [], 'Le fichier a été envoyé au GP-150, mais sa fiche locale doit être actualisée.'];
+        console.warn('GP-150 resource persistence after upload receipt', error instanceof Error ? error.message : String(error));
+      }
+      return result;
+    }
     case 'valetonBleInventory': {
       const synced=store.syncValetonInventory(await valetonBluetooth.inventory(input.address));
       return {...synced.inventory,resources:synced.resources,sync:synced.summary};
@@ -459,9 +498,13 @@ async function start(): Promise<void> {
   const bluetoothEvidenceDirectory=join(directory,'valeton-bluetooth');
   valetonBluetooth=new ValetonBluetooth({request:valetonBluetoothSmoke
     ?createValetonBluetoothSmokeRequest(bluetoothEvidenceDirectory,valetonReferences.template)
+    :valetonResourceUploadSmoke?createValetonResourceUploadSmokeRequest()
     :isolatedSmoke?async()=>{throw new Error('Vérification UI isolée : connexion matériel désactivée.');}:headrushWorker.request,
     evidenceDirectory:bluetoothEvidenceDirectory,template:valetonReferences.template,
     donors:()=>donors,resources:()=>store.listResources()});
+  valetonResourceUploads = new ValetonResourceUploads({ bluetooth: valetonBluetooth, directory: join(directory, 'valeton-resource-files'),
+    resources: () => store.listResources(), rigs: () => store.listRigs() });
+  if (valetonResourceUploadSmoke) valetonResourceSmokeDispatch = createValetonResourceUploadSmokeDispatch(bluetoothEvidenceDirectory);
   const deletedResources=new Set(store.deletedResourceIds());
   referenceResourcesRestored=await restoreValetonReferences(join(directory,'reference-restores'),valetonReferences.manifestSha256,
     valetonReferences.inventory.filter(resource=>!deletedResources.has(resource.id)),()=>store.listResources(),resources=>store.saveResources(resources));
@@ -517,6 +560,7 @@ async function start(): Promise<void> {
     if(workbenchSmoke)await runWorkbenchUiSmoke(window,out);
     if(adaptationActionsSmoke)await runAdaptationActionsUiSmoke(window,out);
     if(valetonBluetoothSmoke)await runValetonBluetoothUiSmoke(window,out);
+    if(valetonResourceUploadSmoke)await runValetonResourceUploadUiSmoke(window,out);
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }

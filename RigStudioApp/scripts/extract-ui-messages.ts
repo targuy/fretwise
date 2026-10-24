@@ -9,7 +9,7 @@ export interface MessageEntry { source:string; occurrences:MessageOccurrence[] }
 const attributes=new Set(['title','placeholder','aria-label','alt']);
 const displayProperties=new Set(['title','text','confirmLabel','label','detail','message']);
 const displayCalls=new Set(['setNotice','setBusy','setError','run']);
-export const DEFAULT_UI_FILES=['src/App.tsx','src/ValetonBluetoothPanel.tsx','src/LibraryManager.tsx','src/SettingsPage.tsx','src/LanguageMenu.tsx','src/resource-workflow.ts','src/rig-workflow.ts','src/headrush-name.ts','src/domain.ts','src/catalog.ts','electron/main.ts'];
+export const DEFAULT_UI_FILES=['src/App.tsx','src/ValetonBluetoothPanel.tsx','src/ValetonResourceUploadPanel.tsx','src/LibraryManager.tsx','src/SettingsPage.tsx','src/LanguageMenu.tsx','src/resource-workflow.ts','src/rig-workflow.ts','src/headrush-name.ts','src/domain.ts','src/catalog.ts','electron/main.ts'];
 
 export function messageText(node:ts.Node):string|undefined {
   if(ts.isStringLiteral(node)||ts.isNoSubstitutionTemplateLiteral(node))return node.text;
