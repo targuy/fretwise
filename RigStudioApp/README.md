@@ -6,6 +6,11 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.2 : pictogrammes originaux Valeton intégrés pour les 12 familles GP-150,
+actives ou en bypass. Affichage dans le catalogue, la chaîne éditable, la comparaison
+des variantes et le récapitulatif d'export. Images embarquées, sans dépendance à
+Valeton Suite. Les noms exacts des modèles et captures restent affichés.
+
 Depuis ce sous-projet (Windows PowerShell) :
 
 ```powershell
@@ -20,7 +25,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.1/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.2/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

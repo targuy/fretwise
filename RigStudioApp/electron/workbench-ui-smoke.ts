@@ -100,6 +100,14 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     const change=(element,value)=>{if(!element)throw new Error('Missing UI control');Object.getOwnPropertyDescriptor(element.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,String(value));element.dispatchEvent(new Event(element.tagName==='SELECT'?'change':'input',{bubbles:true}));};
     const openRig=async(id)=>{await ready();document.querySelector('nav button[data-view=rigs]').click();await frames();change(document.querySelector('.mobile-library select'),id);await wait(()=>document.querySelector('.mobile-library select')?.value===id,'load rig');await frames();};
     const snapshot=()=>window.rigStudio.call('bootstrap');
+    const pictograms=async(container,expected)=>{
+      await wait(()=>{const images=Array.from(document.querySelectorAll(container+' img.valeton-pictogram'));return images.length===expected.length&&images.every(image=>image.complete&&image.naturalWidth>0);},'loaded Valeton pictograms in '+container);
+      const images=Array.from(document.querySelectorAll(container+' img.valeton-pictogram'));
+      for(let index=0;index<expected.length;index++){
+        if(images[index].dataset.valetonModule!==expected[index].module||images[index].dataset.state!==expected[index].state)throw new Error('Incorrect Valeton pictogram identity/state in '+container+' at '+index);
+      }
+      return images.map(image=>({module:image.dataset.valetonModule,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc}));
+    };
     ${body}
   })()`);
   const screenshot = async (name: string) => writeFile(join(directory, name), (await window.webContents.capturePage()).toPNG(), { flag: 'wx' });
@@ -144,7 +152,11 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const after = Number((editable.before + editable.step <= editable.max ? editable.before + editable.step : editable.before - editable.step).toFixed(6));
       assert.ok(after >= editable.min && after <= editable.max && after !== editable.before);
       const spec = { id: rig.id, name: rig.name, target: rig.adaptation!.target, variant: rig.adaptation!.variant,
-        identity, ...editable, after, explicitDefinition };
+        identity, ...editable, after, explicitDefinition,
+        pictograms: rig.adaptation!.target === 'valeton' ? rig.blocks.map(block => ({
+          module: ['PRE', 'WAH', 'DST', 'NAM', 'AMP', 'NR', 'CAB', 'EQ', 'MOD', 'DLY', 'RVB', 'VOL'][Number(block.equipmentId.split(':')[1])],
+          state: block.enabled && equipment.find(item => item.id === block.equipmentId)?.valetonModel?.kind.toLowerCase() !== 'none' ? 'on' : 'off',
+        })) : [] };
       const result = await evaluate<Rig>(`
         await openRig(fixture.id);
         change(document.querySelector('#rig-adaptation .adaptation-actions select'),fixture.target);await frames();
@@ -156,6 +168,23 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
         for(let i=0;i<blocks.length;i++){
           blocks[i].click();await frames();
           if(document.querySelector('.native-identity strong')?.textContent.trim()!==fixture.identity[i])throw new Error('Wrong exact model '+i);
+        }
+        if(fixture.target==='valeton'){
+          await pictograms('.signal-chain',fixture.pictograms);
+          const comparison='.variant-card[data-variant="'+fixture.variant+'"] .variant-chain';
+          await pictograms(comparison,fixture.pictograms);
+          const before=JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id));
+          document.querySelectorAll('.block-card')[fixture.blockIndex].click();await frames();
+          const toggle=()=>document.querySelector('.block-settings .toggle-label input[type=checkbox]');
+          if(!toggle()||toggle().disabled)throw new Error('Missing GP-150 bypass control');
+          const enabled=toggle().checked;
+          toggle().click();await frames();
+          const changed=fixture.pictograms.map((item,index)=>index===fixture.blockIndex?{...item,state:enabled?'off':'on'}:item);
+          await pictograms('.signal-chain',changed);await pictograms(comparison,changed);
+          toggle().click();await frames();
+          await pictograms('.signal-chain',fixture.pictograms);await pictograms(comparison,fixture.pictograms);
+          if(toggle().checked!==enabled)throw new Error('GP-150 bypass not restored');
+          if(JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id))!==before)throw new Error('Pictogram toggle unexpectedly persisted edits');
         }
         document.querySelectorAll('.block-card')[fixture.blockIndex].click();await frames();
         const control=()=>Array.from(document.querySelectorAll('.parameter-grid input[type=number]')).find(input=>input.getAttribute('aria-label')===fixture.label);
@@ -182,6 +211,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
         document.querySelector('.rig-heading .toolbar button.secondary').click();await wait(()=>document.querySelector('.export-rig-summary'),'export recap');
         const summary=document.querySelector('.export-rig-summary').textContent;
         if(!summary.includes(fixture.name)||!summary.includes(fixture.variant==='nam'?'Captures NAM':'Modèles internes')||fixture.identity.some(name=>!summary.includes(name)))throw new Error('Export recap not selected variant');
+        if(fixture.target==='valeton')await pictograms('.export-rig-summary',fixture.pictograms);
         document.querySelector('.modal > header button').click();await wait(()=>!document.querySelector('.modal'),'close export');
         document.querySelector('.variant-comparison').scrollIntoView({block:'start'});await frames();
         return saved;
@@ -192,6 +222,10 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       for (const [id, document] of expected) assert.deepEqual(state.rigs.find(item => item.id === id), document, 'Another variant changed.');
       (report.variants as unknown[]).push({ ...spec, undoRedo: true, savedRevision: result.revision, otherVariantsPreserved: true, exportRecap: true });
       await screenshot(`${spec.target}-${spec.variant}.png`);
+      if(spec.target==='valeton'){
+        await evaluate("document.querySelector('.signal-chain').scrollIntoView({block:'center'});await frames();");
+        await screenshot(`${spec.target}-${spec.variant}-pictograms.png`);
+      }
       await evaluate("document.querySelector('.block-settings').scrollIntoView({block:'start'});await frames();");
       await screenshot(`${spec.target}-${spec.variant}-editor.png`);
     }
@@ -202,6 +236,19 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       assert.deepEqual(state.rigs.find(item => item.id === document.id), document, 'Saved document changed after renderer reload.');
     }
     report.reloadPreservedAllVariants = true;
+    report.valetonPictograms = await evaluate(`
+      await ready();document.querySelector('nav button[data-view=equipment]').click();await frames();
+      change(document.querySelector('.catalog-tools select'),'native');await frames();
+      await wait(()=>{const images=Array.from(document.querySelectorAll('.gear-grid img.valeton-pictogram'));return images.length>0&&images.every(image=>image.complete&&image.naturalWidth>0);},'catalogue pictograms loaded');
+      const images=Array.from(document.querySelectorAll('.gear-grid img.valeton-pictogram'));
+      const modules=Array.from(new Set(images.map(image=>image.dataset.valetonModule))).sort();
+      const expected=['PRE','WAH','DST','NAM','AMP','NR','CAB','EQ','MOD','DLY','RVB','VOL'].sort();
+      if(JSON.stringify(modules)!==JSON.stringify(expected))throw new Error('Catalogue lacks one of twelve Valeton module pictograms');
+      if(images.some(image=>image.dataset.state!=='on'))throw new Error('Playable catalogue icons must be active');
+      document.querySelector('.catalog-tools').scrollIntoView({block:'start'});await frames();
+      return {modules,loadedCatalogueImages:images.length,bypassRestored:true,comparisonVerified:true,exportSummaryVerified:true};
+    `);
+    await screenshot('valeton-pictogram-catalogue.png');
     assert.equal(attemptedRequests, 0, 'No API/network request should be attempted by editor smoke.');
     report.success = true;
   } catch (error) {

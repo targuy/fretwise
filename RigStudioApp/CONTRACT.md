@@ -5,6 +5,13 @@ SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacit
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
+User request 2026-10-24: GP-150 graphics use the original Valeton module pictograms
+shown in the supplied screenshot. All 12 module families ship locally with on/off
+artwork. Mapping uses native module identities, not translated labels; module 3 is
+displayed as NAM. Graphics identify families only: exact models and capture locations
+remain visible in the editor, variant comparison and export summary. No rig data or
+device behavior changes with this presentation update.
+
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
 The 0.3.4 workflow separates generic designs, linked device adaptations, and export artifacts.
 GP-150 references ship as versioned, hash-verified installation resources. A validated blank
