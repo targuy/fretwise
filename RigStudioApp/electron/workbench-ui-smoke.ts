@@ -125,10 +125,10 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const images=Array.from(document.querySelectorAll(container+' img.generic-pictogram'));
       for(let index=0;index<expected.length;index++){
         if(images[index].dataset.genericArt!==expected[index].key||images[index].dataset.state!==expected[index].state)throw new Error('Incorrect generic pictogram identity/state in '+container+' at '+index);
-        if(!images[index].currentSrc.startsWith('file:')&&!images[index].currentSrc.startsWith('data:image/svg+xml'))throw new Error('Generic cartoon not served from bundled SVG assets');
+        if(!images[index].currentSrc.startsWith('file:')&&!images[index].currentSrc.startsWith('data:image/png'))throw new Error('Generic illustration not served from bundled PNG assets');
       }
       if(document.querySelector(container+' img.headrush-pictogram,'+container+' img.valeton-pictogram'))throw new Error('Generic chain unexpectedly uses original device artwork');
-      return images.map(image=>({key:image.dataset.genericArt,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc.startsWith('data:')?'bundled-svg-data-url':image.currentSrc}));
+      return images.map(image=>({key:image.dataset.genericArt,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc.startsWith('data:')?'bundled-png-data-url':image.currentSrc}));
     };
     ${body}
   })()`);

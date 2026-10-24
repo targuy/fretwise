@@ -1,17 +1,17 @@
-/** Render real original/filtered assets in Electron, offline, for visual review. */
+/** Render original HeadRush and illustrated generic assets in Electron, offline. */
 const {app,BrowserWindow}=require('electron');
 const {readFileSync,mkdirSync,writeFileSync}=require('node:fs');
 const {join,resolve}=require('node:path');
 const {pathToFileURL}=require('node:url');
 const root=resolve(__dirname,'..');
 const source=JSON.parse(readFileSync(join(root,'src/assets/headrush/manifest.json'),'utf8'));
-const target=JSON.parse(readFileSync(join(root,'src/assets/generic-cartoon/manifest.json'),'utf8'));
-const keys=['block:Tri Fuzz','block:Round Fuzz','block:G EQ','amp:82 Lead 800 100W','amp:64 Black Lux Vib','cab:4x12 Green 25W'];
+const target=JSON.parse(readFileSync(join(root,'src/assets/generic-illustrated/manifest.json'),'utf8'));
+const keys=['block:Tri Fuzz','block:Round Fuzz','block:G EQ','amp:82 Lead 800 100W','amp:67 Black Duo','cab:4x12 Green 25W'];
 const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 const cells=keys.map(key=>{
   if(!target.assets[key])throw Error('Missing preview key: '+key);
-  const image=(type,manifest)=>`<figure><img src="${pathToFileURL(join(root,`src/assets/${type}`,manifest.assets[key].file)).href}"><figcaption>${type==='headrush'?'Original HeadRush':'Copie dessin animé'}</figcaption></figure>`;
-  return `<section><h2>${escape(key.split(':')[1])}</h2><div>${image('headrush',source)}${image('generic-cartoon',target)}</div></section>`;
+  const image=(type,manifest)=>`<figure><img src="${pathToFileURL(join(root,`src/assets/${type}`,manifest.assets[key].file)).href}"><figcaption>${type==='headrush'?'Original HeadRush':'Illustration générique'}</figcaption></figure>`;
+  return `<section><h2>${escape(key.split(':')[1])}</h2><div>${image('headrush',source)}${image('generic-illustrated',target)}</div></section>`;
 }).join('');
 const html=`<!doctype html><html><head><meta charset="UTF-8"><style>
 body{margin:0;padding:28px;background:#171c1d;color:#f4e4c9;font:14px system-ui}h1{font-size:24px;margin:0 0 22px}main{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}section{background:#232a29;border:1px solid #444c44;border-radius:12px;padding:14px}h2{font-size:15px;margin:0 0 12px}section>div{display:flex;gap:8px}figure{margin:0;width:50%;text-align:center}img{width:100%;height:200px;object-fit:contain}figcaption{font-size:11px;color:#b9beaa;margin-top:10px}

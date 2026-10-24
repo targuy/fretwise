@@ -6,41 +6,59 @@ import { headrushArtwork } from '../src/headrush-art.js';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import originals from '../src/assets/headrush/manifest.json';
-import cartoons from '../src/assets/generic-cartoon/manifest.json';
+import illustrations from '../src/assets/generic-illustrated/manifest.json';
 
-test('every cartoon copy preserves its exact source and has no external image dependency', async () => {
-  assert.deepEqual(Object.keys(cartoons.assets), Object.keys(originals.assets));
-  assert.equal(cartoons.style, 'cartoon-flat-v2');
-  for (const key of Object.keys(cartoons.assets) as (keyof typeof cartoons.assets)[]) {
-    const item = cartoons.assets[key], original = originals.assets[key];
+test('every bundled illustration has verified HeadRush provenance and a transparent-capable PNG', async () => {
+  const expectedKeys = [...new Set([...Object.values(GENERIC_ART_KEYS),
+    'block:Eleven Reverb', 'block:Amp', 'block:Cab'])].sort();
+  assert.deepEqual(Object.keys(illustrations.assets).sort(), expectedKeys);
+  assert.equal(illustrations.schema, 1);
+  assert.equal(illustrations.style, 'valeton-inspired-v1');
+  for (const key of Object.keys(illustrations.assets) as (keyof typeof illustrations.assets)[]) {
+    const item = illustrations.assets[key], original = originals.assets[key];
     assert.equal(item.sourceSha256, original.sha256);
     assert.equal(item.sourceFile, original.file);
-    const data = await readFile(new URL(`../src/assets/generic-cartoon/${item.file}`, import.meta.url));
+    const source = await readFile(new URL(`../src/assets/headrush/${original.file}`, import.meta.url));
+    assert.equal(createHash('sha256').update(source).digest('hex'), item.sourceSha256);
+    assert.match(item.file, /^[a-f0-9]+\.png$/);
+    const data = await readFile(new URL(`../src/assets/generic-illustrated/${item.file}`, import.meta.url));
     assert.equal(createHash('sha256').update(data).digest('hex'), item.sha256);
-    const svg = data.toString('utf8');
-    assert.match(svg, /filter="url\(#cartoon\)"/);
-    assert.doesNotMatch(svg, /<feBlend|<linearGradient|<radialGradient/);
-    assert.ok(item.palette.length >= 2 && item.palette.length <= 3, 'Only solid enclosure, ink and optional faceplate colors');
-    assert.doesNotMatch(svg, /<script|<foreignObject|href="(?:https?:|file:)/i);
-    const source = /href="data:image\/webp;base64,([A-Za-z0-9+/=]+)"/.exec(svg);
-    assert.ok(source, key);
-    assert.equal(createHash('sha256').update(Buffer.from(source[1], 'base64')).digest('hex'), original.sha256);
+    assert.deepEqual(data.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    assert.equal(data.toString('ascii', 12, 16), 'IHDR');
+    assert.equal(item.width, 256);
+    assert.equal(item.height, 256);
+    assert.equal(data.readUInt32BE(16), item.width);
+    assert.equal(data.readUInt32BE(20), item.height);
+    assert.equal(data[24], 8, '8-bit channels');
+    assert.equal(data[25], 6, 'RGBA preserves the transparent background');
   }
 });
 
-test('all supported generic references use explicit cartoon copies, including distinct fuzz and amps', () => {
+test('all supported generic references use explicit illustrations, including distinct fuzz and amps', () => {
   for (const equipment of REFERENCE_CATALOG) {
     if (equipment.id === 'boss-tu3') {
       assert.equal(genericArtwork(equipment), undefined);
       continue;
     }
     assert.equal(genericArtKey(equipment), GENERIC_ART_KEYS[equipment.id], equipment.id);
-    assert.match(genericArtwork(equipment)!.file, /^[a-f0-9]+\.svg$/);
+    assert.match(genericArtwork(equipment)!.file, /^[a-f0-9]+\.png$/);
     assert.equal(genericArtKey({ ...equipment, category: 'translated category' }), GENERIC_ART_KEYS[equipment.id]);
   }
   assert.notEqual(GENERIC_ART_KEYS['ehx-big-muff'], GENERIC_ART_KEYS['dunlop-fuzz-face']);
   assert.equal(GENERIC_ART_KEYS['ehx-small-clone'], 'block:Chorus');
   assert.notEqual(GENERIC_ART_KEYS['marshall-jcm800'], GENERIC_ART_KEYS['fender-twin-reverb']);
+});
+
+test('every supported generic category has a bundled illustration fallback', () => {
+  const categories = new Set(REFERENCE_CATALOG.filter(item => item.id !== 'boss-tu3').map(item => item.category));
+  for (const category of categories) {
+    assert.ok(genericArtwork({ id: 'custom-reference', category, targets: [] }), category);
+  }
+  for (const [category, key] of Object.entries({
+    'Réverbération': 'block:Eleven Reverb', Amplificateur: 'block:Amp', Baffle: 'block:Cab',
+  })) {
+    assert.equal(genericArtKey({ id: 'custom-reference', category, targets: [] }), key);
+  }
 });
 
 test('generic category fallback never replaces HeadRush, Valeton or TONE3000 native artwork', () => {

@@ -1,4 +1,4 @@
-import manifest from './assets/generic-cartoon/manifest.json';
+import manifest from './assets/generic-illustrated/manifest.json';
 import type { Equipment } from './domain';
 
 const assets: Readonly<Record<string, { file: string }>> = manifest.assets;

@@ -21,6 +21,12 @@ HeadRush parameter keys may trigger one provider correction, with both attempts
 traced. No silent parameter aliases, dropped effects or hardware retries are allowed.
 
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
+0.4.7 replaces the generic filtered presentation with 30 separately bundled transparent
+PNG illustrations redrawn from the original HeadRush subjects in the supplied Valeton
+style. Provenance records source hashes, generated atlas and reviewed crop rectangles.
+Only packaging crops/resizing are deterministic; image generation is an authoring step,
+never a runtime dependency. Native artwork and all rig/audio behavior remain unchanged.
+This supersedes the generic SVG filter presentation described in 0.4.5/0.4.6 below.
 0.4.6 keeps generic design and the selected device chain visible together, generic
 above hardware, with explicit target/variant selection. Block editing continues to
 protect unsaved drafts and immutable TONE3000 topology. Generic pedal enclosures use
