@@ -23,13 +23,13 @@ export const GENERIC_ART_KEYS: Readonly<Record<string, string>> = {
   'mxr-carboncopy': 'block:M104 Analog Delay',
   'boss-dd3': 'block:Dyn Delay',
   'strymon-blue-sky': 'block:Shimmer',
-  'boss-ge7': 'block:Graphic EQ',
+  'boss-ge7': 'block:G EQ',
   'fender-twin-reverb': 'amp:67 Black Duo',
   'vox-ac30': 'amp:66 AC Hi Boost',
   'marshall-jcm800': 'amp:82 Lead 800 100W',
   'soldano-slo100': 'amp:89 SL-100 Drive',
   'mesa-dual-rectifier': 'amp:92 Treadplate Modern',
-  'marshall-1960a': 'cab:Michael 1960A 412',
+  'marshall-1960a': 'cab:4x12 Green 25W',
   'nam-player': 'block:Neural Amp Modeler',
   'ir-loader': 'block:IR',
 };
@@ -38,7 +38,7 @@ const CATEGORY_ART_KEYS: Readonly<Record<string, string>> = {
   Gate: 'block:Gate', Compresseur: 'block:Gray Comp', Wah: 'block:Black Wah',
   Overdrive: 'block:Green JRC-OD', Distorsion: 'block:D1 Dist', Fuzz: 'block:Tri Fuzz',
   Modulation: 'block:Chorus', Delay: 'block:Dyn Delay', Réverbération: 'block:Eleven Reverb',
-  Égaliseur: 'block:Graphic EQ', Amplificateur: 'block:Amp', Baffle: 'block:Cab',
+  Égaliseur: 'block:G EQ', Amplificateur: 'block:Amp', Baffle: 'block:Cab',
   'Capture NAM': 'block:Neural Amp Modeler', IR: 'block:IR',
 };
 

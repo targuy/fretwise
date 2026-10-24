@@ -229,24 +229,61 @@ export function validateResource(value: unknown): VersionedResource {
 export class Store {
   private sql?: SqlJsStatic;
   private database?: Database;
+  private diskSha256?: string;
+  private snapshotPinned = false;
   constructor(private readonly path: string, private readonly equipment: Equipment[] = []) {}
 
   async initialize(): Promise<void> {
     const require = createRequire(import.meta.url);
     this.sql = await initSqlJs({ locateFile: file => require.resolve(`sql.js/dist/${file}`) });
-    if (existsSync(this.path) && statSync(this.path).size > MAX_DATABASE) throw new Error('Bibliothèque trop volumineuse.');
-    this.database = new this.sql.Database(existsSync(this.path) ? readFileSync(this.path) : undefined);
-    const check = this.database.exec('PRAGMA integrity_check');
-    if (check[0]?.values[0]?.[0] !== 'ok') throw new Error('Base SQLite endommagée : conserver le fichier pour récupération.');
-    const schemaVersion = Number(this.database.exec('PRAGMA user_version')[0]?.values[0]?.[0] ?? 0);
-    if (schemaVersion > 1) throw new Error('Cette bibliothèque exige une version plus récente de RigStudio.');
-    this.database.run('CREATE TABLE IF NOT EXISTS rigs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); PRAGMA user_version = 1;');
-    if (!existsSync(this.path)) this.publish(this.database);
+    const bytes = existsSync(this.path) ? this.readSnapshot() : undefined;
+    this.database = this.openSnapshot(bytes);
+    this.diskSha256 = bytes ? this.digest(bytes) : undefined;
+    if (!bytes) this.publish(this.database);
+  }
+
+  private digest(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex'); }
+
+  private readSnapshot(): Buffer {
+    if (statSync(this.path).size > MAX_DATABASE) throw new Error('Bibliothèque trop volumineuse.');
+    const bytes = readFileSync(this.path);
+    if (bytes.byteLength > MAX_DATABASE) throw new Error('Bibliothèque trop volumineuse.');
+    return bytes;
+  }
+
+  private openSnapshot(bytes?: Uint8Array): Database {
+    const database = new this.sql!.Database(bytes);
+    try {
+      const check = database.exec('PRAGMA integrity_check');
+      if (check[0]?.values[0]?.[0] !== 'ok') throw new Error('Base SQLite endommagée : conserver le fichier pour récupération.');
+      const schemaVersion = Number(database.exec('PRAGMA user_version')[0]?.values[0]?.[0] ?? 0);
+      if (schemaVersion > 1) throw new Error('Cette bibliothèque exige une version plus récente de RigStudio.');
+      database.run('CREATE TABLE IF NOT EXISTS rigs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); PRAGMA user_version = 1;');
+      return database;
+    } catch (error) { database.close(); throw error; }
   }
 
   private ready(): Database {
     if (!this.database || !this.sql) throw new Error('Bibliothèque non initialisée.');
+    if (this.snapshotPinned) return this.database;
+    // sql.js keeps an in-memory snapshot. Inventory imports and restores can publish
+    // a newer library while this process is running; never design from stale NAM/IR.
+    // Renderer drafts stay independent and their revisions are checked when saved.
+    const bytes = this.readSnapshot(), digest = this.digest(bytes);
+    if (digest !== this.diskSha256) {
+      const next = this.openSnapshot(bytes), previous = this.database;
+      this.database = next;
+      this.diskSha256 = digest;
+      previous.close();
+    }
     return this.database;
+  }
+
+  /** Validate a whole mutation against one refreshed snapshot, then compare on publish. */
+  private withCurrentSnapshot<T>(action: () => T): T {
+    this.ready();
+    this.snapshotPinned = true;
+    try { return action(); } finally { this.snapshotPinned = false; }
   }
 
   private publish(database: Database): void {
@@ -260,7 +297,12 @@ export class Store {
       writeFileSync(descriptor, bytes);
       fsyncSync(descriptor);
       closeSync(descriptor); descriptor = undefined;
+      // Reject foreign updates observed immediately before publication, including
+      // those published after validation started. This is not a cross-process lock.
+      const current = existsSync(this.path) ? this.digest(this.readSnapshot()) : undefined;
+      if (current !== this.diskSha256) throw new Error('Bibliothèque modifiée sur disque : rechargez avant de sauvegarder.');
       renameSync(temp, this.path);
+      this.diskSha256 = this.digest(bytes);
     } finally {
       if (descriptor !== undefined) closeSync(descriptor);
       if (existsSync(temp)) unlinkSync(temp);
@@ -268,7 +310,10 @@ export class Store {
   }
 
   private mutate(action: (database: Database) => void): void {
-    const previous = this.ready();
+    // Callers have already read/validated their current records. Refreshing here
+    // could discard those preconditions; publish performs the final disk check.
+    const previous = this.database;
+    if (!previous || !this.sql) throw new Error('Bibliothèque non initialisée.');
     const next = new this.sql!.Database(previous.export());
     try {
       action(next);
@@ -287,6 +332,10 @@ export class Store {
   }
 
   saveRig(value: unknown): Rig {
+    return this.withCurrentSnapshot(() => this.saveRigInSnapshot(value));
+  }
+
+  private saveRigInSnapshot(value: unknown): Rig {
     const rig = validateRig(value, this.equipment, this.listResources());
     const current = this.listRigs().find(item => item.id === rig.id);
     if (rig.revision !== (current?.revision ?? 0)) throw new Error('Rig modifié depuis son ouverture : recharger avant de sauvegarder.');
@@ -305,6 +354,10 @@ export class Store {
 
   /** A preferred adaptation is unique within its musical source and target family. */
   setPreferredRig(id:string):Rig[] {
+    return this.withCurrentSnapshot(() => this.setPreferredRigInSnapshot(id));
+  }
+
+  private setPreferredRigInSnapshot(id:string):Rig[] {
     identity(id,'Identifiant de rig');
     const rigs=this.listRigs(),chosen=rigs.find(item=>item.id===id);
     if(!chosen?.adaptation)throw new Error('Choisissez une adaptation enregistrée pour cet appareil.');
@@ -318,8 +371,10 @@ export class Store {
   }
 
   deleteRig(id: string): void {
-    identity(id, 'Identifiant de rig');
-    this.mutate(database => database.run('DELETE FROM rigs WHERE id = ?', [id]));
+    this.withCurrentSnapshot(() => {
+      identity(id, 'Identifiant de rig');
+      this.mutate(database => database.run('DELETE FROM rigs WHERE id = ?', [id]));
+    });
   }
 
   saveResource(value: unknown): VersionedResource {
@@ -328,6 +383,10 @@ export class Store {
 
   /** Import a whole validated inventory in one atomic snapshot, or publish nothing. */
   saveResources(values: unknown[]): VersionedResource[] {
+    return this.withCurrentSnapshot(() => this.saveResourcesInSnapshot(values));
+  }
+
+  private saveResourcesInSnapshot(values: unknown[]): VersionedResource[] {
     if (!Array.isArray(values) || values.length > 2000) throw new Error('Lot de ressources invalide.');
     const current = new Map(this.listResources().map(item => [item.id, item]));
     const seen = new Set<string>();

@@ -10,6 +10,7 @@ import cartoons from '../src/assets/generic-cartoon/manifest.json';
 
 test('every cartoon copy preserves its exact source and has no external image dependency', async () => {
   assert.deepEqual(Object.keys(cartoons.assets), Object.keys(originals.assets));
+  assert.equal(cartoons.style, 'cartoon-flat-v2');
   for (const key of Object.keys(cartoons.assets) as (keyof typeof cartoons.assets)[]) {
     const item = cartoons.assets[key], original = originals.assets[key];
     assert.equal(item.sourceSha256, original.sha256);
@@ -18,6 +19,8 @@ test('every cartoon copy preserves its exact source and has no external image de
     assert.equal(createHash('sha256').update(data).digest('hex'), item.sha256);
     const svg = data.toString('utf8');
     assert.match(svg, /filter="url\(#cartoon\)"/);
+    assert.doesNotMatch(svg, /<feBlend|<linearGradient|<radialGradient/);
+    assert.ok(item.palette.length >= 2 && item.palette.length <= 3, 'Only solid enclosure, ink and optional faceplate colors');
     assert.doesNotMatch(svg, /<script|<foreignObject|href="(?:https?:|file:)/i);
     const source = /href="data:image\/webp;base64,([A-Za-z0-9+/=]+)"/.exec(svg);
     assert.ok(source, key);

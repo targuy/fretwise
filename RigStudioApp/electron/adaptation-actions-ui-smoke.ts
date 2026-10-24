@@ -120,6 +120,9 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
       const families = await evaluate<Rig[]>(`
         await openRig(fixture.sourceId);
         change(document.querySelector('#rig-adaptation .adaptation-actions select'),fixture.target);await frames();
+        const liveResource=(await snapshot()).resources.find(item=>item.id===fixture.resourceId);
+        const refreshedResourceName='QA capture actualisée '+fixture.target;
+        await window.rigStudio.call('saveResource',{...liveResource,name:refreshedResourceName});
         const before=(await snapshot()).rigs.filter(item=>item.adaptation?.sourceRigId===fixture.sourceId&&item.adaptation.target===fixture.target);
         if(before.length!==0)throw new Error('Generated results already exist before button click');
         const button=generateButton();
@@ -132,10 +135,12 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
         await ready();await frames();
         const cards=Array.from(document.querySelectorAll('.variant-card'));
         if(cards.length!==2||cards.some(card=>!card.querySelector('.variant-name')))throw new Error('Both comparison cards missing');
+        if(!document.querySelector('[data-chain-kind="hardware"] .block-capture')?.textContent.includes(refreshedResourceName))throw new Error('Generated NAM uses stale renderer inventory metadata');
+        if(!document.querySelector('[data-chain-kind="generic"] .block-card'))throw new Error('Generic chain disappeared after adaptation');
         const family=(await snapshot()).rigs.filter(item=>item.adaptation?.sourceRigId===fixture.sourceId&&item.adaptation.target===fixture.target);
         if(new Set(family.map(item=>item.adaptation.variant)).size!==2||family.some(item=>item.revision<1||!item.generationTrace))throw new Error('Result not saved/traced');
         return family;
-      `, { sourceId: savedSource.id, target });
+      `, { sourceId: savedSource.id, target, resourceId });
       assert.deepEqual(families.map(rig => rig.adaptation!.variant).sort(), ['internal', 'nam']);
       for (const rig of families) {
         assert.notEqual(rig.id, savedSource.id);

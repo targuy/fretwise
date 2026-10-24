@@ -155,11 +155,64 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     })).filter(item => !!item.key);
     report.genericChain = await evaluate(`
       await openRig(fixture.id);
-      const images=await genericPictograms('.signal-chain',fixture.images);
-      document.querySelector('.signal-chain').scrollIntoView({block:'center'});await frames();
+      const images=await genericPictograms('.active-signal-chain',fixture.images);
+      document.querySelector('.active-signal-chain').scrollIntoView({block:'center'});await frames();
       return {images,conceptualChainPreserved:true};
     `, { id: seeded.source.id, images: genericSpec });
     await screenshot('generic-cartoon-chain.png');
+    report.stackedChains = await evaluate(`
+      const generic=()=>document.querySelector('[data-chain-kind="generic"]');
+      const hardware=()=>document.querySelector('[data-chain-kind="hardware"]');
+      const target=()=>document.querySelector('select[aria-label="Équipement de la chaîne affichée"]');
+      const assertRows=()=>{
+        if(!generic()?.querySelector('.block-card')||!hardware()?.querySelector('.block-card'))throw new Error('Both chains must be present');
+        if(generic().getBoundingClientRect().top>=hardware().getBoundingClientRect().top)throw new Error('Generic chain must precede hardware');
+      };
+      await openRig(fixture.source.id);assertRows();
+      for(const destination of ['headrush','valeton']){
+        change(target(),destination);await frames();assertRows();
+        const shown=fixture.rigs.find(item=>item.id===hardware().dataset.rigId);
+        if(shown?.adaptation.target!==destination)throw new Error('Hardware target selection ignored');
+        hardware().querySelector('.block-card').click();await frames();
+        if(!hardware().classList.contains('editing')||generic().classList.contains('editing'))throw new Error('Hardware editor activation failed');
+        const editedName=shown.name+' draft';change(document.querySelector('#rig-name'),editedName);await frames();
+        generic().querySelector('.block-card').click();await frames();
+        if(!document.querySelector('.modal'))throw new Error('Unsaved hardware switch lost dirty guard');
+        document.querySelector('.modal-actions .secondary').click();await frames();
+        if(document.querySelector('#rig-name').value!==editedName||!hardware().classList.contains('editing'))throw new Error('Cancel lost unsaved hardware draft');
+        document.querySelector('button[aria-label="Annuler la modification"]').click();await frames();
+        document.querySelector('.rig-heading .toolbar button.primary').click();await ready();
+        await wait(()=>!document.querySelector('.save-indicator.dirty'),'save restored title');
+        generic().querySelector('.block-card').click();await frames();assertRows();
+        if(!generic().classList.contains('editing')||hardware().dataset.rigId!==shown.id)throw new Error('Generic switch lost selected hardware');
+      }
+      change(document.querySelector('#rig-name'),'Unsaved generic');await frames();
+      hardware().querySelector('.block-card').click();await frames();
+      if(!document.querySelector('.modal'))throw new Error('Unsaved generic switch lost dirty guard');
+      document.querySelector('.modal-actions .secondary').click();await frames();
+      if(document.querySelector('#rig-name').value!=='Unsaved generic')throw new Error('Cancel lost generic draft');
+      document.querySelector('button[aria-label="Annuler la modification"]').click();await frames();
+      document.querySelector('.rig-heading .toolbar button.primary').click();await ready();
+      await wait(()=>!document.querySelector('.save-indicator.dirty'),'save restored generic title');
+      document.querySelector('.chain-workspace').scrollIntoView({block:'center'});await frames();
+      return {genericAboveHardware:true,targets:['headrush','valeton'],directBlockEditing:true,dirtyGuardBothDirections:true};
+    `, seeded);
+    await screenshot('generic-and-hardware-chains.png');
+    const desktopSize=window.getSize();
+    window.setContentSize(1366,768);
+    report.stackedChainsViewport=await evaluate(`
+      await frames();document.querySelector('.chain-workspace').scrollIntoView({block:'center'});await frames();
+      const rows=Array.from(document.querySelectorAll('.chain-row')).map(row=>row.getBoundingClientRect());
+      const header=document.querySelector('.current-document-context').getBoundingClientRect();
+      if(rows.length!==2||rows[0].top<header.bottom||rows[1].bottom>innerHeight)throw new Error('Both chains must fit together at desktop viewport');
+      return {width:innerWidth,height:innerHeight,bothChainsVisible:true};
+    `);
+    await screenshot('generic-and-hardware-1366x768.png');
+    window.setSize(desktopSize[0],desktopSize[1]);
+    // The guard exercise saved restored drafts; refresh expected revisions from the database.
+    const refreshed = await evaluate<{rigs:Rig[]}>('return snapshot();');
+    seeded.source = refreshed.rigs.find(item=>item.id===seeded.source.id)!;
+    seeded.rigs = seeded.rigs.map(item=>refreshed.rigs.find(value=>value.id===item.id)!);
     const expected = new Map(seeded.rigs.map(rig => [rig.id, structuredClone(rig)]));
     for (const rig of seeded.rigs) {
       const identity = rig.blocks.map(block => nativeBlockName(block, equipment.find(item => item.id === block.equipmentId)));
@@ -198,58 +251,58 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
         const cards=Array.from(document.querySelectorAll('.variant-card'));
         if(cards.length!==2||cards.some(card=>!card.querySelector('.variant-name')))throw new Error('Missing 2x2 comparison family');
         if(!document.querySelector('.variant-card[data-variant="'+fixture.variant+'"].current'))throw new Error('Wrong current variant');
-        const blocks=Array.from(document.querySelectorAll('.block-card'));
+        const blocks=Array.from(document.querySelectorAll('.active-signal-chain .block-card'));
         if(blocks.length!==fixture.identity.length)throw new Error('Incomplete editor chain');
         for(let i=0;i<blocks.length;i++){
           blocks[i].click();await frames();
           if(document.querySelector('.native-identity strong')?.textContent.trim()!==fixture.identity[i])throw new Error('Wrong exact model '+i);
         }
         if(fixture.target==='valeton'){
-          await pictograms('.signal-chain',fixture.pictograms);
+          await pictograms('.active-signal-chain',fixture.pictograms);
           const comparison='.variant-card[data-variant="'+fixture.variant+'"] .variant-chain';
           await pictograms(comparison,fixture.pictograms);
           const before=JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id));
-          document.querySelectorAll('.block-card')[fixture.blockIndex].click();await frames();
+          document.querySelectorAll('.active-signal-chain .block-card')[fixture.blockIndex].click();await frames();
           const toggle=()=>document.querySelector('.block-settings .toggle-label input[type=checkbox]');
           if(!toggle()||toggle().disabled)throw new Error('Missing GP-150 bypass control');
           const enabled=toggle().checked;
           toggle().click();await frames();
           const changed=fixture.pictograms.map((item,index)=>index===fixture.blockIndex?{...item,state:enabled?'off':'on'}:item);
-          await pictograms('.signal-chain',changed);await pictograms(comparison,changed);
+          await pictograms('.active-signal-chain',changed);await pictograms(comparison,changed);
           toggle().click();await frames();
-          await pictograms('.signal-chain',fixture.pictograms);await pictograms(comparison,fixture.pictograms);
+          await pictograms('.active-signal-chain',fixture.pictograms);await pictograms(comparison,fixture.pictograms);
           if(toggle().checked!==enabled)throw new Error('GP-150 bypass not restored');
           if(JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id))!==before)throw new Error('Pictogram toggle unexpectedly persisted edits');
         }
         if(fixture.target==='headrush'){
           const comparison='.variant-card[data-variant="'+fixture.variant+'"] .variant-chain';
-          await headrushPictograms('.signal-chain',fixture.headrushPictograms);
+          await headrushPictograms('.active-signal-chain',fixture.headrushPictograms);
           await headrushPictograms(comparison,fixture.headrushPictograms);
           const before=JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id));
-          document.querySelectorAll('.block-card')[0].click();await frames();
+          document.querySelectorAll('.active-signal-chain .block-card')[0].click();await frames();
           const toggle=()=>document.querySelector('.block-settings .toggle-label input[type=checkbox]');
           if(!toggle()||toggle().disabled)throw new Error('Missing HeadRush bypass control');
           const enabled=toggle().checked;
           toggle().click();await frames();
           const changed=fixture.headrushPictograms.map((item,index)=>index===0?{...item,state:enabled?'off':'on'}:item);
-          await headrushPictograms('.signal-chain',changed);await headrushPictograms(comparison,changed);
+          await headrushPictograms('.active-signal-chain',changed);await headrushPictograms(comparison,changed);
           toggle().click();await frames();
-          await headrushPictograms('.signal-chain',fixture.headrushPictograms);
+          await headrushPictograms('.active-signal-chain',fixture.headrushPictograms);
           if(fixture.variant==='internal'){
             const ampIndex=fixture.headrushPictograms.findIndex(item=>item.key.startsWith('amp:'));
             if(ampIndex<0)throw new Error('No native amp artwork to exercise');
-            document.querySelectorAll('.block-card')[ampIndex].click();await frames();
+            document.querySelectorAll('.active-signal-chain .block-card')[ampIndex].click();await frames();
             const selector=Array.from(document.querySelectorAll('.parameter-grid select')).find(select=>Array.from(select.options).some(option=>option.value==='82 Lead 800 100W'));
             if(!selector)throw new Error('Missing native amp Type selector');
             const original=selector.value;change(selector,'82 Lead 800 100W');await frames();
             const changedType=fixture.headrushPictograms.map((item,index)=>index===ampIndex?{...item,key:'amp:82 Lead 800 100W'}:item);
-            await headrushPictograms('.signal-chain',changedType);await headrushPictograms(comparison,changedType);
+            await headrushPictograms('.active-signal-chain',changedType);await headrushPictograms(comparison,changedType);
             change(selector,original);await frames();
-            await headrushPictograms('.signal-chain',fixture.headrushPictograms);
+            await headrushPictograms('.active-signal-chain',fixture.headrushPictograms);
           }
           if(JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id))!==before)throw new Error('HeadRush artwork exercise unexpectedly persisted edits');
         }
-        document.querySelectorAll('.block-card')[fixture.blockIndex].click();await frames();
+        document.querySelectorAll('.active-signal-chain .block-card')[fixture.blockIndex].click();await frames();
         const control=()=>Array.from(document.querySelectorAll('.parameter-grid input[type=number]')).find(input=>input.getAttribute('aria-label')===fixture.label);
         if(fixture.explicitDefinition){
           if(control())throw new Error('Omitted HeadRush parameter must not pretend to know current device value');
@@ -287,7 +340,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       (report.variants as unknown[]).push({ ...spec, undoRedo: true, savedRevision: result.revision, otherVariantsPreserved: true, exportRecap: true });
       await screenshot(`${spec.target}-${spec.variant}.png`);
       if(spec.target==='valeton'||spec.target==='headrush'){
-        await evaluate("document.querySelector('.signal-chain').scrollIntoView({block:'center'});await frames();");
+        await evaluate("document.querySelector('.active-signal-chain').scrollIntoView({block:'center'});await frames();");
         await screenshot(`${spec.target}-${spec.variant}-pictograms.png`);
       }
       await evaluate("document.querySelector('.block-settings').scrollIntoView({block:'start'});await frames();");

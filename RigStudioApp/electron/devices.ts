@@ -198,6 +198,25 @@ export function valetonGenerationEquipment(source: Uint8Array, donors: ValetonDo
       });
     }
   }
+  // NAM/IR slot identities share a verified loader record. The compiler already
+  // supports rebinding this record to a confirmed resource slot. Expose those
+  // identical, qualified selector models too, otherwise hydration can produce a
+  // valid slot UID (e.g. AC30 slot 9) rejected by this pre-hydration catalogue.
+  // Resolve exact donor first, family donor second, matching composeValetonPrst.
+  for (const [id, equipment] of catalogue) {
+    if (selected.has(id)) continue;
+    const { module, uid } = parseId(id), kind = resourceKind(module, uid);
+    if (!kind || !qualifiedFamily(module, uid)) continue;
+    const donor = originals.find(data => resourceKind(module, data.readUInt32LE(offset(module) + 4)) === kind &&
+      qualifiedFamily(module, data.readUInt32LE(offset(module) + 4)));
+    if (!donor) continue;
+    const settings = qualifiedSettings(donor, module, nativeModel(module, uid)!);
+    selected.set(id, { ...equipment,
+      description: equipment.description + ' Sélecteur de slot NAM/IR compatible avec le record donneur vérifié. Une ressource avec installation et slot confirmés est obligatoire.',
+      parameters: equipment.parameters.filter(parameter => Object.hasOwn(settings, parameter.key))
+        .map(parameter => ({ ...parameter, default: settings[parameter.key] })),
+    });
+  }
   return [...selected.values()];
 }
 

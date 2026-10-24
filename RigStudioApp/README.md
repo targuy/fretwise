@@ -6,6 +6,11 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.6 : conception générique au-dessus de la version matérielle sélectionnée,
+visibles ensemble et modifiables par sélection des blocs. Icônes génériques à corps
+uni et contours francs. Inventaire NAM/IR rafraîchi après changement externe de la
+bibliothèque ; adaptation GP-150 validée sur le slot réellement associé à la capture.
+
 Version 0.4.5 : copies dessin animé des illustrations HeadRush pour les équipements
 génériques, dans le catalogue et les chaînes. Les équipements natifs gardent leurs
 images originales. Filtre reproductible hors ligne : `pixi run build-generic-cartoon`.
@@ -41,7 +46,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.5/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.6/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

@@ -62,6 +62,7 @@ test('Failed snapshot publication leaves current memory and disk library intact'
     mkdirSync(blocked);
     (store as unknown as { path: string }).path = blocked;
     assert.throws(() => store.saveRig({ ...saved, name: 'Unpublished' }));
+    (store as unknown as { path: string }).path = path;
     assert.deepEqual(store.listRigs(), [saved]);
     assert.ok(readFileSync(path).byteLength > 0);
   } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }

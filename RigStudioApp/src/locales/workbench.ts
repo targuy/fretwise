@@ -1,5 +1,12 @@
 /** French, English, Chinese, Japanese, Spanish, Portuguese, German. */
 export const WORKBENCH_ROWS = [
+  ['Version matériel','Hardware version','设备版本','機器バージョン','Versión del equipo','Versão do equipamento','Geräteversion'],
+  ['Conception d’origine indisponible','Original design unavailable','原始设计不可用','元の設計が見つかりません','Diseño original no disponible','Conceção original indisponível','Ursprünglicher Entwurf nicht verfügbar'],
+  ['Cliquez sur un bloc pour modifier cette version','Click a block to edit this version','点击模块编辑此版本','ブロックをクリックしてこのバージョンを編集','Haz clic en un bloque para editar esta versión','Clique num bloco para editar esta versão','Zum Bearbeiten dieser Version auf einen Block klicken'],
+  ['Équipement de la chaîne affichée','Displayed chain device','显示链的设备','表示チェーンの機器','Equipo de la cadena mostrada','Equipamento da cadeia apresentada','Gerät der angezeigten Kette'],
+  ['Variante de la chaîne affichée','Displayed chain variant','显示链的变体','表示チェーンのバリエーション','Variante de la cadena mostrada','Variante da cadeia apresentada','Variante der angezeigten Kette'],
+  ['Ce preset importé ne possède pas de conception générique associée.','This imported preset has no linked generic design.','此导入预设没有关联的通用设计。','このインポート済みプリセットには汎用設計が関連付けられていません。','Este preset importado no tiene un diseño genérico asociado.','Este preset importado não tem uma conceção genérica associada.','Dieses importierte Preset hat keinen zugeordneten generischen Entwurf.'],
+  ['Adapter à cet appareil','Adapt for this device','适配此设备','この機器向けに変換','Adaptar a este equipo','Adaptar a este equipamento','Für dieses Gerät anpassen'],
   ['Afficher les réglages hérités','Show inherited settings','显示继承的设置','継承した設定を表示','Mostrar ajustes heredados','Mostrar ajustes herdados','Übernommene Einstellungen anzeigen'],
   ['Lecture des réglages du preset donneur','Reading donor preset settings','正在读取参考预设设置','参照プリセットの設定を読込中','Leyendo ajustes del preset donante','A ler ajustes do preset de referência','Einstellungen des Referenzpresets werden gelesen'],
   ['Les valeurs récupérées proviennent des sources PRST et sont ajoutées à cette version éditable.','Values are read from the PRST sources and added to this editable version.','这些值来自 PRST 源预设，并会添加到此可编辑版本。','PRST ソースから値を読み取り、この編集可能なバージョンに追加します。','Los valores se leen de las fuentes PRST y se añaden a esta versión editable.','Os valores são lidos das fontes PRST e adicionados a esta versão editável.','Werte werden aus den PRST-Quellen gelesen und dieser editierbaren Version hinzugefügt.'],

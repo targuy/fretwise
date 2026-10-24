@@ -29,27 +29,52 @@ function dimensions(data) {
   throw Error('WebP dimensions missing');
 }
 
-function cartoon(bytes, width, height) {
+/** Graphic palette only; never used for model selection or tonal equivalence. */
+function paletteFor(key) {
+  const ink='#202632';
+  let body='#94a7b8', accent='#dde6e8';
+  if (key.startsWith('amp:') || /block:(Amp|ReValver Amp)/.test(key)) [body,accent]=['#58616f','#e2b968'];
+  else if (key.startsWith('cab:') || /block:(Cab|ReValver Cab|IR)/.test(key)) [body,accent]=['#657078','#d0ba8e'];
+  else if (/Round Fuzz/.test(key)) [body,accent]=['#d55959','#f1b27e'];
+  else if (/Tri Fuzz/.test(key)) [body,accent]=['#bdafa1','#eedcc3'];
+  else if (/Fuzz|Dist|Black Op/.test(key)) [body,accent]=['#df9351','#f5d08b'];
+  else if (/Wah/.test(key)) [body,accent]=['#647180','#bac8d2'];
+  else if (/EQ|Eq/.test(key)) [body,accent]=['#dab84f','#f3df94'];
+  else if (/Delay|Echo/.test(key)) [body,accent]=['#4ea99e','#a5ded0'];
+  else if (/Reverb|Verb|Shimmer/.test(key)) [body,accent]=['#a38acb','#d9c8ed'];
+  else if (/Chorus|Phaser|Tremolo|Vibrato/.test(key)) [body,accent]=['#669bc8','#b4daf1'];
+  else if (/Clone|Neural/.test(key)) [body,accent]=['#a77bcc','#dcc3ef'];
+  else if (/OD|Drive|Booster/.test(key)) [body,accent]=['#66b577','#b3df9e'];
+  else if (/Gate|Comp/.test(key)) [body,accent]=['#8b9ea6','#d8e1df'];
+  // Pedal enclosures have one solid fill: reflected highlights are not extra paint.
+  // Amp/cab faceplates retain one separate flat material color for readability.
+  if (key.startsWith('cab:') || /block:(Cab|ReValver Cab|IR)/.test(key)) return [body,body,accent,accent,accent];
+  if (key.startsWith('amp:') || /block:(Amp|ReValver Amp)/.test(key)) return [ink,body,body,accent,accent];
+  if (/EQ|Eq/.test(key)) return [ink,ink,body,body,body];
+  return [ink,body,body,body,body];
+}
+
+function cartoon(bytes, width, height, palette) {
+  const levels = channel => palette.map(hex => (parseInt(hex.slice(channel,channel+2),16)/255).toFixed(6)).join(' ');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
 <title>Cartoon equipment illustration derived from HeadRush artwork</title>
 <defs><filter id="cartoon" x="-3%" y="-3%" width="106%" height="106%" color-interpolation-filters="sRGB">
   <feGaussianBlur in="SourceGraphic" stdDeviation="${Math.min(2.7, Math.min(width,height)*0.012).toFixed(2)}" result="smooth"/>
-  <feColorMatrix in="smooth" type="saturate" values="1.3" result="color"/>
   <feColorMatrix in="smooth" type="saturate" values="0" result="shading"/>
-  <feComponentTransfer in="shading" result="flatLight">
-    <feFuncR type="discrete" tableValues="0.06 0.2 0.34 0.48 0.62 0.76 0.9 1"/>
-    <feFuncG type="discrete" tableValues="0.06 0.2 0.34 0.48 0.62 0.76 0.9 1"/>
-    <feFuncB type="discrete" tableValues="0.06 0.2 0.34 0.48 0.62 0.76 0.9 1"/>
+  <feComponentTransfer in="shading" result="flat">
+    <feFuncR type="discrete" tableValues="${levels(1)}"/>
+    <feFuncG type="discrete" tableValues="${levels(3)}"/>
+    <feFuncB type="discrete" tableValues="${levels(5)}"/>
   </feComponentTransfer>
-  <feBlend in="flatLight" in2="color" mode="luminosity" result="flat"/>
   <feConvolveMatrix in="smooth" order="3" kernelMatrix="0 -1 0 -1 4 -1 0 -1 0" divisor="1" bias="0" preserveAlpha="true" result="edge"/>
   <feColorMatrix in="edge" type="luminanceToAlpha" result="edgeAlpha"/>
-  <feComponentTransfer in="edgeAlpha" result="inkMask"><feFuncA type="discrete" tableValues="0 0 0.7 0.9 1"/></feComponentTransfer>
-  <feFlood flood-color="#171b20" result="ink"/>
+  <feComponentTransfer in="edgeAlpha" result="inkMask"><feFuncA type="discrete" tableValues="0 0 1 1 1"/></feComponentTransfer>
+  <feFlood flood-color="#202632" result="ink"/>
   <feComposite in="ink" in2="inkMask" operator="in" result="lines"/>
   <feComposite in="lines" in2="flat" operator="over" result="drawing"/>
-  <feComposite in="drawing" in2="SourceAlpha" operator="in" result="masked"/>
-  <feMorphology in="SourceAlpha" operator="dilate" radius="1.4" result="outlineMask"/>
+  <feComponentTransfer in="SourceAlpha" result="silhouette"><feFuncA type="discrete" tableValues="0 1"/></feComponentTransfer>
+  <feComposite in="drawing" in2="silhouette" operator="in" result="masked"/>
+  <feMorphology in="silhouette" operator="dilate" radius="1.4" result="outlineMask"/>
   <feComposite in="ink" in2="outlineMask" operator="in" result="outline"/>
   <feComposite in="masked" in2="outline" operator="over"/>
 </filter></defs>
@@ -65,17 +90,18 @@ for (const [key, item] of Object.entries(original.assets)) {
   if (digest(bytes) !== item.sha256) throw Error(`Original artwork hash mismatch: ${key}`);
   let derivative = unique.get(item.file);
   if (!derivative) {
-    const [width,height] = dimensions(bytes), output = Buffer.from(cartoon(bytes, width, height));
+    const palette=paletteFor(key);
+    const [width,height] = dimensions(bytes), output = Buffer.from(cartoon(bytes, width, height,palette));
     const sha256 = digest(output), file = `${sha256.slice(0,24)}.svg`;
     await writeFile(join(destination,file),output);
-    derivative = {file, sha256, bytes:output.length, width, height, sourceFile:item.file, sourceSha256:item.sha256};
+    derivative = {file, sha256, bytes:output.length, width, height, palette:[...new Set([...palette,'#202632'])], sourceFile:item.file, sourceSha256:item.sha256};
     unique.set(item.file,derivative);
   }
   assets[key] = derivative;
 }
 await writeFile(join(destination, 'manifest.json'), JSON.stringify({schema:1,
   source:'../headrush/manifest.json', sourceManifestSha256:digest(await readFile(join(source,'manifest.json'))),
-  style:'cartoon-filter-v1', processing:'Self-contained SVG duplicate with smoothing, eight-level luminance cel shading, original color hue, enhanced saturation and ink outlines. Transparent silhouette and source dimensions retained.',
+  style:'cartoon-flat-v2', processing:'Self-contained SVG duplicate: geometry from source, one solid pedal enclosure color plus ink; amps/cabs add one flat faceplate color. Discrete opaque fills, no highlights, blending or gradients. Smoothing only precedes segmentation; source dimensions retained.',
   use:'Generic reference illustrations only. Visual resemblance does not certify acoustic equivalence. Hardware variants retain original artwork.',
   assets}, null, 2) + '\n');
 // Remove only obsolete derivatives owned by this generator, never source/user files.

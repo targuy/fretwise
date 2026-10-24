@@ -14,6 +14,8 @@ import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
 import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
+import { ChainWorkspace } from './ChainWorkspace';
+import { chainWorkspace } from './chain-workspace';
 import { ExportHistoryPanel } from './ExportHistoryPanel';
 import { hasDevicePictogram, DevicePictogram } from './DevicePictogram';
 import { editableRigIssues, equipmentInsertIssue, nativeBlockName, nativeResourceLocation, navigateHistory, recordEdit, valetonPresetName, visibleBlockParameters } from './adaptation-view';
@@ -133,6 +135,7 @@ export default function App() {
   const [idea, setIdea] = useState('');
   const [ideaKind, setIdeaKind] = useState<IdeaKind>('sound');
   const [designTarget, setDesignTarget] = useState<Target>('valeton');
+  const [chainSelections, setChainSelections] = useState<Record<string, string>>({});
   const [toneUrl, setToneUrl] = useState('');
   const [resourceEdit, setResourceEdit] = useState<ToneResource | null>(null);
   const [generationReview, setGenerationReview] = useState<GenerationReview | null>(null);
@@ -171,7 +174,7 @@ export default function App() {
   const visibleBlockResources = compatibleBlockResources.filter(resource => resourceMatchesQuery(resource, blockResourceQuery));
   const currentBlockResource = data?.resources.find(resource => resource.id === selectedBlock?.resourceId);
   const ownedDevices = data?.settings?.ownedDevices ?? ['headrush', 'valeton', 'tone3000'] as Target[];
-  const rigTarget = inferDesignTarget(rig);
+  const rigTarget = rig.adaptation?.target ?? inferDesignTarget(rig);
   const unownedRig = rigTarget !== 'reference' && !ownedDevices.includes(rigTarget);
   const sourceRigId = rig.adaptation?.sourceRigId ?? rig.id;
   const familyVariants = (data?.rigs ?? []).filter(value=>value.adaptation?.sourceRigId===sourceRigId && value.adaptation.target===designTarget);
@@ -333,7 +336,10 @@ export default function App() {
     automaticTitleRigId.current = automaticTitle ? value.id : null;
     setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
     setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
-    const inferred = inferDesignTarget(value); if (inferred !== 'reference') setDesignTarget(inferred);
+    const inferred = value.adaptation?.target ?? inferDesignTarget(value); if (inferred !== 'reference') {
+      setDesignTarget(inferred);
+      setChainSelections(previous => ({...previous,[`${value.adaptation?.sourceRigId ?? value.id}:${inferred}`]:value.id}));
+    }
     setSourceChoice(''); setToneSourceChoice('');
     setEditHistory({past:[],future:[]});setShowUnspecified(false);setCatalogReplaceId(undefined);invalidateHeadRushPreview();
   }
@@ -351,6 +357,21 @@ export default function App() {
   function guard(action: () => void) {
     if (dirty) setConfirm({ title: 'Modifications non enregistrées', text: 'Continuer abandonnera les modifications du rig ouvert. Enregistrez-le pour les conserver.', action });
     else action();
+  }
+  function selectChain(value: Rig, blockId?: string) {
+    if (value.id === rig.id) { if (blockId) setActiveBlock(blockId); return; }
+    guard(() => { loadRig(value); if (blockId) setActiveBlock(blockId); });
+  }
+  function selectChainTarget(destination: Target) {
+    if (destination === designTarget) return;
+    if (rigTarget === 'reference') { setDesignTarget(destination); return; }
+    const workspace = chainWorkspace(rig, data?.rigs ?? [], destination, chainSelections[`${sourceRigId}:${destination}`]);
+    if (!workspace.hardware && !workspace.generic) { setError('Ce preset importé ne possède pas de conception générique associée.'); return; }
+    guard(() => {
+      const next = workspace.hardware ?? workspace.generic;
+      if (next && next.id !== rig.id) loadRig(next);
+      setDesignTarget(destination);
+    });
   }
   function addEquipment(item: Equipment) {
     const issue=equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[]);
@@ -510,10 +531,13 @@ export default function App() {
       if(!original)throw new Error('Conception d’origine introuvable dans la bibliothèque.');
       const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${original.description || original.name}`;
       const result=await client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination);
-      return {...result,sourceRigId:original.id};
+      // Generation can observe an inventory refresh made after the renderer was opened.
+      // Resolve returned resource identities from that same persisted catalogue before rendering.
+      const refreshed = await client.bootstrap();
+      return {...result,sourceRigId:original.id,refreshed};
     }, result => {
       setVariantFailures({sourceRigId:result.sourceRigId,target:destination,unavailable:result.unavailable});
-      setData(previous => previous ? { ...previous, rigs: [...result.rigs, ...previous.rigs.filter(item => !result.rigs.some(value=>value.id===item.id))] } : previous);
+      setData(previous => previous ? { ...previous, resources:result.refreshed.resources, equipment:result.refreshed.equipment, rigs: [...result.rigs, ...result.refreshed.rigs.filter(item => !result.rigs.some(value=>value.id===item.id))] } : previous);
       const selected=result.rigs.find(value=>value.adaptation?.variant==='nam')??result.rigs[0];
       if(selected){loadRig(selected);setTarget(destination);setTargetName(destination==='headrush'?headrushRigName(selected.name,selected.adaptation?.variant):selected.name);setTargetSlot('');setExportOpen(false);setNotice('Les variantes sont enregistrées séparément. Ouvrez une carte pour modifier la chaîne et ses réglages.');requestAnimationFrame(()=>document.getElementById('rig-adaptation')?.scrollIntoView({behavior:'smooth',block:'start'}));}
       else setError('Aucune variante utilisable. Consultez les explications sous chaque version.');
@@ -634,10 +658,10 @@ export default function App() {
           {!data.ai.configured && <p className="small-text muted">{t(locale, "La génération utilise la configuration IA locale du Studio lorsqu’elle est disponible.")}</p>}
         </section>
         <section id="rig-workbench" className="rig-workbench" aria-label={t(locale, "Éditeur de rig")}><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">{t(locale, "Nom du rig")}</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? t(locale, "Modifications non enregistrées") : rig.revision ? t(locale, "Enregistré · r{p0}", { p0: rig.revision }) : t(locale, "Brouillon")}</span></div><div className="toolbar"><button className="icon-button" title={t(locale,'Annuler la modification')} aria-label={t(locale,'Annuler la modification')} disabled={!editHistory.past.length||!!busy} onClick={()=>travelHistory('undo')}>↶</button><button className="icon-button" title={t(locale,'Rétablir la modification')} aria-label={t(locale,'Rétablir la modification')} disabled={!editHistory.future.length||!!busy} onClick={()=>travelHistory('redo')}>↷</button><button className="icon-button" title={t(locale, "Dupliquer le rig")} aria-label={t(locale, "Dupliquer le rig")} onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Exporter")}</button><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>{t(locale, "Enregistrer")}</button></div></div>
-          <div className="current-version-banner"><Icon name={rigTarget==='reference'?'music':'device'}/><strong>{t(locale,'Version affichée : {p0}',{p0:rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`})}</strong>{rig.adaptation?.preferred && <span className="preferred-badge">★ {t(locale,'Préférée')}</span>}</div>
-          <div className="chain-heading"><span className="eyebrow">{rig.adaptation ? t(locale, "VERSION {p0}", { p0: t(locale, TARGET_LABELS[rig.adaptation.target]).toLocaleUpperCase(locale) }) : inferDesignTarget(rig) === 'reference' ? t(locale, "CONCEPTION GÉNÉRIQUE") : t(locale, "PRESET IMPORTÉ")}{' '}{t(locale, "· CHAÎNE DU SIGNAL")}</span><span>{rig.blocks.length}{' '}{t(locale, "blocs ·")}{' '}{rig.blocks.filter(block => block.enabled).length}{' '}{t(locale, "actifs")}</span></div>
-          {rig.adaptation && <div className="adaptation-origin"><Icon name="copy" size={16}/><span>{t(locale, "Adaptation de")}{' '}<strong>{rig.adaptation.sourceName}</strong>{' '}{t(locale, "· version")}{' '}{rig.adaptation.sourceRevision}{t(locale, ". La conception d’origine est conservée.")}</span>{data.rigs.some(value => value.id === rig.adaptation!.sourceRigId) && <button className="text-button" onClick={() => { const original = data.rigs.find(value => value.id === rig.adaptation!.sourceRigId); if (original) guard(() => loadRig(original)); }}>{t(locale, "Ouvrir l’original")}<Icon name="arrow" size={14}/></button>}</div>}
-          <div className="signal-chain"><span className="signal-end"><span className="jack-dot"/>{t(locale, "IN")}</span>{rig.blocks.map((block, index) => { const gear = equipment.find(item => item.id === block.equipmentId),resource=data.resources.find(item=>item.id===block.resourceId); return <div className="chain-piece" key={block.id}><button className={`block-card ${activeBlock === block.id ? 'selected' : ''} ${block.enabled ? '' : 'bypassed'}`} onClick={() => setActiveBlock(block.id)} style={{ '--gear-color': gearColor(gear) } as React.CSSProperties}><div className="block-top"><span>{String(index + 1).padStart(2, '0')}</span><span className={`led ${block.enabled ? 'on' : ''}`}/></div><PedalArt equipment={gear?{...gear,name:nativeBlockName(block,gear)}:gear} small enabled={block.enabled} settings={block.settings}/><strong title={nativeBlockName(block,gear)}>{nativeBlockName(block,gear)}</strong>{block.name!==nativeBlockName(block,gear)&&<small>{block.name}</small>}<small>{t(locale, gear?.category ?? "Modèle importé")}</small>{resource&&<span className="block-capture"><b>{resource.name}</b><small>{t(locale,RESOURCE_ROLE_LABELS[resourceRole(resource)])}</small><code>{nativeResourceLocation(resource,rigTarget)}</code></span>}</button><span className="connector"/></div>; })}<button className="add-block" disabled={toneFixedChain || (rigTarget==='headrush'&&rig.blocks.length>=14) || (rigTarget==='valeton'&&rig.blocks.length>=12)} onClick={() => openCatalog()}><Icon name="plus" size={26}/><span>{t(locale, "Ajouter un effet")}</span></button><span className="signal-end">{t(locale, "OUT")}<span className="jack-dot"/></span></div>
+          <div className="current-version-banner"><Icon name={rigTarget==='reference'?'music':'device'}/><strong>{t(locale,'Version ouverte dans l’éditeur')} : {rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}</strong>{rig.adaptation?.preferred && <span className="preferred-badge">★ {t(locale,'Préférée')}</span>}</div>
+          <ChainWorkspace current={rig} library={data.rigs} target={designTarget} targets={selectableTargets(ownedDevices, designTarget)} selectedId={chainSelections[`${sourceRigId}:${designTarget}`]} activeBlock={activeBlock} equipment={equipment} resources={data.resources} locale={locale} dirty={dirty}
+            onTarget={selectChainTarget} onSelect={selectChain} onAdd={() => openCatalog()} canAdd={!toneFixedChain && !(rigTarget==='headrush' && rig.blocks.length>=14) && !(rigTarget==='valeton' && rig.blocks.length>=12)}
+            art={(block, gear) => <PedalArt equipment={gear ? {...gear, name:nativeBlockName(block,gear)} : gear} small enabled={block.enabled} settings={block.settings}/>}/>
           {!!activeRigIssues.length && <ul className="info-panel variant-issues" role="status">{activeRigIssues.map(issue=><li key={issue}>{t(locale,issue)}</li>)}</ul>}
           {hasInheritedValetonSettings&&<div className="info-panel"><p>{t(locale,'Les valeurs récupérées proviennent des sources PRST et sont ajoutées à cette version éditable.')}</p><button className="secondary" disabled={!!busy} onClick={()=>void run('Lecture des réglages du preset donneur',()=>client.resolveValetonSettings(rig),value=>updateRig(value))}><Icon name="sliders"/>{t(locale,'Afficher les réglages hérités')}</button></div>}
           {rig.generationTrace && <div className="info-panel toolbar"><span>{rig.generationTrace.provider} · {rig.generationTrace.model} · {new Date(rig.generationTrace.createdAt).toLocaleString(locale)}</span><button className="text-button" disabled={!!busy} onClick={() => void run('Lecture des choix IA',()=>client.generationReview(rig),setGenerationReview)}><Icon name="search"/>{t(locale, "Consulter les choix IA")}</button><button className="text-button" disabled={!!busy} onClick={() => void run('Export de la trace IA',()=>client.exportGenerationTrace(rig),result=>{if(result)setNotice(result.path);})}><Icon name="download"/>{t(locale, "Exporter la trace complète")}</button></div>}
@@ -689,7 +713,7 @@ export default function App() {
           <aside className="rig-notes"><div className="section-heading"><h3>{t(locale, "Intentions & notes")}</h3><Icon name="music" size={17}/></div><label className="field">{t(locale, "Description")}<textarea rows={3} value={rig.description} onChange={event => updateRig({ description: event.target.value })} placeholder={t(locale, "Caractère, dynamique, guitare, contexte…")}/></label><label className="field">{t(locale, "Étiquettes")}<input value={rig.tags.join(', ')} onChange={event => updateRig({ tags: event.target.value.split(',').map(tag => tag.trim()) })} onBlur={() => updateRig({ tags: rig.tags.filter(Boolean) })} placeholder={t(locale, "Blues, lead, Stratocaster")}/></label><label className="field">{t(locale, "Notes de jeu & de réglage")}<textarea rows={4} value={rig.notes} onChange={event => updateRig({ notes: event.target.value })} placeholder={t(locale, "Attaque, volume guitare, points à vérifier à l’écoute…")}/></label>{rig.native && <p className="native-badge"><Icon name="device" size={15}/>{t(locale, "Source PRST GP-150 · slot")}{' '}{rig.native.slot}</p>}{rig.revision > 0 && <button className="text-button danger" disabled={!!busy} onClick={() => deleteRig(rig)}><Icon name="trash" size={14}/>{t(locale, "Supprimer de la bibliothèque")}</button>}</aside></div>
         </section>
         <section id="rig-adaptation" className="workflow-panel"><div className="section-heading"><div><span className="eyebrow">{t(locale, "UNE NOUVELLE VERSION, ORIGINAL CONSERVÉ")}</span><h2>{t(locale, "2. Adapter à votre équipement")}</h2></div><Icon name="device" size={24}/></div><p>{t(locale, "RigStudio enregistre la conception ouverte, puis crée une copie avec les modèles et réglages compatibles. Cette adaptation reste liée à son original dans la bibliothèque.")}</p>
-          <div className="adaptation-actions"><label className="field">{t(locale, "Équipement cible")}<select value={designTarget} disabled={!ownedDevices.length} onChange={event => setDesignTarget(event.target.value as Target)}>{ownedDevices.map(id => <option key={id} value={id}>{t(locale, TARGET_LABELS[id])}</option>)}</select></label><button className="primary" disabled={!!busy || !ownedDevices.includes(designTarget) || !data.ai.configured || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => adaptForDevice(designTarget)}><Icon name="spark"/>{t(locale, designTarget==='tone3000'?'Créer la version TONE3000':'Créer les deux variantes')}</button></div>
+          <div className="adaptation-actions"><label className="field">{t(locale, "Équipement cible")}<select value={designTarget} disabled={!ownedDevices.length} onChange={event => selectChainTarget(event.target.value as Target)}>{ownedDevices.map(id => <option key={id} value={id}>{t(locale, TARGET_LABELS[id])}</option>)}</select></label><button className="primary" disabled={!!busy || !ownedDevices.includes(designTarget) || !data.ai.configured || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => adaptForDevice(designTarget)}><Icon name="spark"/>{t(locale, designTarget==='tone3000'?'Créer la version TONE3000':'Créer les deux variantes')}</button></div>
           <AdaptationComparison locale={locale} target={designTarget} rigs={familyVariants} current={rig} equipment={equipment} resources={data.resources} unavailable={variantFailures?.sourceRigId===sourceRigId&&variantFailures.target===designTarget?variantFailures.unavailable:[]} busy={!!busy} onPreferred={preferVariant} onSelect={value=>guard(()=>{loadRig(value);requestAnimationFrame(()=>document.getElementById('rig-workbench')?.scrollIntoView({behavior:'smooth',block:'start'}));})}/>
           {!ownedDevices.length && <p className="info-panel">{t(locale, 'Sélectionnez vos appareils dans Paramètres pour créer une adaptation.')}</p>}
           {!rig.blocks.length && <p className="small-text muted">{t(locale, "Commencez par concevoir un son ou ajoutez des équipements à votre rig.")}</p>}

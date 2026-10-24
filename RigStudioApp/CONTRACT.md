@@ -21,6 +21,14 @@ HeadRush parameter keys may trigger one provider correction, with both attempts
 traced. No silent parameter aliases, dropped effects or hardware retries are allowed.
 
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
+0.4.6 keeps generic design and the selected device chain visible together, generic
+above hardware, with explicit target/variant selection. Block editing continues to
+protect unsaved drafts and immutable TONE3000 topology. Generic pedal enclosures use
+one solid fill and ink; amp/cab faceplates may add one flat material color. Original
+device artwork is preserved. NAM selection remains an adaptation-only decision;
+confirmed resource slots qualify selectors through the proven GP-150 loader schema,
+not through accidental presence of that slot in a donor. Library reads refresh
+externally changed inventory, and writes protect against stale database snapshots.
 0.4.5 adds separate cartoon-filtered copies of all bundled HeadRush illustrations
 for generic design only. Stable generic equipment IDs select illustrations; these
 visual references never establish model equivalence or affect tone/adaptation logic.

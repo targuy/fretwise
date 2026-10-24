@@ -8,6 +8,7 @@ import { loadValetonReferences, VALETON_REFERENCE_MANIFEST_SHA256 } from '../ele
 import { decodeValetonPrst, exportDevice, hasValetonSound, validatePrst, valetonGenerationEquipment, valetonDonorEquipmentIds } from '../electron/devices.js';
 import { validateResource } from '../electron/store.js';
 import { makeBlock } from '../src/domain.js';
+import { equipmentResourceKind } from '../src/resource-policy.js';
 
 const bundled = resolve('resources/valeton-gp150/v1');
 const hash = (data:Uint8Array) => createHash('sha256').update(data).digest('hex');
@@ -34,7 +35,18 @@ test('version-pinned GP150 archive loads 200 sources with exact coverage and an 
   assert.equal(hasValetonSound(template),false);
   assert.equal(template.blocks.filter(block=>block.enabled).length,1);
   assert.equal(template.blocks.find(block=>block.enabled)?.equipmentId,'valeton:11:100663299');
-  assert.equal(valetonGenerationEquipment(pack.template,pack.donors).length,137);
+  const available=valetonGenerationEquipment(pack.template,pack.donors);
+  const observed=new Set(valetonDonorEquipmentIds(pack.donors));
+  assert.equal(available.filter(item=>observed.has(item.id)).length,pack.coverage.usableDonorModels);
+  const selectors=available.filter(item=>!observed.has(item.id));
+  assert.equal(selectors.length,36,'18 additional NAM slots and 18 IR slots share qualified donor loaders');
+  assert.ok(selectors.every(item=>['nam','ir'].includes(equipmentResourceKind(item)??'')),
+    'No unrelated pedal or amplifier becomes available without a real donor');
+  for(const [kind,module,base] of [['nam',3,0x10000000],['ir',6,0x0a100000]] as const) {
+    assert.deepEqual(available.filter(item=>equipmentResourceKind(item)===kind).map(item=>item.id).sort(),
+      Array.from({length:20},(_,index)=>`valeton:${module}:${base+index}`).sort());
+  }
+  assert.equal(available.length,173);
 });
 
 test('historical NAM/IR references stay separate from audio and never assert current installation',async()=>{
@@ -114,7 +126,13 @@ test('reference plus personal donor banks remain bounded at 400 sources',async()
   const {template,donors}=await loadValetonReferences(bundled);
   const combined=[...donors,...donors];
   assert.equal(valetonDonorEquipmentIds(combined).length,148);
-  assert.equal(valetonGenerationEquipment(template,combined).length,137);
+  const available=valetonGenerationEquipment(template,combined);
+  assert.equal(available.length,173);
+  assert.deepEqual(available,valetonGenerationEquipment(template,donors),
+    'Duplicating the bank must not duplicate selector entries or change qualified donor defaults');
+  const observed=new Set(valetonDonorEquipmentIds(combined));
+  assert.equal(available.filter(item=>observed.has(item.id)).length,137);
+  assert.equal(available.filter(item=>!observed.has(item.id)).length,36);
   assert.throws(()=>valetonDonorEquipmentIds([...combined,donors[0]]),/400 sources/);
   assert.throws(()=>valetonGenerationEquipment(template,[...combined,donors[0]]),/400 sources/);
 });
