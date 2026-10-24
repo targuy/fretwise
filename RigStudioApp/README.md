@@ -6,6 +6,14 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.14 : connexion Bluetooth GP-150 dans **Mes appareils**. Détection,
+lecture des 200 noms de presets, inventaire NAM/IR/SnapTone et ouverture d'un preset
+dans l'éditeur. Le test d'une adaptation sauvegarde le slot choisi, envoie le rig,
+compare sa relecture, puis restaure le preset et la sélection initiale. Qualification
+réelle sur firmware 1.1.1 : Back in Black, NAM JCM800 slot 8 sans cabinet, test slot 199,
+restauration exacte du slot 199 et du rig actif 109. Ce mode ne conserve pas le rig
+testé sur le pédalier. Voir [connexion et preuves GP-150](docs/GP150_BLUETOOTH.md).
+
 Version 0.4.13 : la page Bibliothèque permet de rechercher et sélectionner les rigs
 et ressources NAM/IR à supprimer, avec confirmation. Les ressources utilisées par
 des rigs conservés sont protégées. Les fichiers audio et appareils restent intacts.
@@ -85,7 +93,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.13/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.14/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -367,7 +375,7 @@ est produit depuis cette copie, sans remplacer la conception d'origine.
 | Cible | Conception et édition | Sortie disponible |
 | --- | --- | --- |
 | Références musicales | 28 équipements physiques/virtuels et leurs réglages | SQLite, JSON, PDF |
-| Valeton GP-150 | 347 définitions natives ; 137 modèles utilisables dans les références livrées | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 |
+| Valeton GP-150 | 347 définitions natives ; 137 modèles utilisables dans les références livrées | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 ; Bluetooth : lecture et test avec restauration |
 | HeadRush Core | 275 définitions natives observées, génération ciblée | Binding v2, aperçu puis application confirmée directement au Core |
 | Plugin TONE3000 | Réglages et bypass de la chaîne d'un preset source, édition ou IA | Nouveau `.t3kpreset` avec NAM/IR embarqués conservés |
 
@@ -540,8 +548,9 @@ pixi run npm exec -- tsx scripts/live-backend-smoke.ts
 pixi run npm exec -- tsx scripts/live-valeton-ai-smoke.ts --run-paid
 ```
 
-Aucune écriture sur le pédalier n'a été exécutée pour valider cette livraison. L'acceptation
-finale des nouveaux PRST par Valeton Suite et leur résultat sonore restent à qualifier.
+La qualification Bluetooth 0.4.14 a exécuté un envoi GP-150 réel, avec sauvegarde,
+relecture complète et restauration vérifiée. Cette preuve porte sur le firmware 1.1.1
+et le candidat documenté ; elle ne remplace pas une qualification sonore.
 macOS et iOS ne sont pas compilés ni testés ici.
 
 `scripts/prepare-local-library.ts` permet une reprise initiale explicite vers une

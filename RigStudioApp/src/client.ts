@@ -2,6 +2,7 @@ import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, B
 import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
 import type { RigExportRecord } from './export-history';
+import type { ValetonBleScanResult, ValetonBleInventory, ValetonBleReadResult, ValetonBleTestResult } from './domain';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -103,5 +104,9 @@ export const client = {
   probeDevices: () => call<Capability[]>('probeDevices'),
   saveHeadrushConnection: (value: HeadRushConnection) => call<HeadRushConnection>('saveHeadrushConnection', value),
   acknowledgeHeadrush: () => call<{ message?: string }>('acknowledgeHeadrush'),
+  valetonBleScan: () => call<ValetonBleScanResult>('valetonBleScan'),
+  valetonBleInventory: (address: string) => call<ValetonBleInventory>('valetonBleInventory', { address }),
+  valetonBleReadPreset: (address: string, slot: number) => call<ValetonBleReadResult>('valetonBleReadPreset', { address, slot }),
+  valetonBleTestRig: (address: string, slot: number, rig: Rig, confirmed: true) => call<ValetonBleTestResult>('valetonBleTestRig', { address, slot, rig, confirmed }),
   openExternal: (url: string) => call<void>('openExternal', { url }),
 };

@@ -47,7 +47,7 @@ def main() -> None:
     nam_binding = copy.deepcopy(binding)
     nam_binding["blocks"] = [{"module": "Neural Amp Modeler", "params": {"On": True},
                               "files": {"LoadedClone": "Neural Amp Modeler/User/[AMP] BE100 #01.nam"}}]
-    requests = [{"id": "offline-ping", "action": "ping"},
+    requests = [{"id": "offline-ping", "action": "ping", "checkGp150Runtime": True},
                 {"id": "offline-validate", "action": "validate", "binding": binding},
                 {"id": "offline-literal-hash", "action": "validate", "binding": nam_binding}]
     result = subprocess.run([str(executable)], cwd=destination, env=environment,
@@ -57,6 +57,8 @@ def main() -> None:
                             check=True)
     responses = [json.loads(line) for line in result.stdout.splitlines()]
     if (len(responses) != 3 or responses[0].get("result", {}).get("ok") is not True
+            or responses[0].get("result", {}).get("gp150Runtime", {}).get("ok") is not True
+            or responses[0].get("result", {}).get("gp150Runtime", {}).get("hardwareRequests") is not False
             or responses[1].get("result", {}).get("applicable") is not True
             or responses[2].get("result", {}).get("exportable") is not True
             or responses[2].get("result", {}).get("inventoryRequired") is not True
@@ -68,6 +70,7 @@ def main() -> None:
     proof = {"schema": "rigstudio.native-isolation.v1", "ok": True,
              "relocatedBundle": True, "searchPathEmpty": True, "pythonPathsAbsent": True,
              "hardwareRequests": False, "httpServerRequired": False,
+             "gp150ImportsAndProjectionTables": responses[0]["result"]["gp150Runtime"],
              "literalHashFileNameExportable": True, "filePresenceStillRequiresInventory": True,
              "buildManifestSha256": hashlib.sha256((source / "build-manifest.json").read_bytes()).hexdigest(),
              "responses": responses, "stderr": result.stderr}

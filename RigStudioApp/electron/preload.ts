@@ -2,7 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 const actions = new Set(['bootstrap','saveSettings','setLanguage','setAIKey','saveRig','deleteRig','deleteLibraryItems','importTone','saveResource','generate','generateVariants','setPreferredRig','exportHistory','resolveValetonSettings',
   'exportPdf','exportJson','importRig','exportDevice','probeDevices','openExternal',
   'previewHeadrush','applyHeadrush','importValetonDonors','attachValetonSource','importTonePreset','attachToneSource','importLegacyResources','importLocalResources','exportResourceFile',
-  'saveHeadrushConnection','acknowledgeHeadrush','generationReview','exportGenerationTrace']);
+  'saveHeadrushConnection','acknowledgeHeadrush','generationReview','exportGenerationTrace',
+  'valetonBleScan','valetonBleInventory','valetonBleReadPreset','valetonBleTestRig']);
 contextBridge.exposeInMainWorld('rigStudio', {call: (action: string, payload?: unknown) => {
   if (!actions.has(action)) return Promise.reject(new Error('Action inconnue.'));
   return ipcRenderer.invoke('rigstudio', action, payload);

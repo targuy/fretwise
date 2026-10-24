@@ -45,6 +45,15 @@ class DescendingRangeTests(unittest.TestCase):
             to_normalized(param, 0)
 
 
+class BluetoothPackagingTests(unittest.TestCase):
+    def test_ping_resolves_bluetooth_runtime_without_discovery_or_connection(self) -> None:
+        with patch("bleak.BleakScanner.discover", side_effect=AssertionError("No device scan")), \
+                patch("bleak.BleakClient.connect", side_effect=AssertionError("No connection")):
+            result = worker.Worker().dispatch({"action": "ping", "checkGp150Runtime": True})
+        self.assertTrue(result["gp150Runtime"]["ok"])
+        self.assertFalse(result["gp150Runtime"]["hardwareRequests"])
+
+
 class FakeClient:
     def __init__(self) -> None:
         self.gui = {"AppVersion": "5.2.0.2a405ee", "DeviceName": "Test Core"}

@@ -26,6 +26,8 @@ import { importLegacyResources, legacyImportDefaultPath } from './legacy-resourc
 import { HeadrushConnectionStore, legacyHeadrushHost } from './headrush-connection.js';
 import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './headrush-runtime.js';
 import { invalidateHeadrushPreviews, isHeadrushWriting } from './headrush.js';
+import { ValetonBluetooth } from './valeton-bluetooth.js';
+import { createValetonBluetoothSmokeRequest, runValetonBluetoothUiSmoke } from './valeton-bluetooth-ui-smoke.js';
 import { rigHtml } from './pdf.js';
 import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone-source-vault.js';
 import { ResourceFileVault, mergeToneRefresh } from './resource-files.js';
@@ -50,7 +52,8 @@ const settingsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'languages';
 const choicesSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'choices';
 const workbenchSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'workbench';
 const adaptationActionsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'adaptation-actions';
-const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || adaptationActionsSmoke;
+const valetonBluetoothSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'valeton-bluetooth';
+const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || adaptationActionsSmoke || valetonBluetoothSmoke;
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -61,6 +64,7 @@ let referenceResourcesRestored = 0;
 let donorPath: string;
 let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
+let valetonBluetooth: ValetonBluetooth;
 let toneSources: ToneSourceVault;
 let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
@@ -76,6 +80,17 @@ const donorInfo = () => ({count:donors.length,modelIds:valetonDonorEquipmentIds(
     protected:valetonReferences.donors.some(reference=>reference.sha256===donor.sha256)}))});
 const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,70)||'rig';
 const t=(source:string)=>translate(appSettings?.get().language??'fr',source);
+let bluetoothCloseNotice = false;
+function preventBluetoothTestShutdown(event: { preventDefault(): void }): void {
+  if (!valetonBluetooth?.isTesting()) return;
+  event.preventDefault();
+  window?.show();
+  if (bluetoothCloseNotice) return;
+  bluetoothCloseNotice = true;
+  void dialog.showMessageBox(window, { type:'warning', title:t('Test Bluetooth GP-150 en cours'),
+    message:t('Attendez la fin du test et de la restauration avant de quitter RigStudio.'),
+    buttons:[t('Rester dans RigStudio')],noLink:true }).finally(()=>{bluetoothCloseNotice=false;});
+}
 
 async function rememberExport(value:Rig,outcome:Pick<RigExportRecord,'target'|'mode'|'exportName'|'presetSlot'|'filePath'> & {bytes?:Uint8Array}):Promise<string|undefined> {
   try {await exportHistory.append(exportRecord(value,equipment,store.listResources(),outcome));return undefined;}
@@ -254,6 +269,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate);
     }
     case 'probeDevices': return probeDevices(appSettings.get().language);
+    case 'valetonBleScan': return valetonBluetooth.scan();
+    case 'valetonBleInventory': return valetonBluetooth.inventory(input.address);
+    case 'valetonBleReadPreset': return valetonBluetooth.readPreset(input.address,input.slot);
+    case 'valetonBleTestRig': return valetonBluetooth.testRig(input.address,input.slot,rig(),input.confirmed);
     case 'previewHeadrush': return previewHeadrush(rig(),store.listResources(),typeof input.name==='string'?input.name:undefined);
     case 'exportHistory': return exportHistory.list(String(input.rigId));
     case 'resolveValetonSettings': {
@@ -409,6 +428,12 @@ async function start(): Promise<void> {
   donors=mergeValetonLibraries(userDonors,valetonReferences.donors);
   store=new Store(join(directory,'library.sqlite'),equipment);
   await store.initialize();
+  const bluetoothEvidenceDirectory=join(directory,'valeton-bluetooth');
+  valetonBluetooth=new ValetonBluetooth({request:valetonBluetoothSmoke
+    ?createValetonBluetoothSmokeRequest(bluetoothEvidenceDirectory,valetonReferences.template)
+    :isolatedSmoke?async()=>{throw new Error('Vérification UI isolée : connexion matériel désactivée.');}:headrushWorker.request,
+    evidenceDirectory:bluetoothEvidenceDirectory,template:valetonReferences.template,
+    donors:()=>donors,resources:()=>store.listResources()});
   const deletedResources=new Set(store.deletedResourceIds());
   referenceResourcesRestored=await restoreValetonReferences(join(directory,'reference-restores'),valetonReferences.manifestSha256,
     valetonReferences.inventory.filter(resource=>!deletedResources.has(resource.id)),()=>store.listResources(),resources=>store.saveResources(resources));
@@ -421,6 +446,8 @@ async function start(): Promise<void> {
   window=new BrowserWindow({width:1440,height:960,minWidth:800,minHeight:600,title:'RigStudio',
     backgroundColor:'#101315',show:false,webPreferences:{preload:join(base,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});
   window.removeMenu();window.setMenuBarVisibility(false);
+  window.on('close',preventBluetoothTestShutdown);
+  window.on('query-session-end',preventBluetoothTestShutdown);
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',event=>event.preventDefault());
   window.webContents.on('will-prevent-unload',event=>{
@@ -461,6 +488,7 @@ async function start(): Promise<void> {
     if(choicesSmoke)await runChoiceUiSmoke(window,out);
     if(workbenchSmoke)await runWorkbenchUiSmoke(window,out);
     if(adaptationActionsSmoke)await runAdaptationActionsUiSmoke(window,out);
+    if(valetonBluetoothSmoke)await runValetonBluetoothUiSmoke(window,out);
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }
@@ -468,6 +496,7 @@ async function start(): Promise<void> {
 
 if(!app.requestSingleInstanceLock()) app.quit();
 else {
+  app.on('before-quit',preventBluetoothTestShutdown);
   app.on('second-instance',()=>{window?.show();window?.focus();});
   app.whenReady().then(start).catch(error=>{if(smoke)console.error(error);else dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
   app.on('window-all-closed',()=>app.quit());

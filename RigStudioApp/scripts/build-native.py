@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from importlib.metadata import distributions
 import json
 import platform
 import shutil
@@ -46,6 +47,32 @@ def include_distribution_notices(directory: Path) -> list[dict[str, object]]:
                                          for path in license_files]})
     if not any(package["name"] == "python" for package in packages):
         raise SystemExit("Build must run in the locked Pixi native environment")
+    # Pixi also locks PyPI dependencies. Their notices are in wheel metadata,
+    # not conda-meta, and must travel with the Bluetooth worker.
+    for distribution in sorted(distributions(), key=lambda item: item.metadata.get("Name", "")):
+        name = distribution.metadata.get("Name", "")
+        normalized = name.lower().replace("_", "-").replace(".", "-")
+        if not (normalized == "bleak" or normalized.startswith("winrt-")
+                or normalized.startswith("pyobjc-") or normalized == "dbus-fast"):
+            continue
+        notice_files = [file for file in distribution.files or []
+                        if ".dist-info" in str(file)
+                        and ("license" in file.name.lower() or "copying" in file.name.lower()
+                             or "/licenses/" in str(file).replace("\\", "/").lower())]
+        if not notice_files:
+            raise SystemExit("Missing locked Bluetooth package notice for " + name)
+        target = directory / "_internal/third-party" / normalized
+        retained = []
+        for index, origin in enumerate(notice_files):
+            destination = target / f"{index:02d}-{origin.name}"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(distribution.locate_file(origin), destination)
+            retained.append(destination.name)
+        packages.append({"name": name, "version": distribution.version, "source": "pixi-pypi",
+                         "license": distribution.metadata.get("License-Expression")
+                         or distribution.metadata.get("License"), "noticeFiles": retained})
+    if not any(str(package["name"]).lower() == "bleak" for package in packages):
+        raise SystemExit("Locked Bleak package and its license are required for Bluetooth")
     (directory / "_internal/third-party/packages.json").write_text(
         json.dumps(packages, indent=2) + "\n", encoding="utf-8")
     return packages
@@ -73,7 +100,10 @@ def main() -> None:
     record = {"schema": "rigstudio.native-build.v1", "platform": platform.system(), "machine": platform.machine(), "python": platform.python_version(), "pyinstaller": PyInstaller.__version__, "snapshotSha256": hashlib.sha256((NATIVE / "provenance.json").read_bytes()).hexdigest(), "pixiLockSha256": hashlib.sha256((APP / "pixi.lock").read_bytes()).hexdigest(), "bytes": sum(path.stat().st_size for path in files), "files": [{"path": path.relative_to(directory).as_posix(), "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in files]}
     record["sourceInputs"] = {str(path.relative_to(APP)).replace("\\", "/"):
                               hashlib.sha256(path.read_bytes()).hexdigest()
-                              for path in [NATIVE / "worker.py", NATIVE / "headrush-worker.spec",
+                              for path in [NATIVE / "worker.py", NATIVE / "gp150_ble.py",
+                                           NATIVE / "gp150_protocol.py", NATIVE / "gp150_transaction.py",
+                                           NATIVE / "headrush-worker.spec",
+                                           NATIVE / "THIRD_PARTY.md",
                                            Path(__file__), APP / "scripts/snapshot-native.py"]}
     record["packages"] = packages
     (directory / "build-manifest.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")

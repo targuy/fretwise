@@ -57,6 +57,41 @@ class WorkerError(ValueError):
     """A readable refusal with no automatic retry."""
 
 
+def gp150_runtime_selftest() -> dict[str, object]:
+    """Resolve Bluetooth backends/projection tables without accessing any device."""
+    import gp150_ble
+    import gp150_transaction
+    from gp150_protocol import crc8, decode_frame, encode_control
+    if sys.platform == "win32":
+        from bleak.backends.winrt.client import BleakClientWinRT as Client
+        from bleak.backends.winrt.scanner import BleakScannerWinRT as Scanner
+        from winrt.windows.devices.bluetooth import BluetoothLEDevice
+        from winrt.windows.devices.bluetooth.genericattributeprofile import GattCharacteristic
+        from winrt.windows.devices.enumeration import DeviceInformation
+        from winrt.windows.devices.radios import Radio
+        # Resolving these projected classes reads their bundled _table.pywinrt.
+        projections = [BluetoothLEDevice.__name__, GattCharacteristic.__name__,
+                       DeviceInformation.__name__, Radio.__name__]
+        backend = "winrt"
+    elif sys.platform == "darwin":
+        from bleak.backends.corebluetooth.client import BleakClientCoreBluetooth as Client
+        from bleak.backends.corebluetooth.scanner import BleakScannerCoreBluetooth as Scanner
+        projections = []
+        backend = "corebluetooth"
+    else:
+        from bleak.backends.bluezdbus.client import BleakClientBlueZDBus as Client
+        from bleak.backends.bluezdbus.scanner import BleakScannerBlueZDBus as Scanner
+        projections = []
+        backend = "bluezdbus"
+    if crc8(b"123456789") != 0xA2 or decode_frame(encode_control(1, 3)).control != 1:
+        raise WorkerError("GP-150 codec self-test failed")
+    if not callable(gp150_transaction.test_rig) or not gp150_ble.BluetoothTransport:
+        raise WorkerError("GP-150 runtime import incomplete")
+    return {"ok": True, "backend": backend, "client": Client.__name__,
+            "scanner": Scanner.__name__, "projections": projections,
+            "codec": True, "transaction": True, "hardwareRequests": False}
+
+
 def canonical(value: Any) -> bytes:
     """Encode finite JSON deterministically for preview and persistence checks."""
     return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
@@ -574,8 +609,14 @@ class Worker:
 
     def dispatch(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request.get("action")
+        if isinstance(action, str) and action.startswith("gp150."):
+            from gp150_ble import dispatch
+            return dispatch(request)
         if action == "ping":
-            return {"ok": True, "protocolVersion": 1, "appVersion": self.catalog.app_version}
+            result = {"ok": True, "protocolVersion": 1, "appVersion": self.catalog.app_version}
+            if request.get("checkGp150Runtime") is True:
+                result["gp150Runtime"] = gp150_runtime_selftest()
+            return result
         if action == "validate":
             return self._validate_export(self._binding(request))
         if action not in {"status", "preview", "apply", "readCurrentRig", "acknowledge"}:

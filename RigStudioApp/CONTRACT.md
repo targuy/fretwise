@@ -5,6 +5,22 @@ SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacit
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
+User request 2026-10-24: implement direct GP-150 Bluetooth discovery, inventory,
+preset reading and an explicitly confirmed temporary rig test. The test must back
+up the exact stored target slot and selected preset before any mutation, verify
+the compiled candidate by stored and selected readback, then restore both original
+slot bytes and selection. Unknown or unsaved state refuses mutation. A durable
+global GP-150 pending marker blocks later tests after uncertain restoration, even
+if the pedal randomizes its Bluetooth address after reboot. No permanent upload,
+NAM/IR deletion, firmware or factory-reset operation belongs to this scope.
+Bluetooth lives in the bundled native worker, uses locked Bleak, and does not
+depend on the legacy Studio or Valeton Suite. Real observed file inventories are
+separate from user-declared NAM/IR metadata; reading must not overwrite that data.
+The UI must keep the user waiting throughout a device operation and prevent normal
+application shutdown during a write/restore transaction. Packaging, simulations,
+radio discovery, protocol replies, full preset readback and audio qualification
+remain distinct evidence levels; never describe a transport ACK as a saved rig.
+
 0.4.13: user-requested library management provides searchable selection and confirmed
 batch removal of saved rigs and NAM/IR metadata. The main process validates the
 entire selection and rejects resource removal while surviving rigs reference it.

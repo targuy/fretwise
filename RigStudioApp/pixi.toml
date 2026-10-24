@@ -1,6 +1,6 @@
 [workspace]
 name = "rigstudio-app"
-version = "0.4.13"
+version = "0.4.14"
 channels = ["conda-forge"]
 platforms = ["win-64", "osx-arm64", "osx-64", "linux-64"]
 
@@ -19,6 +19,10 @@ snapshot-native = "python scripts/snapshot-native.py --source ../src"
 check-native-snapshot = "python scripts/snapshot-native.py --check"
 build-native = "python scripts/build-native.py"
 verify-native = "python scripts/verify-native.py"
+test-gp150-bluetooth = "python -m unittest discover -s native -p test_gp150_*.py -v"
+
+[feature.native.pypi-dependencies]
+bleak = "==3.0.2"
 
 [tasks]
 install = "npm ci"
@@ -30,6 +34,7 @@ build-generic-cartoon = "node scripts/build-generic-cartoon.mjs"
 test-settings-ui = { cmd = "powershell -NoProfile -File scripts/check-settings-ui.ps1", depends-on = ["build"] }
 test-workbench-ui = { cmd = "powershell -NoProfile -File scripts/check-workbench-ui.ps1", depends-on = ["build"] }
 test-adaptation-actions-ui = { cmd = "powershell -NoProfile -File scripts/check-adaptation-actions-ui.ps1", depends-on = ["build"] }
+test-valeton-bluetooth-ui = { cmd = "powershell -NoProfile -File scripts/check-valeton-bluetooth-ui.ps1", depends-on = ["build"] }
 start = "npm start"
 preview = "npm run preview"
 package = "npm run package"

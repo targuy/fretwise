@@ -90,6 +90,25 @@ export interface ValetonDonors {
 export interface ExportResult { path?: string; message: string }
 export interface HeadRushPreview { previewId: string; expiresAt: string; preview: unknown }
 export interface HeadRushApplyResult { ok?: boolean; mode?: string; rigName?: string; saved?: boolean; verified?: number; message?: string; notes?: string[]; mismatches?: unknown[] }
+export interface ValetonBleDevice { id: string; name: string; rssi?: number; services?: string[]; firmware?: string }
+export interface ValetonBleScanResult { devices: ValetonBleDevice[]; message?: string }
+/** Observed slot labels, not evidence of capture role or downloaded audio content. */
+export interface ValetonBleSlot {
+  /** Index reported by the device's names table, not an inferred resource binding. */
+  slot: number; name: string; empty?: boolean;
+  /** Qualified PRST NAM slot (1..20). Absent for empty or unqualified table entries. */
+  rigSlot?: number;
+}
+export interface ValetonBleInventory {
+  device: ValetonBleDevice; presets: ValetonBleSlot[]; nams: ValetonBleSlot[];
+  irs: ValetonBleSlot[]; snaptones: ValetonBleSlot[]; observedAt?: string; warnings?: string[];
+}
+export interface ValetonBleReadResult { rig: Rig; slot: number; name: string; backupPath?: string }
+export interface ValetonBleTestResult {
+  ok: boolean; verified: boolean; restored: boolean; backupPath: string;
+  deviceRestored?: boolean; selectionRestored?: boolean; recoveryRequired?: boolean;
+  reportPath?: string; pendingPath?: string; message: string; warnings?: string[];
+}
 export const TARGET_LABELS: Record<Target, string> = {
   headrush: 'HeadRush', valeton: 'Valeton GP-150', tone3000: 'Plugin TONE3000',
 };

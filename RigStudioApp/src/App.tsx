@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { client } from './client';
 import { LibraryManager } from './LibraryManager';
+import { ValetonBluetoothPanel } from './ValetonBluetoothPanel';
 import type { LibrarySelection } from './LibraryManager';
 import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
@@ -776,7 +777,7 @@ export default function App() {
         {!filteredResources.length && <div className="empty-state"><Icon name="layers" size={38}/><h2>{data.resources.length ? t(locale, "Aucun fichier dans ces filtres") : t(locale, "Votre collection commence ici")}</h2><p>{data.resources.length ? t(locale, "Modifiez la recherche ou réinitialisez les filtres.") : t(locale, "Importez des fichiers NAM / WAV, collez une URL TONE3000 ou reprenez un inventaire existant.")}</p></div>}
         <details className="advanced-sources legacy-import"><summary>{t(locale, "Reprendre un ancien inventaire Studio")}</summary><p className="muted small-text">{t(locale, "Importe les fiches et emplacements déclarés. Vérifiez séparément leur installation sur vos appareils.")}</p><button className="secondary" disabled={!!busy} onClick={importLegacyResources}><Icon name="download" size={15}/>{t(locale, "Importer un inventaire Studio")}</button></details>
       </div>}
-      {view === 'devices' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "UNE CONCEPTION, PLUSIEURS DESTINATIONS")}</span><h1>{t(locale, "Mes appareils")}</h1><p>{t(locale, "Chaque cible garde ses possibilités de lecture, d’export et de transfert.")}</p></div><button className="secondary" disabled={!!busy || connectionDirty} onClick={testConnection}><Icon name="refresh"/>{t(locale, "Actualiser")}</button></div>
+      <div hidden={view !== 'devices'} className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "UNE CONCEPTION, PLUSIEURS DESTINATIONS")}</span><h1>{t(locale, "Mes appareils")}</h1><p>{t(locale, "Chaque cible garde ses possibilités de lecture, d’export et de transfert.")}</p></div><button className="secondary" disabled={!!busy || connectionDirty} onClick={testConnection}><Icon name="refresh"/>{t(locale, "Actualiser")}</button></div>
         {!ownedDevices.length && <div className="empty-state"><h2>{t(locale, 'Aucun appareil sélectionné')}</h2><p>{t(locale, 'Vos rigs et fichiers restent conservés. Sélectionnez vos appareils dans Paramètres.')}</p><button className="primary" onClick={() => setView('settings')}>{t(locale, 'Ouvrir les paramètres')}</button></div>}
         <div className="device-grid">{ownedDevices.map(id => {
           const capability = data.capabilities.find(item => item.id === id);
@@ -794,7 +795,10 @@ export default function App() {
               <button className="text-button" onClick={() => { setResourceFilters({ ...EMPTY_RESOURCE_FILTERS, target: id }); setView('resources'); }}>{t(locale, "Gérer les fichiers de cet appareil")}<Icon name="arrow" size={14}/></button>
             </section>
           </article>;
-        })}</div><p className="muted">{t(locale, "Une référence d’équipement décrit un son. Sa conversion nécessite un modèle et des paramètres compatibles avec la cible.")}</p></div>}
+        })}</div><p className="muted">{t(locale, "Une référence d’équipement décrit un son. Sa conversion nécessite un modèle et des paramètres compatibles avec la cible.")}</p>
+        {ownedDevices.includes('valeton') && <ValetonBluetoothPanel locale={locale} busy={!!busy} rig={rig}
+          testIssue={rigTarget !== 'valeton' ? t(locale, 'Ouvrez une adaptation GP-150 avant de tester son envoi.') : valetonIssue || activeRigIssues[0]}
+          run={run} guard={guard} confirm={setConfirm} onOpen={async value => { setData(await client.bootstrap()); loadRig(value, true); }}/>}</div>
       <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} connection={connectionPanel}/></div>
     </main>
     {catalogOpen && <Modal title={t(locale, catalogReplaceId?'Remplacer le bloc':'Ajouter un équipement')} wide onClose={() => {setCatalogOpen(false);setCatalogReplaceId(undefined);}}>{GearBrowser({ modal: true })}</Modal>}
