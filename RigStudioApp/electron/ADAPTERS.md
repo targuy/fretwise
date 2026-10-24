@@ -34,9 +34,15 @@ The bundled factual catalogue originates from the observed Core firmware
 `5.2.0.2a405ee`. Native model IDs use `headrush:<ModuleType name>`; knob values
 use the device's displayed units, enumeration labels and observed ranges.
 
-Export creates `fretwise.device.binding.v2` JSON, not a binary `.rig` file. The
-embedded executable validates schema, placements and settings offline through the
-original FretWise `build_plan`. A missing live file inventory is reported separately:
+Export creates `rigstudio.headrush.binding.v1` JSON with required `chainOrder:
+"as-listed"`, not a binary `.rig` file. The embedded executable validates schema,
+placements and settings offline through the adapted FretWise `build_plan`. This
+contract preserves the displayed block order in contiguous slots 1–14 and sets
+serial routing explicitly. Legacy FretWise binding v1/v2 keeps its historical
+category layout; it is not silently reinterpreted. Export and connected preview
+reject a native plan whose placements or serial-routing step differs from the
+displayed chain. The preview shows planned slot numbers and native module names.
+A missing live file inventory is reported separately:
 NAM/IR documents remain exportable when every other check passes, but cannot be
 applied until a direct preview verifies their installed paths.
 

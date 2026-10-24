@@ -149,7 +149,9 @@ test('HeadRush file export uses explicit destination name without mutating libra
   const connection={host:'127.0.0.1',allowWrite:false,revision:0};
   let request:unknown;
   configureHeadrushRuntime({connection:()=>connection,dataDirectory:'synthetic-variant-test',request:async(action,payload)=>{
-    assert.equal(action,'validate');request=payload;return {applicable:true,exportable:true};
+    assert.equal(action,'validate');request=payload;return {applicable:true,exportable:true,
+      placements:(payload.binding as {blocks:{module:string}[]}).blocks.map((block,index)=>({slot:index+1,module:block.module})),
+      steps:[{kind:'routing',path:'/Evil/Engine/Patch/Chain',method:null,payload:{Routing:0}}]};
   }});
   try{
     const result=await exportDevice(source,'headrush',{name:'#RS BIB Internal'});

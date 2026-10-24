@@ -63,6 +63,7 @@ test('changing export name consumes the HeadRush preview before any device write
   configureHeadrushRuntime({connection:()=>connection,dataDirectory:'synthetic-name-test',request:async(action,payload)=>{
     calls.push(action);assert.equal(action,'preview');
     return {previewId:'synthetic-preview',expiresAt:new Date(Date.now()+60000).toISOString(),preview:{mode:'create',applicable:true,host:payload.host,
+      placements:[{slot:1,module:'Amp'}],steps:[{kind:'routing',path:'/Evil/Engine/Patch/Chain',method:null,payload:{Routing:0}}],
       device:{reachable:true,catalogCompatible:true,firmwareMatches:true,deviceName:'Test Core',appVersion:'5.2.0',loadedRig:'Saved rig'}}};
   }});
   const rig=newRig();rig.name='Back in Black';

@@ -9,6 +9,7 @@ import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
 import { adaptationDraft, inferDesignTarget, toneExportIssue, valetonExportIssue, withValetonSource, withToneSource, isValetonUsableEquipment, valetonUsableModels, valetonChainSummary, valetonPresetSlot } from './rig-workflow';
 import { headrushRigName, headrushPreviewName } from './headrush-name';
+import { headrushPreviewRows } from './headrush-preview';
 import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
@@ -780,7 +781,8 @@ export default function App() {
           {headrushPreview && <div className="headrush-preview">
             <div className="preview-heading"><strong>{t(locale, "Aperçu ·")}{' '}{translateMessage(locale, headrushOperation(headrushPreview.preview) || "Opération inconnue")} · {headrushPreviewName(headrushPreview.preview, headrushPreview.exportName)}</strong><small>{t(locale, "Valable jusqu’à")}{' '}{new Date(headrushPreview.expiresAt).toLocaleTimeString(locale)}</small></div>
             {headrushWarnings(headrushPreview.preview).length > 0 && <div className="info-panel" role="status"><strong>{t(locale, "À vérifier avant l’envoi")}</strong><ul>{headrushWarnings(headrushPreview.preview).map((warning, index) => <li key={index}>{translateMessage(locale, warning)}</li>)}</ul></div>}
-            <ol>{headrushPreview.rig.blocks.filter(block => !headrushOmittedIds(headrushPreview.preview).has(block.id)).map(block => <li key={block.id}><strong>{block.name}</strong><span>{block.enabled ? t(locale, "Actif") : t(locale, "Bypass")} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || t(locale, "Valeurs non renseignées · comportement natif conservé")}</span></li>)}</ol>
+            <p className="small-text muted">{t(locale, "Chaîne série prévue sur le Core · ordre conservé")}</p>
+            <ol>{headrushPreviewRows(headrushPreview.preview, headrushPreview.rig).map(({slot,module,block}) => <li key={block.id}><strong>{t(locale, "Emplacement {p0}", {p0:slot})} · {module} · {block.name}</strong><span>{block.enabled ? t(locale, "Actif") : t(locale, "Bypass")} · {Object.entries(block.settings).map(([key, value]) => `${key} : ${String(value)}`).join(' · ') || t(locale, "Valeurs non renseignées · comportement natif conservé")}</span></li>)}</ol>
             <details className="metadata-details"><summary>{t(locale, "Détails de la préparation HeadRush")}</summary><pre>{JSON.stringify(headrushPreview.preview, null, 2)}</pre></details>
             <label className="checkbox-line hardware-confirmation"><input type="checkbox" checked={headrushConfirmed} disabled={!headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onChange={event => setHeadrushConfirmed(event.target.checked)}/><span>{t(locale, "J’autorise cette opération :")}{' '}{translateMessage(locale, headrushOperation(headrushPreview.preview) || "opération inconnue")}{' '}{t(locale, "du rig «")}{' '}{headrushPreviewName(headrushPreview.preview, headrushPreview.exportName)}{' '}{t(locale, "» sur le HeadRush Core à")}{' '}{data.headrushConnection?.host}{t(locale, ", avec les réglages de cet aperçu.")}</span></label>
             <button className="primary full-width" disabled={!!busy || !headrushConfirmed || !headrushOperation(headrushPreview.preview) || data.headrushConnection?.allowWrite !== true || connectionDirty} onClick={applyHeadRush}><Icon name="device"/>{headrushOperation(headrushPreview.preview) === 'création' ? t(locale, "Créer sur le Core") : t(locale, "Appliquer sur le Core")}</button>
@@ -848,10 +850,6 @@ function localizedNewRig(locale: Locale): Rig { return { ...newRig(), name: t(lo
 function headrushWarnings(preview: unknown): string[] {
   if (!preview || typeof preview !== 'object' || !('warnings' in preview) || !Array.isArray(preview.warnings)) return [];
   return preview.warnings.filter((value): value is string => typeof value === 'string');
-}
-function headrushOmittedIds(preview: unknown): Set<string> {
-  if (!preview || typeof preview !== 'object' || !('omittedBlocks' in preview) || !Array.isArray(preview.omittedBlocks)) return new Set();
-  return new Set(preview.omittedBlocks.flatMap(value => value && typeof value === 'object' && typeof value.id === 'string' ? [value.id] : []));
 }
 function headrushOperation(preview: unknown): string {
   if (!preview || typeof preview !== 'object' || !('mode' in preview)) return '';

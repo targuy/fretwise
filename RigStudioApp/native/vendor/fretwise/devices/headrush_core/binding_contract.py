@@ -22,6 +22,7 @@ import math
 #: :mod:`fretwise.devices.headrush_core.scenes` for what a scene deliberately
 #: leaves out.
 BINDING_SCHEMA_VERSION = "fretwise.device.binding.v2"
+STUDIO_BINDING_SCHEMA_VERSION = "rigstudio.headrush.binding.v1"
 
 #: Earlier versions still accepted for reading. A v1 document is chain-only by
 #: definition, so carrying ``files`` or ``scenes`` in one is refused rather than
@@ -29,7 +30,8 @@ BINDING_SCHEMA_VERSION = "fretwise.device.binding.v2"
 LEGACY_BINDING_SCHEMAS = ("fretwise.device.binding.v1",)
 
 #: Every version this build can read.
-SUPPORTED_BINDING_SCHEMAS = (BINDING_SCHEMA_VERSION, *LEGACY_BINDING_SCHEMAS)
+SUPPORTED_BINDING_SCHEMAS = (BINDING_SCHEMA_VERSION, *LEGACY_BINDING_SCHEMAS,
+                             STUDIO_BINDING_SCHEMA_VERSION)
 
 #: Most files a single block may select. Observed blocks expose at most two
 #: selectors (``LoadedClone``/``LoadedClone2``, ``IR``/``IR2``).
@@ -168,9 +170,11 @@ def unsupported_binding_fields(document: object) -> list[str]:
     if not isinstance(document, dict):
         return []
     version = declared_schema(document)
-    current = version == BINDING_SCHEMA_VERSION
+    current = version in (BINDING_SCHEMA_VERSION, STUDIO_BINDING_SCHEMA_VERSION)
+    root_fields = _ROOT_FIELDS | {"chainOrder"} if version == STUDIO_BINDING_SCHEMA_VERSION else (
+        _ROOT_FIELDS if current else _ROOT_FIELDS_V1)
     errors = _unknown_fields(
-        document, _ROOT_FIELDS if current else _ROOT_FIELDS_V1, "", version
+        document, root_fields, "", version
     )
     for section, fields in _SECTION_FIELDS.items():
         value = document.get(section)
@@ -203,6 +207,9 @@ def validate_binding_document(document: object, *, require_blocks: bool = False)
     if not isinstance(document, dict):
         return ["la réponse doit être un objet JSON"]
     errors = unsupported_binding_fields(document)
+    if document.get("schemaVersion") == STUDIO_BINDING_SCHEMA_VERSION:
+        if document.get("chainOrder") != "as-listed":
+            errors.append("chainOrder doit être 'as-listed' pour le binding RigStudio")
     if "schemaVersion" in document and document["schemaVersion"] not in SUPPORTED_BINDING_SCHEMAS:
         errors.append(
             "schemaVersion doit être l'une de " + ", ".join(repr(v) for v in

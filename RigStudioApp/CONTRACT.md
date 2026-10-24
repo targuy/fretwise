@@ -21,6 +21,12 @@ HeadRush parameter keys may trigger one provider correction, with both attempts
 traced. No silent parameter aliases, dropped effects or hardware retries are allowed.
 
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
+0.4.4 preserves the editor's HeadRush signal order exactly: included blocks occupy
+slots 1..N in a serial chain. The explicit `rigstudio.headrush.binding.v1` schema
+requires `chainOrder: as-listed`; older FretWise readers reject it instead of
+silently applying their fixed category/MIDI layout. Preview, export and provisioning
+share this contract. Order and serial routing must pass readback before save;
+module duplication, model, parameter and installed-file checks remain mandatory.
 The 0.3.4 workflow separates generic designs, linked device adaptations, and export artifacts.
 GP-150 references ship as versioned, hash-verified installation resources. A validated blank
 template supplies native structure automatically; a source file is optional in ordinary use.

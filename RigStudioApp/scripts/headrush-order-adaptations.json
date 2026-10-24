@@ -1,0 +1,87 @@
+{
+  "schema": "rigstudio.native-adaptations.v1",
+  "modules": {
+    "fretwise/devices/headrush_core/binding_contract.py": {
+      "baselineSha256": "0eac313d373f062464428a87f17050077549a27912b07681e5e311935eb5c1e6",
+      "resultSha256": "4868415b1d51c30115087ee578e43f54f1b2f9447991c211c296d125ccfaac52",
+      "replacements": [
+        [
+          "#: leaves out.\nBINDING_SCHEMA_VERSION = \"fretwise.device.binding.v2\"\n\n#: Earlier versions still accepted for reading. A v1 document is chain-only by\n",
+          "#: leaves out.\nBINDING_SCHEMA_VERSION = \"fretwise.device.binding.v2\"\nSTUDIO_BINDING_SCHEMA_VERSION = \"rigstudio.headrush.binding.v1\"\n\n#: Earlier versions still accepted for reading. A v1 document is chain-only by\n"
+        ],
+        [
+          "\n#: Every version this build can read.\nSUPPORTED_BINDING_SCHEMAS = (BINDING_SCHEMA_VERSION, *LEGACY_BINDING_SCHEMAS)\n\n#: Most files a single block may select. Observed blocks expose at most two\n",
+          "\n#: Every version this build can read.\nSUPPORTED_BINDING_SCHEMAS = (BINDING_SCHEMA_VERSION, *LEGACY_BINDING_SCHEMAS,\n                             STUDIO_BINDING_SCHEMA_VERSION)\n\n#: Most files a single block may select. Observed blocks expose at most two\n"
+        ],
+        [
+          "        return []\n    version = declared_schema(document)\n    current = version == BINDING_SCHEMA_VERSION\n    errors = _unknown_fields(\n        document, _ROOT_FIELDS if current else _ROOT_FIELDS_V1, \"\", version\n    )\n    for section, fields in _SECTION_FIELDS.items():\n",
+          "        return []\n    version = declared_schema(document)\n    current = version in (BINDING_SCHEMA_VERSION, STUDIO_BINDING_SCHEMA_VERSION)\n    root_fields = _ROOT_FIELDS | {\"chainOrder\"} if version == STUDIO_BINDING_SCHEMA_VERSION else (\n        _ROOT_FIELDS if current else _ROOT_FIELDS_V1)\n    errors = _unknown_fields(\n        document, root_fields, \"\", version\n    )\n    for section, fields in _SECTION_FIELDS.items():\n"
+        ],
+        [
+          "        return [\"la réponse doit être un objet JSON\"]\n    errors = unsupported_binding_fields(document)\n    if \"schemaVersion\" in document and document[\"schemaVersion\"] not in SUPPORTED_BINDING_SCHEMAS:\n        errors.append(\n",
+          "        return [\"la réponse doit être un objet JSON\"]\n    errors = unsupported_binding_fields(document)\n    if document.get(\"schemaVersion\") == STUDIO_BINDING_SCHEMA_VERSION:\n        if document.get(\"chainOrder\") != \"as-listed\":\n            errors.append(\"chainOrder doit être 'as-listed' pour le binding RigStudio\")\n    if \"schemaVersion\" in document and document[\"schemaVersion\"] not in SUPPORTED_BINDING_SCHEMAS:\n        errors.append(\n"
+        ]
+      ]
+    },
+    "fretwise/devices/headrush_core/chain.py": {
+      "baselineSha256": "33465ed380375c6cb84f1182b2263dce6d8c6acd8a076bdce11a43fae544b27b",
+      "resultSha256": "c4c5e5fb5381ec365e71a6bcaff7e67e3e0737d5460aad73e0f2e0dd282b01e4",
+      "replacements": [
+        [
+          "\r\n\r\ndef validate_order(placements: list[Placement]) -> list[str]:\r\n    \"\"\"Return the ordering violations of a laid-out chain.\r\n",
+          "\r\n\r\ndef assign_listed_slots(blocks: list[tuple[str, str]]) -> list[Placement]:\r\n    \"\"\"Keep the editor's exact signal order; category templates are not hardware limits.\"\"\"\r\n    if not 1 <= len(blocks) <= 14:\r\n        raise ChainError(\"Une chaîne HeadRush doit contenir entre 1 et 14 blocs.\")\r\n    return [Placement(slot, module, category)\r\n            for slot, (module, category) in enumerate(blocks, start=1)]\r\n\r\n\r\ndef validate_order(placements: list[Placement]) -> list[str]:\r\n    \"\"\"Return the ordering violations of a laid-out chain.\r\n"
+        ]
+      ]
+    },
+    "fretwise/devices/headrush_core/compatibility.py": {
+      "baselineSha256": "85fb8e3d8420f820f4b7bd9bcb9ec00f2454377d1b4e525fbab8d28fc26ab92d",
+      "resultSha256": "40ef34d20f040bf0a12dec92263d586dd0b3a415011a6c8b970b807db284c251",
+      "replacements": [
+        [
+          "        errors: list[str] = []\r\n        for step in plan.steps:\r\n            if step.kind not in {\"put\", \"file\"} or not step.path.startswith(\"/Evil/Engine/Patch/\"):\r\n                continue\r\n",
+          "        errors: list[str] = []\r\n        for step in plan.steps:\r\n            if step.kind == \"routing\":\r\n                # Firmware 5.2 Core metadata: integer 0..9, first option S = serial.\r\n                meta = transport.meta(step.path)\r\n                routing = (meta.get(\"properties\") or {}).get(\"Routing\")\r\n                if (step.path != \"/Evil/Engine/Patch/Chain\" or step.payload != {\"Routing\": 0}\r\n                        or not isinstance(routing, dict) or routing.get(\"type\") != \"integer\"\r\n                        or routing.get(\"minimum\") != 0 or routing.get(\"maximum\") != 9\r\n                        or routing.get(\"readOnly\", False) is not False\r\n                        or (routing.get(\"x-options\") or {}).get(\"strings\", [])[:1] != [\"S\"]):\r\n                    errors.append(\"Contrat de routage série HeadRush absent ou incompatible.\")\r\n                continue\r\n            if step.kind not in {\"put\", \"file\"} or not step.path.startswith(\"/Evil/Engine/Patch/\"):\r\n                continue\r\n"
+        ]
+      ]
+    },
+    "fretwise/devices/headrush_core/plan.py": {
+      "baselineSha256": "625fd92abb2ff6a87fcb63f3998a2da83a6c923d9dd32301f9dc81dfb038863d",
+      "resultSha256": "3f8ea170068241f2be3012070871b7371e58c87672976f46a8e24f17b8839b23",
+      "replacements": [
+        [
+          ")\r\nfrom fretwise.devices.headrush_core.binding_contract import (\r\n    SUPPORTED_BINDING_SCHEMAS,\r\n    BindingContractError,\r\n",
+          ")\r\nfrom fretwise.devices.headrush_core.binding_contract import (\r\n    STUDIO_BINDING_SCHEMA_VERSION,\r\n    SUPPORTED_BINDING_SCHEMAS,\r\n    BindingContractError,\r\n"
+        ],
+        [
+          "from fretwise.devices.headrush_core.chain import (\r\n    Placement,\r\n    assign_slots,\r\n    check_relocation,\r\n",
+          "from fretwise.devices.headrush_core.chain import (\r\n    Placement,\r\n    assign_listed_slots,\r\n    assign_slots,\r\n    check_relocation,\r\n"
+        ],
+        [
+          "    program_change: int | None\r\n    app_version: str\r\n    placements: list[Placement] = field(default_factory=list)\r\n    steps: list[Step] = field(default_factory=list)\r\n",
+          "    program_change: int | None\r\n    app_version: str\r\n    chain_order: str = \"legacy-template\"\r\n    placements: list[Placement] = field(default_factory=list)\r\n    steps: list[Step] = field(default_factory=list)\r\n"
+        ],
+        [
+          "        ]\r\n        for placement in self.placements:\r\n            marker = \"*\" if placement.is_frozen_head else \" \"\r\n            lines.append(\r\n                f\"   {placement.slot:>2}{marker} CC{placement.bypass_cc:<3} \"\r\n",
+          "        ]\r\n        for placement in self.placements:\r\n            marker = \"*\" if self.chain_order == \"legacy-template\" and placement.is_frozen_head else \" \"\r\n            lines.append(\r\n                f\"   {placement.slot:>2}{marker} CC{placement.bypass_cc:<3} \"\r\n"
+        ],
+        [
+          "        return plan\r\n\r\n    try:\r\n        plan.placements = assign_slots(resolved)\r\n    except Exception as exc:  # ChainError and anything assign_slots raises\r\n        plan.errors.append(str(exc))\r\n",
+          "        return plan\r\n\r\n    listed_order = binding.get(\"schemaVersion\") == STUDIO_BINDING_SCHEMA_VERSION\r\n    if listed_order:\r\n        plan.chain_order = \"as-listed\"\r\n    try:\r\n        plan.placements = assign_listed_slots(resolved) if listed_order else assign_slots(resolved)\r\n    except Exception as exc:  # ChainError and anything assign_slots raises\r\n        plan.errors.append(str(exc))\r\n"
+        ],
+        [
+          "\r\n    plan.errors.extend(check_relocation(plan.placements))\r\n    for problem in validate_order(plan.placements):\r\n        (plan.warnings if problem.startswith(\"note:\") else plan.errors).append(problem)\r\n\r\n    for zero_based, module in placement_calls(plan.placements):\r\n",
+          "\r\n    plan.errors.extend(check_relocation(plan.placements))\r\n    for problem in ([] if listed_order else validate_order(plan.placements)):\r\n        (plan.warnings if problem.startswith(\"note:\") else plan.errors).append(problem)\r\n\r\n    if listed_order:\r\n        plan.steps.append(Step(kind=\"routing\", path=\"/Evil/Engine/Patch/Chain\", method=None,\r\n            payload={\"Routing\": 0}, describe=\"Routage série (S), ordre exact de la chaîne affichée\"))\r\n\r\n    for zero_based, module in placement_calls(plan.placements):\r\n"
+        ]
+      ]
+    },
+    "fretwise/devices/headrush_core/pusher.py": {
+      "baselineSha256": "48321e0ca2d5ad33b0a6b5a8c9563c1870159f8b67422e000d5775e07897355e",
+      "resultSha256": "4b821a249de44e1b82def4ba2704aea589668fa240265101e4c9a1540b9c1954",
+      "replacements": [
+        [
+          "    mismatches: list[str] = []\r\n    for step in plan.steps:\r\n        if step.kind != \"put\" or not step.path.startswith(\"/Evil/Engine/Patch/\"):\r\n            continue\r\n",
+          "    mismatches: list[str] = []\r\n    for step in plan.steps:\r\n        if step.kind == \"routing\":\r\n            actual = transport.properties(step.path).get(\"Routing\")\r\n            if type(actual) is not int or actual != step.payload.get(\"Routing\"):\r\n                mismatches.append(f\"Chain.Routing : attendu 0 (série), relu {actual!r}\")\r\n            else:\r\n                verified.append(\"Chain.Routing\")\r\n            continue\r\n        if step.kind != \"put\" or not step.path.startswith(\"/Evil/Engine/Patch/\"):\r\n            continue\r\n"
+        ]
+      ]
+    }
+  }
+}

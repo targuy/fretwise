@@ -32,9 +32,9 @@ def main() -> None:
                    if key in os.environ}
     environment.update({"PATH": "", "PYTHONPATH": str(destination / "absent-python-path"),
                         "PYTHONHOME": str(destination / "absent-python-home")})
-    binding = {"schemaVersion": "fretwise.device.binding.v2",
+    binding = {"schemaVersion": "rigstudio.headrush.binding.v1", "chainOrder": "as-listed",
                "device": {"deviceId": "headrush-core", "appVersion": "5.2.0.2a405ee"},
-               "rig": {"name": "#FW - Offline QA"},
+               "rig": {"name": "#RS Offline QA"},
                "song": {"artist": "RigStudio", "title": "Offline QA"},
                "tone": {"summary": "Offline engine packaging check"}, "confidence": "unknown",
                "blocks": [
@@ -62,6 +62,9 @@ def main() -> None:
             or responses[2].get("result", {}).get("inventoryRequired") is not True
             or responses[2].get("result", {}).get("applicable") is not False):
         raise RuntimeError("Offline native verification failed: " + json.dumps(responses))
+    placements = responses[1]["result"]["placements"]
+    if [(p["slot"], p["module"]) for p in placements] != [(1, "Amp"), (2, "Cab")]:
+        raise RuntimeError("Bundled engine changed the editor's signal order")
     proof = {"schema": "rigstudio.native-isolation.v1", "ok": True,
              "relocatedBundle": True, "searchPathEmpty": True, "pythonPathsAbsent": True,
              "hardwareRequests": False, "httpServerRequired": False,

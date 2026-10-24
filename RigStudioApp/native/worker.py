@@ -145,6 +145,7 @@ class BoundedWriteClient(BoundedReadClient):
         self.effect_phase = "not-started"
         self.planned_slots: set[int] = set()
         self.planned_modules: dict[int, int] = {}
+        self.planned_routing: int | None = None
         self.target_id = ""
         self.target_name = ""
         self.output_name = ""
@@ -229,6 +230,10 @@ class BoundedWriteClient(BoundedReadClient):
         expected = {slot: self.planned_modules.get(slot, 0) for slot in range(1, 15)}
         if chain != expected:
             raise WorkerError("Les 14 slots ne correspondent pas au plan ; sauvegarde refusée.")
+        if self.planned_routing is not None:
+            routing = self.properties(CHAIN).get("Routing")
+            if type(routing) is not int or routing != self.planned_routing:
+                raise WorkerError("Le routage série n'est pas confirmé ; sauvegarde refusée.")
 
     def _effect(self, phase: str = "parameters") -> None:
         self.effect_phase = phase
@@ -262,6 +267,21 @@ class BoundedWriteClient(BoundedReadClient):
             return
         self._check_remaining_slots()
         self._verify_target()
+        if path == CHAIN:
+            if self.planned_routing != 0 or values != {"Routing": 0}:
+                raise WorkerError("Routage absent du plan validé.")
+            before = self._read_chain()
+            self._effect("serial-routing")
+            self._request("/object-properties" + CHAIN, "PUT", values, allow_empty=True)
+            deadline = time.monotonic() + 3.0
+            while True:
+                self._verify_target()
+                routing = self.properties(CHAIN).get("Routing")
+                if type(routing) is int and routing == 0 and self._read_chain() == before:
+                    return
+                if time.monotonic() >= deadline:
+                    raise WorkerError("Routage série non confirmé à la relecture.")
+                time.sleep(0.05)
         self._effect()
         self._request("/object-properties" + urllib.parse.quote(path, safe="/"),
                       "PUT", values, allow_empty=True)
@@ -499,6 +519,8 @@ class Worker:
     @staticmethod
     def _public_plan(plan: Plan) -> dict[str, Any]:
         return {"applicable": plan.is_applicable, "rigName": plan.rig_name,
+                "chainOrder": plan.chain_order,
+                "routing": 0 if any(step.kind == "routing" for step in plan.steps) else None,
                 "errors": plan.errors, "warnings": plan.warnings,
                 "steps": [asdict(step) for step in plan.steps],
                 "placements": [asdict(placement) for placement in plan.placements]}
@@ -675,6 +697,7 @@ class Worker:
             writer.planned_slots = {placement.slot for placement in plan.placements}
             writer.planned_modules = {placement.slot: self.catalog.module_type_id(placement.module)
                                       for placement in plan.placements}
+            writer.planned_routing = 0 if any(step.kind == "routing" for step in plan.steps) else None
             writer.target_id, writer.target_name = target["id"], target["name"]
             writer.output_name = plan.rig_name
             writer.allow_save_existing = known is not None

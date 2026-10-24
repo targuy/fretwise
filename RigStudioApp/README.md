@@ -6,6 +6,13 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.4 : ordre des effets HeadRush conservé de l'éditeur jusqu'au Core.
+Les blocs occupent les emplacements 1 à N dans une chaîne série ; fuzz et égaliseur
+ne sont plus déplacés derrière l'ampli par l'ancien gabarit MIDI. L'aperçu contrôle
+et affiche l'ordre réellement préparé ; la sauvegarde exige une relecture conforme.
+Les fichiers de préparation déclarent un nouveau schéma explicite, refusé par les
+anciens lecteurs qui ne savent pas respecter cet ordre.
+
 Version 0.4.3 : illustrations originales HeadRush dans le catalogue, la chaîne,
 les variantes et le récapitulatif d'export. L'image d'ampli ou de baffle suit le
 modèle sélectionné. Catalogue des trois fuzz précisé ; clés de réglages explicites
@@ -30,7 +37,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.3/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.4/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

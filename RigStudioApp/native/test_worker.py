@@ -748,5 +748,160 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.write_clients, 0)
 
 
+class ListedOrderTests(unittest.TestCase):
+    """Use the real compiler, provisioning and guarded transport; no hardware calls."""
+
+    def setUp(self):
+        self.engine = worker.Worker()
+        self.catalog = self.engine.catalog
+
+    def document(self, modules=("Tri Fuzz", "Graphic EQ", "Amp", "Cab")):
+        return {**binding(), "schemaVersion": "rigstudio.headrush.binding.v1",
+                "chainOrder": "as-listed", "blocks": [{"module": name} for name in modules]}
+
+    def test_validate_and_preview_preserve_fuzz_eq_amp_cab_order(self):
+        document = self.document()
+        result = self.engine.dispatch({"action": "validate", "binding": document})
+        self.assertTrue(result["applicable"], result["errors"])
+        expected = [(1, "Tri Fuzz"), (2, "Graphic EQ"), (3, "Amp"), (4, "Cab")]
+        self.assertEqual([(p["slot"], p["module"]) for p in result["placements"]], expected)
+        self.assertEqual(result["chainOrder"], "as-listed")
+        self.assertEqual(result["routing"], 0)
+        client = FakeClient()
+        engine = worker.Worker(read_factory=lambda _: client,
+            write_factory=lambda *_: self.fail("preview created writer"))
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                worker, "catalog_compatibility_errors", return_value=[]):
+            preview = engine.dispatch({"action": "preview", "host": "localhost", "dataDir": directory,
+                "allowWrite": True, "connectionRevision": 1, "binding": document, "rigId": "ordered"})
+        self.assertEqual(preview["preview"]["placements"], result["placements"])
+
+    def test_legacy_contract_unchanged_new_contract_cannot_be_silently_downgraded(self):
+        from fretwise.devices.headrush_core.binding_contract import validate_binding_document
+        legacy = build_plan(binding(), self.catalog)
+        self.assertEqual([p.slot for p in legacy.placements], [6, 7])
+        for version, policy in (("fretwise.device.binding.v2", "as-listed"),
+                                ("rigstudio.headrush.binding.v1", "anything")):
+            document = {**self.document(), "schemaVersion": version, "chainOrder": policy}
+            self.assertTrue(validate_binding_document(document))
+        document = self.document()
+        del document["chainOrder"]
+        self.assertTrue(validate_binding_document(document))
+
+    def test_editor_can_choose_unusual_order_twins_and_fourteen_blocks(self):
+        from fretwise.devices.headrush_core.chain import assign_listed_slots, ChainError
+        modules = ["Cab", "Amp", "Tri Fuzz", "Graphic EQ", "Amp 2"]
+        plan = build_plan(self.document(modules), self.catalog)
+        self.assertTrue(plan.is_applicable, plan.errors)
+        self.assertEqual([p.module for p in plan.placements], modules)
+        self.assertEqual(len(assign_listed_slots([(str(i), "Amp") for i in range(14)])), 14)
+        for count in (0, 15):
+            with self.assertRaises(ChainError):
+                assign_listed_slots([(str(i), "Amp") for i in range(count)])
+        duplicate = build_plan(self.document(["Amp", "Amp"]), self.catalog)
+        self.assertFalse(duplicate.is_applicable)
+        self.assertIn("MOVE", " ".join(duplicate.errors))
+
+    def test_nam_keeps_order_and_file_inventory_requirement_without_added_cab(self):
+        document = self.document(["Tri Fuzz", "Neural Amp Modeler", "Graphic EQ"])
+        document["blocks"][1]["files"] = {"LoadedClone": "Neural Amp Modeler/User/reference.nam"}
+        result = self.engine.dispatch({"action": "validate", "binding": document})
+        self.assertTrue(result["exportable"], result["errors"])
+        self.assertFalse(result["applicable"])
+        self.assertTrue(result["inventoryRequired"])
+        self.assertEqual([p["module"] for p in result["placements"]],
+                         ["Tri Fuzz", "Neural Amp Modeler", "Graphic EQ"])
+
+    def transport(self):
+        transport, chain, rigs, events = WorkerTests.transport_fixture(self)
+        plan = build_plan(self.document(), self.catalog)
+        transport.planned_modules = {p.slot: self.catalog.module_type_id(p.module) for p in plan.placements}
+        transport.planned_slots = set(transport.planned_modules)
+        transport.planned_routing = 0
+        chain["Routing"] = 2  # inherited parallel template must become serial
+        # Old reordered rig: both desired modules will be moved by the device.
+        chain["ModuleType6"] = self.catalog.module_type_id("Amp")
+        chain["ModuleType7"] = self.catalog.module_type_id("Cab")
+        rigs["product"] = self.catalog.product
+        properties = transport.properties
+        transport.properties = lambda path: (
+            {"ModuleTypes": list(self.catalog.module_types)} if path == "/Evil/API/Blocks" else
+            {"AppVersion": self.catalog.app_version} if path == "/Evil/Gui" else properties(path))
+        transport.meta = lambda _: {"properties": {"Routing": {"type": "integer", "minimum": 0.0,
+            "maximum": 9.0, "x-options": {"strings": ["S", "SPS-1", "SPS-2", "SPS-3", "PS-1",
+                "Vocal", "Dual", "Dual Vox-4", "Dual Vox-2", "DualGuit"]}}}}
+        def request(endpoint, method="GET", body=None, **kwargs):
+            events.append((endpoint, body))
+            if endpoint.endswith("/setModuleTypeInternal"):
+                slot, module = body["arguments"]
+                if module:
+                    for number in range(1, 15):
+                        if chain[f"ModuleType{number}"] == module:
+                            chain[f"ModuleType{number}"] = 0
+                chain[f"ModuleType{slot+1}"] = module
+                rigs["dirty"] = True
+            elif endpoint == "/object-properties" + worker.CHAIN:
+                chain.update(body)
+                rigs["dirty"] = True
+            elif endpoint.endswith("/saveRigAs"):
+                rigs.update(loadedID="new-id", loadedName=body["arguments"][0], dirty=False)
+            return {"methodReturnValue": None}
+        transport._request = request
+        return transport, chain, rigs, events, plan
+
+    def test_real_provisioning_recompiles_identical_plan_places_and_verifies_in_editor_order(self):
+        from fretwise.devices.headrush_core.pusher import plan_token
+        transport, chain, rigs, events, plan = self.transport()
+        with tempfile.TemporaryDirectory() as directory:
+            result = worker.provision_rig(self.document(), self.catalog, transport,
+                worker.AtomicBindingStore(Path(directory) / "bindings.json"), known=None,
+                confirm=True, confirm_token=plan_token(plan), write_enabled=True,
+                settle_s=0, load_wait_s=0)
+        self.assertTrue(result.report.ok, result.report.mismatches)
+        self.assertEqual(chain["Routing"], 0)
+        placed = [e[1]["arguments"] for e in events if e[0].endswith("/setModuleTypeInternal")
+                  and e[1]["arguments"][1] != 0]
+        self.assertEqual(placed, [[p.slot-1, self.catalog.module_type_id(p.module)] for p in plan.placements])
+        self.assertEqual([chain[f"ModuleType{i}"] for i in range(1, 5)], [x[1] for x in placed])
+        self.assertEqual(rigs["loadedName"], "#RS Test")
+        self.assertIn("Chain.Routing", result.report.verified)
+
+    def test_missing_or_changed_routing_contract_refuses_before_mutation(self):
+        from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
+        for defect in ({}, {"type": "number"}, {"type": "integer", "minimum": 0, "maximum": 9,
+                                                "readOnly": True, "x-options": {"strings": ["S"]}}):
+            transport, _, _, events, plan = self.transport()
+            transport.meta = lambda _, value=defect: {"properties": {"Routing": value}}
+            self.assertTrue(catalog_compatibility_errors(transport, self.catalog, plan))
+            self.assertEqual(events, [])
+
+    def test_failed_routing_readback_and_wrong_order_never_save(self):
+        from fretwise.devices.headrush_core.pusher import _verify_params
+        transport, chain, _, events, plan = self.transport()
+        transport._check_remaining_slots()
+        original = transport._request
+        def ignore_routing(endpoint, *args, **kwargs):
+            result = original(endpoint, *args, **kwargs)
+            if endpoint == "/object-properties" + worker.CHAIN:
+                chain["Routing"] = 2
+            return result
+        transport._request = ignore_routing
+        with patch.object(worker.time, "monotonic", side_effect=[0, 4]):
+            with self.assertRaisesRegex(worker.WorkerError, "Routage série"):
+                transport.set_properties(worker.CHAIN, {"Routing": 0})
+        _, mismatches = _verify_params(transport, plan, self.catalog)
+        self.assertTrue(mismatches)
+        self.assertFalse(any(e[0].endswith("/saveRigAs") for e in events))
+        for p in plan.placements:
+            chain[f"ModuleType{p.slot}"] = self.catalog.module_type_id(p.module)
+        with self.assertRaisesRegex(worker.WorkerError, "routage série"):
+            transport.invoke(worker.RIGS, "saveRigAs", ["#RS Test", -1])
+        chain["Routing"] = 0
+        chain["ModuleType1"], chain["ModuleType3"] = chain["ModuleType3"], chain["ModuleType1"]
+        with self.assertRaisesRegex(worker.WorkerError, "14 slots"):
+            transport.invoke(worker.RIGS, "saveRigAs", ["#RS Test", -1])
+        self.assertFalse(any(e[0].endswith("/saveRigAs") for e in events))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ import type { Rig, Equipment, Parameter, ToneResource, Setting } from '../src/do
 import type { DeviceExport } from './devices.js';
 import { headrushConnection, requestHeadrush } from './headrush-runtime.js';
 import { headrushRigName } from '../src/headrush-name.js';
+import { HEADRUSH_ORDER_ERROR, headrushOrderedPlacements } from '../src/headrush-preview.js';
 import { assertAdaptationVariant, assertResourceChain } from '../src/resource-policy.js';
 import { HEADRUSH_EFFECT_DESCRIPTIONS, HEADRUSH_FAMILY_DESCRIPTIONS, HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS,
   headrushModelDescriptions, headrushParameterIsVisible } from '../src/headrush-models.js';
@@ -210,7 +211,7 @@ export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [],
     return result;
   });
   assertHeadRushModelSelections({blocks:included});
-  const binding = { schemaVersion: 'fretwise.device.binding.v2',
+  const binding = { schemaVersion: 'rigstudio.headrush.binding.v1', chainOrder: 'as-listed',
     device: {deviceId: 'headrush-core', appVersion: catalog.appVersion},
     rig: {name: headrushRigName(exportName??rig.name,exportName===undefined?rig.adaptation?.variant:undefined)},
     song: {artist: 'RigStudio', title: rig.name},
@@ -226,10 +227,13 @@ export function headrushBinding(rig: Rig, resources: ToneResource[] = [], export
 }
 
 export async function exportHeadrushBinding(rig: Rig, resources: ToneResource[] = [], exportName?:string): Promise<DeviceExport> {
-  const {binding, warnings} = prepareHeadrushBinding(rig, resources,exportName);
+  const {binding, warnings, omittedBlocks} = prepareHeadrushBinding(rig, resources,exportName);
   // Validation is local to the bundled engine: neither network request nor instrument write.
   const validation = await requestHeadrush('validate', { binding });
   if (validation.applicable !== true && validation.exportable !== true) throw new Error(`Binding HeadRush non applicable : ${JSON.stringify(validation.errors ?? 'validation incomplète').slice(0, 1800)}`);
+  const omittedIds = new Set(omittedBlocks.map(block => block.id));
+  const modules = rig.blocks.filter(block => !omittedIds.has(block.id)).map(block => block.equipmentId.slice('headrush:'.length));
+  if (!headrushOrderedPlacements(validation, modules)) throw new Error(HEADRUSH_ORDER_ERROR);
   return { data: Buffer.from(JSON.stringify(binding, null, 2)),
     fileName: `${headrushRigName(exportName??rig.name,exportName===undefined?rig.adaptation?.variant:undefined).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 70) || 'rig'}-headrush.binding.json`,
     message: 'Binding HeadRush validé hors ligne par le moteur embarqué. ' +
@@ -280,6 +284,12 @@ export async function previewHeadrush(rig: Rig, resources: ToneResource[] = [],e
       typeof device.deviceName !== 'string' || !device.deviceName || typeof device.appVersion !== 'string' ||
       typeof device.loadedRig !== 'string') {
     throw new Error(`Aperçu HeadRush non applicable : ${JSON.stringify(preview.errors ?? 'identité, compatibilité ou état incomplet').slice(0, 1200)}`);
+  }
+  const omittedIds = new Set(omittedBlocks.map(block => block.id));
+  const modules = rig.blocks.filter(block => !omittedIds.has(block.id)).map(block => block.equipmentId.slice('headrush:'.length));
+  if (!headrushOrderedPlacements(preview, modules)) {
+    invalidateHeadrushPreviews();
+    throw new Error(HEADRUSH_ORDER_ERROR);
   }
   const previewId = randomUUID();
   pending.set(previewId, {fingerprint:fingerprint(rig,resources,exportName), workerPreviewId:response.previewId, expiresAt, connectionKey:config,

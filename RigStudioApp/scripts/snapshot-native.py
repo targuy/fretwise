@@ -14,6 +14,8 @@ from pathlib import Path
 APP = Path(__file__).resolve().parents[1]
 NATIVE = APP / "native"
 MANIFEST = NATIVE / "provenance.json"
+ORDER_SPEC = APP / "scripts" / "headrush-order-adaptations.json"
+ORDER_ADAPTATIONS = json.loads(ORDER_SPEC.read_text(encoding="utf-8"))["modules"]
 CORE = "binding_contract bindings catalog chain client compatibility params plan provision pusher scenes snapshot".split()
 MODULES = [f"fretwise/devices/headrush_core/{name}.py" for name in CORE] + [
     "fretwise/models.py", "fretwise/parser/base.py", "fretwise/gears/naming.py",
@@ -40,6 +42,26 @@ MODULE_ADAPTATIONS = {
 PREFIX_ADAPTATION = ("Accept #RS names alongside original #FW prefix in native plan/pusher guards. "
                     "Worker restricts new creation to #RS, legacy #FW to an existing local GUID binding, "
                     "and source selection to exact pinned SCRATCH/known GUID. No other source edits.")
+ORDER_ADAPTATION = ("RigStudio explicit ordered binding schema; preserve editor order in 14 serial "
+                   "slots with routing metadata preflight and readback; legacy FretWise placement "
+                   "retained. Reproducible exact-byte patch in scripts/headrush-order-adaptations.json.")
+
+
+def apply_order_adaptation(module: str, raw: bytes) -> bytes:
+    """Apply only a reviewed snapshot delta; changed source bytes require fresh review."""
+    patch = ORDER_ADAPTATIONS.get(module)
+    if patch is None:
+        return raw
+    if hashlib.sha256(raw).hexdigest() != patch["baselineSha256"]:
+        raise ValueError(f"Ordered-chain adaptation baseline changed: {module}")
+    for before, after in patch["replacements"]:
+        needle = before.encode("utf-8")
+        if raw.count(needle) != 1:
+            raise ValueError(f"Ordered-chain adaptation context changed: {module}")
+        raw = raw.replace(needle, after.encode("utf-8"))
+    if hashlib.sha256(raw).hexdigest() != patch["resultSha256"]:
+        raise ValueError(f"Ordered-chain adaptation result changed: {module}")
+    return raw
 
 
 def adapted_module(module: str, raw: bytes) -> bytes:
@@ -49,7 +71,7 @@ def adapted_module(module: str, raw: bytes) -> bytes:
         if raw.count(needle) != 1:
             raise ValueError(f"Native adaptation source changed: {module}: {before}")
         raw = raw.replace(needle, after.encode("utf-8"))
-    return raw
+    return apply_order_adaptation(module, raw)
 
 
 def adapt_existing_modules() -> None:
@@ -58,7 +80,7 @@ def adapt_existing_modules() -> None:
     changes = []
     for item in manifest["files"]:
         module = str(item["destination"]).removeprefix("vendor/")
-        if module not in MODULE_ADAPTATIONS or item.get("adaptation") == PREFIX_ADAPTATION:
+        if module not in MODULE_ADAPTATIONS or str(item.get("adaptation", "")).startswith(PREFIX_ADAPTATION):
             continue
         path = NATIVE / item["destination"]
         raw = path.read_bytes()
@@ -135,6 +157,8 @@ def verify() -> dict[str, object]:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     if manifest.get("schema") != "rigstudio.native-source.v1":
         raise ValueError("Unknown native source provenance")
+    if manifest.get("orderAdaptationSpecSha256") != digest(ORDER_SPEC):
+        raise ValueError("Ordered-chain adaptation specification changed")
     for item in manifest["files"]:
         path = (NATIVE / item["destination"]).resolve()
         if not path.is_relative_to(NATIVE) or digest(path) != item["sha256"]:
@@ -158,13 +182,16 @@ def snapshot(source: Path, catalog: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(origin, target)
         module = origin.relative_to(source).as_posix()
-        if module in MODULE_ADAPTATIONS:
+        if module in MODULE_ADAPTATIONS or module in ORDER_ADAPTATIONS:
             target.write_bytes(adapted_module(module, origin.read_bytes()))
         relative = origin.relative_to(repository).as_posix()
         status = subprocess.run(["git", "status", "--porcelain", "--", relative], cwd=repository, capture_output=True, text=True, check=True).stdout.strip()
         files.append({"source": relative, "destination": destination.as_posix(), "sha256": digest(target), "bytes": target.stat().st_size, "gitStatus": status})
-        if module in MODULE_ADAPTATIONS:
-            files[-1].update(sourceSha256=digest(origin), adaptation=PREFIX_ADAPTATION)
+        if module in MODULE_ADAPTATIONS or module in ORDER_ADAPTATIONS:
+            notes = [PREFIX_ADAPTATION] if module in MODULE_ADAPTATIONS else []
+            if module in ORDER_ADAPTATIONS:
+                notes.append(ORDER_ADAPTATION)
+            files[-1].update(sourceSha256=digest(origin), adaptation=" ".join(notes))
     files.append(project_catalog(catalog, repository))
     # Only the canonical JSON hash and its exact exception class are needed from
     # the dossier subsystem. Preserve their source text, excluding score imports.
@@ -205,6 +232,7 @@ def snapshot(source: Path, catalog: Path) -> None:
         target.write_text('"""Minimal RigStudio namespace for the verified standalone HeadRush snapshot."""\n', encoding="utf-8")
         files.append({"source": None, "destination": destination.as_posix(), "sha256": digest(target), "bytes": target.stat().st_size, "adaptation": "Namespace-only initializer; no eager score-parser imports."})
     manifest = {"schema": "rigstudio.native-source.v1", "capturedAt": datetime.now(UTC).isoformat(), "parentCommit": revision, "sourcePolicy": "Working-tree source snapshot with explicitly recorded projections/adaptations; original and destination SHA256 retained. No parent source needed at runtime or normal build.", "files": files}
+    manifest["orderAdaptationSpecSha256"] = digest(ORDER_SPEC)
     MANIFEST.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     verify()
     print(json.dumps({"snapshotFiles": len(files), "parentCommit": revision, "dirtyInputs": sum(bool(item.get("gitStatus")) for item in files)}))

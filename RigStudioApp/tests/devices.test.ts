@@ -10,6 +10,8 @@ import { configureHeadrushRuntime, type HeadRushAction } from '../electron/headr
 import { probeDevices } from '../electron/devices.js';
 import { validateRig } from '../electron/store.js';
 import type { Rig, ToneResource } from '../src/domain.js';
+import { headrushPreviewRows, headrushOrderedPlacements } from '../src/headrush-preview.js';
+import { HEADRUSH_PLACEMENT_POLICY } from '../src/headrush-models.js';
 
 function seal(data: Buffer): Buffer {
   const covered = Buffer.from(data.subarray(12, 1124)); covered.fill(0, 2, 4);
@@ -201,7 +203,7 @@ function headrushRig():Rig {
 }
 test('HeadRush binding uses native enums and display values with firmware pin',()=>{
   const binding=headrushBinding(headrushRig()) as {schemaVersion:string;device:{appVersion:string};blocks:{params:Record<string,unknown>}[]};
-  assert.equal(binding.schemaVersion,'fretwise.device.binding.v2');assert.equal(binding.device.appVersion,'5.2.0.2a405ee');
+  assert.equal(binding.schemaVersion,'rigstudio.headrush.binding.v1');assert.equal(binding.device.appVersion,'5.2.0.2a405ee');
   assert.equal(binding.blocks[0].params.GainA,62);assert.equal(binding.blocks[0].params.Type,'82 Lead 800 100W');
 });
 
@@ -267,10 +269,14 @@ function nativeRuntime() {
   const state={connection,device,calls,
     override:undefined as undefined|((action:HeadRushAction,payload:Record<string,unknown>)=>Promise<Record<string,unknown>>|Record<string,unknown>),
     response:(action:HeadRushAction,payload:Record<string,unknown>):Record<string,unknown>=>{
-      if(action==='validate')return {applicable:true,errors:[],warnings:[],steps:['Amp']};
+      if(action==='validate')return {applicable:true,errors:[],warnings:[],
+        placements:(payload.binding as {blocks:{module:string}[]}).blocks.map((block,index)=>({slot:index+1,module:block.module})),
+        steps:[{kind:'routing',path:'/Evil/Engine/Patch/Chain',method:null,payload:{Routing:0}}]};
       if(action==='status')return {...device,host:payload.host,writeEnabled:payload.allowWrite};
       if(action==='preview')return {previewId:'worker-preview-'+calls.length,expiresAt:new Date(Date.now()+300000).toISOString(),
-        preview:{mode:'create',applicable:true,host:payload.host,device:{...device},writeEnabled:payload.allowWrite}};
+        preview:{mode:'create',applicable:true,host:payload.host,device:{...device},writeEnabled:payload.allowWrite,
+          placements:(payload.binding as {blocks:{module:string}[]}).blocks.map((block,index)=>({slot:index+1,module:block.module})),
+          steps:[{kind:'routing',path:'/Evil/Engine/Patch/Chain',method:null,payload:{Routing:0}}]}};
       if(action==='apply')return {mode:'create',ok:true,saved:true,rigName:'#FW - TEST',verified:8,mismatches:[]};
       throw new Error('Unexpected request');
     },
@@ -289,13 +295,76 @@ test('HeadRush export validates locally without localhost HTTP or device writes'
     assert.match(exported.fileName!,/\.binding\.json$/);assert.match(exported.message,/hors ligne/);
     assert.deepEqual(fake.calls.map(call=>call.action),['validate']);
     assert.equal(fake.calls[0].payload.host,fake.connection.host);
-    fake.override=()=>({applicable:false,exportable:true,inventoryRequired:true,errors:['inventaire requis']});
+    fake.override=(action,payload)=>({...fake.response(action,payload),applicable:false,exportable:true,inventoryRequired:true,errors:['inventaire requis']});
     const deferred=await exportHeadrushBinding(headrushRig());
     assert.match(deferred.message,/Présence des NAM\/IR non vérifiée/);
     assert.deepEqual(fake.calls.map(call=>call.action),['validate','validate']);
     fake.override=()=>({applicable:false,errors:['placement impossible']});
     await assert.rejects(exportHeadrushBinding(headrushRig()),/placement impossible/);
   } finally {globalThis.fetch=previous;}
+});
+
+test('HeadRush binding and preview preserve fuzz and EQ before amp and cabinet, including edited order', async()=>{
+  const fake=nativeRuntime(),rig=headrushRig(),gear=headrushEquipment();
+  const modules=['headrush:Tri Fuzz',gear.find(item=>item.category==='HeadRush Eq')!.id,'headrush:Amp','headrush:Cab'];
+  rig.blocks=modules.map((equipmentId,index)=>{
+    const model=gear.find(item=>item.id===equipmentId)!;
+    return {id:`order-${index}`,equipmentId,name:model.name,enabled:index!==1,
+      settings:Object.fromEntries(model.parameters.filter(parameter=>parameter.required&&!parameter.visibleWhen).map(parameter=>[parameter.key,parameter.default]))};
+  });
+  for(const blocks of [rig.blocks,[rig.blocks[1],rig.blocks[0],rig.blocks[2],rig.blocks[3]],[...rig.blocks].reverse()]) {
+    rig.blocks=blocks;
+    const original=structuredClone(rig),binding=headrushBinding(rig) as {schemaVersion:string;chainOrder:string;blocks:{module:string}[]};
+    assert.equal(binding.schemaVersion,'rigstudio.headrush.binding.v1');assert.equal(binding.chainOrder,'as-listed');
+    assert.deepEqual(binding.blocks.map(block=>block.module),blocks.map(block=>block.equipmentId.slice(9)));
+    const preview=await previewHeadrush(rig),rows=headrushPreviewRows(preview.preview,rig);
+    assert.deepEqual(rows.map(row=>row.module),binding.blocks.map(block=>block.module));
+    assert.deepEqual(rows.map(row=>row.slot),[1,2,3,4]);
+    assert.deepEqual(rows.map(row=>row.block.id),blocks.map(block=>block.id));
+    assert.equal(rows.find(row=>row.block.id==='order-1')!.block.enabled,false);
+    assert.deepEqual(rig,original);
+  }
+  assert.equal(HEADRUSH_PLACEMENT_POLICY.chainOrder,'as-listed');
+  assert.equal(HEADRUSH_PLACEMENT_POLICY.routing,'serial');
+  assert.equal(fake.calls.every(call=>call.action==='preview'),true);
+});
+
+test('HeadRush refuses divergent or missing preview order/routing and clears every pending capability',async()=>{
+  for(const failure of ['missing','legacy-slot','wrong-module','extra','no-routing','parallel','wrong-path','duplicate-routing']) {
+    const fake=nativeRuntime(),rig=headrushRig(),previous=await previewHeadrush(rig);
+    fake.override=(action,payload)=>{
+      const result=fake.response(action,payload),preview=result.preview as Record<string,unknown>;
+      if(failure==='missing')delete preview.placements;
+      if(failure==='legacy-slot')preview.placements=[{slot:6,module:'Amp'}];
+      if(failure==='wrong-module')preview.placements=[{slot:1,module:'Cab'}];
+      if(failure==='extra')preview.placements=[{slot:1,module:'Amp'},{slot:2,module:'Cab'}];
+      if(failure==='no-routing')preview.steps=[];
+      if(failure==='parallel')preview.steps=[{kind:'routing',path:'/Evil/Engine/Patch/Chain',method:null,payload:{Routing:1}}];
+      if(failure==='wrong-path')preview.steps=[{kind:'routing',path:'/Other',method:null,payload:{Routing:0}}];
+      if(failure==='duplicate-routing')preview.steps=[...(preview.steps as unknown[]),...(preview.steps as unknown[])];
+      assert.equal(headrushOrderedPlacements(preview,['Amp']),null);
+      assert.deepEqual(headrushPreviewRows(preview,rig),[]);
+      return result;
+    };
+    await assert.rejects(previewHeadrush(rig),/Ordre ou routage HeadRush différent/);
+    await assert.rejects(applyHeadrush(rig,[],{previewId:previous.previewId,confirm:true}),/absent ou expiré/);
+    assert.deepEqual(fake.calls.map(call=>call.action),['preview','preview']);
+  }
+});
+
+test('HeadRush offline export rejects legacy category placement, unknown order and parallel routing',async()=>{
+  for(const failure of ['legacy','missing','parallel']) {
+    const fake=nativeRuntime();
+    fake.override=(action,payload)=>{
+      const result=fake.response(action,payload);
+      if(failure==='legacy')result.placements=[{slot:6,module:'Amp'}];
+      if(failure==='missing')delete result.placements;
+      if(failure==='parallel')result.steps=[{kind:'routing',path:'/Evil/Engine/Patch/Chain',method:null,payload:{Routing:1}}];
+      return result;
+    };
+    await assert.rejects(exportHeadrushBinding(headrushRig()),/Ordre ou routage HeadRush différent/);
+    assert.deepEqual(fake.calls.map(call=>call.action),['validate']);
+  }
 });
 
 test('HeadRush tuner omission stays visible in file, export message and preview before confirmation',async()=>{

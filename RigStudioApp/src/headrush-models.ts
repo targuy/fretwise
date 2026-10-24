@@ -12,9 +12,8 @@ export const HEADRUSH_UNAVAILABLE_MODELS: ReadonlyArray<{module:string;reason:st
 /** Placement policy is the bundled engine's qualified policy, not a hardware limitation. */
 export const HEADRUSH_PLACEMENT_POLICY = {
   maxBlocks:HEADRUSH_MAX_BLOCKS,
-  fixedCategories:['Utility', 'Filter', 'Compressor', 'Overdrive', 'Phaser', 'Amp/Clone', 'Cab'],
-  freeSlots:[8,9,10,11,12,13], finalCategory:'Reverb',
-  note:'Le moteur attribue un emplacement par famille fixe, six emplacements libres et une réverbe finale. Plusieurs blocs de la même famille fixe peuvent être refusés même sous la limite de 14 blocs.',
+  chainOrder:'as-listed', routing:'serial',
+  note:'Les blocs suivent exactement l’ordre de la chaîne affichée, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Choisir musicalement la position du fuzz, de l’égaliseur et des autres effets. Deux exemplaires exigent des identités natives distinctes, par exemple Tri Fuzz et Tri Fuzz 2.',
 } as const;
 
 export const HEADRUSH_FAMILY_DESCRIPTIONS: Record<string,string> = {

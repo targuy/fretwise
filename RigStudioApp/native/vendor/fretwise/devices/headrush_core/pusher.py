@@ -232,6 +232,13 @@ def _verify_params(transport: DeviceWriteTransport, plan: Plan, catalog: Catalog
     verified: list[str] = []
     mismatches: list[str] = []
     for step in plan.steps:
+        if step.kind == "routing":
+            actual = transport.properties(step.path).get("Routing")
+            if type(actual) is not int or actual != step.payload.get("Routing"):
+                mismatches.append(f"Chain.Routing : attendu 0 (série), relu {actual!r}")
+            else:
+                verified.append("Chain.Routing")
+            continue
         if step.kind != "put" or not step.path.startswith("/Evil/Engine/Patch/"):
             continue
         block_name = step.path.rsplit("/", 1)[-1]
