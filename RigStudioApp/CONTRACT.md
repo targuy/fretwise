@@ -21,6 +21,12 @@ HeadRush parameter keys may trigger one provider correction, with both attempts
 traced. No silent parameter aliases, dropped effects or hardware retries are allowed.
 
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
+0.4.5 adds separate cartoon-filtered copies of all bundled HeadRush illustrations
+for generic design only. Stable generic equipment IDs select illustrations; these
+visual references never establish model equivalence or affect tone/adaptation logic.
+Native HeadRush and GP-150 variants retain original artwork. Each self-contained
+SVG derivative embeds its unchanged source, with recorded source/output hashes and
+a reproducible local filter. No online image service is required at runtime.
 0.4.4 preserves the editor's HeadRush signal order exactly: included blocks occupy
 slots 1..N in a serial chain. The explicit `rigstudio.headrush.binding.v1` schema
 requires `chainOrder: as-listed`; older FretWise readers reject it instead of

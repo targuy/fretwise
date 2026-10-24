@@ -14,6 +14,7 @@ import { translateMessage } from '../src/i18n.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 import { adaptationDraft } from '../src/rig-workflow.js';
 import { headrushArtKey } from '../src/headrush-art.js';
+import { genericArtKey } from '../src/generic-art.js';
 
 interface Fixture { source: Rig; rigs: Rig[]; resources: ToneResource[]; origin: string }
 
@@ -48,7 +49,7 @@ async function loadFixture(): Promise<Fixture> {
   }
   const pack = await loadValetonReferences(resolve('resources/valeton-gp150/v1'));
   const source: Rig = { ...newRig(), name: 'Back in Black QA', kind: 'song', description: 'Fixture isolée de quatre adaptations ; pas de validation sonore.',
-    blocks: ['marshall-jcm800', 'marshall-1960a'].map(id => makeBlock(REFERENCE_CATALOG.find(model => model.id === id)!)) };
+    blocks: ['ehx-big-muff', 'boss-ge7', 'marshall-jcm800', 'marshall-1960a'].map(id => makeBlock(REFERENCE_CATALOG.find(model => model.id === id)!)) };
   const resource: ToneResource = { id: 'qa:workbench:jcm800', name: 'QA JCM800 + V30', kind: 'nam', role: 'amp_cab', aiEnabled: true,
     description: 'Capture synthétique déclarée pour le test UI uniquement.', url: '', metadata: { source: 'synthetic-ui-fixture' },
     retrievedAt: new Date().toISOString(), bindings: [{ target: 'headrush', fileName: 'Neural Amp Modeler/User/QA JCM800.nam', confirmed: true },
@@ -119,6 +120,16 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       }
       return images.map(image=>({key:image.dataset.headrushArt,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc}));
     };
+    const genericPictograms=async(container,expected)=>{
+      await wait(()=>{const images=Array.from(document.querySelectorAll(container+' img.generic-pictogram'));return images.length===expected.length&&images.every(image=>image.complete&&image.naturalWidth>0);},'loaded generic cartoons in '+container);
+      const images=Array.from(document.querySelectorAll(container+' img.generic-pictogram'));
+      for(let index=0;index<expected.length;index++){
+        if(images[index].dataset.genericArt!==expected[index].key||images[index].dataset.state!==expected[index].state)throw new Error('Incorrect generic pictogram identity/state in '+container+' at '+index);
+        if(!images[index].currentSrc.startsWith('file:')&&!images[index].currentSrc.startsWith('data:image/svg+xml'))throw new Error('Generic cartoon not served from bundled SVG assets');
+      }
+      if(document.querySelector(container+' img.headrush-pictogram,'+container+' img.valeton-pictogram'))throw new Error('Generic chain unexpectedly uses original device artwork');
+      return images.map(image=>({key:image.dataset.genericArt,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc.startsWith('data:')?'bundled-svg-data-url':image.currentSrc}));
+    };
     ${body}
   })()`);
   const screenshot = async (name: string) => writeFile(join(directory, name), (await window.webContents.capturePage()).toPNG(), { flag: 'wx' });
@@ -139,6 +150,16 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     `, fixture);
     await reload();
     const equipment = [...REFERENCE_CATALOG, ...localDeviceEquipment()];
+    const genericSpec = seeded.source.blocks.map(block => ({
+      key: genericArtKey(equipment.find(item => item.id === block.equipmentId)), state: block.enabled ? 'on' : 'off',
+    })).filter(item => !!item.key);
+    report.genericChain = await evaluate(`
+      await openRig(fixture.id);
+      const images=await genericPictograms('.signal-chain',fixture.images);
+      document.querySelector('.signal-chain').scrollIntoView({block:'center'});await frames();
+      return {images,conceptualChainPreserved:true};
+    `, { id: seeded.source.id, images: genericSpec });
+    await screenshot('generic-cartoon-chain.png');
     const expected = new Map(seeded.rigs.map(rig => [rig.id, structuredClone(rig)]));
     for (const rig of seeded.rigs) {
       const identity = rig.blocks.map(block => nativeBlockName(block, equipment.find(item => item.id === block.equipmentId)));
@@ -279,11 +300,20 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       assert.deepEqual(state.rigs.find(item => item.id === document.id), document, 'Saved document changed after renderer reload.');
     }
     report.reloadPreservedAllVariants = true;
+    report.genericCatalogue = await evaluate(`
+      await ready();document.querySelector('nav button[data-view=equipment]').click();await frames();
+      change(document.querySelector('.catalog-tools select'),'references');await frames();
+      const images=await genericPictograms('.gear-grid',fixture.images);
+      document.querySelector('.catalog-tools').scrollIntoView({block:'start'});await frames();
+      return {loadedCatalogueImages:images.length,images};
+    `, { images: REFERENCE_CATALOG.map(model => ({ key: genericArtKey(model), state: 'on' })).filter(item => !!item.key) });
+    await screenshot('generic-cartoon-catalogue.png');
     report.valetonPictograms = await evaluate(`
       await ready();document.querySelector('nav button[data-view=equipment]').click();await frames();
       change(document.querySelector('.catalog-tools select'),'native');await frames();
       await wait(()=>{const images=Array.from(document.querySelectorAll('.gear-grid img.valeton-pictogram'));return images.length>0&&images.every(image=>image.complete&&image.naturalWidth>0);},'catalogue pictograms loaded');
       const images=Array.from(document.querySelectorAll('.gear-grid img.valeton-pictogram'));
+      if(document.querySelector('.gear-grid img.generic-pictogram'))throw new Error('Generic cartoons replaced native Valeton originals');
       const modules=Array.from(new Set(images.map(image=>image.dataset.valetonModule))).sort();
       const expected=['PRE','WAH','DST','NAM','AMP','NR','CAB','EQ','MOD','DLY','RVB','VOL'].sort();
       if(JSON.stringify(modules)!==JSON.stringify(expected))throw new Error('Catalogue lacks one of twelve Valeton module pictograms');
@@ -296,6 +326,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       change(document.querySelector('.catalog-tools select'),'headrush');await frames();
       await wait(()=>{const images=Array.from(document.querySelectorAll('.gear-grid img.headrush-pictogram'));return images.length>0&&images.every(image=>image.complete&&image.naturalWidth>0);},'HeadRush catalogue artwork loaded');
       const images=Array.from(document.querySelectorAll('.gear-grid img.headrush-pictogram'));
+      if(document.querySelector('.gear-grid img.generic-pictogram'))throw new Error('Generic cartoons replaced native HeadRush originals');
       if(images.length!==fixture.count)throw new Error('HeadRush catalogue artwork coverage '+images.length+' / '+fixture.count);
       const keys=Array.from(new Set(images.map(image=>image.dataset.headrushArt)));
       if(!keys.includes('block:Tri Fuzz')||!keys.includes('block:Amp')||!keys.includes('block:Cab'))throw new Error('HeadRush catalogue lacks fuzz/amp/cab originals');
