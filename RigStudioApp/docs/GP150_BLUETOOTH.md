@@ -1,9 +1,9 @@
 # GP-150 Bluetooth : architecture et qualification
 
 Spécification produit : demande du 24 octobre 2026 et contrat
-[CONTRACT.md](../CONTRACT.md). Cette fonction ajoute la détection, la lecture et un
-test temporaire avec restauration. Elle ne constitue pas encore un transfert
-permanent de rigs ni un gestionnaire d'installation de fichiers NAM/IR.
+[CONTRACT.md](../CONTRACT.md). Cette fonction ajoute la détection, la lecture, un
+test temporaire avec restauration et l'enregistrement permanent explicitement
+confirmé d'une adaptation GP-150. Elle ne gère pas l'installation de fichiers NAM/IR.
 
 ## Chemin d'exécution
 
@@ -17,11 +17,17 @@ permanent de rigs ni un gestionnaire d'installation de fichiers NAM/IR.
 - `gp150.test` compile l'adaptation ouverte avec le compilateur PRST existant,
   puis teste sa copie temporaire `RSTEST` sur le slot choisi de 0 à 199. Il faut
   une confirmation explicite. La conception et le nom du rig local restent intacts.
+- `gp150.save` compile l'adaptation ouverte avec son nom d'export et l'enregistre
+  sur le slot choisi de 0 à 199, après confirmation explicite. Le preset reste
+  chargé sur le GP-150 après une réussite vérifiée. Le test temporaire reste une
+  action distincte ; il ne remplace pas cette commande.
 
 Le processus principal choisit le répertoire de preuve `valeton-bluetooth` sous le
 répertoire de données RigStudio. Aucun chemin fourni par le renderer n'est utilisé.
-La lecture ne remplace aucune déclaration NAM/IR personnelle ; le test ne sauvegarde
-pas de rig dans SQLite et ne modifie pas les sources PRST installées.
+La lecture ne remplace aucune déclaration NAM/IR personnelle. Les opérations
+Bluetooth ne sauvegardent pas de rig dans SQLite et ne modifient pas les sources
+PRST installées. Enregistrer dans la bibliothèque locale et enregistrer dans le
+GP-150 restent deux actions distinctes.
 
 ## Protocole et provenance
 
@@ -76,7 +82,8 @@ dans des fichiers nouveaux, vidés sur disque, puis relit ces états avant mutat
 Avant l'upload, un marqueur exclusif `pending-gp150.json` enregistre les chemins,
 slots et empreintes. Il est global au connecteur : le GP-150 observé change d'adresse
 Bluetooth après redémarrage. Un verrou limité au MAC pourrait donc être contourné
-accidentellement. Les anciens marqueurs `pending-*.json` bloquent aussi un nouveau test.
+accidentellement. Les anciens marqueurs `pending-*.json` bloquent aussi une nouvelle
+écriture, temporaire ou permanente.
 
 Le candidat est envoyé une seule fois, relu en mémoire, sélectionné et relu dans le
 buffer courant. Dans tous les cas après entrée en transaction, la restauration
@@ -102,6 +109,37 @@ Il n'existe pas de bouton pour effacer aveuglément le marqueur ou réessayer un
 contrôlée depuis la sauvegarde, puis une vérification séparée. Ne pas supprimer les
 preuves pour débloquer artificiellement le connecteur.
 
+## Enregistrement permanent
+
+L'action permanente utilise les mêmes conditions préalables : adaptation GP-150
+valide, nom et slot explicites, produit vérifié, preset courant sauvegardé, aucune
+transaction incertaine. Elle conserve une copie durable du slot qui sera remplacé
+et du preset initialement chargé, puis contrôle à nouveau leur état avant tout
+envoi. La confirmation porte sur le remplacement du slot affiché ; changer de
+slot ou de rig demande de confirmer la nouvelle opération.
+
+Une réussite exige les octets attendus dans la mémoire du slot et dans le buffer
+après sélection. Le nom, l'ordre des modules, leurs paramètres et les références
+NAM/IR sont donc vérifiés avec le PRST complet, pas seulement avec son titre.
+Le candidat est envoyé une seule fois et reste enregistré et sélectionné. La
+sauvegarde de l'ancien preset et le rapport sont conservés pour une récupération
+ultérieure ; le marqueur n'est retiré qu'après finalisation des preuves.
+
+Si l'envoi, la relecture ou la sélection échoue, l'opération tente une unique
+restauration de l'ancien contenu du slot et de la sélection initiale, avec
+relectures indépendantes. Elle ne répète jamais l'envoi du candidat à la suite
+d'une réponse perdue. Un résultat restauré est un échec d'enregistrement, même si
+la récupération a réussi ; l'interface ne doit pas annoncer le nouveau rig comme
+installé dans ce cas.
+
+L'échec de publication du rapport ou de suppression du marqueur reste distinct
+de l'état effectivement prouvé sur l'appareil. Même si les octets du nouveau rig
+ont été vérifiés, une finalisation incertaine conserve le verrou et les chemins
+de sauvegarde ; elle ne présente pas une réussite globale ni n'autorise une autre
+écriture. Le résultat indique si le candidat est conservé, si l'ancien preset est
+restauré, ou si une récupération reste nécessaire. Fermer normalement l'application
+est empêché pendant l'enregistrement et son éventuelle restauration.
+
 ## Qualification réelle du 24 octobre 2026
 
 Un test a traversé le bridge TypeScript et le worker compilé sur un GP-150 firmware
@@ -124,17 +162,23 @@ Le rapport indique une émission du candidat, une émission de restauration,
 restauration. Cette preuve démontre la conformité des données et la restauration
 sur cet appareil ; elle ne constitue pas une validation sonore à l'écoute.
 
+Cette qualification porte sur le test temporaire. Elle ne constitue pas une preuve
+d'exécution matérielle de la nouvelle commande `gp150.save`. Les simulations de son
+succès permanent et de ses échecs doivent rester identifiées comme tests hors
+matériel jusqu'à publication d'un rapport réel spécifique à cette commande.
+
 ## Limites et validation hors matériel
 
 - Une coupure d'alimentation, un arrêt forcé du processus ou une perte radio peuvent
   empêcher la restauration immédiate. La sauvegarde et le marqueur survivent.
 - Fermer les autres logiciels connectés et ne pas modifier physiquement le pédalier
-  pendant le test : aucune transaction logicielle ne verrouille ses commandes physiques.
+  pendant une opération : aucune transaction logicielle ne verrouille ses commandes physiques.
 - Qualification réelle limitée au GP-150 1.1.1 observé. GP-180, autres firmwares,
   macOS et Linux ne sont pas qualifiés par ce test Windows.
 - Aucun upload NAM/IR, effacement, firmware, réglage global ou réinitialisation.
-- Le rig temporaire ne reste pas installé après réussite. Le transfert permanent
-  demande un workflow distinct avec sa propre confirmation et sauvegarde.
+- Le rig temporaire `RSTEST` ne reste pas installé après réussite. L'enregistrement
+  permanent conserve le rig nommé uniquement après vérification ; sa confirmation
+  et son rapport restent distincts de ceux du test temporaire.
 
 Les suites natives couvrent corruption, désordre et doublons, délais, ancienne
 réponse et renvoi retardé, préflight, perte d'ACK, annulation, restauration échouée,

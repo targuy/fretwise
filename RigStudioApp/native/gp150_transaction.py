@@ -1,4 +1,4 @@
-"""Recoverable, single-attempt GP-150 preset experiments with durable evidence.
+"""Recoverable, single-attempt GP-150 preset tests and saves with durable evidence.
 
 The caller supplies an already connected, qualified session. This module never
 discovers devices, retries uploads, or uses renderer-controlled backup paths.
@@ -12,6 +12,7 @@ import json
 import os
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
@@ -28,6 +29,19 @@ class SavedState(TypedDict):
 
     slot: int
     preset: bytes
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    """Durable preflight context shared by temporary tests and permanent saves."""
+
+    slot: int
+    candidate: bytes
+    original: bytes
+    initial: SavedState
+    run: Path
+    marker: Path
+    intent: dict[str, object]
 
 
 def _sha(data: bytes) -> str:
@@ -70,7 +84,7 @@ def _json(value: dict[str, object]) -> bytes:
 
 def _state(value: dict[str, object]) -> SavedState:
     if value.get("modified") is not False:
-        raise ProtocolError("Save the current GP-150 rig before testing: modified state is not false")
+        raise ProtocolError("Save the current GP-150 rig before writing: modified state is not false")
     slot = _slot(value.get("slot"))
     edit, stored = value.get("preset"), value.get("storedPreset")
     if not isinstance(edit, bytes) or not isinstance(stored, bytes):
@@ -88,6 +102,16 @@ def _preset(data: bytes, slot: int) -> bytes:
     return result
 
 
+def validate_save_name(candidate: bytes, name: object) -> str:
+    """Require the explicit printable native name to match the complete PRST name."""
+    if (not isinstance(name, str) or not re.fullmatch(r"[\x20-\x7e]{1,8}", name)
+            or not name.strip() or name != name.strip()):
+        raise ProtocolError("Nom GP-150 : 1 à 8 caractères ASCII imprimables.")
+    if candidate[44:116].split(b"\0", 1)[0] != name.encode("ascii"):
+        raise ProtocolError("Le nom du preset compilé ne correspond pas au nom demandé.")
+    return name
+
+
 def _marker(directory: Path) -> Path:
     # Observed GP-150 BLE addresses change after reboot. Without a qualified
     # stable identity, an address-scoped lock could be bypassed by power cycling.
@@ -98,7 +122,7 @@ def _assert_no_pending(directory: Path) -> None:
     """Block global and legacy address-scoped markers without altering evidence."""
     existing = next(directory.glob("pending-*.json"), None)
     if existing is not None:
-        raise ProtocolError("Uncertain GP-150 test remains: restore its exact backup before another test. "
+        raise ProtocolError("Uncertain GP-150 transaction remains: verify its saved evidence before another write. "
                             + str(existing))
 
 
@@ -149,15 +173,9 @@ async def _restore(session: GP150Session, slot: int, original: bytes,
             "restored": device_restored and selection_restored, "restoreErrors": errors}
 
 
-async def test_rig(session: GP150Session, candidate: bytes, slot: int, address: str,
-                   evidence_dir: Path) -> dict[str, object]:
-    """Back up, upload once, read/select/verify, and always restore original bytes.
-
-    Preflight failures raise before any device mutation. After the durable marker
-    is created, every outcome is returned as a report; failure never authorizes a
-    retry. The global GP-150 marker remains until both memory and selection restore;
-    a changed Bluetooth address cannot bypass this guard.
-    """
+async def _prepare(session: GP150Session, candidate: bytes, slot: int, address: str,
+                   evidence_dir: Path, mode: str) -> _Prepared:
+    """Validate and back up exact states twice before an exclusive mutation marker."""
     try:
         slot, address = _slot(slot), _device(address)
         candidate = _preset(candidate, slot)
@@ -173,7 +191,7 @@ async def test_rig(session: GP150Session, candidate: bytes, slot: int, address: 
             raise ProtocolError("Target GP-150 preset changed while reading current state")
         if session.identity.get("productVerified") is not True:
             raise ProtocolError("GP-150 product identity not verified by native preset data")
-        run = evidence_dir / ("test-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        run = evidence_dir / (mode + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                               + "-" + str(uuid.uuid4()))
         run.mkdir()
         backup_path, current_path = run / "original-slot.prst", run / "initial-current.prst"
@@ -184,9 +202,9 @@ async def test_rig(session: GP150Session, candidate: bytes, slot: int, address: 
         # the pedal during the first observations. No silent overwrite.
         if (_state(await session.read_current_state()) != initial
                 or _preset(await session.read_preset(slot), slot) != original):
-            raise ProtocolError("GP-150 state changed during backup; no test was sent")
+            raise ProtocolError("GP-150 state changed during backup; no preset was sent")
         intent: dict[str, object] = {
-            "schema": "rigstudio.gp150.pending.v1", "address": address, "slot": slot,
+            "schema": "rigstudio.gp150.pending.v1", "mode": mode, "address": address, "slot": slot,
             "initialSlot": initial["slot"], "backupPath": str(backup_path),
             "initialPath": str(current_path), "candidatePath": str(run / "candidate.prst"),
             "backupSha256": _sha(original), "initialSha256": _sha(initial["preset"]),
@@ -199,27 +217,73 @@ async def test_rig(session: GP150Session, candidate: bytes, slot: int, address: 
         # The native boundary can distinguish an ordinary failed connection or
         # unsaved-preset refusal from a lost response after a memory mutation.
         raise GP150PreflightError(str(error)) from error
+    return _Prepared(slot, candidate, original, initial, run, marker, intent)
+
+
+async def _upload_and_verify(session: GP150Session, prepared: _Prepared) -> None:
+    """Upload exactly once, requiring exact stored and selected edit-buffer evidence."""
+    slot, candidate, run = prepared.slot, prepared.candidate, prepared.run
+    await session.write_preset(slot, candidate)
+    readback = _preset(await session.read_preset(slot), slot)
+    _durable(run / "candidate-readback.prst", readback)
+    if readback != candidate:
+        raise ProtocolError("GP-150 candidate stored readback mismatch")
+    selected = _preset(await session.select_preset(slot), slot)
+    current = _state(await session.read_current_state())
+    _durable(run / "candidate-selected.prst", current["preset"])
+    if selected != candidate or current != {"slot": slot, "preset": candidate}:
+        raise ProtocolError("GP-150 candidate selected edit-buffer mismatch")
+
+
+def _finalize(prepared: _Prepared, report: dict[str, object], safe: bool,
+              finalization_message: str) -> dict[str, object]:
+    """Publish evidence before retiring the guard; never hide already-created backups."""
+    try:
+        _durable(prepared.run / "report.json", _json(report))
+    except OSError as error:
+        report.pop("reportPath", None)
+        report.update({"ok": False, "recoveryRequired": True,
+                       "pendingPath": str(prepared.marker),
+                       "warnings": ["GP-150 report publication: " + _error(error)]})
+    else:
+        if safe:
+            try:
+                prepared.marker.unlink()
+            except OSError as error:
+                # The hardware evidence remains immutable; persistent recovery
+                # blocks another transaction even after restarting RigStudio.
+                report.update({"ok": False, "recoveryRequired": True,
+                               "pendingPath": str(prepared.marker),
+                               "warnings": ["GP-150 recovery marker cleanup: " + _error(error)]})
+        else:
+            report.update({"recoveryRequired": True, "pendingPath": str(prepared.marker)})
+    if report.get("recoveryRequired") and safe:
+        report["message"] = finalization_message
+    return report
+
+
+async def test_rig(session: GP150Session, candidate: bytes, slot: int, address: str,
+                   evidence_dir: Path) -> dict[str, object]:
+    """Back up, upload once, read/select/verify, and always restore original bytes.
+
+    Preflight failures raise before any device mutation. Every later outcome is
+    reported; no failure authorizes a retry. The global marker remains until both
+    memory and selection restore, even if the Bluetooth address changes.
+    """
+    prepared = await _prepare(session, candidate, slot, address, evidence_dir, "test")
     verified, test_error = False, None
     restoration: dict[str, object]
     try:
-        await session.write_preset(slot, candidate)
-        readback = _preset(await session.read_preset(slot), slot)
-        _durable(run / "candidate-readback.prst", readback)
-        if readback != candidate:
-            raise ProtocolError("GP-150 candidate stored readback mismatch")
-        selected = _preset(await session.select_preset(slot), slot)
-        current = _state(await session.read_current_state())
-        _durable(run / "candidate-selected.prst", current["preset"])
-        if selected != candidate or current != {"slot": slot, "preset": candidate}:
-            raise ProtocolError("GP-150 candidate selected edit-buffer mismatch")
+        await _upload_and_verify(session, prepared)
         verified = True
     except (Exception, asyncio.CancelledError) as error:
         test_error = _error(error)
     finally:
-        restoration = await _restore(session, slot, original, initial, run)
+        restoration = await _restore(session, prepared.slot, prepared.original,
+                                     prepared.initial, prepared.run)
     restored = restoration["restored"] is True
     report: dict[str, object] = {
-        **intent, **restoration, "schema": "rigstudio.gp150.test.v1",
+        **prepared.intent, **restoration, "schema": "rigstudio.gp150.test.v1",
         "ok": verified and restored, "verified": verified, "restored": restored,
         "error": test_error, "candidateUploads": 1, "restorationUploads": 1,
         "message": "Test GP-150 vérifié. Le preset original a été restauré et relu."
@@ -228,27 +292,47 @@ async def test_rig(session: GP150Session, candidate: bytes, slot: int, address: 
         if restored else
         "Restauration GP-150 non confirmée. Conservez la sauvegarde et vérifiez l’appareil avant toute nouvelle tentative.",
     }
+    return _finalize(prepared, report, restored,
+                     "Le preset original est restauré et relu. Le rapport n’a pas pu être "
+                     "finalisé ; un nouveau test reste bloqué.")
+
+
+async def save_rig(session: GP150Session, candidate: bytes, slot: int, address: str,
+                   evidence_dir: Path, name: str) -> dict[str, object]:
+    """Permanently save/select one rig; roll back once unless exact verification succeeds.
+
+    The previous target and selection are durably backed up. A successful save
+    deliberately retains the candidate. Only an unsuccessful upload/read/select
+    sequence invokes restoration, never a later report-publication failure.
+    """
     try:
-        _durable(run / "report.json", _json(report))
-    except OSError as error:
-        # Hardware restoration is already complete. A full disk must not hide
-        # the existing backup from the user or erase the persistent recovery gate.
-        report.pop("reportPath", None)
-        report.update({"ok": False, "recoveryRequired": True, "pendingPath": str(marker),
-                       "warnings": ["GP-150 report publication: " + _error(error)]})
-    else:
-        if restored:
-            try:
-                marker.unlink()
-            except OSError as error:
-                # Keep the successful hardware evidence immutable. The marker
-                # still blocks another transaction, even after application restart.
-                report.update({"ok": False, "recoveryRequired": True,
-                               "pendingPath": str(marker),
-                               "warnings": ["GP-150 recovery marker cleanup: " + _error(error)]})
-        else:
-            report.update({"recoveryRequired": True, "pendingPath": str(marker)})
-    if report.get("recoveryRequired") and restored:
-        report["message"] = ("Le preset original est restauré et relu. Le rapport n’a pas pu être "
-                             "finalisé ; un nouveau test reste bloqué.")
-    return report
+        name = validate_save_name(validate_prst(candidate), name)
+    except (Exception, asyncio.CancelledError) as error:
+        raise GP150PreflightError(str(error)) from error
+    prepared = await _prepare(session, candidate, slot, address, evidence_dir, "save")
+    saved, save_error = False, None
+    restoration: dict[str, object] = {"restored": False, "restoreErrors": []}
+    try:
+        await _upload_and_verify(session, prepared)
+        saved = True
+    except (Exception, asyncio.CancelledError) as error:
+        save_error = _error(error)
+    finally:
+        if not saved:
+            restoration = await _restore(session, prepared.slot, prepared.original,
+                                         prepared.initial, prepared.run)
+    restored = restoration["restored"] is True
+    report: dict[str, object] = {
+        **prepared.intent, **restoration, "schema": "rigstudio.gp150.save.v1",
+        "ok": saved, "saved": saved, "verified": saved, "restored": restored, "name": name,
+        "error": save_error, "candidateUploads": 1, "restorationUploads": 0 if saved else 1,
+        "message": "Rig GP-150 enregistré et relu. Le nouveau rig reste sélectionné sur le pédalier."
+        if saved else
+        "L’enregistrement GP-150 a échoué. Le preset original a été restauré et relu."
+        if restored else
+        "Enregistrement GP-150 non confirmé. Conservez la sauvegarde et vérifiez l’appareil avant toute nouvelle tentative.",
+    }
+    return _finalize(prepared, report, saved or restored,
+        "Le rig est enregistré et relu, mais le rapport n’a pas pu être finalisé. Un nouvel envoi reste bloqué."
+        if saved else
+        "Le preset original est restauré et relu, mais le rapport n’a pas pu être finalisé. Un nouvel envoi reste bloqué.")

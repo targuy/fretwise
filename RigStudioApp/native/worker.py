@@ -85,11 +85,12 @@ def gp150_runtime_selftest() -> dict[str, object]:
         backend = "bluezdbus"
     if crc8(b"123456789") != 0xA2 or decode_frame(encode_control(1, 3)).control != 1:
         raise WorkerError("GP-150 codec self-test failed")
-    if not callable(gp150_transaction.test_rig) or not gp150_ble.BluetoothTransport:
+    if (not callable(gp150_transaction.test_rig) or not callable(gp150_transaction.save_rig)
+            or not gp150_ble.BluetoothTransport):
         raise WorkerError("GP-150 runtime import incomplete")
     return {"ok": True, "backend": backend, "client": Client.__name__,
             "scanner": Scanner.__name__, "projections": projections,
-            "codec": True, "transaction": True, "hardwareRequests": False}
+            "codec": True, "transaction": True, "permanentSave": True, "hardwareRequests": False}
 
 
 def canonical(value: Any) -> bytes:

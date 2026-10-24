@@ -1,4 +1,4 @@
-param([switch]$FinalizationFailure)
+param([switch]$FinalizationFailure, [ValidateSet('', 'success', 'rollback', 'uncertain', 'finalization', 'rollback-finalization')][string]$SaveOutcome = '')
 $ErrorActionPreference = 'Stop'
 $appDirectory = Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $appDirectory
@@ -10,11 +10,13 @@ $previousData = $env:RIGSTUDIO_DATA_DIR
 $previousView = $env:RIGSTUDIO_SMOKE_VIEW
 $previousNode = $env:ELECTRON_RUN_AS_NODE
 $previousFinalization = $env:RIGSTUDIO_BLE_SMOKE_FINALIZATION
+$previousSaveOutcome = $env:RIGSTUDIO_BLE_SMOKE_SAVE_OUTCOME
 try {
   $env:RIGSTUDIO_DATA_DIR = $smokeDirectory
   $env:RIGSTUDIO_SMOKE_VIEW = 'valeton-bluetooth'
   $env:ELECTRON_RUN_AS_NODE = $null
   $env:RIGSTUDIO_BLE_SMOKE_FINALIZATION = if ($FinalizationFailure) { '1' } else { $null }
+  $env:RIGSTUDIO_BLE_SMOKE_SAVE_OUTCOME = if ($SaveOutcome) { $SaveOutcome } else { $null }
   $runtimeExecutable = Join-Path $appDirectory 'node_modules/electron/dist/electron.exe'
   $runtimeProcess = Start-Process -FilePath $runtimeExecutable -ArgumentList @('.', '--smoke') -WorkingDirectory $appDirectory -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $smokeDirectory 'stdout.log') -RedirectStandardError (Join-Path $smokeDirectory 'stderr.log')
   $null = $runtimeProcess.Handle
@@ -34,4 +36,5 @@ try {
   $env:RIGSTUDIO_SMOKE_VIEW = $previousView
   $env:ELECTRON_RUN_AS_NODE = $previousNode
   $env:RIGSTUDIO_BLE_SMOKE_FINALIZATION = $previousFinalization
+  $env:RIGSTUDIO_BLE_SMOKE_SAVE_OUTCOME = $previousSaveOutcome
 }

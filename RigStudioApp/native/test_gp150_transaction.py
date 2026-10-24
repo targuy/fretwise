@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from gp150_protocol import ProtocolError, _prst_crc, validate_prst
-from gp150_transaction import GP150PreflightError, test_rig
+from gp150_transaction import GP150PreflightError, save_rig, test_rig
 
 
 def preset(slot: int, name: bytes) -> bytes:
@@ -276,6 +276,233 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(json.loads(Path(report["reportPath"]).read_text())["restored"])
         self.assertIn("marker locked", str(report["warnings"]))
         self.assertEqual(len(self.session.uploads), 2)
+
+
+class SaveTransactionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="rigstudio-gp150-save-")
+        self.directory = Path(self.temporary.name)
+        self.session = FakeSession(self.directory)
+        self.candidate = preset(199, b"BIBNAM8")
+        self.address = "AA:BB:CC:DD:EE:FF"
+
+    async def asyncTearDown(self) -> None:
+        self.temporary.cleanup()
+
+    async def run_save(self) -> dict[str, object]:
+        return await save_rig(self.session, self.candidate, 199, self.address,
+                              self.directory, "BIBNAM8")
+
+    async def test_success_keeps_exact_named_candidate_selected_without_restoration_upload(self) -> None:
+        report = await self.run_save()
+        self.assertTrue(report["ok"])
+        self.assertTrue(report["saved"])
+        self.assertTrue(report["verified"])
+        self.assertFalse(report["restored"])
+        self.assertEqual(report["slot"], 199)
+        self.assertEqual(report["name"], "BIBNAM8")
+        self.assertEqual(report["mode"], "save")
+        self.assertEqual(report["candidateUploads"], 1)
+        self.assertEqual(report["restorationUploads"], 0)
+        self.assertEqual(self.session.uploads, [(199, self.candidate)])
+        self.assertEqual(self.session.selections, [199])
+        self.assertEqual(self.session.active, 199)
+        self.assertEqual(self.session.presets[199], self.candidate)
+        self.assertEqual(Path(report["backupPath"]).read_bytes(), preset(199, b"ORIGINAL"))
+        self.assertEqual(json.loads(Path(report["reportPath"]).read_text(encoding="utf-8")), report)
+        self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_to_current_slot_keeps_new_edit_buffer_and_old_exact_backup(self) -> None:
+        self.session.active = 199
+        report = await self.run_save()
+        self.assertTrue(report["saved"])
+        self.assertEqual(self.session.active, 199)
+        self.assertEqual(self.session.presets[199], self.candidate)
+        self.assertEqual(Path(report["initialPath"]).read_bytes(), preset(199, b"ORIGINAL"))
+        self.assertEqual(len(self.session.uploads), 1)
+
+    async def test_save_rejects_corruption_slot_and_name_mismatch_before_mutation(self) -> None:
+        corrupted = bytearray(self.candidate)
+        corrupted[44] ^= 1
+        cases = [(bytes(corrupted), 199, "BIBNAM8"), (self.candidate, 198, "BIBNAM8")]
+        cases += [(self.candidate, 199, name) for name in
+                  ("DIFFERENT", "OTHER", "", "  ", "BIBNAM8 ", " BIBNAM8", "ÉTOILE", None)]
+        for candidate, slot, name in cases:
+            with self.subTest(slot=slot, name=name):
+                with self.assertRaises(GP150PreflightError):
+                    await save_rig(self.session, candidate, slot, self.address, self.directory, name)
+        self.assertEqual(self.session.uploads, [])
+        self.assertEqual(self.session.selections, [])
+        self.assertEqual(self.session.reads, 0)
+
+    async def test_save_unsaved_unknown_changed_or_unqualified_state_has_zero_effects(self) -> None:
+        for case in ("dirty", "unknown", "changed", "stale", "product"):
+            with self.subTest(case=case):
+                self.session = FakeSession(self.directory)
+                if case == "dirty":
+                    self.session.modified = True
+                elif case == "unknown":
+                    self.session.modified = None
+                elif case == "changed":
+                    self.session.change_during_backup = True
+                elif case == "stale":
+                    self.session.stale_slot = True
+                else:
+                    self.session.identity["productVerified"] = False
+                with self.assertRaises(GP150PreflightError):
+                    await self.run_save()
+                self.assertEqual(self.session.uploads, [])
+                self.assertEqual(self.session.selections, [])
+                self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_lost_candidate_ack_rolls_back_once_without_replaying_candidate(self) -> None:
+        self.session.fail_candidate = True
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertFalse(report["verified"])
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(self.session.uploads,
+                         [(199, self.candidate), (199, preset(199, b"ORIGINAL"))])
+        self.assertEqual(self.session.active, 12)
+        self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_readback_mismatch_restores_before_reporting_unsaved(self) -> None:
+        self.session.mismatch_candidate = True
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(self.session.presets[199], preset(199, b"ORIGINAL"))
+        self.assertEqual(len(self.session.uploads), 2)
+
+    async def test_save_selected_reply_mismatch_rolls_back_even_when_stored_bytes_match(self) -> None:
+        select = self.session.select_preset
+
+        async def wrong_selected(slot: int) -> bytes:
+            result = await select(slot)
+            return preset(slot, b"WRONG") if slot == 199 else result
+
+        self.session.select_preset = wrong_selected
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(self.session.active, 12)
+        self.assertEqual(self.session.presets[199], preset(199, b"ORIGINAL"))
+
+    async def test_save_unsaved_selected_buffer_rolls_back(self) -> None:
+        current = self.session.read_current_state
+
+        async def modified_current() -> dict[str, object]:
+            result = await current()
+            if self.session.active == 199:
+                result["modified"] = True
+            return result
+
+        self.session.read_current_state = modified_current
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(self.session.active, 12)
+
+    async def test_save_cancellation_after_upload_rolls_back_and_retains_backup(self) -> None:
+        write = self.session.write_preset
+
+        async def cancel_after_upload(slot: int, data: bytes) -> bytes:
+            result = await write(slot, data)
+            if len(self.session.uploads) == 1:
+                raise asyncio.CancelledError("cancelled after mutation")
+            return result
+
+        self.session.write_preset = cancel_after_upload
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(len(self.session.uploads), 2)
+        self.assertTrue(Path(report["backupPath"]).exists())
+
+    async def test_save_failed_rollback_keeps_global_marker_and_blocks_both_modes(self) -> None:
+        self.session.fail_candidate = self.session.fail_restore = True
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertFalse(report["restored"])
+        self.assertFalse(report["deviceRestored"])
+        self.assertTrue(report["selectionRestored"])
+        self.assertTrue(report["recoveryRequired"])
+        self.assertTrue(Path(report["pendingPath"]).exists())
+        self.assertEqual(len(self.session.uploads), 2)
+        for mode in ("test", "save"):
+            other = FakeSession(self.directory)
+            with self.assertRaisesRegex(GP150PreflightError, "Uncertain"):
+                if mode == "save":
+                    await save_rig(other, self.candidate, 199, "00:11:22:33:44:55",
+                                   self.directory, "BIBNAM8")
+                else:
+                    await test_rig(other, self.candidate, 199, "00:11:22:33:44:55", self.directory)
+            self.assertEqual(other.uploads, [])
+
+    async def test_save_lost_restore_ack_uses_exact_readback_without_extra_upload(self) -> None:
+        self.session.fail_candidate = self.session.fail_restore_ack = True
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(len(self.session.uploads), 2)
+        self.assertTrue(report["restoreErrors"])
+
+    async def test_save_evidence_failure_before_confirmation_rolls_back(self) -> None:
+        from gp150_transaction import _durable
+
+        def publish(path: Path, data: bytes) -> None:
+            if path.name == "candidate-selected.prst":
+                raise OSError("selected evidence disk full")
+            _durable(path, data)
+
+        with patch("gp150_transaction._durable", side_effect=publish):
+            report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(len(self.session.uploads), 2)
+
+    async def test_save_report_failure_keeps_confirmed_candidate_and_recovery_marker(self) -> None:
+        from gp150_transaction import _durable
+
+        def publish(path: Path, data: bytes) -> None:
+            if path.name == "report.json":
+                raise OSError("report disk full")
+            _durable(path, data)
+
+        with patch("gp150_transaction._durable", side_effect=publish):
+            report = await self.run_save()
+        self.assertTrue(report["saved"])
+        self.assertTrue(report["verified"])
+        self.assertFalse(report["restored"])
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["recoveryRequired"])
+        self.assertNotIn("reportPath", report)
+        self.assertTrue(Path(report["backupPath"]).exists())
+        self.assertTrue(Path(report["pendingPath"]).exists())
+        self.assertEqual(self.session.presets[199], self.candidate)
+        self.assertEqual(self.session.active, 199)
+        self.assertEqual(len(self.session.uploads), 1)
+
+    async def test_save_marker_cleanup_failure_keeps_candidate_and_durable_report(self) -> None:
+        unlink = Path.unlink
+
+        def cleanup(path: Path, missing_ok: bool = False) -> None:
+            if path.name == "pending-gp150.json":
+                raise PermissionError("recovery marker locked")
+            unlink(path, missing_ok=missing_ok)
+
+        with patch("pathlib.Path.unlink", autospec=True, side_effect=cleanup):
+            report = await self.run_save()
+        self.assertTrue(report["saved"])
+        self.assertTrue(report["verified"])
+        self.assertFalse(report["restored"])
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["recoveryRequired"])
+        self.assertTrue(json.loads(Path(report["reportPath"]).read_text(encoding="utf-8"))["saved"])
+        self.assertTrue(Path(report["pendingPath"]).exists())
+        self.assertEqual(self.session.presets[199], self.candidate)
+        self.assertEqual(len(self.session.uploads), 1)
 
 
 if __name__ == "__main__":

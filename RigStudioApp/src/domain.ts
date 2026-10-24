@@ -109,6 +109,10 @@ export interface ValetonBleTestResult {
   deviceRestored?: boolean; selectionRestored?: boolean; recoveryRequired?: boolean;
   reportPath?: string; pendingPath?: string; message: string; warnings?: string[];
 }
+/** A saved candidate remains in device memory; restored refers only to rollback after failure. */
+export interface ValetonBleSaveResult extends ValetonBleTestResult {
+  saved: boolean; slot: number; name: string;
+}
 export const TARGET_LABELS: Record<Target, string> = {
   headrush: 'HeadRush', valeton: 'Valeton GP-150', tone3000: 'Plugin TONE3000',
 };

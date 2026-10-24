@@ -11,8 +11,8 @@ up the exact stored target slot and selected preset before any mutation, verify
 the compiled candidate by stored and selected readback, then restore both original
 slot bytes and selection. Unknown or unsaved state refuses mutation. A durable
 global GP-150 pending marker blocks later tests after uncertain restoration, even
-if the pedal randomizes its Bluetooth address after reboot. No permanent upload,
-NAM/IR deletion, firmware or factory-reset operation belongs to this scope.
+if the pedal randomizes its Bluetooth address after reboot. No NAM/IR deletion,
+firmware or factory-reset operation belongs to this scope.
 Bluetooth lives in the bundled native worker, uses locked Bleak, and does not
 depend on the legacy Studio or Valeton Suite. Real observed file inventories are
 separate from user-declared NAM/IR metadata; reading must not overwrite that data.
@@ -20,6 +20,17 @@ The UI must keep the user waiting throughout a device operation and prevent norm
 application shutdown during a write/restore transaction. Packaging, simulations,
 radio discovery, protocol replies, full preset readback and audio qualification
 remain distinct evidence levels; never describe a transport ACK as a saved rig.
+
+0.4.15, subsequent user request: add a separate "Enregistrer sur le GP-150" action.
+Its confirmation identifies the actual native name, target slot and replaced preset.
+Default name is the open rig's name, never RSTEST or a silently truncated value;
+the user may choose a native-compatible name (1–8 printable ASCII characters).
+Before writing, preserve the exact target and selected preset and reject unsaved or
+uncertain state. Success requires exact stored and selected readback; the named rig
+then remains saved and selected. Failure attempts one verified rollback of the old
+slot and initial selection. A lost result or incomplete receipt retains the shared
+persistent write gate and backup. UI distinguishes saved, rolled back and uncertain
+outcomes; neither the local rig nor source PRST is changed by a hardware save.
 
 0.4.13: user-requested library management provides searchable selection and confirmed
 batch removal of saved rigs and NAM/IR metadata. The main process validates the

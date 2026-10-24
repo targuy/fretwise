@@ -1,12 +1,12 @@
 /** Main-process GP-150 Bluetooth boundary. Discovery and reading never authorize a write. */
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { Rig, ToneResource, ValetonBleDevice, ValetonBleInventory, ValetonBleReadResult,
-  ValetonBleScanResult, ValetonBleSlot, ValetonBleTestResult } from '../src/domain.js';
+  ValetonBleScanResult, ValetonBleSlot, ValetonBleTestResult, ValetonBleSaveResult } from '../src/domain.js';
 import { decodeValetonPrst, exportDevice, validatePrst, type ValetonDonor } from './devices.js';
 import { withAutomaticValetonSource } from './valeton-library.js';
 import { inferDesignTarget } from '../src/rig-workflow.js';
 
-export type ValetonBleAction = 'gp150.scan' | 'gp150.inventory' | 'gp150.read' | 'gp150.test';
+export type ValetonBleAction = 'gp150.scan' | 'gp150.inventory' | 'gp150.read' | 'gp150.test' | 'gp150.save';
 interface Runtime {
   request: (action: ValetonBleAction, payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
   evidenceDirectory: string; template: Uint8Array;
@@ -69,6 +69,7 @@ export class ValetonBluetooth {
   }
   /** Closing the application must not terminate an upload or its restoration. */
   isTesting(): boolean { return this.testInFlight; }
+  isWriting(): boolean { return this.testInFlight; }
   private async exclusive<T>(task: () => Promise<T>): Promise<T> {
     if (this.busy) throw new Error('Une opération Bluetooth GP-150 est déjà en cours.');
     this.busy = true;
@@ -117,7 +118,7 @@ export class ValetonBluetooth {
   }
   testRig(selected: unknown, destination: unknown, rig: Rig, confirmed: unknown): Promise<ValetonBleTestResult> {
     if (confirmed !== true) throw new Error('Confirmez le test GP-150 avec sauvegarde, envoi, relecture et restauration.');
-    if (this.recoveryRequired) throw new Error('Un résultat Bluetooth GP-150 reste incertain. Vérifiez la sauvegarde et restaurez le preset original avant tout nouvel essai.');
+    if (this.recoveryRequired) throw new Error('Un résultat Bluetooth GP-150 reste incertain. Vérifiez le pédalier et les fichiers de récupération avant tout nouvel envoi.');
     const selectedAddress = address(selected), slot = presetSlot(destination);
     if (inferDesignTarget(rig) !== 'valeton') throw new Error('Choisissez une adaptation GP-150 avant le test Bluetooth.');
     return this.exclusive(async () => {
@@ -161,6 +162,66 @@ export class ValetonBluetooth {
         warnings: strings(result.warnings) };
       this.recoveryRequired = !report.restored || report.recoveryRequired === true;
       return report;
+      } finally { this.testInFlight = false; }
+    });
+  }
+  /** Save once with the displayed native name; the worker backs up and verifies before success. */
+  saveRig(selected: unknown, destination: unknown, rig: Rig, requestedName: unknown,
+          confirmed: unknown): Promise<ValetonBleSaveResult> {
+    if (confirmed !== true) throw new Error('Confirmez l’enregistrement sur le GP-150 avec sauvegarde et relecture.');
+    if (this.recoveryRequired) throw new Error('Un résultat Bluetooth GP-150 reste incertain. Vérifiez le pédalier et les fichiers de récupération avant tout nouvel envoi.');
+    const selectedAddress = address(selected), slot = presetSlot(destination);
+    if (typeof requestedName !== 'string' || !/^[\x20-\x7e]{1,8}$/.test(requestedName) ||
+        !requestedName.trim() || requestedName !== requestedName.trim()) {
+      throw new Error('Nom GP-150 : 1 à 8 caractères ASCII imprimables, sans espaces au début ou à la fin.');
+    }
+    const name = requestedName;
+    if (inferDesignTarget(rig) !== 'valeton') throw new Error('Choisissez une adaptation GP-150 avant l’enregistrement Bluetooth.');
+    return this.exclusive(async () => {
+      this.testInFlight = true;
+      try {
+        const source = withAutomaticValetonSource(rig, this.runtime.template);
+        const output = await exportDevice(source, 'valeton', { slot, name, format: 'native',
+          donors: this.runtime.donors(), resources: this.runtime.resources() });
+        const bytes = validatePrst(output.data);
+        if (bytes.readUInt16LE(4) !== slot || decodeValetonPrst(bytes).name !== name) {
+          throw new Error('Le preset compilé ne correspond pas au nom et au slot demandés.');
+        }
+        this.recoveryRequired = true;
+        const result = await this.runtime.request('gp150.save', { address: selectedAddress, slot, name,
+          prstBase64: bytes.toString('base64'), evidenceDir: this.runtime.evidenceDirectory, confirmed: true });
+        if (result.preflightFailed === true && result.writeStarted === false &&
+            result.saved === undefined && result.verified === undefined && result.restored === undefined &&
+            result.backupPath === undefined && typeof result.message === 'string') {
+          const message = label(result.message, 2000);
+          this.recoveryRequired = false;
+          throw new Error(message);
+        }
+        if (typeof result.ok !== 'boolean' || typeof result.saved !== 'boolean' ||
+            typeof result.verified !== 'boolean' || typeof result.restored !== 'boolean' ||
+            result.slot !== slot || result.name !== name ||
+            result.ok !== (result.saved && result.verified && !result.restored && result.recoveryRequired !== true) ||
+            (result.saved && (!result.verified || result.restored))) {
+          throw new Error('Résultat de l’enregistrement Bluetooth incomplet. Vérifiez le GP-150 avant toute nouvelle tentative.');
+        }
+        for (const key of ['deviceRestored', 'selectionRestored', 'recoveryRequired']) {
+          if (result[key] !== undefined && typeof result[key] !== 'boolean') throw new Error('État de restauration Bluetooth GP-150 invalide.');
+        }
+        if (result.restored && (result.deviceRestored === false || result.selectionRestored === false)) {
+          throw new Error('Restauration Bluetooth GP-150 incohérente.');
+        }
+        const report: ValetonBleSaveResult = {
+          ok: result.ok, saved: result.saved, verified: result.verified, restored: result.restored, slot, name,
+          backupPath: this.evidencePath(result.backupPath),
+          ...(typeof result.deviceRestored === 'boolean' ? { deviceRestored: result.deviceRestored } : {}),
+          ...(typeof result.selectionRestored === 'boolean' ? { selectionRestored: result.selectionRestored } : {}),
+          ...(typeof result.recoveryRequired === 'boolean' ? { recoveryRequired: result.recoveryRequired } : {}),
+          ...(result.reportPath === undefined ? {} : { reportPath: this.evidencePath(result.reportPath) }),
+          ...(result.pendingPath === undefined ? {} : { pendingPath: this.evidencePath(result.pendingPath) }),
+          message: label(result.message, 2000), warnings: strings(result.warnings),
+        };
+        this.recoveryRequired = report.recoveryRequired === true || (!report.saved && !report.restored);
+        return report;
       } finally { this.testInFlight = false; }
     });
   }

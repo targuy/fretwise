@@ -59,6 +59,7 @@ def main() -> None:
     if (len(responses) != 3 or responses[0].get("result", {}).get("ok") is not True
             or responses[0].get("result", {}).get("gp150Runtime", {}).get("ok") is not True
             or responses[0].get("result", {}).get("gp150Runtime", {}).get("hardwareRequests") is not False
+            or responses[0].get("result", {}).get("gp150Runtime", {}).get("permanentSave") is not True
             or responses[1].get("result", {}).get("applicable") is not True
             or responses[2].get("result", {}).get("exportable") is not True
             or responses[2].get("result", {}).get("inventoryRequired") is not True

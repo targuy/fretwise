@@ -6,6 +6,14 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.15 : **Enregistrer sur le GP-150** conserve le rig et son nom sur le
+slot choisi. Une confirmation indique le preset remplacé, puis RigStudio sauvegarde
+l'original, envoie le rig et vérifie sa relecture. Le nouveau rig reste enregistré
+et sélectionné après succès. En cas d'échec, restauration de l'original ; un résultat
+incertain bloque les nouvelles écritures et conserve la sauvegarde. Le nom du rig
+est repris par défaut, avec un champ de nom court si nécessaire (1–8 caractères ASCII).
+Le test temporaire avec restauration reste disponible séparément.
+
 Version 0.4.14 : connexion Bluetooth GP-150 dans **Mes appareils**. Détection,
 lecture des 200 noms de presets, inventaire NAM/IR/SnapTone et ouverture d'un preset
 dans l'éditeur. Le test d'une adaptation sauvegarde le slot choisi, envoie le rig,
@@ -93,7 +101,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.14/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.15/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -375,7 +383,7 @@ est produit depuis cette copie, sans remplacer la conception d'origine.
 | Cible | Conception et édition | Sortie disponible |
 | --- | --- | --- |
 | Références musicales | 28 équipements physiques/virtuels et leurs réglages | SQLite, JSON, PDF |
-| Valeton GP-150 | 347 définitions natives ; 137 modèles utilisables dans les références livrées | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 ; Bluetooth : lecture et test avec restauration |
+| Valeton GP-150 | 347 définitions natives ; 137 modèles utilisables dans les références livrées | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 ; Bluetooth : lecture, enregistrement vérifié et test temporaire |
 | HeadRush Core | 275 définitions natives observées, génération ciblée | Binding v2, aperçu puis application confirmée directement au Core |
 | Plugin TONE3000 | Réglages et bypass de la chaîne d'un preset source, édition ou IA | Nouveau `.t3kpreset` avec NAM/IR embarqués conservés |
 

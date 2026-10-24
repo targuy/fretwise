@@ -15,7 +15,7 @@ from bleak.backends.scanner import AdvertisementData
 
 from gp150_protocol import (GP150Session, ProtocolError, preset_name, preset_slot,
                             ble_to_sysex, sysex_to_ble, validate_prst)
-from gp150_transaction import GP150PreflightError, test_rig
+from gp150_transaction import GP150PreflightError, save_rig, test_rig, validate_save_name
 
 DATA_CHARACTERISTIC = "0000af40-0000-1000-8000-00805f9b34fb"
 MIDI_CHARACTERISTIC = "7772e5db-3868-4112-a1a9-f2669d106bf3"
@@ -142,7 +142,7 @@ async def run(request: dict[str, object]) -> dict[str, object]:
     except GP150PreflightError as error:
         return {"preflightFailed": True, "writeStarted": False, "message": str(error)}
     except Exception as error:
-        if request.get("action") == "gp150.test" and not transaction_entered[0]:
+        if request.get("action") in ("gp150.test", "gp150.save") and not transaction_entered[0]:
             return {"preflightFailed": True, "writeStarted": False, "message": str(error)}
         raise
 
@@ -152,20 +152,21 @@ async def _run(request: dict[str, object], transaction_entered: list[bool]) -> d
     action = request.get("action")
     if action == "gp150.scan":
         return await scan()
-    if action not in ("gp150.inventory", "gp150.read", "gp150.test"):
+    if action not in ("gp150.inventory", "gp150.read", "gp150.test", "gp150.save"):
         raise ValueError("Opération Bluetooth GP-150 non disponible")
     address = request.get("address")
     if not isinstance(address, str) or not re.fullmatch(
             r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", address):
         raise ValueError("Adresse Bluetooth GP-150 requise")
     slot = request.get("slot")
-    if action in ("gp150.read", "gp150.test") and (type(slot) is not int or slot not in range(200)):
+    if action in ("gp150.read", "gp150.test", "gp150.save") and (type(slot) is not int or slot not in range(200)):
         raise ValueError("Slot GP-150 attendu entre 0 et 199")
     evidence_dir = request.get("evidenceDir")
     candidate: bytes | None = None
-    if action == "gp150.test":
+    if action in ("gp150.test", "gp150.save"):
         if request.get("confirmed") is not True:
-            raise ValueError("Confirmation du test GP-150 requise")
+            raise ValueError("Confirmation de l’enregistrement GP-150 requise"
+                             if action == "gp150.save" else "Confirmation du test GP-150 requise")
         if not isinstance(evidence_dir, str) or not Path(evidence_dir).is_absolute():
             raise ValueError("Dossier de sauvegarde Bluetooth absolu requis")
         encoded = request.get("prstBase64")
@@ -174,6 +175,8 @@ async def _run(request: dict[str, object], transaction_entered: list[bool]) -> d
         candidate = validate_prst(base64.b64decode(encoded, validate=True))
         if preset_slot(candidate) != slot:
             raise ValueError("Le preset compilé ne correspond pas au slot demandé")
+        if action == "gp150.save":
+            validate_save_name(candidate, request.get("name"))
     observed_at = datetime.now(timezone.utc).isoformat()
     evidence = (Path(str(evidence_dir)) / "wire" /
                 (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + ".jsonl")) if evidence_dir else None
@@ -190,9 +193,13 @@ async def _run(request: dict[str, object], transaction_entered: list[bool]) -> d
             return {"slot": preset_slot(prst), "name": preset_name(prst),
                     "prstBase64": base64.b64encode(prst).decode("ascii"),
                     "device": {**device, **session.identity}}
-        if action == "gp150.test" and candidate is not None:
+        if action in ("gp150.test", "gp150.save") and candidate is not None:
             transaction_entered[0] = True
-            result = await test_rig(session, candidate, slot, address, Path(str(evidence_dir)))
+            if action == "gp150.save":
+                result = await save_rig(session, candidate, slot, address, Path(str(evidence_dir)),
+                                        str(request["name"]))
+            else:
+                result = await test_rig(session, candidate, slot, address, Path(str(evidence_dir)))
             if transport.wire_log_error:
                 result["warnings"] = [*result.get("warnings", []), transport.wire_log_error]
             return result

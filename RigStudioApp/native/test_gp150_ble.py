@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,33 @@ from unittest.mock import AsyncMock, patch
 
 from gp150_ble import BluetoothTransport, DATA_CHARACTERISTIC, run
 from gp150_protocol import ProtocolError, encode_control, sysex_to_ble
+from test_gp150_transaction import preset
+
+
+class _ConnectedTransport:
+    """Radio-free context used only to inspect dispatch and error boundaries."""
+
+    name = "GP-150"
+    wire_log_error = "wire log unavailable"
+    send = AsyncMock()
+    recv = AsyncMock()
+
+    def __init__(self, *_args: object) -> None:
+        pass
+
+    async def __aenter__(self) -> _ConnectedTransport:
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        pass
+
+
+class _QualifiedSession:
+    def __init__(self, *_args: object) -> None:
+        pass
+
+    async def connect(self) -> dict[str, object]:
+        return {"product": "GP-150", "productVerified": True}
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
@@ -64,6 +92,68 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(result["preflightFailed"])
                 self.assertFalse(result["writeStarted"])
             connect.assert_not_awaited()
+
+    async def test_invalid_save_names_confirmation_slot_or_crc_never_open_radio(self) -> None:
+        candidate = preset(199, b"BIBNAM8")
+        with tempfile.TemporaryDirectory() as directory:
+            request = {"action": "gp150.save", "address": "D0:38:18:E8:68:1C", "slot": 199,
+                       "name": "BIBNAM8", "confirmed": True, "evidenceDir": directory,
+                       "prstBase64": base64.b64encode(candidate).decode("ascii")}
+            corrupted = bytearray(candidate)
+            corrupted[45] ^= 1
+            cases = [{"confirmed": False}, {"slot": 200}, {"slot": 198}, {"name": None},
+                     {"name": "OTHER"}, {"name": " BIBNAM8"}, {"name": "BIBNAM8 "},
+                     {"name": "LONGERTHAN8"}, {"name": "ÉTOILE"},
+                     {"prstBase64": base64.b64encode(corrupted).decode("ascii")}]
+            with patch("gp150_ble.BleakScanner.find_device_by_filter", new_callable=AsyncMock) as connect:
+                for change in cases:
+                    result = await run({**request, **change})
+                    self.assertTrue(result["preflightFailed"])
+                    self.assertFalse(result["writeStarted"])
+                connect.assert_not_awaited()
+
+    async def test_save_routes_only_to_permanent_transaction_and_preserves_receipt_warnings(self) -> None:
+        candidate = preset(199, b"BIBNAM8")
+        with tempfile.TemporaryDirectory() as directory:
+            request = {"action": "gp150.save", "address": "D0:38:18:E8:68:1C", "slot": 199,
+                       "name": "BIBNAM8", "confirmed": True, "evidenceDir": directory,
+                       "prstBase64": base64.b64encode(candidate).decode("ascii")}
+            result = {"ok": False, "saved": True, "verified": True, "restored": False,
+                      "recoveryRequired": True, "warnings": ["report incomplete"]}
+            with (patch("gp150_ble.BluetoothTransport", _ConnectedTransport),
+                  patch("gp150_ble.GP150Session", _QualifiedSession),
+                  patch("gp150_ble.save_rig", new_callable=AsyncMock, return_value=result) as save,
+                  patch("gp150_ble.test_rig", new_callable=AsyncMock) as temporary):
+                returned = await run(request)
+            save.assert_awaited_once()
+            arguments = save.await_args.args
+            self.assertEqual(arguments[1:], (candidate, 199, request["address"],
+                                            Path(directory), "BIBNAM8"))
+            temporary.assert_not_awaited()
+            self.assertEqual(returned["warnings"], ["report incomplete", "wire log unavailable"])
+            self.assertTrue(returned["saved"])
+
+    async def test_save_connection_failure_is_no_write_but_lost_transaction_result_is_uncertain(self) -> None:
+        candidate = preset(199, b"BIBNAM8")
+        with tempfile.TemporaryDirectory() as directory:
+            request = {"action": "gp150.save", "address": "D0:38:18:E8:68:1C", "slot": 199,
+                       "name": "BIBNAM8", "confirmed": True, "evidenceDir": directory,
+                       "prstBase64": base64.b64encode(candidate).decode("ascii")}
+            with (patch("gp150_ble.BluetoothTransport", _ConnectedTransport),
+                  patch("gp150_ble.GP150Session", _QualifiedSession),
+                  patch.object(_QualifiedSession, "connect", new_callable=AsyncMock,
+                               side_effect=ProtocolError("not connected")),
+                  patch("gp150_ble.save_rig", new_callable=AsyncMock) as save):
+                refused = await run(request)
+                self.assertTrue(refused["preflightFailed"])
+                self.assertFalse(refused["writeStarted"])
+                save.assert_not_awaited()
+            with (patch("gp150_ble.BluetoothTransport", _ConnectedTransport),
+                  patch("gp150_ble.GP150Session", _QualifiedSession),
+                  patch("gp150_ble.save_rig", new_callable=AsyncMock,
+                        side_effect=ProtocolError("lost result after write"))):
+                with self.assertRaisesRegex(ProtocolError, "lost result after write"):
+                    await run(request)
 
 
 if __name__ == "__main__":

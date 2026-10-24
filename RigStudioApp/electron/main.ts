@@ -82,13 +82,13 @@ const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,7
 const t=(source:string)=>translate(appSettings?.get().language??'fr',source);
 let bluetoothCloseNotice = false;
 function preventBluetoothTestShutdown(event: { preventDefault(): void }): void {
-  if (!valetonBluetooth?.isTesting()) return;
+  if (!valetonBluetooth?.isWriting()) return;
   event.preventDefault();
   window?.show();
   if (bluetoothCloseNotice) return;
   bluetoothCloseNotice = true;
-  void dialog.showMessageBox(window, { type:'warning', title:t('Test Bluetooth GP-150 en cours'),
-    message:t('Attendez la fin du test et de la restauration avant de quitter RigStudio.'),
+  void dialog.showMessageBox(window, { type:'warning', title:t('Communication Bluetooth GP-150 en cours'),
+    message:t('Attendez la fin de l’enregistrement ou de la restauration avant de quitter RigStudio.'),
     buttons:[t('Rester dans RigStudio')],noLink:true }).finally(()=>{bluetoothCloseNotice=false;});
 }
 
@@ -273,6 +273,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     case 'valetonBleInventory': return valetonBluetooth.inventory(input.address);
     case 'valetonBleReadPreset': return valetonBluetooth.readPreset(input.address,input.slot);
     case 'valetonBleTestRig': return valetonBluetooth.testRig(input.address,input.slot,rig(),input.confirmed);
+    case 'valetonBleSaveRig': return valetonBluetooth.saveRig(input.address,input.slot,rig(),input.name,input.confirmed);
     case 'previewHeadrush': return previewHeadrush(rig(),store.listResources(),typeof input.name==='string'?input.name:undefined);
     case 'exportHistory': return exportHistory.list(String(input.rigId));
     case 'resolveValetonSettings': {

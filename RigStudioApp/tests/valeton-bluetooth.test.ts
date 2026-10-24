@@ -183,3 +183,103 @@ test('GP150 incomplete report finalization preserves backup paths and blocks ano
   assert.throws(() => ble.testRig(address, 199, rig, true), /incertain/);
   assert.equal(writes, 1);
 });
+
+const saveReport = (extra: Record<string, unknown> = {}) => ({ ...report(true, false),
+  ok: true, saved: true, slot: 102, name: 'WATCHRY', message: 'Saved and verified.', ...extra });
+
+test('GP150 permanent save sends exact visible name and edited settings without mutating local rig', async () => {
+  const rig = decodeValetonPrst(fixture()); rig.name = 'WATCHRY';
+  rig.blocks.find(block => block.equipmentId.startsWith('valeton:2:'))!.settings['0'] = 23;
+  const original = structuredClone(rig), calls: string[] = [];
+  let ble!: ValetonBluetooth;
+  ble = service(async (action, payload) => {
+    assert.equal(ble.isWriting(), true);
+    calls.push(action); assert.equal(action, 'gp150.save');
+    assert.equal(payload.name, 'WATCHRY'); assert.equal(payload.confirmed, true);
+    assert.equal(payload.evidenceDir, directory);
+    const bytes = validatePrst(Buffer.from(String(payload.prstBase64), 'base64'));
+    assert.equal(bytes.readUInt16LE(4), 102); assert.equal(decodeValetonPrst(bytes).name, 'WATCHRY');
+    assert.equal(bytes.readFloatLE(132 + 68 * 2 + 8), 23);
+    assert.equal(bytes[1118], 47, 'Opaque source byte preserved.');
+    return saveReport();
+  });
+  const result = await ble.saveRig(address, 102, rig, rig.name, true);
+  assert.equal(result.saved, true); assert.equal(result.restored, false);
+  assert.equal(result.ok, true); assert.equal(ble.isWriting(), false);
+  assert.deepEqual(rig, original); assert.deepEqual(calls, ['gp150.save']);
+  await ble.saveRig(address, 102, rig, rig.name, true);
+  assert.equal(calls.length, 2, 'Completed receipt releases write gate.');
+});
+
+test('GP150 permanent save refuses ambiguous names, slots and missing confirmation before native request', () => {
+  const ble = service(async () => { throw new Error('Must not reach device'); }), rig = decodeValetonPrst(fixture());
+  assert.throws(() => ble.saveRig(address, 102, rig, 'WATCHRY', false), /Confirmez/);
+  assert.throws(() => ble.saveRig(address, 102, newRig(), 'WATCHRY', true), /adaptation/);
+  for (const name of ['', '         ', '123456789', 'Écho', ' WATCH', 'WATCH ', 'A\nB', 1, undefined]) {
+    assert.throws(() => ble.saveRig(address, 102, rig, name, true), /Nom GP-150/);
+  }
+  for (const slot of [-1, 200, 0.5, '102']) assert.throws(() => ble.saveRig(address, slot, rig, 'WATCHRY', true), /slot GP-150/);
+});
+
+test('GP150 save failure with verified rollback permits retry, unsafe outcomes block both write modes', async () => {
+  const rig = decodeValetonPrst(fixture());
+  for (const failure of ['lost', 'rollback', 'malformed', 'slot', 'name', 'path', 'unrestored']) {
+    let calls = 0;
+    const ble = service(async () => {
+      calls++;
+      if (failure === 'lost') throw new Error('Connection lost');
+      if (failure === 'rollback') return saveReport({ ok: false, saved: false, verified: false, restored: true });
+      if (failure === 'malformed') return saveReport({ verified: false });
+      if (failure === 'slot') return saveReport({ slot: 101 });
+      if (failure === 'name') return saveReport({ name: 'RSTEST' });
+      if (failure === 'path') return saveReport({ backupPath: resolve(directory, '../../foreign.prst') });
+      return saveReport({ ok: false, saved: false, verified: false });
+    });
+    const run = () => ble.saveRig(address, 102, rig, 'WATCHRY', true);
+    if (failure === 'rollback' || failure === 'unrestored') assert.equal((await run()).saved, false);
+    else await assert.rejects(run());
+    if (failure === 'rollback') { await run(); assert.equal(calls, 2); }
+    else {
+      assert.throws(run, /incertain/);
+      assert.throws(() => ble.testRig(address, 102, rig, true), /incertain/);
+      assert.equal(calls, 1);
+      assert.equal(ble.isWriting(), false);
+    }
+  }
+});
+
+test('GP150 save receipt failure truthfully retains saved status and blocks later writes', async () => {
+  const ble = service(async () => saveReport({ ok: false, recoveryRequired: true,
+    pendingPath: join(directory, 'pending-gp150.json'), warnings: ['Disk full'] }));
+  const rig = decodeValetonPrst(fixture());
+  const saved = await ble.saveRig(address, 102, rig, 'WATCHRY', true);
+  assert.equal(saved.saved, true); assert.equal(saved.verified, true); assert.equal(saved.restored, false);
+  assert.equal(saved.ok, false); assert.equal(saved.recoveryRequired, true);
+  assert.throws(() => ble.saveRig(address, 102, rig, 'WATCHRY', true), /incertain/);
+  assert.throws(() => ble.testRig(address, 102, rig, true), /incertain/);
+});
+
+test('GP150 save preflight refusal is retryable but cannot masquerade as a completed write', async () => {
+  const rig = decodeValetonPrst(fixture());
+  const ble = service(async () => ({ preflightFailed: true, writeStarted: false, message: 'Unsaved pedal rig' }));
+  await assert.rejects(ble.saveRig(address, 102, rig, 'WATCHRY', true), /Unsaved/);
+  await assert.rejects(ble.saveRig(address, 102, rig, 'WATCHRY', true), /Unsaved/);
+  const forged = service(async () => ({ ...saveReport(), preflightFailed: true, writeStarted: false, verified: false }));
+  await assert.rejects(forged.saveRig(address, 102, rig, 'WATCHRY', true), /incomplet/);
+  assert.throws(() => forged.testRig(address, 102, rig, true), /incertain/);
+});
+
+test('GP150 save blocks parallel discovery and temporary tests until native completion', async () => {
+  let finish!: (value: Record<string, unknown>) => void;
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const ble = service(() => { entered(); return new Promise(resolve => { finish = resolve; }); });
+  const rig = decodeValetonPrst(fixture());
+  const pending = ble.saveRig(address, 102, rig, 'WATCHRY', true);
+  await started;
+  assert.equal(ble.isWriting(), true);
+  await assert.rejects(ble.scan(), /déjà en cours/);
+  assert.throws(() => ble.testRig(address, 102, rig, true), /incertain/);
+  finish(saveReport()); await pending;
+  assert.equal(ble.isWriting(), false);
+});

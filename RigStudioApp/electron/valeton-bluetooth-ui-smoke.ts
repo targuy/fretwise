@@ -9,8 +9,9 @@ import { loadValetonReferences } from './valeton-reference.js';
 import { makeBlock } from '../src/domain.js';
 
 const device = { id: 'AA:BB:CC:DD:EE:FF', name: 'GP-150 BLE QA', firmware: 'QA 1.0' };
-const state = { calls: [] as { action: ValetonBleAction; slot?: unknown }[], testCount: 0, configured: false };
+const state = { calls: [] as { action: ValetonBleAction; slot?: unknown }[], testCount: 0, saveCount: 0, configured: false };
 const finalizationFailure = process.env.RIGSTUDIO_BLE_SMOKE_FINALIZATION === '1';
+const saveOutcome = process.env.RIGSTUDIO_BLE_SMOKE_SAVE_OUTCOME ?? '';
 
 export function createValetonBluetoothSmokeRequest(evidenceDirectory: string, template: Uint8Array) {
   assert.equal(process.env.RIGSTUDIO_SMOKE_VIEW, 'valeton-bluetooth');
@@ -35,6 +36,31 @@ export function createValetonBluetoothSmokeRequest(evidenceDirectory: string, te
     const bytes = Buffer.from(output.data);
     bytes.writeUInt16LE(Number(payload.slot), 4);
     if (action === 'gp150.read') return { slot: payload.slot, prstBase64: bytes.toString('base64') };
+    if (action === 'gp150.save') {
+      assert.ok(['success', 'rollback', 'uncertain', 'finalization', 'rollback-finalization'].includes(saveOutcome));
+      assert.equal(payload.confirmed, true); assert.equal(payload.name, 'BIBGP150');
+      const candidate = validatePrst(Buffer.from(String(payload.prstBase64), 'base64'));
+      assert.equal(candidate.readUInt16LE(4), 199); assert.equal(decodeValetonPrst(candidate).name, 'BIBGP150');
+      state.saveCount++;
+      await mkdir(evidenceDirectory, { recursive: true });
+      const backupPath = join(evidenceDirectory, 'qa-save-backup.prst'), reportPath = join(evidenceDirectory, 'qa-save-report.json');
+      const saved = ['success', 'finalization'].includes(saveOutcome), restored = saveOutcome.startsWith('rollback');
+      const recoveryRequired = ['uncertain', 'finalization', 'rollback-finalization'].includes(saveOutcome);
+      const pendingPath = recoveryRequired ? join(evidenceDirectory, 'qa-save-pending.json') : undefined;
+      await writeFile(backupPath, bytes, { flag: 'wx' });
+      const receipt = { synthetic: true, saved, restored, recoveryRequired, hardwareWrites: 0 };
+      await writeFile(reportPath, JSON.stringify(receipt), { flag: 'wx' });
+      if (pendingPath) await writeFile(pendingPath, JSON.stringify(receipt), { flag: 'wx' });
+      const messages: Record<string, string> = {
+        success: 'Rig GP-150 enregistré et relu. Le nouveau rig reste sélectionné sur le pédalier.',
+        rollback: 'L’enregistrement GP-150 a échoué. Le preset original a été restauré et relu.',
+        uncertain: 'Enregistrement GP-150 non confirmé. Conservez la sauvegarde et vérifiez l’appareil avant toute nouvelle tentative.',
+        finalization: 'Le rig est enregistré et relu, mais le rapport n’a pas pu être finalisé. Un nouvel envoi reste bloqué.',
+        'rollback-finalization': 'Le preset original est restauré et relu, mais le rapport n’a pas pu être finalisé. Un nouvel envoi reste bloqué.',
+      };
+      return { ok: saved && !recoveryRequired, saved, verified: saved, restored, recoveryRequired,
+        slot: 199, name: 'BIBGP150', backupPath, reportPath, ...(pendingPath ? { pendingPath } : {}), message: messages[saveOutcome] };
+    }
     assert.equal(action, 'gp150.test'); assert.equal(payload.confirmed, true);
     const candidate = validatePrst(Buffer.from(String(payload.prstBase64), 'base64'));
     assert.equal(candidate.readUInt16LE(4), payload.slot);
@@ -96,7 +122,7 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
       if(document.querySelectorAll('[data-ble-inventory-kind="ir"] li small').length)throw new Error('Invented IR rig slot');
       if(!document.querySelector('.valeton-bluetooth').textContent.includes('QA 1.0'))throw new Error('Firmware missing');
       change(document.querySelector('[data-ble-slot]'),'199');await frames();
-      if(!button('test').disabled)throw new Error('Generic design allowed hardware write');
+      if(!button('test').disabled||!button('save').disabled)throw new Error('Generic design allowed hardware write');
       button('read').click();await busy();await wait(()=>document.querySelector('.rig-heading input'),'Imported rig editor');await ready();await frames();
       if(!document.querySelector('.rig-heading').textContent.includes('Modifications non enregistrées'))throw new Error('Read preset not editable unsaved copy');
       await devices();if(document.querySelector('[data-ble-slot]').value!=='199')throw new Error('Inventory lost when returning from editor');
@@ -105,6 +131,46 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
       return {deviceCount:1,presets:200,namRecords:101,namsShown:20,snaptoneRecords:101,snaptonesShown:50,irs:20,irZeroPreserved:true,noInventedIrRigSlots:true,firmwareVisible:true,readSlot:199,unsavedGuard:true,inventoryPreserved:true,genericWriteDisabled:true};
     `);
     assert.equal(state.calls.filter(call => call.action === 'gp150.read').length, 1, 'Cancel must not read another preset.');
+    if (saveOutcome) {
+      report.permanentSave = await evaluate(`
+        const name=document.querySelector('[data-ble-save-name]');
+        if(name.value!=='QASOURCE')throw new Error('Save name does not default to full source rig name');
+        if(!button('save').classList.contains('primary')||!button('test').classList.contains('secondary'))throw new Error('Permanent and temporary operations not distinct');
+        for(const invalid of ['TOOLONGNAME','ÉTÉ',' PAD']){
+          change(name,invalid);await frames();
+          if(name.value!==invalid||!button('save').disabled)throw new Error('Invalid name silently changed or accepted');
+          if(button('test').disabled)throw new Error('Save-name validation incorrectly blocks temporary test');
+        }
+        change(name,'BIBGP150');await frames();
+        if(button('save').disabled)throw new Error('Valid named save disabled');
+        button('save').click();await wait(()=>document.querySelector('.modal'),'save confirmation');
+        const text=document.querySelector('.modal-body').textContent;
+        for(const expected of ['GP-150 BLE QA','199','QA 199','BIBGP150'])if(!text.includes(expected))throw new Error('Save confirmation missing '+expected);
+        if(!text.includes('restera enregistré et sélectionné'))throw new Error('Permanent effect not explicit');
+        document.querySelector('.modal-actions .secondary').click();await frames();
+        return {defaultNamePreserved:true,invalidNamesBlockedWithoutTruncation:true,independentTemporaryTest:true,explicitNamedSlotConfirmation:true,cancelDidNotWrite:true};
+      `);
+      assert.equal(state.saveCount, 0); assert.equal(state.testCount, 0);
+      const receipt = await evaluate(`
+        button('save').click();await wait(()=>document.querySelector('.modal'),'save confirmation');document.querySelector('.modal-actions .primary').click();await busy();await ready();await wait(()=>document.querySelector('[data-ble-save-result]'),'permanent save result');
+        const result=document.querySelector('[data-ble-save-result]'), saved=['success','finalization'].includes(fixture.outcome), restored=fixture.outcome.startsWith('rollback');
+        const blocked=['uncertain','finalization','rollback-finalization'].includes(fixture.outcome);
+        if(saved&&!result.textContent.includes('Preset enregistré et vérifié'))throw new Error('Confirmed saved state not displayed');
+        if(restored&&!result.textContent.includes('preset d’origine restauré'))throw new Error('Rollback state not displayed');
+        if(fixture.outcome==='uncertain'&&!result.textContent.includes('Enregistrement non confirmé'))throw new Error('Unknown save falsely confirmed');
+        if(!result.textContent.includes('qa-save-backup.prst'))throw new Error('Permanent save backup missing');
+        if(blocked&&!result.textContent.includes('qa-save-pending.json'))throw new Error('Recovery path missing');
+        if(button('save').disabled!==blocked||button('test').disabled!==blocked)throw new Error('Save/test recovery lock mismatch');
+        const selected=document.querySelector('[data-ble-slot]');if(selected.value!=='199'||!selected.selectedOptions[0].textContent.includes(saved?'BIBGP150':'QA 199'))throw new Error('Cached preset name or slot mismatch');
+        if(saved&&result.textContent.includes('Restauration non confirmée'))throw new Error('Kept save incorrectly reported as restoration failure');
+        if(blocked){change(selected,'198');await frames();if(!button('save').disabled||!button('test').disabled||!document.querySelector('[data-ble-save-result]'))throw new Error('Changing slot bypassed save recovery guard');}
+        result.scrollIntoView({block:'center'});await frames();
+        return {outcome:fixture.outcome,saved,restored,recoveryRequired:blocked,cachedNameUpdated:saved,backupVisible:true,bothWritesBlockedWhenRequired:true};
+      `, { outcome: saveOutcome });
+      report.permanentSaveOutcome = receipt;
+      await screenshot(`permanent-save-${saveOutcome}.png`);
+      assert.equal(state.saveCount, 1); assert.equal(state.testCount, 0);
+    } else {
     report.successfulTest = await evaluate(`
       if(button('test').disabled)throw new Error('Test disabled: '+document.querySelector('.valeton-ble-test').textContent);
       button('test').click();await wait(()=>document.querySelector('.modal'),'test confirmation');
@@ -131,6 +197,7 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
     `, { finalizationFailure });
     await screenshot('restoration-unconfirmed.png');
     assert.equal(state.testCount, 2);
+    }
     // Persist the editable copy in this isolated library so the normal unsaved-change
     // guard does not prevent Electron from closing after the completed smoke.
     await evaluate(`document.querySelector('nav button[data-view=rigs]').click();await frames();document.querySelector('.rig-heading .toolbar button.primary').click();await ready();await wait(()=>!document.querySelector('.save-indicator.dirty'),'Save isolated imported rig');await devices();`);

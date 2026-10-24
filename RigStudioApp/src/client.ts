@@ -2,7 +2,7 @@ import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, B
 import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
 import type { RigExportRecord } from './export-history';
-import type { ValetonBleScanResult, ValetonBleInventory, ValetonBleReadResult, ValetonBleTestResult } from './domain';
+import type { ValetonBleScanResult, ValetonBleInventory, ValetonBleReadResult, ValetonBleTestResult, ValetonBleSaveResult } from './domain';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -108,5 +108,6 @@ export const client = {
   valetonBleInventory: (address: string) => call<ValetonBleInventory>('valetonBleInventory', { address }),
   valetonBleReadPreset: (address: string, slot: number) => call<ValetonBleReadResult>('valetonBleReadPreset', { address, slot }),
   valetonBleTestRig: (address: string, slot: number, rig: Rig, confirmed: true) => call<ValetonBleTestResult>('valetonBleTestRig', { address, slot, rig, confirmed }),
+  valetonBleSaveRig: (address: string, slot: number, rig: Rig, name: string, confirmed: true) => call<ValetonBleSaveResult>('valetonBleSaveRig', { address, slot, rig, name, confirmed }),
   openExternal: (url: string) => call<void>('openExternal', { url }),
 };
