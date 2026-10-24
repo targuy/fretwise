@@ -6,6 +6,10 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.12 : les accordeurs sont exclus du catalogue de génération et des
+alternatives IA. Les anciens rigs restent lisibles ; leur accordeur ne revient pas
+dans une conception régénérée. Les effets de pitch et d'harmonisation restent disponibles.
+
 Version 0.4.11 : variantes internes et NAM présentées à égalité, sans priorité
 automatique. Une comparaison IA redondante ne bloque plus une chaîne valide et reste
 signalée dans sa trace. Les flèches visibles sous les blocs permettent de modifier
@@ -76,7 +80,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.11/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.12/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

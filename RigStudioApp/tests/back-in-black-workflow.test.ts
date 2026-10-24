@@ -134,3 +134,29 @@ test('reference regeneration ignores removed legacy capture before input validat
   }
   assert.equal(new Set(requests).size,1);
 }));
+
+test('musical design omits tuner choices and legacy tuner blocks but keeps pitch effects',()=>withProvider(async()=>{
+  const tuner=REFERENCE_CATALOG.find(model=>model.id==='boss-tu3')!;
+  const pitch:Equipment={id:'fixture-drop-tune',name:'Drop Tune',manufacturer:'Fixture',category:'Pitch',
+    description:'Pitch transposition effect for down-tuned sounds.',targets:[],parameters:[{key:'semitones',label:'Semitones',default:-2,min:-12,max:12}]};
+  const catalogue=[...REFERENCE_CATALOG,pitch];
+  const pitchBlock={...makeBlock(pitch),name:'Accordage bas avec Drop Tune'};
+  const source={...musicalDesign(),blocks:[makeBlock(tuner),pitchBlock,...musicalDesign().blocks]};
+  globalThis.fetch=(async(_url,options)=>{
+    const request=JSON.parse(String(options?.body)),prompt=JSON.parse(request.input[0].content);
+    assert.ok(!prompt.equipment.some((model:Equipment)=>model.id===tuner.id));
+    assert.ok(prompt.equipment.some((model:Equipment)=>model.id===pitch.id));
+    assert.ok(!prompt.rig.blocks.some((block:{equipmentId:string})=>block.equipmentId===tuner.id));
+    assert.ok(prompt.rig.blocks.some((block:{equipmentId:string})=>block.equipmentId===pitch.id));
+    return response({...musicalDesign(),blocks:[pitchBlock,...musicalDesign().blocks]});
+  }) as typeof fetch;
+  const result=await generateRig({description,kind:'song',target:'reference',rig:source},[],catalogue);
+  assert.deepEqual(result.blocks.map(block=>block.equipmentId),[pitch.id,'marshall-jcm800','marshall-1960a']);
+  assert.equal(source.blocks[0].equipmentId,tuner.id,'Reading a legacy rig must not mutate the saved original');
+}));
+
+test('musical design rejects a hallucinated tuner even though legacy catalogue retains it',()=>withProvider(async()=>{
+  const tuner=REFERENCE_CATALOG.find(model=>model.id==='boss-tu3')!;
+  globalThis.fetch=(async()=>response({...musicalDesign(),blocks:[makeBlock(tuner),...musicalDesign().blocks]})) as typeof fetch;
+  await assert.rejects(generateRig({description,kind:'song',target:'reference'},[],REFERENCE_CATALOG),/absent du catalogue/);
+}));

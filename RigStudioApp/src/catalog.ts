@@ -14,7 +14,7 @@ const entry = (id: string, manufacturer: string, name: string, category: string,
 
 /** Musical reference controls, not undocumented device parameter mappings. */
 export const REFERENCE_CATALOG: Equipment[] = [
-  entry('boss-tu3', 'BOSS', 'TU-3', 'Accordeur', 'Référence de pédale accordeur. Position en entrée de chaîne.', [choice('mode', 'Mode', 'Chromatic', ['Chromatic', 'Guitar', 'Bass'])]),
+  entry('boss-tu3', 'BOSS', 'TU-3', 'Accordeur', 'Outil d’accordage séparé de la chaîne sonore. Conservé pour la lecture des anciens rigs, exclu de la génération IA.', [choice('mode', 'Mode', 'Chromatic', ['Chromatic', 'Guitar', 'Bass'])]),
   entry('boss-ns2', 'BOSS', 'NS-2', 'Gate', 'Réduction de bruit pour les passages silencieux. Le câblage en boucle dépend du matériel.', [knob('threshold', 'Threshold', 4), knob('decay', 'Decay', 4), choice('mode', 'Mode', 'Reduction', ['Reduction', 'Mute'])]),
   entry('mxr-dynacomp', 'MXR', 'Dyna Comp', 'Compresseur', 'Compression marquée, attaque et sustain pour country, funk et rock.', [knob('output', 'Output', 5), knob('sensitivity', 'Sensitivity', 4)]),
   entry('keeley-compressor-plus', 'Keeley', 'Compressor Plus', 'Compresseur', 'Compression parallèle avec mélange du signal direct.', [knob('sustain', 'Sustain', 4), level(), knob('blend', 'Blend', 5), tone(), choice('pickup', 'Pickup', 'Single Coil', ['Single Coil', 'Humbucker'])]),

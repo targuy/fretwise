@@ -20,6 +20,8 @@ let generatingVariants = false;
 let runtime:{settings:()=>AppSettings;key:(provider:AIKeyProvider)=>string}|undefined;
 let traceSink:GenerationTraceSink|undefined;
 let traceRequired=false;
+/** Tuning utilities are not tone-shaping blocks; keep pitch effects available. */
+const isTuner = (model: Equipment): boolean => model.id === 'boss-tu3' || model.category === 'Accordeur';
 export function configureGenerationTracing(sink:GenerationTraceSink|undefined,options:{required?:boolean}={}):void {traceSink=sink;traceRequired=options.required===true;}
 /** Inject main-process stores. Renderer requests can never supply credentials or provider preferences. */
 export function configureAISettings(value:typeof runtime):void {runtime=value;}
@@ -60,6 +62,7 @@ export async function readBoundedResponse(response: Response, limit: number): Pr
 }
 
 const INSTRUCTIONS = `Tu conçois une chaîne de guitare à partir des équipements et ressources fournis.
+L'accordeur est un outil séparé, jamais un bloc de la chaîne sonore : ne propose aucun accordeur dans blocks ni dans les alternatives, même si un ancien rig en contient un. Les effets de transposition, pitch-shift et harmonisation restent des effets sonores autorisés.
 Réponds uniquement avec JSON {name,description,tags,notes,blocks:[{equipmentId,name,enabled,settings,resourceId?}],resourceDecisions?:[{stage:'amp'|'cab',reason,consideredResourceIds:[]}],blockDecisions:[{blockIndex,reason,alternatives:[{equipmentId,resourceId?,settings?,reason}],noAlternativeReason?}]}.
 Équipements physiques = références musicales, pas preuve de compatibilité matérielle. N'invente ni équipementId,
 ni resourceId, ni réglage absent du catalogue. Décris le rôle musical et les réglages dans notes.
@@ -178,8 +181,8 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   if (typeof request.description !== 'string' || !request.description.trim() || request.description.length > 12000 || !['sound', 'genre', 'song'].includes(String(request.kind))) throw new Error('Description ou type de demande invalide.');
   if (input.target !== undefined && !['reference', 'headrush', 'valeton', 'tone3000'].includes(input.target)) throw new Error('Cible de génération inconnue.');
   if (input.rig) {
-    if(input.target==='reference') {
-      const referenceIds=new Set(equipment.filter(model=>model.targets.length===0&&!equipmentResourceKind(model)).map(model=>model.id));
+    if(input.target==='reference'||input.target===undefined&&inferDesignTarget(input.rig)==='reference') {
+      const referenceIds=new Set(equipment.filter(model=>model.targets.length===0&&!equipmentResourceKind(model)&&!isTuner(model)).map(model=>model.id));
       const blocks=input.rig.blocks.filter(block=>referenceIds.has(block.equipmentId)&&!block.resourceId);
       // An old capture may have been removed from the library. It is not part of
       // first-stage design and must not prevent validation of its musical intent.
@@ -210,7 +213,7 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   // verified records used here follow the same first-match order as compilation.
   let catalogue = nativeTemplate ? valetonGenerationEquipment(Buffer.from(nativeTemplate.dataBase64, 'base64'), valetonDonors)
     .filter(item => equipment.some(model => model.id === item.id))
-    : toneNative ? equipment.filter(item => item.id.startsWith('tone3000:') && toneTemplate!.blocks.some(block => block.equipmentId === item.id)) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')&&!HEADRUSH_UNAVAILABLE_MODELS.some(excluded=>item.id===`headrush:${excluded.module}`)) : equipment.filter(item => item.targets.length === 0&&!equipmentResourceKind(item));
+    : toneNative ? equipment.filter(item => item.id.startsWith('tone3000:') && toneTemplate!.blocks.some(block => block.equipmentId === item.id)) : headrushNative ? equipment.filter(item => item.id.startsWith('headrush:')&&!HEADRUSH_UNAVAILABLE_MODELS.some(excluded=>item.id===`headrush:${excluded.module}`)) : equipment.filter(item => item.targets.length === 0&&!equipmentResourceKind(item)&&!isTuner(item));
   if(variant==='internal')catalogue=catalogue.filter(model=>!equipmentResourceKind(model));
   if(variant==='nam'&&!generationResourcePolicy(resources,catalogue,target).ampCandidates.length)
     throw new Error('Variante NAM indisponible : aucune capture ampli ou ampli + baffle installée et qualifiée pour cet appareil.');

@@ -5,6 +5,12 @@ SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacit
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
+0.4.12: tuning utilities are excluded from the generic AI catalogue, legacy design
+projection and generated alternatives. The catalogue retains historical tuner IDs
+for old rig compatibility, but generated output is validated against the filtered
+sound catalogue. Pitch shifting and harmonisation remain eligible sound effects;
+never classify them by a user-authored block name containing "tuning".
+
 0.4.11: internal and NAM variants have equal standing and no automatic capture
 priority. The user selects the preferred adaptation. Redundant or role-incompatible
 comparison suggestions are explicitly excluded from decision explanations without
