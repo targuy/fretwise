@@ -7,14 +7,26 @@ pas les poids des NAM, des téléchargements ni une mesure du rendu sonore.
 La confirmation supplémentaire de l'utilisateur associe explicitement les
 numéros du tableau **1 à 20 aux slots NAM GP-150 1 à 20**. Ces numéros ne sont
 ni les emplacements de presets PRST 0 à 199, ni des identifiants HeadRush.
-Les noms/chemins HeadRush restent à relever : l'installation y est déclarée,
-mais la destination exacte n'est pas inventée.
+Les noms/chemins HeadRush ont été relevés le 24 octobre sur le Core connecté.
+`headrush-2026-10-24.json` associe les vingt références aux 113 fichiers exacts
+de leurs packs ; huit packs ont un seul fichier, douze ont plusieurs variantes.
 
 L'import active ces vingt fiches pour la conception IA, avec leurs genres,
 modèles, usages et la préférence exprimée par l'utilisateur. La composition
 existante interdit un baffle/IR supplémentaire avec une capture AMP+CAB.
-Le transfert Valeton utilise le slot confirmé ; le transfert HeadRush requiert
-encore son chemin exact confirmé. Aucun preset existant n'est recalculé.
+Le transfert Valeton utilise le slot confirmé ; le transfert HeadRush utilise
+le chemin exact de la variante choisie. Aucun preset existant n'est recalculé.
+
+Les 106 variantes qualifiées conservent le rôle AMP+CAB déclaré par l'utilisateur
+pour leurs packs. Sept fichiers marqués `[POW]` sont conservés avec rôle inconnu
+et recherche IA désactivée, dans l'attente d'une qualification individuelle.
+Le contenu binaire et le son des captures n'ont pas été inspectés.
+
+Un pack à plusieurs variantes ne reçoit pas de choix HeadRush arbitraire : sa
+fiche conserve son slot GP-150, et ses variantes possèdent chacune une fiche
+HeadRush avec chemin confirmé, description et lien vers la référence d'origine.
+Les indications clean/crunch, micro ou boost du nom exact priment sur l'usage
+général de la famille. Les variantes HeadRush n'héritent pas d'un slot GP-150.
 
 ## Import local contrôlé
 
@@ -47,7 +59,7 @@ Tests ciblés :
 pixi run npx tsx --test tests/reference-nam-bank.test.ts tests/resource-policy.test.ts
 ```
 
-## Vérification effectuée le 24 octobre 2026
+## Vérification initiale GP-150, le 24 octobre 2026
 
 - 17 tests ciblés réussis, dont compilation et relecture de vingt PRST : UID NAM
   `0x10000000 + slot - 1`, emplacement de preset 105 distinct, CAB désactivé.
@@ -59,3 +71,22 @@ pixi run npx tsx --test tests/reference-nam-bank.test.ts tests/resource-policy.t
   copie préparée. Enrichissement 0.3.9 et second import conservent les données.
 - Aucun appel IA facturé ni écriture sur les appareils. Les contrôles PRST sont
   logiciels ; ils ne constituent pas une écoute ou un nouvel import physique.
+
+## Association HeadRush, le 24 octobre 2026
+
+Rejouer d'abord en simulation avec le relevé privé conservé dans `artifacts/` :
+
+```powershell
+pixi run npx tsx scripts/import-reference-nams.ts --database "$env:APPDATA/RigStudio/library.sqlite" --headrush-observation artifacts/headrush-nam-names-only-20261024T081022Z.json --headrush-mapping resources/reference-nams/headrush-2026-10-24.json
+```
+
+Ajouter `--apply` avec l'application fermée. L'import vérifie l'identité du Core,
+les réponses de listing, l'empreinte canonique du relevé, l'absence de changement
+d'état et l'unicité des correspondances. Il refuse d'écraser un choix manuel
+différent. Le même import répété ne modifie plus la bibliothèque.
+
+Résultat appliqué : 592 ressources, dont 105 nouvelles fiches de variantes ;
+les 467 autres ressources, les 20 affectations GP-150 et les trois rigs sont
+préservés. Les 106 variantes éligibles passent le moteur natif installé 0.3.10,
+y compris les noms contenant `#`. Le contexte IA enrichi reste sous sa limite.
+Voir `../../docs/validation-0.3.10.md` pour les preuves et limites.

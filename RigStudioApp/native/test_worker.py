@@ -11,7 +11,10 @@ from unittest.mock import patch
 
 import worker
 from fretwise.devices.headrush_core.catalog import ParamSchema
-from fretwise.devices.headrush_core.params import ParamError, to_display, to_normalized
+from fretwise.devices.headrush_core.params import (
+    MAX_FILE_PATH, ParamError, file_value, to_display, to_normalized,
+)
+from fretwise.devices.headrush_core.plan import build_plan
 from fretwise.rig_research.file_inventory import FileInventoryError
 from test_file_inventory import InventoryFixture
 
@@ -132,6 +135,77 @@ class WorkerTests(unittest.TestCase):
                 result = self.worker.dispatch({"action": "validate", "binding": document})
                 self.assertFalse(result["exportable"])
                 self.assertFalse(result["applicable"])
+        self.assertEqual(self.write_clients, 0)
+
+    def test_literal_hash_file_names_require_exact_inventory_before_application(self):
+        for module, selector, path in (
+            ("Neural Amp Modeler", "LoadedClone",
+             "Neural Amp Modeler/User/[AMP] BE100 Deluxe #01.nam"),
+            ("IR", "IR", "Impulse Responses/User/Marshall 4x12 #01.wav"),
+        ):
+            with self.subTest(module=module):
+                document = binding()
+                document["blocks"] = [{"module": module, "files": {selector: path}}]
+                result = self.worker.dispatch({"action": "validate", "binding": document})
+                self.assertTrue(result["exportable"], result["errors"])
+                self.assertTrue(result["inventoryRequired"])
+                self.assertFalse(result["applicable"])
+                self.assertFalse(any(step["kind"] == "file" for step in result["steps"]))
+                param = self.worker.catalog.block(module).param(selector)
+                self.assertEqual(file_value(param, path), path)
+                inventory = {
+                    "schemaVersion": "headrush.file-inventory.v1",
+                    "device": {"app_version": self.worker.catalog.app_version},
+                    "entries": [{"kind": "file", "fileType": param.file_type,
+                                 "path": path.replace("#01", "#02")}],
+                }
+                missing = build_plan(document, self.worker.catalog, file_inventory=inventory)
+                self.assertFalse(missing.is_applicable)
+                self.assertFalse(any(step.kind == "file" for step in missing.steps))
+                inventory["entries"][0]["path"] = path
+                present = build_plan(document, self.worker.catalog, file_inventory=inventory)
+                self.assertTrue(present.is_applicable, present.errors)
+                selections = [step.payload for step in present.steps if step.kind == "file"]
+                self.assertEqual(selections, [{selector: path}])
+        self.assertEqual(self.write_clients, 0)
+
+    def test_literal_hash_does_not_relax_other_file_path_guards(self):
+        param = self.worker.catalog.block("Neural Amp Modeler").param("LoadedClone")
+        root = "Neural Amp Modeler/User/"
+        for path in (
+            "Other/User/test#01.nam", root + "../test#01.nam",
+            root + "./test#01.nam", root + "/test#01.nam",
+            root + "test%2301.nam", root + "test?01.nam", root + "test\\01.nam",
+            root + "test\x00#01.nam", root + "test\n#01.nam",
+            " " + root + "test#01.nam", root + "test#01.nam ",
+            root + "x" * MAX_FILE_PATH + "#01.nam",
+        ):
+            with self.subTest(path=path), self.assertRaises(ParamError):
+                file_value(param, path)
+
+    def test_literal_hash_selector_is_serialized_in_json_not_the_request_url(self):
+        from io import BytesIO
+        from urllib.parse import urlsplit
+
+        path = "Neural Amp Modeler/User/[AMP] BE100 Deluxe #01.nam"
+        transport = worker.BoundedWriteClient("localhost", lambda: None)
+        # Network and rig-state guards are mocked only for this transport encoding
+        # test. Authority checks retain their independent tests below.
+        response = BytesIO(b"")
+        response.status = 204
+        response.headers = {}
+        with patch.object(transport, "_check_remaining_slots"), \
+             patch.object(transport, "_verify_target"), \
+             patch.object(transport._opener, "open", return_value=response) as opened:
+            transport.set_properties("/Evil/Engine/Patch/NeuralAmpModeler", {"LoadedClone": path})
+        request = opened.call_args.args[0]
+        self.assertEqual(request.method, "PUT")
+        self.assertEqual(urlsplit(request.full_url).path,
+                         "/api/v1/object-properties/Evil/Engine/Patch/NeuralAmpModeler")
+        self.assertEqual(urlsplit(request.full_url).fragment, "")
+        self.assertEqual(json.loads(request.data), {"LoadedClone": path})
+        self.assertIn(b"#01.nam", request.data)
+        self.assertNotIn(b"%23", request.data)
         self.assertEqual(self.write_clients, 0)
 
     def test_unknown_dirty_and_dialog_are_refused(self):

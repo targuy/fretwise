@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -43,20 +44,28 @@ def main() -> None:
                    {"module": "Cab", "why": "Cabinet", "params": {
                        "CabType": "4x12 Green 25W", "MicType": "Dyn 57", "OnAxis": False}},
                ]}
+    nam_binding = copy.deepcopy(binding)
+    nam_binding["blocks"] = [{"module": "Neural Amp Modeler", "params": {"On": True},
+                              "files": {"LoadedClone": "Neural Amp Modeler/User/[AMP] BE100 #01.nam"}}]
     requests = [{"id": "offline-ping", "action": "ping"},
-                {"id": "offline-validate", "action": "validate", "binding": binding}]
+                {"id": "offline-validate", "action": "validate", "binding": binding},
+                {"id": "offline-literal-hash", "action": "validate", "binding": nam_binding}]
     result = subprocess.run([str(executable)], cwd=destination, env=environment,
                             input="".join(json.dumps(request) + "\n" for request in requests),
                             text=True, encoding="utf-8", capture_output=True, timeout=30,
                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
                             check=True)
     responses = [json.loads(line) for line in result.stdout.splitlines()]
-    if (len(responses) != 2 or responses[0].get("result", {}).get("ok") is not True
-            or responses[1].get("result", {}).get("applicable") is not True):
+    if (len(responses) != 3 or responses[0].get("result", {}).get("ok") is not True
+            or responses[1].get("result", {}).get("applicable") is not True
+            or responses[2].get("result", {}).get("exportable") is not True
+            or responses[2].get("result", {}).get("inventoryRequired") is not True
+            or responses[2].get("result", {}).get("applicable") is not False):
         raise RuntimeError("Offline native verification failed: " + json.dumps(responses))
     proof = {"schema": "rigstudio.native-isolation.v1", "ok": True,
              "relocatedBundle": True, "searchPathEmpty": True, "pythonPathsAbsent": True,
              "hardwareRequests": False, "httpServerRequired": False,
+             "literalHashFileNameExportable": True, "filePresenceStillRequiresInventory": True,
              "buildManifestSha256": hashlib.sha256((source / "build-manifest.json").read_bytes()).hexdigest(),
              "responses": responses, "stderr": result.stderr}
     output = destination / "proof.json"

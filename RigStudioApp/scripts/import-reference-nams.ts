@@ -10,16 +10,26 @@ import { buildAIContext, canonicalJSON } from '../electron/ai-context.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { resourceEligibleForAI } from '../src/resource-policy.js';
 import { REFERENCE_NAM_BANK, planReferenceNamImport } from './reference-nam-bank.js';
+import { planHeadRushReferenceBindings } from './headrush-reference-nams.js';
+import { headrushBinding, headrushGenerationEquipment } from '../electron/headrush.js';
+import { newRig } from '../src/domain.js';
 
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
 const invalidate = args.includes('--invalidate-old-valeton-nams');
-const databaseArgument = args.indexOf('--database');
-const accepted = new Set(['--apply', '--invalidate-old-valeton-nams', '--database']);
-if (databaseArgument < 0 || !args[databaseArgument + 1] || args.some((arg, index) => index !== databaseArgument + 1 && !accepted.has(arg))) {
-  throw new Error('Usage: import-reference-nams --database <library.sqlite> [--invalidate-old-valeton-nams] [--apply]');
+const valuedOptions = new Set(['--database', '--headrush-observation', '--headrush-mapping']);
+const options = new Map<string, string>();
+for (let index = 0; index < args.length; index++) {
+  const arg = args[index];
+  if (valuedOptions.has(arg) && args[index + 1] && !args[index + 1].startsWith('--') && !options.has(arg)) options.set(arg, args[++index]);
+  else if (!['--apply', '--invalidate-old-valeton-nams'].includes(arg)) throw new Error(`Argument invalide : ${arg}`);
 }
-const databasePath = resolve(args[databaseArgument + 1]);
+if (!options.has('--database') || options.has('--headrush-observation') !== options.has('--headrush-mapping')) {
+  throw new Error('Usage: import-reference-nams --database <library.sqlite> [--invalidate-old-valeton-nams] [--headrush-observation <json> --headrush-mapping <json>] [--apply]');
+}
+const databasePath = resolve(options.get('--database')!);
+const observation = options.has('--headrush-observation') ? JSON.parse(readFileSync(resolve(options.get('--headrush-observation')!), 'utf8')) as unknown : undefined;
+const mapping = options.has('--headrush-mapping') ? JSON.parse(readFileSync(resolve(options.get('--headrush-mapping')!), 'utf8')) as unknown : undefined;
 if (!existsSync(databasePath)) throw new Error('Bibliothèque existante requise ; aucun fichier vide ne sera créé.');
 const digest = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
 
@@ -52,6 +62,8 @@ try {
     now: new Date().toISOString(), invalidatePreviousValetonNamBindings: invalidate,
   });
   if (plan.resourcesToSave.length) store.saveResources(plan.resourcesToSave);
+  const headrushPlan = observation === undefined ? undefined : planHeadRushReferenceBindings(REFERENCE_NAM_BANK, store.listResources(), observation, mapping);
+  if (headrushPlan?.resourcesToSave.length) store.saveResources(headrushPlan.resourcesToSave);
   if (canonicalJSON(store.listRigs()) !== beforeRigs) throw new Error('Import annulé : modification inattendue des rigs.');
   const resources = store.listResources();
   const references = resources.filter(resource => plan.referenceIds.includes(resource.id));
@@ -62,10 +74,29 @@ try {
   for (const id of plan.addedIds) {
     if (previousIDs.has(id) || !eligibleReferences.some(resource => resource.id === id)) throw new Error('Nouvelle référence absente des choix IA.');
   }
+  let headrushVerification: object | undefined;
+  if (headrushPlan) {
+    const bankIds = new Set(headrushPlan.bindings.map(binding => binding.id));
+    const nativeContext = buildAIContext({ description: 'Choisir la variante NAM adaptée au son demandé parmi les références installées.',
+      kind: 'sound', target: 'headrush', language: 'fr', equipment: headrushGenerationEquipment(), resources });
+    const admitted = new Set(nativeContext.manifest.resources.filter(item => item.eligible).map(item => item.id));
+    const usable = resources.filter(resource => bankIds.has(resource.id) && resourceEligibleForAI(resource, 'headrush'));
+    for (const resource of usable) {
+      if (!admitted.has(resource.id)) throw new Error('Variante HeadRush absente du contexte IA.');
+      const rig = { ...newRig(), name: 'REF NAM', blocks: [{ id: randomUUID(), equipmentId: 'headrush:Neural Amp Modeler',
+        name: resource.name.slice(0, 150), enabled: true, settings: { Doubling: false }, resourceId: resource.id }] };
+      const binding = headrushBinding(rig, resources) as { blocks: { files?: Record<string, string> }[] };
+      const fileName = resource.bindings.find(binding => binding.target === 'headrush')!.fileName!;
+      if (binding.blocks.length !== 1 || !Object.values(binding.blocks[0].files ?? {}).includes(fileName)) throw new Error('Chemin NAM perdu pendant la compilation du rig HeadRush.');
+    }
+    headrushVerification = { ...headrushPlan.counts, observationSha256: headrushPlan.observationSha256,
+      eligibleAndCompiledPaths: usable.length, promptBytes: nativeContext.manifest.promptBytes,
+      bankFileCount: headrushPlan.bindings.length, hardwareTransferTested: false };
+  }
   const candidateBytes = readFileSync(candidatePath);
   let backupPath: string | undefined;
   let published = false;
-  if (apply && plan.resourcesToSave.length) {
+  if (apply && (plan.resourcesToSave.length || headrushPlan?.resourcesToSave.length)) {
     requireClosedApplication();
     if (digest(readFileSync(databasePath)) !== beforeSha256) throw new Error('Bibliothèque modifiée depuis sa lecture : aucun changement appliqué.');
     const token = randomUUID();
@@ -89,7 +120,7 @@ try {
     rigsUnchanged: true, hardwareWrites: false, providerCalls: false,
     referenceCandidates: Object.fromEntries((['reference', 'headrush', 'valeton'] as const).map(target =>
       [target, references.filter(resource => resourceEligibleForAI(resource, target)).length])),
-    genericContextBytes: context.manifest.promptBytes,
+    genericContextBytes: context.manifest.promptBytes, headrushVerification,
     references: references.map(({ id, name, role, aiEnabled, bindings }) => ({ id, name, role, aiEnabled, bindings })),
     invalidatedIds: plan.invalidatedIds,
   };

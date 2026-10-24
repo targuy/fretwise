@@ -274,9 +274,10 @@ def enum_label(param: ParamSchema, index: int) -> str:
     return param.options[index]
 
 
-#: Characters a library path may never carry. ``\\`` and the URL metacharacters
-#: would change which object a quoted request addresses; ``..`` is handled apart.
-_FORBIDDEN_IN_PATH = "\\%?#"
+#: Conservative library path restrictions; ``..`` is handled separately.
+#: Literal # is valid in Core filenames: selector values travel unchanged in
+#: a JSON PUT body, never in the object URL. Do not percent-encode the value.
+_FORBIDDEN_IN_PATH = "\\%?"
 
 #: Longest selector value accepted. Observed values are far shorter; the bound
 #: exists so a plan cannot carry an unbounded string to the device.
