@@ -151,6 +151,23 @@ export interface ValetonBleResourceUploadResult {
   message: string; warnings?: string[]; inventory?: ValetonBleInventory; resources?: ToneResource[];
   sync?: ValetonInventorySyncSummary;
 }
+export interface ValetonBleResourceDeletePreview {
+  id: string; expiresAt: string; device: ValetonBleDevice; kind: 'nam' | 'ir' | 'snaptone';
+  slot: number; displaySlot: number; name: string; occupied: boolean; allowed: boolean;
+  backupAvailable: boolean; backupSource?: ValetonBleResourceSource; backupSha256?: string;
+  backupProvenance?: ValetonBleResourcePreview['backupProvenance']; backupRestoreName?: string;
+  dependentPresets: { slot: number; name: string; enabled?: boolean }[];
+  dependentLibraryRigs?: { id: string; name: string; revision: number; enabled: boolean }[];
+  presetsScanned?: number; verificationLevel: 'empty-slot'; blockedReason?: string; warnings: string[];
+  backupPath?: string; reportPath?: string;
+}
+export interface ValetonBleResourceDeleteResult {
+  ok: boolean; deleted: boolean; verified: boolean; verificationLevel: 'empty-slot' | 'none';
+  restored?: boolean; recoveryRequired?: boolean; writeStarted?: boolean; preflightFailed?: boolean;
+  sourcePath?: string; backupPath?: string; reportPath?: string; pendingPath?: string;
+  message: string; warnings?: string[]; inventory?: ValetonBleInventory; resources?: ToneResource[];
+  sync?: ValetonInventorySyncSummary;
+}
 export const TARGET_LABELS: Record<Target, string> = {
   headrush: 'HeadRush', valeton: 'Valeton GP-150', tone3000: 'Plugin TONE3000',
 };

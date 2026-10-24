@@ -115,7 +115,7 @@ export async function runValetonResourceUploadUiSmoke(window: BrowserWindow, _ou
       if(!select.querySelector('option[value="2"]').textContent.includes('Nom illisible')||select.querySelector('option[value="2"]').textContent.includes('Emplacement libre'))throw new Error('Corrupt IR name not preserved as occupied');
       button('pick').click();await busy();await ready();await frames();
       if(select.options.length!==101)throw new Error('SnapTone slots incomplete');
-      change(select,'1');await frames();button('preview').click();await busy();await ready();await frames();
+      change(select,'1');await frames();if(!button('original')||button('original').disabled)throw new Error('Original picker unavailable before preview');button('preview').click();await busy();await ready();await frames();
       const preview=document.querySelector('[data-ble-resource-preview]');
       for(const text of ['QA SnapTone 1','QA DEPENDENT','QA LIBRARY','Remplacement interdit'])if(!preview.textContent.includes(text))throw new Error('Occupied preview missing '+text);
       if(!button('upload').disabled)throw new Error('Occupied unbacked slot enabled');

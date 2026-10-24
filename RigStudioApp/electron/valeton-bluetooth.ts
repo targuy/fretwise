@@ -7,7 +7,8 @@ import { withAutomaticValetonSource } from './valeton-library.js';
 import { inferDesignTarget } from '../src/rig-workflow.js';
 
 export type ValetonBleAction = 'gp150.scan' | 'gp150.inventory' | 'gp150.read' | 'gp150.test' | 'gp150.save'
-  | 'gp150.resource.inspect' | 'gp150.resource.preview' | 'gp150.resource.apply';
+  | 'gp150.resource.inspect' | 'gp150.resource.preview' | 'gp150.resource.apply'
+  | 'gp150.resource.delete.preview' | 'gp150.resource.delete.apply';
 export interface ValetonResourceOperation {
   request: Runtime['request']; evidenceDirectory: string;
   beginWrite: () => void; finishWrite: (recoveryRequired: boolean) => void;

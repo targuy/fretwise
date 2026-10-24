@@ -46,6 +46,9 @@ SOURCE_FORMATS = {"nam": (".nam", ".namb"), "ir": (".wav",),
                   "snaptone": (".clo", ".vtsi")}
 RESOURCE_COMMANDS = {"nam": 0x1090, "ir": 0x1040, "snaptone": 0x1050}
 RESOURCE_NAME_COMMANDS = {"nam": 0x1092, "ir": 0x1042, "snaptone": 0x1052}
+# Deliberately separate from uploads and the read-only query allowlist. Suite
+# Android 2.1.0 deleteClone uses 1093 for NAM but keeps 1053 inside its record.
+RESOURCE_DELETE_COMMANDS = {"nam": 0x1093, "ir": 0x1043, "snaptone": 0x1053}
 # The GP-150 inventory includes "Marshall Jcm800": 15 ASCII bytes. Preserve it
 # in the 16-byte wire field with a trailing NUL rather than renaming on reupload.
 NAME_LIMITS = {"nam": 15, "ir": 10, "snaptone": 14}
@@ -130,6 +133,22 @@ def resource_wire_slot(kind: str, slot: int) -> int:
     if kind not in SLOT_LIMITS or type(slot) is not int or not 1 <= slot <= SLOT_LIMITS[kind]:
         raise ResourceError("Slot NAM/IR attendu de 1 à 20 ; SnapTone de 1 à 100.")
     return slot - 1 if kind == "ir" else slot
+
+
+def encode_resource_delete(kind: str, slot: int) -> bytes:
+    """Build one explicit SET deletion from the official Suite serializer.
+
+    This is a mutation, never a query. Public slots are one-based; NAM and
+    SnapTone slot zero (None) and the unqualified NAM slots 21-100 are refused.
+    Payload is a single eight-byte record, without a filename or audio data.
+    The official call uses the same MessageType as SET/rename (operation zero),
+    not UPLOAD; transport ACK then fresh empty-flag readback qualifies deletion.
+    """
+    wire_slot = resource_wire_slot(kind, slot)
+    command = RESOURCE_DELETE_COMMANDS[kind]
+    inner = 0x1043 if kind == "ir" else 0x1053
+    payload = struct.pack("<HHHH", inner, 8, wire_slot, 0)
+    return encode_message(0, command, payload, category=1)
 
 
 def validate_resource_name(kind: str, name: str) -> bytes:

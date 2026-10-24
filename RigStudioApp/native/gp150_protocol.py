@@ -468,6 +468,34 @@ class GP150Session:
         finally:
             self._sent.pop(sequence, None)
 
+    async def _send_once_acknowledged(self, message: bytes) -> None:
+        """Send one short SET frame and require its exact successful transport ACK.
+
+        Suite SET resource deletion has no DONE response. No retransmission is
+        enabled for this one-frame destructive operation: a lost ACK or a resend
+        request remains uncertain for the caller's durable recovery transaction.
+        """
+        sequence = self._seq
+        frames = packetize(message, sequence)
+        if len(frames) != 1:
+            raise ProtocolError("One-frame mutation required")
+        self._seq = 1 if sequence == 127 else sequence + 1
+        self._sent = {}
+        deadline = asyncio.get_running_loop().time() + self.timeout
+        try:
+            await self._send_before(frames[0], deadline)
+            while True:
+                incoming = await self._receive(deadline)
+                if isinstance(incoming, Frame):
+                    if incoming.total == 0 and incoming.control == 0 and incoming.seq == sequence:
+                        if incoming.argument or incoming.index or incoming.data:
+                            raise ProtocolError("Resource deletion received a non-success ACK")
+                        return
+                else:
+                    self._events.append(incoming)
+        finally:
+            self._sent = {}
+
     async def connect(self) -> dict[str, object]:
         """Initialize as Suite mobile: hello, current buffer, then settings.
 
@@ -518,6 +546,38 @@ class GP150Session:
         async with self._lock:
             result = await self._exchange(query_message(command), command)
             return decode_names(command, result.payload)
+
+    async def delete_resource(self, kind: str, slot: int) -> NameEntry:
+        """Delete once; require transport ACK, complete fresh table and empty flag.
+
+        Caller owns explicit confirmation, an immutable original copy, all 200
+        preset dependency checks, durable recovery and the Bluetooth lock. This
+        proves an observed empty slot, not forensic erasure of its former bytes.
+        No speculative read of a mutation opcode and no automatic delete retry.
+        """
+        from gp150_resources import (RESOURCE_NAME_COMMANDS, encode_resource_delete,
+                                     resource_wire_slot)
+
+        message = encode_resource_delete(kind, slot)
+        if (self.identity.get("productVerified") is not True
+                or self.identity.get("productCode") != "0x1500"
+                or self.identity.get("firmware") != "1.1.1"):
+            raise ProtocolError("Resource deletion requires verified GP-150 firmware 1.1.1")
+        list_command = RESOURCE_NAME_COMMANDS[kind]
+        wire_slot = resource_wire_slot(kind, slot)
+        async with self._lock:
+            await self._send_once_acknowledged(message)
+            response = await self._exchange(query_message(list_command), list_command,
+                                            accept=lambda reply: reply.category == 1)
+            entries = decode_names(list_command, response.payload)
+            expected_count = 20 if kind == "ir" else 101
+            if (len(entries) != expected_count
+                    or {entry["slot"] for entry in entries} != set(range(expected_count))):
+                raise ProtocolError("Deletion acknowledged, but fresh name table is incomplete")
+            found = next(entry for entry in entries if entry["slot"] == wire_slot)
+            if found["empty"] is not True:
+                raise ProtocolError("Deletion acknowledged, but target slot is not empty")
+            return found
 
     async def write_resource(self, kind: str, slot: int, name: str, data: bytes) -> NameEntry:
         """Upload once, require DONE and a fresh matching name, not binary readback.

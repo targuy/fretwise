@@ -133,6 +133,30 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(returned["warnings"], ["report incomplete", "wire log unavailable"])
             self.assertTrue(returned["saved"])
 
+    async def test_resource_deletion_routes_to_separate_transaction_and_preserves_uncertainty(self) -> None:
+        request = {"action": "gp150.resource.delete.apply", "address": "D0:38:18:E8:68:1C"}
+        result = {"ok": True, "mode": "delete", "deleted": True, "verified": True}
+        with (patch("gp150_ble.BluetoothTransport", _ConnectedTransport),
+              patch("gp150_ble.GP150Session", _QualifiedSession),
+              patch("gp150_ble.apply_delete", new_callable=AsyncMock, return_value=result) as delete,
+              patch("gp150_ble.apply_resource", new_callable=AsyncMock) as upload):
+            self.assertEqual(await run(request), result)
+            delete.assert_awaited_once()
+            upload.assert_not_awaited()
+        with (patch("gp150_ble.BluetoothTransport", _ConnectedTransport),
+              patch("gp150_ble.GP150Session", _QualifiedSession),
+              patch.object(_QualifiedSession, "connect", new_callable=AsyncMock,
+                           side_effect=ProtocolError("not connected"))):
+            refused = await run(request)
+            self.assertTrue(refused["preflightFailed"])
+            self.assertFalse(refused["writeStarted"])
+        with (patch("gp150_ble.BluetoothTransport", _ConnectedTransport),
+              patch("gp150_ble.GP150Session", _QualifiedSession),
+              patch("gp150_ble.apply_delete", new_callable=AsyncMock,
+                    side_effect=ProtocolError("lost deletion result"))):
+            with self.assertRaisesRegex(ProtocolError, "lost deletion result"):
+                await run(request)
+
     async def test_save_connection_failure_is_no_write_but_lost_transaction_result_is_uncertain(self) -> None:
         candidate = preset(199, b"BIBNAM8")
         with tempfile.TemporaryDirectory() as directory:

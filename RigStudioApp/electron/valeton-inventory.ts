@@ -38,10 +38,13 @@ export function validateValetonInventory(value: unknown): ValetonBleInventory {
         throw new Error(`Inventaire GP-150 invalide ou dupliqué : ${key}.`);
       }
       seen.add(slot);
-      const result: ValetonBleSlot = { slot, name: row.name, empty: row.empty === true || !row.name.trim() };
-      if (row.invalidName) {
+      // Only explicit device evidence authorizes treating a location as empty.
+      // Missing labels can be corrupt; they must not override empty:false or infer absence.
+      const result: ValetonBleSlot = { slot, name: row.name, empty: row.empty === true };
+      if (row.invalidName || !result.empty && !row.name.trim()) {
         result.empty = false; result.invalidName = true;
-        if (typeof row.rawNameEscaped === 'string') result.rawNameEscaped = row.rawNameEscaped;
+        if (!row.name.trim()) result.name = `Nom illisible (slot ${slot})`;
+        result.rawNameEscaped = typeof row.rawNameEscaped === 'string' ? row.rawNameEscaped : JSON.stringify(row.name);
       }
       if (!result.invalidName && !result.empty && (key === 'nams' && slot >= 1 && slot <= 20 || key === 'snaptones' && slot >= 1)) result.rigSlot = slot;
       if (!result.invalidName && !result.empty && key === 'irs') result.rigSlot = slot + 1;

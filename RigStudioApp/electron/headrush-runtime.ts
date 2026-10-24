@@ -3,7 +3,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { HeadrushConnection } from './headrush-connection.js';
 
-export type HeadRushAction='ping'|'status'|'validate'|'preview'|'apply'|'acknowledge'|'gp150.scan'|'gp150.inventory'|'gp150.read'|'gp150.test'|'gp150.save'|'gp150.resource.inspect'|'gp150.resource.preview'|'gp150.resource.apply';
+export type HeadRushAction='ping'|'status'|'validate'|'preview'|'apply'|'acknowledge'|'gp150.scan'|'gp150.inventory'|'gp150.read'|'gp150.test'|'gp150.save'|'gp150.resource.inspect'|'gp150.resource.preview'|'gp150.resource.apply'|'gp150.resource.delete.preview'|'gp150.resource.delete.apply';
 export type NativeRequest=(action:HeadRushAction,payload:Record<string,unknown>)=>Promise<Record<string,unknown>>;
 interface QueuedRequest {
   id:string; action:HeadRushAction; encoded:string;
@@ -57,7 +57,7 @@ export class HeadrushWorker {
     const entry=this.queue.shift()!;
     // The Python worker is sequential. A queued status must never time out and
     // terminate an apply that is still within its own execution budget.
-    const timeout=this.options.timeoutMs??(entry.action==='gp150.resource.preview'||entry.action==='gp150.resource.apply'?600000:entry.action==='gp150.test'||entry.action==='gp150.save'?300000:entry.action.startsWith('gp150.')?120000:entry.action==='apply'?300000:entry.action==='preview'?90000:entry.action==='status'?30000:15000);
+    const timeout=this.options.timeoutMs??(entry.action==='gp150.resource.preview'||entry.action==='gp150.resource.apply'||entry.action.startsWith('gp150.resource.delete.')?600000:entry.action==='gp150.test'||entry.action==='gp150.save'?300000:entry.action.startsWith('gp150.')?120000:entry.action==='apply'?300000:entry.action==='preview'?90000:entry.action==='status'?30000:15000);
     const timer=setTimeout(()=>this.fail(child,new Error(entry.action==='gp150.test'
       ?'Test GP-150 interrompu : résultat et restauration non confirmés. Consulter la sauvegarde avant toute nouvelle tentative.'
       :entry.action==='gp150.save'?'Enregistrement GP-150 interrompu : résultat non confirmé. Consulter la sauvegarde avant toute nouvelle tentative.'

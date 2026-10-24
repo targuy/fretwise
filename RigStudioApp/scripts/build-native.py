@@ -103,6 +103,7 @@ def main() -> None:
                               for path in [NATIVE / "worker.py", NATIVE / "gp150_ble.py",
                                            NATIVE / "gp150_protocol.py", NATIVE / "gp150_transaction.py",
                                            NATIVE / "gp150_resources.py", NATIVE / "gp150_resource_transaction.py",
+                                           NATIVE / "gp150_resource_delete.py",
                                            NATIVE / "headrush-worker.spec",
                                            NATIVE / "THIRD_PARTY.md",
                                            Path(__file__), APP / "scripts/snapshot-native.py"]}

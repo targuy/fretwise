@@ -91,6 +91,29 @@ test('partial, duplicated, missing or out-of-range tables never authorize absenc
   assert.throws(() => validateValetonInventory(undated), /date/);
 });
 
+test('blank file names never override occupied flags or imply an empty slot without device evidence', () => {
+  for (const key of ['nams', 'irs', 'snaptones'] as const) {
+    const source = inventory(), first = key === 'irs' ? 0 : 1;
+    source[key][first] = { slot: first, name: '', empty: false };
+    source[key][first + 1] = { slot: first + 1, name: '  ' };
+    source[key][first + 2] = { slot: first + 2, name: '', empty: true };
+    const kind = key === 'nams' ? 'nam' : key === 'irs' ? 'ir' : 'snaptone';
+    const known = installed(source[key][first].name || 'Known file', kind, 1);
+    const plan = planValetonInventorySync([known], source);
+    for (const index of [first, first + 1]) {
+      const entry = plan.inventory[key][index];
+      assert.equal(entry.empty, false); assert.equal(entry.invalidName, true);
+      assert.match(entry.name, /Nom illisible/); assert.equal(entry.rigSlot, undefined);
+      assert.equal(entry.rawNameEscaped, JSON.stringify(source[key][index].name));
+    }
+    assert.equal(plan.inventory[key][first + 2].empty, true);
+    assert.equal(plan.inventory[key][first + 2].invalidName, undefined);
+    assert.equal(valeton(plan.updates.find(row => row.id === known.id)!)?.confirmed, false);
+    assert.equal(plan.updates.some(row => row.kind === kind && valeton(row)?.slot === 1 && valeton(row)?.confirmed), false);
+    assert.deepEqual(validateValetonInventory(plan.inventory), plan.inventory);
+  }
+});
+
 test('disappeared or replaced entries lose only Valeton confirmation; library metadata survives', () => {
   const old = installed('Old capture', 'nam', 8);
   old.bindings.push({ target: 'headrush', fileName: 'Neural Amp Modeler/User/Old.nam', confirmed: true });

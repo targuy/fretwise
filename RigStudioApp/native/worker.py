@@ -62,6 +62,7 @@ def gp150_runtime_selftest() -> dict[str, object]:
     import gp150_ble
     import gp150_transaction
     import gp150_resource_transaction
+    import gp150_resource_delete
     from gp150_protocol import crc8, decode_frame, encode_control
     if sys.platform == "win32":
         from bleak.backends.winrt.client import BleakClientWinRT as Client
@@ -87,7 +88,8 @@ def gp150_runtime_selftest() -> dict[str, object]:
     if crc8(b"123456789") != 0xA2 or decode_frame(encode_control(1, 3)).control != 1:
         raise WorkerError("GP-150 codec self-test failed")
     if (not callable(gp150_transaction.test_rig) or not callable(gp150_transaction.save_rig)
-            or not gp150_ble.BluetoothTransport or not callable(gp150_resource_transaction.apply_resource)):
+            or not gp150_ble.BluetoothTransport or not callable(gp150_resource_transaction.apply_resource)
+            or not callable(gp150_resource_delete.apply_delete)):
         raise WorkerError("GP-150 runtime import incomplete")
     return {"ok": True, "backend": backend, "client": Client.__name__,
             "scanner": Scanner.__name__, "projections": projections,

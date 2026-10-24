@@ -142,17 +142,25 @@ def _entry(snapshot: dict[str, object], kind: str, slot: int) -> dict[str, objec
 def _previous(root: Path, address: str, kind: str, slot: int,
               current: dict[str, object]) -> tuple[bytes, str] | None:
     """Local lineage only, never a claim to have downloaded remote audio bytes."""
-    reports = sorted(root.glob("resource-upload-*/report.json"), reverse=True)
+    # A deletion invalidates the previous upload lineage, even if another app
+    # later installs a different file under the same name in that slot.
+    reports = sorted([*root.glob("resource-upload-*/report.json"),
+                      *root.glob("resource-delete-*/report.json")],
+                     key=lambda path: path.parent.name.split("-", 2)[2], reverse=True)
     if len(reports) > 10000:
         raise ProtocolError("Trop de journaux de fichiers GP-150 à inspecter.")
     for path in reports:
         try:
             report = json.loads(_read_file(path, 128 * 1024))
-        except (OSError, ValueError, ProtocolError):
-            continue
+        except (OSError, ValueError, ProtocolError) as error:
+            # Cannot know which slot an unreadable newer transaction changed.
+            # Never silently revive an older copy after an uncertain deletion.
+            raise ProtocolError("Journal de fichier GP-150 illisible. Fournissez et confirmez le fichier original.") from error
         if (report.get("address") != address or report.get("kind") != kind
                 or report.get("slot") != slot):
             continue
+        if path.parent.name.startswith("resource-delete-"):
+            return None
         # Only the most recent attempt may establish recoverable provenance.
         if (report.get("ok") is not True or report.get("recoveryRequired") is True
                 or report.get("name") != current["name"]):
@@ -178,7 +186,8 @@ async def preview_resource(session: GP150Session, request: dict[str, object],
     snapshot, presets, current = await _snapshot(session, prepared.kind, slot)
     entry = _entry(snapshot, prepared.kind, slot)
     occupied = entry["empty"] is not True
-    previous = _previous(root, address, prepared.kind, slot, entry) if occupied else None
+    previous = (_previous(root, address, prepared.kind, slot, entry)
+                if occupied and request.get("backupConfirmed") is not True else None)
     backup_source: dict[str, object] | None = None
     backup_original: bytes | None = None
     previous_name = entry["name"]

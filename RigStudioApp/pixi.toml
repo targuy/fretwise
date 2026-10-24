@@ -1,6 +1,6 @@
 [workspace]
 name = "rigstudio-app"
-version = "0.4.17"
+version = "0.4.18"
 channels = ["conda-forge"]
 platforms = ["win-64", "osx-arm64", "osx-64", "linux-64"]
 
@@ -41,4 +41,8 @@ package = "npm run package"
 
 [tasks.test-valeton-resource-upload-ui]
 cmd = "powershell -NoProfile -File scripts/check-valeton-resource-upload-ui.ps1"
+depends-on = ["build"]
+
+[tasks.test-valeton-resource-delete-ui]
+cmd = "powershell -NoProfile -File scripts/check-valeton-resource-delete-ui.ps1"
 depends-on = ["build"]

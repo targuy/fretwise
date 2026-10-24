@@ -15,8 +15,9 @@ from gp150_protocol import (DONE, QUERY, UPLOAD, GP150Session, ProtocolError,
                             ProtocolTimeout, Reassembly, _prst_crc, decode_frame,
                             decode_message, encode_control, encode_message, packetize,
                             query_message)
-from gp150_resources import (IR_SAMPLES, RESOURCE_COMMANDS, RESOURCE_NAME_COMMANDS,
-                            ResourceError, decode_resource_record, encode_resource_record,
+from gp150_resources import (IR_SAMPLES, RESOURCE_COMMANDS, RESOURCE_DELETE_COMMANDS,
+                            RESOURCE_NAME_COMMANDS, ResourceError, decode_resource_record,
+                            encode_resource_delete, encode_resource_record,
                             kind_for_extension, nam_to_namb, prepare_resource,
                             preset_resource_references, validate_namb, validate_resource_data,
                             wav_to_resource)
@@ -85,6 +86,36 @@ def resource_prst(nam_uid: int = 0x06000003, cab_uid: int = 0x06000003,
 
 
 class ResourceCodecTests(unittest.TestCase):
+    def test_delete_golden_records_from_suite_android_serializer_are_set_not_upload(self) -> None:
+        # Derived from the constructor's constants and independently calculated
+        # CRC-8. These are offline goldens, not claimed hardware captures.
+        vectors = (("ir", 1, "01cc0c00000143104310080000000000"),
+                   ("nam", 8, "01320c00000193105310080008000000"),
+                   ("snaptone", 51, "01280c00000153105310080033000000"))
+        for kind, slot, expected in vectors:
+            with self.subTest(kind=kind):
+                actual = encode_resource_delete(kind, slot)
+                self.assertEqual(actual, bytes.fromhex(expected))
+                decoded = decode_message(actual)
+                self.assertEqual((decoded.operation, decoded.category), (0, 1))
+                self.assertEqual(len(decoded.payload), 8)
+                with self.assertRaises(ProtocolError):
+                    query_message(decoded.command)
+
+    def test_delete_rejects_none_and_unqualified_slots_without_aliasing_namespaces(self) -> None:
+        for kind, slot in (("ir", 0), ("ir", 21), ("nam", 0), ("nam", 21),
+                           ("snaptone", 0), ("snaptone", 101), ("NAM", 8),
+                           ("unknown", 1), ("nam", True), ("nam", 8.0), ("nam", "8")):
+            with self.subTest(kind=kind, slot=slot), self.assertRaises(ResourceError):
+                encode_resource_delete(kind, slot)
+        ir = decode_message(encode_resource_delete("ir", 20))
+        nam = decode_message(encode_resource_delete("nam", 20))
+        snap = decode_message(encode_resource_delete("snaptone", 100))
+        self.assertEqual(ir.payload, bytes.fromhex("4310080013000000"))
+        self.assertEqual(nam.payload, bytes.fromhex("5310080014000000"))
+        self.assertEqual(snap.payload, bytes.fromhex("5310080064000000"))
+        self.assertEqual((nam.command, snap.command), (0x1093, 0x1053))
+
     def test_nam_lite_has_valid_crc_exact_topology_and_source_hash(self) -> None:
         source = nam_fixture()
         prepared = prepare_resource("nam", source, ".nam", "JCM800", 8)
@@ -244,6 +275,38 @@ class ResourceCodecTests(unittest.TestCase):
                 validate_namb(result)
 
     @unittest.skipUnless(CAPTURES.exists(), "Optional public capture corpus not present")
+    def test_public_set_rename_confirms_operation_zero_and_transport_ack_only(self) -> None:
+        # Suite's deletion and rename callers load the same MessageType object
+        # (pool 12142) in Android 2.1.0. The independent USB traces establish
+        # that type's wire operation and ACK shape. No deletion is in this corpus.
+        assemblies = {}
+        pending = {}
+        acknowledged = []
+        rename_commands = (0x1041, 0x1051, 0x1091)
+        deletion_count = 0
+        for line in (CAPTURES / "sysex-corpus.jsonl").read_text().splitlines():
+            record = json.loads(line)
+            frame = decode_frame(bytes.fromhex(record["raw"]))
+            key = (record["capture"], frame.seq)
+            if not frame.total:
+                if record["direction"] == "device-to-host" and frame.control == 0 and key in pending:
+                    self.assertEqual((frame.argument, frame.index, frame.data), (0, 0, b""))
+                    acknowledged.append(pending.pop(key))
+                continue
+            data = assemblies.setdefault((record["capture"], record["direction"]), Reassembly()).push(frame)
+            if data is None:
+                continue
+            message = decode_message(data)
+            deletion_count += message.command in RESOURCE_DELETE_COMMANDS.values()
+            if message.command in rename_commands:
+                self.assertEqual(record["direction"], "host-to-device")
+                self.assertEqual((message.operation, message.category), (0, 1))
+                pending[key] = message.command
+        self.assertEqual(sorted(acknowledged), [0x1041, 0x1051, 0x1091, 0x1091])
+        self.assertEqual(pending, {})
+        self.assertEqual(deletion_count, 0)
+
+    @unittest.skipUnless(CAPTURES.exists(), "Optional public capture corpus not present")
     def test_all_resource_uploads_and_done_messages_match_independent_corpus(self) -> None:
         assemblies: dict[tuple[str, str], Reassembly] = {}
         counts = {"nam": 0, "ir": 0, "snaptone": 0}
@@ -317,6 +380,164 @@ class ResourcePedal:
 
     async def recv(self, timeout: float) -> bytes:
         return await asyncio.wait_for(self.queue.get(), timeout)
+
+
+class ResourceDeletePedal:
+    """Independent deletion peer: SET gets transport ACK only, then list query.
+
+    Frames use the separately qualified codec; the mutation body is checked
+    against fixed constructor facts without using encode_resource_delete.
+    """
+
+    def __init__(self, kind: str = "snaptone", slot: int = 51, mode: str = "ok") -> None:
+        self.kind, self.slot, self.mode = kind, slot, mode
+        self.queue: asyncio.Queue[bytes] = asyncio.Queue()
+        self.sequence = 40
+        self.messages = []
+        self.deletion_packets = 0
+        self.old_list: list[bytes] = []
+
+    def reply(self, raw: bytes) -> None:
+        frames = packetize(raw, self.sequence, False)
+        self.sequence += 1
+        for frame in frames:
+            self.queue.put_nowait(frame)
+
+    def name_message(self) -> bytes:
+        command = {"ir": 0x1042, "nam": 0x1092, "snaptone": 0x1052}[self.kind]
+        wire = self.slot - 1 if self.kind == "ir" else self.slot
+        count = 20 if self.kind == "ir" else 101
+        if self.mode == "partial": count -= 1
+        rows = bytearray()
+        for index in range(count):
+            is_target = index == wire
+            empty = is_target and self.mode not in ("occupied", "wrong_slot", "blank_name_occupied")
+            if self.mode == "wrong_slot" and index == wire + 1: empty = True
+            name = "" if empty or self.mode == "blank_name_occupied" and is_target else "Original"
+            if self.mode == "stale_label" and empty: name = "Previous"
+            reported = index - 1 if self.mode == "duplicate" and index == count - 1 else index
+            if self.mode == "out_of_range" and index == count - 1: reported = count
+            rows += struct.pack("<HH", reported, int(empty)) + name.encode().ljust(16, b"\0")
+        return encode_message(QUERY, command, struct.pack("<HH", command, len(rows)) + rows,
+                              category=2 if self.mode == "wrong_category" else 1)
+
+    async def send(self, raw: bytes) -> None:
+        frame = decode_frame(raw)
+        if not frame.total:
+            return
+        message = decode_message(frame.data)
+        self.messages.append(message)
+        delete_command = {"ir": 0x1043, "nam": 0x1093, "snaptone": 0x1053}[self.kind]
+        if message.command == delete_command:
+            self.deletion_packets += 1
+            expected = struct.pack("<HHHH", 0x1043 if self.kind == "ir" else 0x1053,
+                                   8, self.slot - 1 if self.kind == "ir" else self.slot, 0)
+            if (message.operation, message.category, message.payload) != (0, 1, expected):
+                raise AssertionError("incorrect deletion wire fields")
+            if self.mode == "send_stall":
+                await asyncio.sleep(1)
+            if self.mode == "no_ack": return
+            if self.mode == "done_without_ack":
+                self.reply(encode_message(DONE, delete_command))
+                return
+            if self.mode == "resend":
+                extra = bytes.fromhex("0100000010000000")
+                self.queue.put_nowait(encode_control(3, 6, frame.seq, data=extra))
+                return
+            if self.mode == "stale_list":
+                self.old_list = packetize(self.name_message(), self.sequence, False)
+                self.sequence += 1
+                for packet in self.old_list:
+                    self.queue.put_nowait(packet)
+            self.queue.put_nowait(encode_control(0,
+                argument=4 if self.mode == "error_ack" else 0,
+                seq=(frame.seq + 1) % 128 if self.mode == "other_ack" else frame.seq,
+                index=1 if self.mode == "wrong_ack_index" else 0,
+                data=b"\0" if self.mode == "ack_payload" else b""))
+        else:
+            command = {"ir": 0x1042, "nam": 0x1092, "snaptone": 0x1052}[self.kind]
+            if message.operation != QUERY or message.command != command:
+                raise AssertionError("only a fresh matching resource list is allowed")
+            self.queue.put_nowait(encode_control(0, seq=frame.seq))
+            if self.mode == "list_timeout": return
+            if self.mode == "stale_list":
+                for packet in self.old_list:
+                    self.queue.put_nowait(packet)
+                return
+            self.reply(self.name_message())
+
+    async def recv(self, timeout: float) -> bytes:
+        return await asyncio.wait_for(self.queue.get(), timeout)
+
+
+class ResourceDeleteSessionTests(unittest.IsolatedAsyncioTestCase):
+    def session(self, peer: ResourceDeletePedal) -> GP150Session:
+        session = GP150Session(peer.send, peer.recv, timeout=0.04)
+        session.identity = {"productVerified": True, "productCode": "0x1500", "firmware": "1.1.1"}
+        return session
+
+    async def test_delete_each_namespace_once_then_fresh_complete_empty_flag(self) -> None:
+        for kind, slot in (("ir", 1), ("nam", 8), ("snaptone", 51)):
+            with self.subTest(kind=kind):
+                peer = ResourceDeletePedal(kind, slot)
+                session = self.session(peer)
+                session._seq = 127  # Exercise ACK binding through legitimate sequence wrap.
+                observed = await session.delete_resource(kind, slot)
+                self.assertEqual(observed, {"slot": slot - 1 if kind == "ir" else slot,
+                                            "name": "", "empty": True})
+                self.assertEqual([(msg.operation, msg.command) for msg in peer.messages],
+                    [(0, RESOURCE_DELETE_COMMANDS[kind]), (QUERY, RESOURCE_NAME_COMMANDS[kind])])
+                self.assertEqual(peer.deletion_packets, 1)
+                self.assertEqual(session._sent, {})
+                self.assertEqual(session._seq, 2)
+
+    async def test_empty_flag_is_authority_not_empty_or_stale_name(self) -> None:
+        peer = ResourceDeletePedal(mode="stale_label")
+        observed = await self.session(peer).delete_resource("snaptone", 51)
+        self.assertTrue(observed["empty"])
+        self.assertEqual(observed["name"], "Previous")
+        for mode in ("occupied", "blank_name_occupied", "wrong_slot"):
+            peer = ResourceDeletePedal(mode=mode)
+            with self.subTest(mode=mode), self.assertRaises(ProtocolError):
+                await self.session(peer).delete_resource("snaptone", 51)
+            self.assertEqual(peer.deletion_packets, 1)
+
+    async def test_missing_wrong_or_error_ack_never_repeats_deletion(self) -> None:
+        for mode in ("no_ack", "done_without_ack", "other_ack", "error_ack",
+                     "wrong_ack_index", "ack_payload", "resend", "send_stall"):
+            peer = ResourceDeletePedal(mode=mode)
+            session = self.session(peer)
+            with self.subTest(mode=mode), self.assertRaises(ProtocolError):
+                await session.delete_resource("snaptone", 51)
+            self.assertEqual(peer.deletion_packets, 1)
+            self.assertEqual(len(peer.messages), 1)
+            self.assertEqual(session._sent, {})
+
+    async def test_partial_mismatched_or_stale_lists_are_never_success(self) -> None:
+        for mode in ("partial", "duplicate", "out_of_range", "wrong_category",
+                     "list_timeout", "stale_list"):
+            peer = ResourceDeletePedal(mode=mode)
+            session = self.session(peer)
+            with self.subTest(mode=mode), self.assertRaises(ProtocolError):
+                await session.delete_resource("snaptone", 51)
+            self.assertEqual(peer.deletion_packets, 1)
+            self.assertEqual(len(peer.messages), 2)
+            self.assertEqual(session._sent, {})
+
+    async def test_identity_firmware_and_invalid_slots_prevent_all_transmission(self) -> None:
+        for change in ({"productVerified": False}, {"productCode": "0x1800"},
+                       {"firmware": "1.1.2"}, {"productCode": None}):
+            peer = ResourceDeletePedal()
+            session = self.session(peer)
+            session.identity.update(change)
+            with self.subTest(change=change), self.assertRaises(ProtocolError):
+                await session.delete_resource("snaptone", 51)
+            self.assertEqual(peer.messages, [])
+        for kind, slot in (("nam", 0), ("nam", 21), ("ir", 0), ("snaptone", 0), ("bad", 1)):
+            peer = ResourceDeletePedal()
+            with self.subTest(kind=kind, slot=slot), self.assertRaises(ProtocolError):
+                await self.session(peer).delete_resource(kind, slot)
+            self.assertEqual(peer.messages, [])
 
 
 class ResourceSessionTests(unittest.IsolatedAsyncioTestCase):

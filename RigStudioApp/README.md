@@ -6,6 +6,17 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.18 : **Supprimer un fichier du GP-150**, depuis NAM & IR ou le panneau
+Bluetooth, permet de choisir un NAM, une IR ou un SnapTone et son emplacement.
+L'aperçu affiche les presets du pédalier et les rigs locaux concernés, y compris
+les blocs en bypass. Confirmation obligatoire ; les rigs dépendants ne sont pas
+modifiés. Une copie récupérable provenant d'un précédent envoi ou d'un original
+fourni et confirmé est requise. Le fichier local et sa fiche restent conservés.
+Après suppression, le slot est relu **vide** et les 200 presets ainsi que tous les
+autres emplacements sont contrôlés. Un échec déclenche au plus une restauration ;
+un résultat incertain conserve les preuves et bloque les nouvelles écritures.
+Voir [protocole et niveaux de preuve](docs/GP150_RESOURCE_DELETE_PROTOCOL.md).
+
 Version 0.4.17 : **Envoyer un fichier au GP-150** importe un fichier NAM/NAMB,
 WAV IR ou SnapTone CLO/VTSI depuis NAM & IR. Choisir le slot et le nom, examiner
 la conversion et les presets concernés, puis confirmer. Un slot occupé exige une
@@ -119,7 +130,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.17/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.18/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

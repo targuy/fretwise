@@ -35,7 +35,7 @@ export function ValetonResourceUploadPanel({ locale, busy, address, inventory, c
   const slots = Array.from({ length: slotCount }, (_, index) => {
     const number = index + 1, rawIndex = kind === 'ir' ? index : number;
     const entry = entries?.find(value => value.slot === rawIndex);
-    return { slot: number, name: entry?.invalidName ? translateMessage(locale, entry.name) : entry?.name ?? '', known: !!entry, occupied: !!entry && (entry.invalidName === true || entry.empty !== true && !!entry.name.trim()) };
+    return { slot: number, name: entry && (entry.invalidName || !entry.name.trim() && entry.empty !== true) ? t(locale, 'Nom illisible') : entry?.name ?? '', known: !!entry, occupied: !!entry && (entry.invalidName === true || entry.empty !== true) };
   });
   const selected = slots.find(value => value.slot === slotNumber);
   const destination = (number: number) => t(locale, 'Slot de fichier {p0}', { p0: number });
@@ -126,6 +126,7 @@ export function ValetonResourceUploadPanel({ locale, busy, address, inventory, c
         <p className="small-text muted">{t(locale, 'Un slot occupé sans copie récupérable est protégé. Choisissez un emplacement libre.')}</p>
         <button className="secondary" data-ble-resource-action="preview" disabled={locked || !connected || !validSlot || !validName || !!backup && !backupConfirmed || writeBlocked} onClick={prepare}>{t(locale, 'Vérifier le slot avant envoi')}</button>
       </div></div>
+      {selected?.occupied && !backup && <button className="secondary" data-ble-resource-action="original" disabled={locked || writeBlocked} onClick={chooseOriginal}>{t(locale, 'Choisir le fichier original actuellement installé')}</button>}
       {backup && <section className="info-panel" data-ble-resource-original>
         <h4>{t(locale, 'Fichier original à conserver pour ce slot')}</h4>
         <p>{backup.source.fileName}</p><code>{backup.source.sha256}</code>
@@ -138,7 +139,6 @@ export function ValetonResourceUploadPanel({ locale, busy, address, inventory, c
       <h4>{destination(currentPreview.displaySlot)} · {currentPreview.name}</h4>
       <p>{currentPreview.occupied ? t(locale, 'Ressource remplacée : {p0}. Les presets qui utilisent ce slot changeront de son.', { p0: currentPreview.occupiedName || selected?.name || '—' }) : t(locale, 'Emplacement libre : aucune ressource existante à remplacer.')}</p>
       {currentPreview.occupied && <p>{currentPreview.backupAvailable ? t(locale, 'Une copie locale de la ressource précédente est disponible pour la restauration.') : t(locale, 'Aucune copie récupérable de la ressource précédente. Remplacement interdit.')}</p>}
-      {currentPreview.occupied && !currentPreview.backupAvailable && <button className="secondary" data-ble-resource-action="original" disabled={locked || writeBlocked} onClick={chooseOriginal}>{t(locale, 'Choisir le fichier original actuellement installé')}</button>}
       {currentPreview.backupSource && <p>{t(locale, 'Original conservé : {p0}. Empreinte SHA-256 : {p1}.', { p0: currentPreview.backupSource.fileName, p1: currentPreview.backupSource.sha256 })}</p>}
       {currentPreview.backupRestoreName && <p>{t(locale, 'Nom de restauration : {p0}', { p0: currentPreview.backupRestoreName })}</p>}
       {userSuppliedBackup && <p>{t(locale, 'Sauvegarde fournie par vous, non téléchargée depuis le pédalier. Son identité repose sur votre confirmation.')}</p>}

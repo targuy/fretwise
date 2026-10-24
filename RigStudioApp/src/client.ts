@@ -2,7 +2,7 @@ import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, B
 import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
 import type { RigExportRecord } from './export-history';
-import type { ValetonBleScanResult, ValetonBleInventorySyncResult, ValetonBleReadResult, ValetonBleTestResult, ValetonBleSaveResult, ValetonBleResourcePicked, ValetonBleResourcePreview, ValetonBleResourceUploadResult } from './domain';
+import type { ValetonBleScanResult, ValetonBleInventorySyncResult, ValetonBleReadResult, ValetonBleTestResult, ValetonBleSaveResult, ValetonBleResourcePicked, ValetonBleResourcePreview, ValetonBleResourceUploadResult, ValetonBleResourceDeletePreview, ValetonBleResourceDeleteResult } from './domain';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -112,5 +112,7 @@ export const client = {
   valetonBlePickResource: () => call<ValetonBleResourcePicked | null>('valetonBlePickResource'),
   valetonBlePreviewResource: (value: { fileId: string; address: string; slot: number; name: string; backupFileId?: string; backupOriginalConfirmed?: boolean }) => call<ValetonBleResourcePreview>('valetonBlePreviewResource', value),
   valetonBleUploadResource: (value: { previewId: string; confirmed: true; acknowledgementOccupied: boolean }) => call<ValetonBleResourceUploadResult>('valetonBleUploadResource', value),
+  valetonBleDeleteResourcePreview: (value: { address: string; kind: 'nam' | 'ir' | 'snaptone'; slot: number; backupFileId?: string; backupOriginalConfirmed?: boolean }) => call<ValetonBleResourceDeletePreview>('valeton.resource.delete.preview', value),
+  valetonBleDeleteResourceApply: (value: { previewId: string; confirmed: true; acknowledgementUsed: boolean }) => call<ValetonBleResourceDeleteResult>('valeton.resource.delete.apply', value),
   openExternal: (url: string) => call<void>('openExternal', { url }),
 };

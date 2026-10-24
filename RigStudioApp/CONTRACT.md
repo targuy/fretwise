@@ -11,8 +11,9 @@ up the exact stored target slot and selected preset before any mutation, verify
 the compiled candidate by stored and selected readback, then restore both original
 slot bytes and selection. Unknown or unsaved state refuses mutation. A durable
 global GP-150 pending marker blocks later tests after uncertain restoration, even
-if the pedal randomizes its Bluetooth address after reboot. No NAM/IR deletion,
-firmware or factory-reset operation belongs to this scope.
+if the pedal randomizes its Bluetooth address after reboot. NAM/IR deletion was
+outside that initial scope and is added separately in 0.4.18 below. Firmware and
+factory-reset operations remain outside scope.
 Bluetooth lives in the bundled native worker, uses locked Bleak, and does not
 depend on the legacy Studio or Valeton Suite. Real observed file inventories are
 separate from user-declared NAM/IR metadata; reading must not overwrite that data.
@@ -20,6 +21,24 @@ The UI must keep the user waiting throughout a device operation and prevent norm
 application shutdown during a write/restore transaction. Packaging, simulations,
 radio discovery, protocol replies, full preset readback and audio qualification
 remain distinct evidence levels; never describe a transport ACK as a saved rig.
+
+0.4.18, user request: delete one explicitly chosen NAM/IR/SnapTone file from the
+GP-150, including removal of test SnapTone `RS SNAP TEST` in slot 51. Preview reads
+all 200 stored presets, saved current buffer and complete inventories, retaining
+active and bypassed dependencies; also warn about surviving local rigs. Never
+delete without a recoverable immutable resource copy from a previous verified
+upload or a user-attested original. No remote binary-download claim. Bind the
+single-use confirmation to kind, slot, observed name, backup hash, device state
+and local-library revision. Refresh before mutation; use the same exclusive BLE
+lock, shutdown guard and global pending marker as preset and resource uploads.
+Send deletion once, then verify the exact slot is empty and all other resource
+entries, 200 preset bytes and current state remain unchanged. On uncertain result,
+attempt at most one restore from the accepted copy; retain evidence and block
+new writes if restoration or journal finalization cannot be established. Never
+rewrite dependent rigs, remove source files/library metadata or other-device
+installations. A successful deletion invalidates only the target installation.
+Protocol qualification distinguishes static manufacturer/corpus proof, real
+SnapTone deletion and simulated NAM/IR deletion until individually exercised.
 
 0.4.17: upload local NAM/NAMB, WAV IR and CLO/VTSI SnapTone resources from NAM & IR
 or the connected GP-150 panel. Source files and prepared derivatives are immutable
@@ -34,7 +53,7 @@ Recheck and durably archive before writing, share the global GP-150 pending guar
 never retry a candidate, and attempt at most one rollback to the accepted original.
 Successful verification is DONE plus fresh exact name/slot and unchanged surrounding
 preset/inventory state; it is NOT binary audio readback. No resource download or
-delete command is exposed. In particular QUERY operation 3 with upload opcode 1040
+delete command was exposed in 0.4.17. In particular QUERY operation 3 with upload opcode 1040
 can mutate firmware 1.1.1 and MUST NOT be probed as a read operation.
 NAM conversion is restricted to the corpus-verified A2 Lite profile; WAV conversion
 uses the explicitly previewed Suite-observed mono/44.1kHz/24-bit/683-sample profile,

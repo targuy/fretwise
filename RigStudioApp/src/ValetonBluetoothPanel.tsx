@@ -3,6 +3,7 @@ import { client } from './client';
 import type { Locale, Rig, ToneResource, ValetonBleInventory, ValetonBleScanResult, ValetonBleTestResult, ValetonBleSaveResult } from './domain';
 import { t, translateMessage } from './i18n';
 import { ValetonResourceUploadPanel } from './ValetonResourceUploadPanel';
+import { ValetonResourceDeletePanel } from './ValetonResourceDeletePanel';
 
 interface Props {
   locale: Locale;
@@ -194,6 +195,10 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
     <ValetonResourceUploadPanel locale={locale} busy={locked} address={address} inventory={currentInventory}
       connected={freshInventory} writeBlocked={restorationUncertain} run={run} confirm={confirm}
       onUncertain={() => setResourceWriteUncertain(true)} onSynced={(resources, snapshot) => { setInventory(snapshot); onSynced(resources, snapshot); }}/>
+    <ValetonResourceDeletePanel locale={locale} busy={locked} address={address} inventory={currentInventory}
+      connected={freshInventory} writeBlocked={restorationUncertain} run={run} confirm={confirm}
+      onUncertain={() => setResourceWriteUncertain(true)} onInventoryStale={() => setFreshInventory(false)}
+      onSynced={(resources, snapshot) => { setInventory(snapshot); onSynced(resources, snapshot); }}/>
     {error && <p className="error-panel" role="alert">{translateMessage(locale, error)}</p>}
     {saveResult && <section data-ble-save-result className={saveResult.ok ? 'info-panel' : 'error-panel'} role="status">
       <h3>{saveResult.saved && saveResult.verified ? t(locale, 'Preset enregistré et vérifié') : saveResult.restored ? t(locale, 'Enregistrement échoué · preset d’origine restauré') : t(locale, 'Enregistrement non confirmé')}</h3>

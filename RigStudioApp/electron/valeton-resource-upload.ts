@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, link, unlink } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Rig, ToneResource, ValetonBleResourcePicked, ValetonBleResourcePreview,
-  ValetonBleResourceSource, ValetonBleResourceUploadResult, ValetonResourceVerification } from '../src/domain.js';
+  ValetonBleResourceSource, ValetonBleResourceUploadResult, ValetonResourceVerification,
+  ValetonBleResourceDeletePreview, ValetonBleResourceDeleteResult } from '../src/domain.js';
 import { ValetonBluetooth } from './valeton-bluetooth.js';
 
 const MAX_FILE = 64 * 1024 * 1024;
@@ -82,9 +83,25 @@ function safeEvidence(value: unknown, directory: string): string {
 interface RetainedFile { path: string; fileName: string; format: ValetonBleResourceSource['format']; byteLength: number; sha256: string }
 interface PickedFile { retained: RetainedFile; source: ValetonBleResourceSource; preparedSha256?: string }
 interface Approval { nativePreviewId: string; nativePlanSha256: string; address: string; file: PickedFile; backup?: PickedFile; preview: ValetonBleResourcePreview; libraryHash: string }
+interface DeleteApproval {
+  nativePreviewId: string; nativePlanSha256: string; address: string; nativeName: string;
+  backup?: PickedFile; backupSha256?: string; preview: ValetonBleResourceDeletePreview; libraryHash: string;
+}
 export interface ValetonResourceUploadOutcome {
   result: ValetonBleResourceUploadResult;
   association?: { address: string; slot: number; kind: ValetonBleResourceSource['kind']; resource: ToneResource };
+}
+export interface ValetonResourceDeleteOutcome {
+  result: ValetonBleResourceDeleteResult;
+  deletedTarget?: { address: string; slot: number; kind: ValetonBleResourceSource['kind'] };
+}
+/** Forget only a proven deleted installation; the library document remains reusable. */
+export function valetonDeletionUpdates(resources: readonly ToneResource[], target: { kind: ValetonBleResourceSource['kind']; slot: number }, observedAt: string): ToneResource[] {
+  return resources.filter(resource => resource.kind === target.kind
+    && resource.bindings.some(binding => binding.target === 'valeton' && binding.slot === target.slot && binding.confirmed))
+    .map(resource => ({ ...resource, bindings: resource.bindings.map(binding => binding.target === 'valeton' && binding.slot === target.slot ? { ...binding, confirmed: false } : binding),
+      metadata: { ...resource.metadata, valetonObservation: { ...(resource.metadata.valetonObservation as Record<string, unknown> ?? {}),
+        present: false, status: 'deleted-on-device', observedAt } } }));
 }
 interface Runtime {
   bluetooth: ValetonBluetooth; directory: string;
@@ -95,6 +112,7 @@ interface Runtime {
 export class ValetonResourceUploads {
   private files = new Map<string, PickedFile>();
   private approvals = new Map<string, Approval>();
+  private deleteApprovals = new Map<string, DeleteApproval>();
   private readonly now: () => number;
   constructor(private readonly runtime: Runtime) {
     if (!isAbsolute(runtime.directory)) throw new Error('Dossier de fichiers GP-150 absolu requis.');
@@ -313,6 +331,107 @@ export class ValetonResourceUploads {
         result.warnings = [...result.warnings ?? [], 'Le fichier a été envoyé au GP-150, mais sa fiche locale doit être actualisée.'];
       }
       return outcome;
+    });
+  }
+
+  /** Deleting audio content has a separate approval; upload approvals can never authorize it. */
+  async deletePreview(input: { address: unknown; kind: unknown; slot: unknown; backupFileId?: unknown; backupOriginalConfirmed?: unknown }): Promise<ValetonBleResourceDeletePreview> {
+    if (!['nam', 'ir', 'snaptone'].includes(String(input.kind))) throw new Error('Type de ressource GP-150 invalide.');
+    const kind = input.kind as ValetonBleResourceSource['kind'], address = deviceAddress(input.address), slot = targetSlot(input.slot, kind);
+    let backup: PickedFile | undefined;
+    if (input.backupFileId !== undefined) {
+      backup = this.files.get(identifier(input.backupFileId));
+      if (!backup || input.backupOriginalConfirmed !== true) throw new Error('Choisissez et confirmez le fichier original actuellement installé dans cet emplacement.');
+      if (backup.source.kind !== kind) throw new Error('Le fichier de sauvegarde doit être du même type que le nouveau fichier.');
+    } else if (input.backupOriginalConfirmed === true) throw new Error('Choisissez le fichier original à sauvegarder.');
+    return this.runtime.bluetooth.resourceOperation(false, async operation => {
+      if (backup) await this.verifyFile(backup);
+      const library = this.libraryState();
+      const response = await operation.request('gp150.resource.delete.preview', { address, kind, slot, evidenceDir: operation.evidenceDirectory,
+        ...(backup ? { backupSourcePath: backup.retained.path, backupSourceSha256: backup.retained.sha256,
+          backupSourceFormat: backup.retained.format, backupSourceName: backup.retained.fileName, backupConfirmed: true } : {}) });
+      if (this.libraryState().hash !== library.hash) throw new Error('La bibliothèque a changé pendant l’aperçu. Préparez à nouveau l’import.');
+      const device = object(response.device), expiry = Date.parse(text(response.expiresAt, 80));
+      if (deviceAddress(device.id).toLowerCase() !== address.toLowerCase() || response.kind !== kind || response.slot !== slot
+          || response.presetsScanned !== 200 || !Number.isFinite(expiry) || expiry <= this.now()
+          || response.verificationLevel !== 'empty-slot') throw new Error('Aperçu GP-150 incomplet ou différent de la destination demandée.');
+      const nativeName = response.name;
+      const displayName = observedName(nativeName);
+      const occupied = boolean(response.occupied), backupAvailable = boolean(response.backupAvailable), allowed = boolean(response.allowed);
+      const backupSource = backup && response.backupSource != null ? this.source(response.backupSource, backup.retained).source : undefined;
+      if (backup && occupied && allowed && !backupSource) throw new Error('Preuve du fichier original absent de l’aperçu GP-150.');
+      const backupSha256 = response.backupSha256 == null ? undefined : hash(response.backupSha256);
+      if (allowed && (!occupied || !backupAvailable || !backupSha256)) throw new Error('Suppression GP-150 refusée sans ressource occupée et sauvegarde vérifiable.');
+      if (!Array.isArray(response.dependentPresets) || response.dependentPresets.length > 201) throw new Error('Liste des presets dépendants GP-150 incomplète.');
+      const dependentPresets = response.dependentPresets.map(value => {
+        const row = object(value), index = row.slot ?? row.slot0;
+        if (!Number.isInteger(index) || Number(index) < 0 || Number(index) > 199) throw new Error('Preset dépendant GP-150 invalide.');
+        return { slot: Number(index), name: observedName(row.name), ...(typeof row.enabled === 'boolean' ? { enabled: row.enabled } : {}) };
+      });
+      const id = randomUUID(), preview: ValetonBleResourceDeletePreview = {
+        id, expiresAt: new Date(Math.min(expiry, this.now() + TTL)).toISOString(),
+        device: { id: address, name: text(device.name, 200), ...(device.firmware === undefined ? {} : { firmware: text(device.firmware, 80) }) },
+        kind, slot, displaySlot: slot, name: displayName, occupied, backupAvailable, allowed: allowed && occupied && backupAvailable && !!backupSha256,
+        dependentPresets, dependentLibraryRigs: this.localDependencies(kind, slot, library), presetsScanned: 200, verificationLevel: 'empty-slot', warnings: warnings(response.warnings),
+        ...(backupSha256 ? { backupSha256 } : {}), ...(backupSource ? { backupSource } : {}),
+        ...(response.backupRestoreName == null ? {} : { backupRestoreName: resourceName(response.backupRestoreName, kind) }),
+        ...(response.blockedReason === undefined ? {} : { blockedReason: text(response.blockedReason, 4000) }),
+        ...(response.backupPath === undefined ? {} : { backupPath: safeEvidence(response.backupPath, operation.evidenceDirectory) }),
+        ...(response.reportPath === undefined ? {} : { reportPath: safeEvidence(response.reportPath, operation.evidenceDirectory) }),
+        ...(['previous-rigstudio-upload', 'user-supplied-original', 'unavailable', 'empty-slot'].includes(String(response.backupKind))
+          ? { backupProvenance: response.backupKind as ValetonBleResourceDeletePreview['backupProvenance'] } : {}),
+      };
+      for (const [key, approval] of this.deleteApprovals) if (Date.parse(approval.preview.expiresAt) <= this.now()) this.deleteApprovals.delete(key);
+      this.deleteApprovals.set(id, { nativePreviewId: identifier(response.nativePreviewId), nativePlanSha256: hash(response.nativePlanSha256),
+        address, nativeName: nativeName as string, backup, backupSha256, preview, libraryHash: library.hash });
+      while (this.deleteApprovals.size > 32) this.deleteApprovals.delete(this.deleteApprovals.keys().next().value!);
+      return structuredClone(preview);
+    });
+  }
+
+  async deleteApply(input: { previewId: unknown; confirmed: unknown; acknowledgementUsed: unknown }): Promise<ValetonResourceDeleteOutcome> {
+    const nonwrite = (message: string): ValetonResourceDeleteOutcome => ({ result: { ok: false, deleted: false, verified: false,
+      verificationLevel: 'none', recoveryRequired: false, writeStarted: false, preflightFailed: true, message } });
+    let approval: DeleteApproval;
+    try {
+      if (input.confirmed !== true) throw new Error('Confirmez la suppression du fichier sur le GP-150.');
+      const found = this.deleteApprovals.get(identifier(input.previewId));
+      if (!found || Date.parse(found.preview.expiresAt) <= this.now()) throw new Error('Aperçu d’import GP-150 invalide ou expiré.');
+      if (!found.preview.allowed || !found.preview.occupied || !found.backupSha256) throw new Error(found.preview.blockedReason ?? 'Suppression GP-150 refusée sans ressource occupée et sauvegarde vérifiable.');
+      if ((found.preview.dependentPresets.length || found.preview.dependentLibraryRigs?.length) && input.acknowledgementUsed !== true) throw new Error('Confirmez la suppression et les rigs qui utilisent cet emplacement.');
+      if (this.libraryState().hash !== found.libraryHash) throw new Error('La bibliothèque a changé depuis l’aperçu. Préparez à nouveau l’import.');
+      if (found.backup) await this.verifyFile(found.backup);
+      approval = found;
+    } catch (error) { return nonwrite(error instanceof Error ? error.message : 'Préparation GP-150 invalide.'); }
+    return this.runtime.bluetooth.resourceOperation(true, async operation => {
+      if (!this.deleteApprovals.delete(approval.preview.id)) return nonwrite('Cet aperçu GP-150 a déjà été utilisé.');
+      if (this.libraryState().hash !== approval.libraryHash) return nonwrite('La bibliothèque a changé depuis l’aperçu. Préparez à nouveau l’import.');
+      operation.beginWrite();
+      const response = await operation.request('gp150.resource.delete.apply', { nativePreviewId: approval.nativePreviewId,
+        nativePlanSha256: approval.nativePlanSha256, address: approval.address, evidenceDir: operation.evidenceDirectory,
+        confirmed: true, acknowledgementUsed: input.acknowledgementUsed === true });
+      if (response.preflightFailed === true && response.writeStarted === false && response.deleted !== true && response.verified !== true
+          && response.ok !== true && response.recoveryRequired !== true) {
+        const outcome = nonwrite(text(response.message, 4000)); outcome.result.warnings = warnings(response.warnings);
+        operation.finishWrite(false); return outcome;
+      }
+      const ok = boolean(response.ok), deleted = boolean(response.deleted), verified = boolean(response.verified), restored = boolean(response.restored);
+      const recoveryRequired = boolean(response.recoveryRequired), level = response.verificationLevel;
+      if (response.mode !== 'delete' || deviceAddress(response.address).toLowerCase() !== approval.address.toLowerCase()
+          || response.kind !== approval.preview.kind || response.slot !== approval.preview.slot || response.name !== approval.nativeName
+          || hash(response.backupSha256) !== approval.backupSha256) throw new Error('Le reçu GP-150 ne correspond pas à la suppression confirmée.');
+      if (!['empty-slot', 'none'].includes(String(level)) || ok !== (deleted && verified && !recoveryRequired)
+          || deleted && (!verified || level !== 'empty-slot' || restored) || verified && !deleted
+          || ok && typeof response.reportPath !== 'string') throw new Error('Résultat de suppression GP-150 incohérent. Vérifiez l’appareil avant toute nouvelle tentative.');
+      const result: ValetonBleResourceDeleteResult = { ok, deleted, verified, restored, recoveryRequired, verificationLevel: level as 'empty-slot' | 'none',
+        message: text(response.message, 4000), warnings: warnings(response.warnings),
+        ...(approval.backup ? { sourcePath: approval.backup.retained.path } : {}),
+        ...(response.writeStarted === undefined ? {} : { writeStarted: boolean(response.writeStarted) }),
+        ...(response.backupPath === undefined ? {} : { backupPath: safeEvidence(response.backupPath, operation.evidenceDirectory) }),
+        ...(response.reportPath === undefined ? {} : { reportPath: safeEvidence(response.reportPath, operation.evidenceDirectory) }),
+        ...(response.pendingPath === undefined ? {} : { pendingPath: safeEvidence(response.pendingPath, operation.evidenceDirectory) }) };
+      operation.finishWrite(recoveryRequired || (!deleted && !restored));
+      return { result, ...(deleted && verified ? { deletedTarget: { address: approval.address, slot: approval.preview.slot, kind: approval.preview.kind } } : {}) };
     });
   }
 }
