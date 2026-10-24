@@ -3,6 +3,7 @@ import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
 import type { RigExportRecord } from './export-history';
 import type { ValetonBleScanResult, ValetonBleInventorySyncResult, ValetonBleReadResult, ValetonBleTestResult, ValetonBleSaveResult, ValetonBleResourcePicked, ValetonBleResourcePreview, ValetonBleResourceUploadResult, ValetonBleResourceDeletePreview, ValetonBleResourceDeleteResult } from './domain';
+import type { ReaperPlugin, ReaperSnapshot, ReaperStatus, ReaperUserCommand } from './reaper-domain';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -70,6 +71,14 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
 }
 
 export const client = {
+  reaperStatus: () => call<ReaperStatus>('reaperStatus'),
+  reaperLaunch: () => call<ReaperStatus>('reaperLaunch'),
+  reaperCatalog: () => call<ReaperPlugin[]>('reaperCatalog'),
+  reaperCreate: (name: string, starter: boolean) => call<ReaperSnapshot>('reaperCreate', { name, starter }),
+  reaperCommand: (command: ReaperUserCommand) => call<ReaperSnapshot>('reaperCommand', command),
+  reaperSave: () => call<ReaperStatus>('reaperSave'),
+  reaperOpen: (id: string) => call<ReaperStatus>('reaperOpen', { id }),
+  reaperShowBridge: () => call<{ path: string }>('reaperShowBridge'),
   enableDemo(): void { demo = true; },
   isDemo(): boolean { return demo; },
   bootstrap: () => call<Bootstrap>('bootstrap'),
