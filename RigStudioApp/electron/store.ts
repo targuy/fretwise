@@ -269,6 +269,7 @@ export class Store {
       const schemaVersion = Number(database.exec('PRAGMA user_version')[0]?.values[0]?.[0] ?? 0);
       if (schemaVersion > 1) throw new Error('Cette bibliothèque exige une version plus récente de RigStudio.');
       database.run('CREATE TABLE IF NOT EXISTS rigs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); PRAGMA user_version = 1;');
+      database.run('CREATE TABLE IF NOT EXISTS deleted_resources (id TEXT PRIMARY KEY);');
       return database;
     } catch (error) { database.close(); throw error; }
   }
@@ -336,6 +337,11 @@ export class Store {
   listRigs(): Rig[] { return this.documents<Rig>('rigs'); }
   listResources(): VersionedResource[] { return this.documents<VersionedResource>('resources').map(validateResource); }
 
+  /** Explicit removals are excluded from automatic reference imports across upgrades. */
+  deletedResourceIds(): string[] {
+    return (this.ready().exec('SELECT id FROM deleted_resources')[0]?.values ?? []).map(row => String(row[0]));
+  }
+
   private documents<T>(table: 'rigs' | 'resources'): T[] {
     const result = this.ready().exec(`SELECT document FROM ${table} ORDER BY rowid DESC`);
     return (result[0]?.values ?? []).map(row => JSON.parse(String(row[0])) as T);
@@ -387,6 +393,34 @@ export class Store {
     });
   }
 
+  /** Delete library records atomically, preserving files, devices and adaptation provenance. */
+  deleteLibraryItems(value: unknown): void {
+    const selection = object(value, 'Sélection');
+    const rigIds = new Set(array(selection.rigIds, 'Rigs sélectionnés', 10000).map(id => identity(id, 'Identifiant de rig')));
+    const resourceIds = new Set(array(selection.resourceIds, 'Ressources sélectionnées', 10000).map(id => identity(id, 'Identifiant de ressource')));
+    if (!rigIds.size && !resourceIds.size) throw new Error('Sélectionnez au moins un élément à supprimer.');
+    this.withCurrentSnapshot(() => {
+      const rigs = this.listRigs(), resources = this.listResources();
+      if ([...rigIds].some(id => !rigs.some(rig => rig.id === id)) ||
+          [...resourceIds].some(id => !resources.some(resource => resource.id === id))) {
+        throw new Error('La sélection a changé : rechargez la bibliothèque avant de supprimer.');
+      }
+      const usedBy = rigs.filter(rig => !rigIds.has(rig.id) && rig.blocks.some(block => block.resourceId && resourceIds.has(block.resourceId)));
+      if (usedBy.length) {
+        throw new Error(`Ressource NAM/IR utilisée par un rig conservé : ${usedBy.slice(0, 5).map(rig => rig.name).join(', ')}. Retirez son association ou sélectionnez aussi ce rig.`);
+      }
+      // Adaptations retain source identity/name as historical provenance, even if
+      // their generic source is deleted. Never cascade into another user's rig.
+      this.mutate(database => {
+        for (const id of rigIds) database.run('DELETE FROM rigs WHERE id = ?', [id]);
+        for (const id of resourceIds) {
+          database.run('DELETE FROM resources WHERE id = ?', [id]);
+          database.run('INSERT OR IGNORE INTO deleted_resources (id) VALUES (?)', [id]);
+        }
+      });
+    });
+  }
+
   saveResource(value: unknown): VersionedResource {
     return this.saveResources([value])[0];
   }
@@ -418,7 +452,10 @@ export class Store {
     }
     for (const rig of this.listRigs()) validateRig(rig, this.equipment, [...current.values()]);
     this.mutate(database => {
-      for (const resource of saved) database.run('INSERT OR REPLACE INTO resources (id,revision,document) VALUES (?,?,?)', [resource.id, resource.revision, JSON.stringify(resource)]);
+      for (const resource of saved) {
+        database.run('INSERT OR REPLACE INTO resources (id,revision,document) VALUES (?,?,?)', [resource.id, resource.revision, JSON.stringify(resource)]);
+        database.run('DELETE FROM deleted_resources WHERE id = ?', [resource.id]);
+      }
     });
     return structuredClone(saved);
   }

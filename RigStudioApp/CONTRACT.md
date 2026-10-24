@@ -5,6 +5,13 @@ SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacit
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
+0.4.13: user-requested library management provides searchable selection and confirmed
+batch removal of saved rigs and NAM/IR metadata. The main process validates the
+entire selection and rejects resource removal while surviving rigs reference it.
+Deleting a source rig never cascades to its adaptations; provenance remains.
+Deletion is local to the library, never to audio files or connected devices.
+Unsaved editor work uses the existing discard guard before removal.
+
 0.4.12: tuning utilities are excluded from the generic AI catalogue, legacy design
 projection and generated alternatives. The catalogue retains historical tuner IDs
 for old rig compatibility, but generated output is validated against the filtered

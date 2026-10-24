@@ -36,6 +36,13 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
       data.rigs = [saved, ...data.rigs.filter(item => item.id !== saved.id)]; saveDemo(data); result = saved;
     } else if (action === 'deleteRig') {
       data.rigs = data.rigs.filter(item => item.id !== (payload as { id: string }).id); saveDemo(data);
+    } else if (action === 'deleteLibraryItems') {
+      const selection = payload as { rigIds: string[]; resourceIds: string[] };
+      const survivors = data.rigs.filter(rig => !selection.rigIds.includes(rig.id));
+      if (survivors.some(rig => rig.blocks.some(block => block.resourceId && selection.resourceIds.includes(block.resourceId)))) throw new Error('Ressource utilisée par un rig conservé.');
+      data.rigs = survivors;
+      data.resources = data.resources.filter(resource => !selection.resourceIds.includes(resource.id));
+      saveDemo(data);
     } else if (action === 'saveResource') {
       const resource = payload as ToneResource;
       data.resources = [resource, ...data.resources.filter(item => item.id !== resource.id)]; saveDemo(data); result = resource;
@@ -70,6 +77,7 @@ export const client = {
   setAIKey: (action:AIKeyAction) => call<AICredentialStatus>('setAIKey',action),
   saveRig: (rig: Rig) => call<Rig>('saveRig', rig),
   deleteRig: (id: string) => call<void>('deleteRig', { id }),
+  deleteLibraryItems: (selection: { rigIds: string[]; resourceIds: string[] }) => call<void>('deleteLibraryItems', selection),
   importTone: (url: string) => call<ToneResource>('importTone', { url }),
   saveResource: (resource: ToneResource) => call<ToneResource>('saveResource', resource),
   generate: (description: string, kind: IdeaKind, rig?: Rig, target?: DesignTarget, variant?: AdaptationVariant) => call<Rig>('generate', { description, kind, rig, target, variant }),

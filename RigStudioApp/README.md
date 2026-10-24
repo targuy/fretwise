@@ -6,6 +6,11 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.13 : la page Bibliothèque permet de rechercher et sélectionner les rigs
+et ressources NAM/IR à supprimer, avec confirmation. Les ressources utilisées par
+des rigs conservés sont protégées. Les fichiers audio et appareils restent intacts.
+Les variantes sont conservées quand leur conception source est supprimée.
+
 Version 0.4.12 : les accordeurs sont exclus du catalogue de génération et des
 alternatives IA. Les anciens rigs restent lisibles ; leur accordeur ne revient pas
 dans une conception régénérée. Les effets de pitch et d'harmonisation restent disponibles.
@@ -80,7 +85,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.12/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.13/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

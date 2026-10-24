@@ -5,6 +5,8 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { client } from './client';
+import { LibraryManager } from './LibraryManager';
+import type { LibrarySelection } from './LibraryManager';
 import { REFERENCE_CATALOG } from './catalog';
 import { makeBlock, newRig, TARGET_LABELS } from './domain';
 import { adaptationDraft, inferDesignTarget, toneExportIssue, valetonExportIssue, withValetonSource, withToneSource, isValetonUsableEquipment, valetonUsableModels, valetonChainSummary, valetonPresetSlot } from './rig-workflow';
@@ -29,7 +31,7 @@ import type { ResourceFilters } from './resource-workflow';
 import type { AdaptationVariant, GenerationReview } from './domain';
 import type { AppSettings, AICredentialStatus, Locale, Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
 
-type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings';
+type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings' | 'library';
 const LanguageContext = createContext<Locale>('fr');
 type IconName = 'grid' | 'plus' | 'sliders' | 'layers' | 'device' | 'spark' | 'arrow' | 'save' | 'download' | 'search' | 'close' | 'trash' | 'copy' | 'refresh' | 'music' | 'link' | 'check' | 'up' | 'down';
 const icons: Record<IconName, ReactNode> = {
@@ -560,12 +562,32 @@ export default function App() {
     });
   }
   function duplicate() { const value = { ...structuredClone(rig), id: crypto.randomUUID(), name: t(locale, "{p0} — copie", { p0: rig.name }), revision: 0, createdAt: new Date().toISOString(),...(rig.adaptation?{adaptation:{...rig.adaptation,preferred:false}}:{}) }; guard(() => loadRig(value, true)); }
-  function deleteRig(value: Rig) {
-    setConfirm({ title: 'Supprimer ce rig ?', text: `« ${value.name} » sera retiré de la bibliothèque.`, action: () => void run('Suppression', () => client.deleteRig(value.id), () => {
-      setData(previous => previous ? { ...previous, rigs: previous.rigs.filter(item => item.id !== value.id) } : previous);
-      if (rig.id === value.id) loadRig(localizedNewRig(locale), false, true); setNotice('Rig supprimé.');
-    }) });
+  function deleteLibraryItems(selection: LibrarySelection) {
+    if (!data) return;
+    guard(() => {
+      const names = [...data.rigs.filter(value => selection.rigIds.includes(value.id)).map(value => value.name),
+        ...data.resources.filter(value => selection.resourceIds.includes(value.id)).map(value => value.name)];
+      const retainedVariants = data.rigs.filter(value => value.adaptation && selection.rigIds.includes(value.adaptation.sourceRigId) && !selection.rigIds.includes(value.id));
+      setConfirm({ title: t(locale, 'Supprimer {p0} éléments ?', { p0: names.length }),
+        text: [t(locale, 'Cette suppression est définitive dans la bibliothèque locale.'), ...names.map(name => `• ${name}`),
+          t(locale, 'La suppression concerne uniquement la bibliothèque locale. Les fichiers audio, les exports, les appareils et les catalogues intégrés restent intacts.'),
+          ...(retainedVariants.length ? [t(locale, 'Les adaptations non sélectionnées sont conservées avec leur provenance : {p0}', { p0: retainedVariants.map(value => value.name).join(', ') })] : [])].join('\n'),
+        confirmLabel: t(locale, 'Supprimer définitivement'), action: () => void run('Suppression', async () => {
+          await client.deleteLibraryItems(selection);
+          const refreshed = await client.bootstrap();
+          setData(refreshed);
+          if (selection.rigIds.includes(rig.id) || rig.blocks.some(block => block.resourceId && selection.resourceIds.includes(block.resourceId))) {
+            loadRig(localizedNewRig(locale), false, true); setView('library');
+          } else if (dirty) {
+            const saved = refreshed.rigs.find(value => value.id === rig.id);
+            loadRig(saved ?? localizedNewRig(locale), false, !saved); setView('library');
+          }
+          invalidateHeadRushPreview(); setVariantFailures(null);
+          setNotice(t(locale, 'Éléments supprimés de la bibliothèque.'));
+        }) });
+    });
   }
+  function deleteRig(value: Rig) { deleteLibraryItems({ rigIds: [value.id], resourceIds: [] }); }
   function saveResource() {
     if (!resourceEdit) return;
     void run('Enregistrement de la ressource', () => client.saveResource(resourceEdit), value => {
@@ -641,7 +663,7 @@ export default function App() {
       <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('rigs'); }}><span className="brand-symbol"><Icon name="sliders" size={23}/></span><span>{'Rig'}<span className="brand-light">{'Studio'}</span><small>{t(locale, "YOUR SOUND, DESIGNED.")}</small></span></a>
       <button className="primary new-rig" disabled={!!busy} onClick={() => guard(() => { loadRig(localizedNewRig(locale), true, true); })}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
       <span className="nav-label">{t(locale, "ATELIER")}</span>
-      <nav aria-label={t(locale, "Navigation principale")}>{([['rigs', 'grid', t(locale, 'Mes rigs')], ['equipment', 'sliders', t(locale, 'Équipements')], ['resources', 'layers', t(locale, 'NAM & IR')], ['devices', 'device', t(locale, 'Mes appareils')], ['settings', 'sliders', t(locale, 'Paramètres')]] as const).map(([id, icon, label]) => <button key={id} data-view={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{t(locale, label)}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
+      <nav aria-label={t(locale, "Navigation principale")}>{([['rigs', 'grid', t(locale, 'Mes rigs')], ['library', 'layers', t(locale, 'Bibliothèque')], ['equipment', 'sliders', t(locale, 'Équipements')], ['resources', 'layers', t(locale, 'NAM & IR')], ['devices', 'device', t(locale, 'Mes appareils')], ['settings', 'sliders', t(locale, 'Paramètres')]] as const).map(([id, icon, label]) => <button key={id} data-view={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{t(locale, label)}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
       <div className="sidebar-divider"/>
       <div className="library-label"><span className="nav-label">{t(locale, "BIBLIOTHÈQUE")}</span><button className="icon-button" title={t(locale, "Actualiser la bibliothèque")} aria-label={t(locale, "Actualiser la bibliothèque")} disabled={!!busy} onClick={() => void load()}><Icon name="refresh" size={14}/></button></div>
       <label className="search compact"><Icon name="search" size={15}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t(locale, "Retrouver un rig…")} aria-label={t(locale, "Chercher dans mes rigs")}/></label>
@@ -649,7 +671,7 @@ export default function App() {
       <div className="sidebar-bottom"><span className="status-dot"/><div><strong>{client.isDemo() ? t(locale, "Démonstration navigateur") : t(locale, "Bibliothèque locale")}</strong><small>{client.isDemo() ? t(locale, "Stockage navigateur uniquement") : t(locale, "Rigs et ressources sur cet ordinateur")}</small></div></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Appareils'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
+      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Appareils'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
       {view==='rigs'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
       {!busy && (error || notice) && <div className={`notification operation-feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} aria-atomic="true"><Icon name={error ? 'close' : 'check'} size={17}/><span>{translateMessage(locale, error || notice)}</span><button className="icon-button" aria-label={t(locale, "Fermer le message")} onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></div>}
@@ -730,6 +752,7 @@ export default function App() {
         <section id="rig-export" className="workflow-panel export-stage"><div><span className="eyebrow">{t(locale, "VOTRE VERSION PRÊTE À PARTAGER OU À CHARGER")}</span><h2>{t(locale, "3. Créer le fichier d’export")}</h2><p>{t(locale, "PDF ou JSON pour toute conception. Fichier appareil depuis la version adaptée, avec son nom d’export et, pour le GP-150, le slot de preset choisi de 0 à 199.")}</p></div><button className="primary" disabled={!!busy || !rig.blocks.length} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Choisir l’export")}</button></section>
         <footer className="editor-foot"><span>{t(locale, "Concevoir · Adapter · Exporter")}</span><span>{t(locale, "Les réglages sont un point de départ musical, à ajuster à votre guitare et votre écoute.")}</span></footer>
       </div>}
+      {view === 'library' && <LibraryManager locale={locale} rigs={data.rigs} resources={data.resources} busy={!!busy} onDelete={deleteLibraryItems} onOpen={value => guard(() => loadRig(value))}/>}
       {view === 'equipment' && GearBrowser({})}
       {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "VOTRE COLLECTION SONORE")}</span><h1>{t(locale, "Catalogue NAM & IR")}</h1><p>{t(locale, "Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.")}</p></div><button className="primary" onClick={importLocalResources}><Icon name="plus"/>{t(locale, "Importer des fichiers NAM / WAV")}</button></div>
         <form className="tone-import" onSubmit={event => { event.preventDefault(); void run('Lecture des métadonnées TONE3000', () => client.importTone(toneUrl), resource => { setData(previous => previous ? { ...previous, resources: [resource, ...previous.resources.filter(item => item.id !== resource.id)] } : previous); setResourceEdit(structuredClone(resource)); setToneUrl(''); }); }}><div className="spark-box"><Icon name="link"/></div><label className="field"><span>{t(locale, "Ajouter depuis TONE3000")}</span><input type="url" required value={toneUrl} onChange={event => setToneUrl(event.target.value)} placeholder={t(locale, "https://www.tone3000.com/tones/soldano-slo100-90311")}/></label><button className="primary" disabled={!!busy || !toneUrl.trim()} type="submit"><Icon name="plus"/>{t(locale, "Importer la fiche")}</button></form>
@@ -860,7 +883,7 @@ export default function App() {
       {generationReview.excludedResources.length>0&&<details><summary>{t(locale, "Ressources exclues")} ({generationReview.excludedResources.length})</summary><ul>{generationReview.excludedResources.map((resource,index)=><li key={index}>{resource.name} · {resource.reasons.map(reason=>translateMessage(locale,reason)).join(', ')}</li>)}</ul></details>}
       {generationReview.sources.map(url=><p key={url}><button className="text-button" onClick={()=>void run('Ouverture de la source',()=>client.openExternal(url))}>{url}</button></p>)}
     </div></Modal>}
-    {confirm && <Modal title={translateMessage(locale, confirm.title)} onClose={() => setConfirm(null)}><div className="modal-body"><p>{translateMessage(locale, confirm.text)}</p><div className="modal-actions"><button className="secondary" onClick={() => setConfirm(null)}>{t(locale, "Annuler")}</button><button className="primary" onClick={() => { const action = confirm.action; setConfirm(null); action(); }}>{translateMessage(locale, confirm.confirmLabel ?? "Continuer")}</button></div></div></Modal>}
+    {confirm && <Modal title={translateMessage(locale, confirm.title)} onClose={() => setConfirm(null)}><div className="modal-body"><p style={{whiteSpace: 'pre-line'}}>{translateMessage(locale, confirm.text)}</p><div className="modal-actions"><button className="secondary" onClick={() => setConfirm(null)}>{t(locale, "Annuler")}</button><button className="primary" onClick={() => { const action = confirm.action; setConfirm(null); action(); }}>{translateMessage(locale, confirm.confirmLabel ?? "Continuer")}</button></div></div></Modal>}
   </div></fieldset></LanguageContext.Provider>;
 }
 

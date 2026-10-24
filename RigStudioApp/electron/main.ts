@@ -179,6 +179,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return saveFile(`${safeName(current.name)}-generation.json`,JSON.stringify(trace,null,2));
     }
     case 'deleteRig': store.deleteRig(String(input.id)); return null;
+    case 'deleteLibraryItems': store.deleteLibraryItems(payload); return null;
     case 'saveResource': {
       const validated=validateResource(payload),file=validated.localFile;
       const previousResource=store.listResources().find(item=>item.id===validated.id);
@@ -408,8 +409,9 @@ async function start(): Promise<void> {
   donors=mergeValetonLibraries(userDonors,valetonReferences.donors);
   store=new Store(join(directory,'library.sqlite'),equipment);
   await store.initialize();
+  const deletedResources=new Set(store.deletedResourceIds());
   referenceResourcesRestored=await restoreValetonReferences(join(directory,'reference-restores'),valetonReferences.manifestSha256,
-    valetonReferences.inventory,()=>store.listResources(),resources=>store.saveResources(resources));
+    valetonReferences.inventory.filter(resource=>!deletedResources.has(resource.id)),()=>store.listResources(),resources=>store.saveResources(resources));
   await migrateResourceEvidence(store,join(directory,'library.sqlite'));
   ipcMain.handle('rigstudio',async(event,action:unknown,payload:unknown)=>{
     if(event.sender!==window.webContents || event.senderFrame!==window.webContents.mainFrame || typeof action!=='string') throw new Error('Origine IPC refusée.');

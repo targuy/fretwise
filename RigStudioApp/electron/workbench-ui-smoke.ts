@@ -473,6 +473,29 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       return {loadedCatalogueImages:images.length,distinctKeys:keys.length,fuzzPresent:true,bypassRestored:true,ampTypeChangedAndRestored:true,comparisonVerified:true,exportSummaryVerified:true};
     `, { count: headrushEquipment().length });
     await screenshot('headrush-fuzz-catalogue.png');
+    const deletionFixture = await evaluate<Rig>(`
+      const before=await snapshot();
+      return window.rigStudio.call('saveRig',{...before.rigs[0],id:crypto.randomUUID(),name:'Library deletion smoke fixture',blocks:[],revision:0,adaptation:undefined});
+    `);
+    await reload();
+    report.libraryManagement = await evaluate(`
+      await ready();document.querySelector('nav button[data-view=library]').click();await frames();
+      const search=document.querySelector('.library-manager input[type=search]');change(search,fixture.name);await frames();
+      const rows=()=>Array.from(document.querySelectorAll('.library-management-row'));
+      if(rows().length!==1||!rows()[0].textContent.includes(fixture.name))throw new Error('Library search mismatch');
+      rows()[0].querySelector('input[type=checkbox]').click();await frames();
+      const remove=()=>document.querySelector('.library-toolbar button.danger');
+      if(remove().disabled)throw new Error('Selected fixture cannot be deleted');
+      remove().click();await frames();
+      if(!document.querySelector('.modal-body').textContent.includes(fixture.name))throw new Error('Deletion confirmation missing selected name');
+      document.querySelector('.modal-actions .secondary').click();await frames();
+      if(!(await snapshot()).rigs.some(rig=>rig.id===fixture.id))throw new Error('Cancel deleted fixture');
+      remove().click();await frames();document.querySelector('.modal-actions .primary').click();
+      await wait(async()=>!(await snapshot()).rigs.some(rig=>rig.id===fixture.id),'fixture deleted');await ready();await frames();
+      if(rows().length)throw new Error('Deleted fixture still visible');
+      return {search:true,selection:true,namedConfirmation:true,cancelPreserved:true,deletionPersisted:true,isolatedFixtureOnly:true};
+    `, deletionFixture);
+    await screenshot('library-management.png');
     assert.equal(attemptedRequests, 0, 'No API/network request should be attempted by editor smoke.');
     report.success = true;
   } catch (error) {
