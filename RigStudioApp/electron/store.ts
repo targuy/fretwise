@@ -7,6 +7,7 @@ import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import type { AdaptationVariant, Block, Equipment, Rig, ToneResource } from '../src/domain.js';
 import { TONE_PRESET_MAX_BYTES } from '../src/domain.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
+import { isGenericArtKey } from '../src/generic-art.js';
 
 const MAX_DOCUMENT = 512 * 1024;
 const MAX_DATABASE = 64 * 1024 * 1024;
@@ -90,6 +91,10 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
       settings[parameter.key] = current as number | string | boolean;
     }
     const result: Block = { id, equipmentId, name: text(block.name, 'Nom du bloc', 160), enabled: block.enabled, settings };
+    if (block.genericArtKey !== undefined && model.targets.length === 0 && !model.id.replace(/^reference:/, '').includes(':')) {
+      if (!isGenericArtKey(block.genericArtKey)) throw new Error('Illustration invalide.');
+      result.genericArtKey = block.genericArtKey;
+    }
     if (block.resourceId !== undefined && block.resourceId !== '') {
       const resourceId = identity(block.resourceId, 'Ressource');
       const resource = resources.find(candidate => candidate.id === resourceId);

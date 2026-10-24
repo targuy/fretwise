@@ -6,10 +6,10 @@ const images = import.meta.glob<string>('./assets/generic-illustrated/*.png', {
 });
 
 /** Bundled illustrations for conceptual equipment; original device artwork stays untouched. */
-export function GenericPictogram({ equipment, enabled = true, className = '' }: {
-  equipment?: Equipment; enabled?: boolean; className?: string;
+export function GenericPictogram({ equipment, enabled = true, className = '', genericArtKey }: {
+  equipment?: Equipment; enabled?: boolean; className?: string; genericArtKey?: string;
 }) {
-  const artwork = genericArtwork(equipment);
+  const artwork = genericArtwork(equipment, genericArtKey);
   if (!artwork) return null;
   return <img className={`generic-pictogram ${className}`}
     src={images[`./assets/generic-illustrated/${artwork.file}`]} alt={equipment!.name}

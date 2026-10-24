@@ -14,7 +14,7 @@ import { translateMessage } from '../src/i18n.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 import { adaptationDraft } from '../src/rig-workflow.js';
 import { headrushArtKey } from '../src/headrush-art.js';
-import { genericArtKey } from '../src/generic-art.js';
+import { GENERIC_ART_CHOICES, GENERIC_ART_KEYS, genericArtKey } from '../src/generic-art.js';
 
 interface Fixture { source: Rig; rigs: Rig[]; resources: ToneResource[]; origin: string }
 
@@ -75,6 +75,8 @@ async function loadFixture(): Promise<Fixture> {
 }
 
 export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirectory: string): Promise<void> {
+  // Hidden CI windows must continue painting while another application has focus.
+  window.webContents.setBackgroundThrottling(false);
   assert.equal(process.env.RIGSTUDIO_SMOKE_VIEW, 'workbench');
   assert.ok(process.env.RIGSTUDIO_DATA_DIR);
   const directory = await realpath(process.env.RIGSTUDIO_DATA_DIR);
@@ -98,7 +100,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     const fixture=${JSON.stringify(value) ?? 'null'};
     const pause=()=>new Promise(resolve=>setTimeout(resolve,25));
     const wait=async(fn,label)=>{for(let n=0;n<320;n++){if(await fn())return;await pause();}throw new Error('Workbench smoke: '+label);};
-    const frames=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const frames=()=>Promise.race([new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))),new Promise(resolve=>setTimeout(resolve,150))]);
     const ready=()=>wait(()=>document.querySelector('.app-controls')&&!document.querySelector('.app-controls').disabled,'ready');
     const change=(element,value)=>{if(!element)throw new Error('Missing UI control');Object.getOwnPropertyDescriptor(element.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,String(value));element.dispatchEvent(new Event(element.tagName==='SELECT'?'change':'input',{bubbles:true}));};
     const openRig=async(id)=>{await ready();document.querySelector('nav button[data-view=rigs]').click();await frames();change(document.querySelector('.mobile-library select'),id);await wait(()=>document.querySelector('.mobile-library select')?.value===id,'load rig');await frames();};
@@ -132,7 +134,10 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     };
     ${body}
   })()`);
-  const screenshot = async (name: string) => writeFile(join(directory, name), (await window.webContents.capturePage()).toPNG(), { flag: 'wx' });
+  const screenshot = async (name: string) => {
+    console.log('Workbench screenshot:', name);
+    await writeFile(join(directory, name), (await window.webContents.capturePage()).toPNG(), { flag: 'wx' });
+  };
   const reload = async () => {
     await new Promise<void>(resolveLoaded => { window.webContents.once('did-finish-load', () => resolveLoaded()); window.webContents.reload(); });
     await evaluate('await ready();');
@@ -209,6 +214,48 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     `);
     await screenshot('generic-and-hardware-1366x768.png');
     window.setSize(desktopSize[0],desktopSize[1]);
+    const oldIllustrations = new Set([...Object.values(GENERIC_ART_KEYS), 'block:Eleven Reverb', 'block:Amp', 'block:Cab']);
+    const newIllustration = GENERIC_ART_CHOICES.find(item => !oldIllustrations.has(item.key));
+    assert.ok(newIllustration, 'Full artwork collection must include illustrations beyond the initial thirty.');
+    report.genericIllustrationPicker = await evaluate(`
+      await openRig(fixture.id);
+      const before=(await snapshot()).rigs.find(item=>item.id===fixture.id);
+      const first=before.blocks[0];
+      document.querySelector('[data-chain-kind="generic"] .block-card').click();await frames();
+      const picker=document.querySelector('.generic-art-picker');
+      if(!picker)throw new Error('Generic illustration picker unavailable');
+      picker.querySelector('summary').click();await frames();
+      await wait(()=>picker.querySelectorAll('.generic-art-grid button').length===fixture.count,'expanded illustration picker');
+      const count=picker.querySelectorAll('.generic-art-grid button').length;
+      if(count!==fixture.count||count<=200)throw new Error('Full illustration collection not exposed');
+      change(picker.querySelector('input'),fixture.key);await frames();
+      const choice=Array.from(picker.querySelectorAll('.generic-art-grid button')).find(button=>button.title===fixture.key);
+      if(!choice)throw new Error('New illustration absent from searchable picker');
+      choice.click();await frames();
+      await wait(()=>document.querySelector('[data-chain-kind="generic"] .block-card img')?.dataset.genericArt===fixture.key,'selected generic artwork in chain');
+      document.querySelector('.rig-heading .toolbar button.primary').click();await ready();
+      await wait(()=>!document.querySelector('.save-indicator.dirty'),'save illustration choice');
+      const saved=(await snapshot()).rigs.find(item=>item.id===fixture.id);
+      const after=saved.blocks[0];
+      if(after.genericArtKey!==fixture.key)throw new Error('Illustration choice not persisted');
+      if(after.equipmentId!==first.equipmentId||JSON.stringify(after.settings)!==JSON.stringify(first.settings))throw new Error('Visual choice changed sound model or settings');
+      picker.scrollIntoView({block:'center'});await frames();
+      return {key:fixture.key,availableChoices:count,modelUnchanged:true,settingsUnchanged:true,savedRevision:saved.revision};
+    `, {id:seeded.source.id,key:newIllustration.key,count:GENERIC_ART_CHOICES.length});
+    await screenshot('generic-illustration-picker.png');
+    await reload();
+    await evaluate(`
+      await openRig(fixture.id);
+      await wait(()=>document.querySelector('[data-chain-kind="generic"] .block-card img')?.dataset.genericArt===fixture.key,'reloaded selected generic illustration');
+      const target=document.querySelector('select[aria-label="Équipement de la chaîne affichée"]');
+      change(target,'headrush');await frames();
+      const nativeImages=Array.from(document.querySelectorAll('[data-chain-kind="hardware"] img.headrush-pictogram'));
+      if(!nativeImages.length||document.querySelector('[data-chain-kind="hardware"] img.generic-pictogram'))throw new Error('Generic override replaced native HeadRush artwork');
+      await wait(()=>nativeImages.every(image=>image.complete&&image.naturalWidth>0),'unchanged native HeadRush images');
+      if(nativeImages.some(image=>!image.currentSrc.startsWith('file:')&&!image.currentSrc.startsWith('data:image/webp;base64,')))throw new Error('Native HeadRush art no longer uses bundled originals');
+    `, {id:seeded.source.id,key:newIllustration.key});
+    report.genericIllustrationReloadPreserved = true;
+    report.genericIllustrationNativeHeadRushPreserved = true;
     // The guard exercise saved restored drafts; refresh expected revisions from the database.
     const refreshed = await evaluate<{rigs:Rig[]}>('return snapshot();');
     seeded.source = refreshed.rigs.find(item=>item.id===seeded.source.id)!;

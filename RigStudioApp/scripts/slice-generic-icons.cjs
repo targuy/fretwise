@@ -32,8 +32,8 @@ app.whenReady().then(async()=>{
       results.push({key:item.key,png:out.toDataURL('image/png').split(',')[1]});
     }return results;
   })()`);
-  const assets={};
-  for(const picture of pictures){const bytes=Buffer.from(picture.png,'base64');const sha256=hash(bytes),file=sha256.slice(0,24)+'.png';fs.writeFileSync(path.join(destination,file),bytes);const original=source.assets[picture.key];assets[picture.key]={file,sha256,width:256,height:256,sourceFile:original.file,sourceSha256:original.sha256};}
+  const assets={...previous};
+  for(const picture of pictures){const bytes=Buffer.from(picture.png,'base64');const sha256=hash(bytes),file=sha256.slice(0,24)+'.png';fs.writeFileSync(path.join(destination,file),bytes);const original=source.assets[picture.key];const item={file,sha256,width:256,height:256,sourceFile:original.file,sourceSha256:original.sha256};for(const [key,entry]of Object.entries(source.assets))if(entry.file===original.file)assets[key]=item;}
   fs.writeFileSync(path.join(destination,'manifest.json'),JSON.stringify({schema:1,style:'valeton-inspired-v1',atlasSha256:hash(atlas),processing:'AI-redrawn from original HeadRush subjects using user-provided Valeton style references. Individual transparent crops, centered and resized only. Native artwork unchanged.',assets},null,2)+'\n');
   const retained=new Set(Object.values(assets).map(item=>item.file));
   for(const item of Object.values(previous))if(/^[a-f0-9]{24}\.png$/.test(item.file)&&!retained.has(item.file)){

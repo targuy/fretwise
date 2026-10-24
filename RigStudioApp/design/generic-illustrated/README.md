@@ -1,5 +1,34 @@
 # Generic equipment illustrations, 0.4.7
 
+## Complete collection, 0.4.8
+
+The collection now covers **all 322 extracted HeadRush keys and all 267 distinct
+source images**. The initial 30 images are retained; 237 additional subjects were
+redrawn with the built-in image tool, grouped into ten coherent reference atlases.
+Exact source aliases share the same illustration. Each genuinely different source
+has its own generated asset rather than a reused or recolored generic symbol.
+
+`expansion/jobs.json` lists the missing subjects. Each batch stores `source.png`,
+`generated.png` and the exact `prompt.txt`. Four individual corrections preserve
+the ON-1 identity and command layouts of AIR Delay, Auto Q and Greener. Decorative
+text remains illustrative; the application's model names/settings are authoritative.
+
+`scripts/package-icon-expansion.cjs` packages all batches and corrections, preserving
+the initial drawings and shared source aliases. It finds transparent gutters, crops
+and centers/resizes; it does not restyle images or remove background pixels.
+`expansion/crop-report.json` records the actual rectangles and review warnings.
+All ten before/after sheets were visually reviewed; warnings did not show truncated
+objects or neighboring fragments at display size. The four noted identity/control
+deviations were regenerated individually and inspected again.
+
+`scripts/render-icon-expansion-review.cjs` renders original/redraw pairs.
+`scripts/render-generic-gallery.cjs` now emits nine pages covering all distinct icons.
+`scripts/slice-generic-icons.cjs` retains the rest of the collection when rebuilding
+the initial atlas. These scripts use Pixi's Electron runtime with
+`ELECTRON_RUN_AS_NODE` cleared. None is needed at application runtime.
+
+## Initial thirty illustrations
+
 User request: redraw generic icons from original HeadRush subjects in the style of
 the supplied Valeton amplifier, distortion and cabinet screenshots (2026-10-24).
 These illustrations never change equipment identity, parameters or acoustic mapping.

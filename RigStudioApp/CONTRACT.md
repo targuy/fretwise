@@ -21,6 +21,11 @@ HeadRush parameter keys may trigger one provider correction, with both attempts
 traced. No silent parameter aliases, dropped effects or hardware retries are allowed.
 
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
+0.4.8 completes every extracted HeadRush image: 322 exact catalogue keys map to 267
+distinct illustrated files, preserving source aliases. A searchable generic-block
+illustration picker persists an allowlisted visual key without altering equipment,
+settings, audio mappings or native artwork. All source/output hashes are verified.
+The initial thirty images are retained; 237 missing unique sources are redrawn.
 0.4.7 replaces the generic filtered presentation with 30 separately bundled transparent
 PNG illustrations redrawn from the original HeadRush subjects in the supplied Valeton
 style. Provenance records source hashes, generated atlas and reviewed crop rectangles.

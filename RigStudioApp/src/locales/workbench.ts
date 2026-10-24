@@ -1,5 +1,9 @@
 /** French, English, Chinese, Japanese, Spanish, Portuguese, German. */
 export const WORKBENCH_ROWS = [
+  ['Illustration du bloc','Block illustration','模块插图','ブロックのイラスト','Ilustración del bloque','Ilustração do bloco','Blockillustration'],
+  ['Rechercher une illustration','Search illustrations','搜索插图','イラストを検索','Buscar ilustración','Pesquisar ilustração','Illustration suchen'],
+  ['Illustration automatique','Automatic illustration','自动插图','自動イラスト','Ilustración automática','Ilustração automática','Automatische Illustration'],
+  ['Choix visuel uniquement : le modèle et ses réglages restent identiques.','Visual choice only: model and settings stay unchanged.','仅更改外观：模型和设置保持不变。','外観のみの選択です。モデルと設定は変わりません。','Solo cambia la imagen: el modelo y los ajustes no cambian.','Apenas escolha visual: o modelo e os ajustes não mudam.','Nur die Darstellung ändert sich: Modell und Einstellungen bleiben gleich.'],
   ['Version matériel','Hardware version','设备版本','機器バージョン','Versión del equipo','Versão do equipamento','Geräteversion'],
   ['Conception d’origine indisponible','Original design unavailable','原始设计不可用','元の設計が見つかりません','Diseño original no disponible','Conceção original indisponível','Ursprünglicher Entwurf nicht verfügbar'],
   ['Cliquez sur un bloc pour modifier cette version','Click a block to edit this version','点击模块编辑此版本','ブロックをクリックしてこのバージョンを編集','Haz clic en un bloque para editar esta versión','Clique num bloco para editar esta versão','Zum Bearbeiten dieser Version auf einen Block klicken'],

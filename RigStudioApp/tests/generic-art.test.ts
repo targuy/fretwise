@@ -9,9 +9,10 @@ import originals from '../src/assets/headrush/manifest.json';
 import illustrations from '../src/assets/generic-illustrated/manifest.json';
 
 test('every bundled illustration has verified HeadRush provenance and a transparent-capable PNG', async () => {
-  const expectedKeys = [...new Set([...Object.values(GENERIC_ART_KEYS),
-    'block:Eleven Reverb', 'block:Amp', 'block:Cab'])].sort();
+  const expectedKeys = Object.keys(originals.assets).sort();
   assert.deepEqual(Object.keys(illustrations.assets).sort(), expectedKeys);
+  assert.equal(expectedKeys.length, 322, 'Entire extracted HeadRush catalogue');
+  assert.equal(new Set(Object.values(illustrations.assets).map(item => item.file)).size, 267);
   assert.equal(illustrations.schema, 1);
   assert.equal(illustrations.style, 'valeton-inspired-v1');
   for (const key of Object.keys(illustrations.assets) as (keyof typeof illustrations.assets)[]) {
@@ -32,6 +33,16 @@ test('every bundled illustration has verified HeadRush provenance and a transpar
     assert.equal(data[24], 8, '8-bit channels');
     assert.equal(data[25], 6, 'RGBA preserves the transparent background');
   }
+});
+
+test('source aliases share artwork while every distinct source retains its own illustration', () => {
+  const bySource = new Map<string, string>();
+  for (const item of Object.values(illustrations.assets)) {
+    const previous = bySource.get(item.sourceFile);
+    if (previous) assert.equal(item.file, previous, 'An identical source reuses its redraw');
+    bySource.set(item.sourceFile, item.file);
+  }
+  assert.equal(new Set(bySource.values()).size, bySource.size, 'No distinct original replaced by a reused generic icon');
 });
 
 test('all supported generic references use explicit illustrations, including distinct fuzz and amps', () => {

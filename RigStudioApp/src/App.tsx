@@ -15,6 +15,7 @@ import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
 import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
 import { ChainWorkspace } from './ChainWorkspace';
+import { GenericArtPicker } from './GenericArtPicker';
 import { chainWorkspace } from './chain-workspace';
 import { ExportHistoryPanel } from './ExportHistoryPanel';
 import { hasDevicePictogram, DevicePictogram } from './DevicePictogram';
@@ -55,9 +56,9 @@ const categoryColors: Record<string, string> = {
   'Capture NAM': '#c4985e', Égaliseur: '#9e9bac', Accordeur: '#adadad',
 };
 function gearColor(equipment?: Equipment): string { return categoryColors[equipment?.category ?? ''] ?? '#a99271'; }
-function PedalArt({ equipment, small = false, enabled = true, settings }: { equipment?: Equipment; small?: boolean; enabled?: boolean; settings?: Block['settings'] }) {
+function PedalArt({ equipment, small = false, enabled = true, settings, genericArtKey }: { equipment?: Equipment; small?: boolean; enabled?: boolean; settings?: Block['settings']; genericArtKey?: string }) {
   const locale = useContext(LanguageContext);
-  if (hasDevicePictogram(equipment)) return <DevicePictogram equipment={equipment} settings={settings} enabled={enabled} className={`pedal-art ${small ? 'small' : ''}`}/>;
+  if (hasDevicePictogram(equipment, genericArtKey)) return <DevicePictogram equipment={equipment} settings={settings} enabled={enabled} genericArtKey={genericArtKey} className={`pedal-art ${small ? 'small' : ''}`}/>;
   const color = gearColor(equipment);
   const isAmp = equipment?.category === 'Amplificateur' || equipment?.category === 'Baffle';
   return <svg className={`pedal-art ${small ? 'small' : ''}`} viewBox="0 0 180 142" role="img" aria-label={t(locale, "Illustration schématique originale : {p0}", { p0: equipment?.name ?? 'effet' })}>
@@ -155,6 +156,7 @@ export default function App() {
   const equipment = data?.equipment.length ? data.equipment : REFERENCE_CATALOG;
   const selectedBlock = rig.blocks.find(block => block.id === activeBlock);
   const selectedEquipment = equipment.find(item => item.id === selectedBlock?.equipmentId);
+  const canChooseGenericArt = selectedEquipment?.targets.length === 0 && !selectedEquipment.id.replace(/^reference:/, '').includes(':');
   const resourceDirty = !!resourceEdit && JSON.stringify(resourceEdit) !== JSON.stringify(data?.resources.find(item => item.id === resourceEdit.id));
   const connection = connectionDraft ?? data?.headrushConnection ?? { host: '', allowWrite: false, revision: 0 };
   const connectionDirty = !!connectionDraft && JSON.stringify(connectionDraft) !== JSON.stringify(data?.headrushConnection);
@@ -661,7 +663,7 @@ export default function App() {
           <div className="current-version-banner"><Icon name={rigTarget==='reference'?'music':'device'}/><strong>{t(locale,'Version ouverte dans l’éditeur')} : {rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}</strong>{rig.adaptation?.preferred && <span className="preferred-badge">★ {t(locale,'Préférée')}</span>}</div>
           <ChainWorkspace current={rig} library={data.rigs} target={designTarget} targets={selectableTargets(ownedDevices, designTarget)} selectedId={chainSelections[`${sourceRigId}:${designTarget}`]} activeBlock={activeBlock} equipment={equipment} resources={data.resources} locale={locale} dirty={dirty}
             onTarget={selectChainTarget} onSelect={selectChain} onAdd={() => openCatalog()} canAdd={!toneFixedChain && !(rigTarget==='headrush' && rig.blocks.length>=14) && !(rigTarget==='valeton' && rig.blocks.length>=12)}
-            art={(block, gear) => <PedalArt equipment={gear ? {...gear, name:nativeBlockName(block,gear)} : gear} small enabled={block.enabled} settings={block.settings}/>}/>
+            art={(block, gear) => <PedalArt equipment={gear ? {...gear, name:nativeBlockName(block,gear)} : gear} small enabled={block.enabled} settings={block.settings} genericArtKey={block.genericArtKey}/>}/>
           {!!activeRigIssues.length && <ul className="info-panel variant-issues" role="status">{activeRigIssues.map(issue=><li key={issue}>{t(locale,issue)}</li>)}</ul>}
           {hasInheritedValetonSettings&&<div className="info-panel"><p>{t(locale,'Les valeurs récupérées proviennent des sources PRST et sont ajoutées à cette version éditable.')}</p><button className="secondary" disabled={!!busy} onClick={()=>void run('Lecture des réglages du preset donneur',()=>client.resolveValetonSettings(rig),value=>updateRig(value))}><Icon name="sliders"/>{t(locale,'Afficher les réglages hérités')}</button></div>}
           {rig.generationTrace && <div className="info-panel toolbar"><span>{rig.generationTrace.provider} · {rig.generationTrace.model} · {new Date(rig.generationTrace.createdAt).toLocaleString(locale)}</span><button className="text-button" disabled={!!busy} onClick={() => void run('Lecture des choix IA',()=>client.generationReview(rig),setGenerationReview)}><Icon name="search"/>{t(locale, "Consulter les choix IA")}</button><button className="text-button" disabled={!!busy} onClick={() => void run('Export de la trace IA',()=>client.exportGenerationTrace(rig),result=>{if(result)setNotice(result.path);})}><Icon name="download"/>{t(locale, "Exporter la trace complète")}</button></div>}
@@ -671,6 +673,7 @@ export default function App() {
           <div className="workbench-detail"><section className="block-settings">{selectedBlock ? <>
             <div className="section-heading"><div><span className="eyebrow">{selectedEquipment?.manufacturer ?? t(locale, "PARAMÈTRES IMPORTÉS")}</span><h2>{selectedBlock.name}</h2></div><div className="toolbar"><label className="toggle-label"><input type="checkbox" checked={selectedBlock.enabled} disabled={selectedBlock.equipmentId === 'tone3000:master' || (!selectedBlock.enabled && selectedBlock.equipmentId.startsWith('valeton:') && !isValetonUsableEquipment(selectedEquipment))} onChange={event => updateBlock(selectedBlock.id, { enabled: event.target.checked })}/><span className="toggle"/>{selectedBlock.enabled ? t(locale, "Actif") : t(locale, "Bypass")}</label><button className="icon-button" disabled={toneFixedChain || rig.blocks[0]?.id === selectedBlock.id} title={t(locale, "Déplacer avant")} aria-label={t(locale, "Déplacer avant")} onClick={() => moveBlock(selectedBlock.id, -1)}><Icon name="up"/></button><button className="icon-button" disabled={toneFixedChain || rig.blocks.at(-1)?.id === selectedBlock.id} title={t(locale, "Déplacer après")} aria-label={t(locale, "Déplacer après")} onClick={() => moveBlock(selectedBlock.id, 1)}><Icon name="down"/></button><button className="icon-button danger" disabled={toneFixedChain} title={t(locale, "Retirer le bloc")} aria-label={t(locale, "Retirer le bloc")} onClick={() => removeBlock(selectedBlock.id)}><Icon name="trash"/></button></div></div>
             <p className="muted small-text">{translateMessage(locale, selectedEquipment?.description ?? "Les paramètres natifs sont conservés avec le rig.")}</p>
+            {canChooseGenericArt && selectedEquipment && <GenericArtPicker key={selectedBlock.id} equipment={selectedEquipment} selected={selectedBlock.genericArtKey} locale={locale} onChange={genericArtKey => updateBlock(selectedBlock.id, {genericArtKey})}/>}
             <div className="native-identity"><span>{t(locale,'Modèle réellement utilisé')}</span><strong>{nativeBlockName(selectedBlock,selectedEquipment)}</strong>{currentBlockResource&&<><span>{currentBlockResource.name}</span><code>{nativeResourceLocation(currentBlockResource,rigTarget)}</code></>}<button className="secondary" disabled={toneFixedChain} title={toneFixedChain?t(locale,'La chaîne TONE3000 se modifie dans le preset source du plugin.'):undefined} onClick={()=>openCatalog(selectedBlock.id)}><Icon name="refresh" size={15}/>{t(locale,'Remplacer le bloc')}</button></div>
             {selectedBlock.equipmentId.startsWith('valeton:') && <label className="field resource-select">{t(locale, "Modèle natif de ce bloc")}<select value={selectedBlock.equipmentId} onChange={event => {
               const replacement = equipment.find(item => item.id === event.target.value);

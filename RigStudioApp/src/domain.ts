@@ -32,6 +32,8 @@ export interface Equipment {
 export interface Block {
   id: string; equipmentId: string; name: string; enabled: boolean;
   settings: Record<string, Setting>; resourceId?: string;
+  /** Visual choice for the generic design only; never a native sound model. */
+  genericArtKey?: string;
 }
 export interface Rig {
   id: string; name: string; description: string; kind: IdeaKind; tags: string[];

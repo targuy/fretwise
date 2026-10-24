@@ -2,6 +2,10 @@ import manifest from './assets/generic-illustrated/manifest.json';
 import type { Equipment } from './domain';
 
 const assets: Readonly<Record<string, { file: string }>> = manifest.assets;
+export const GENERIC_ART_CHOICES = Object.keys(assets).sort().map(key => ({ key, label: key.replace(/^[^:]+:/, '') }));
+export function isGenericArtKey(value: unknown): value is string {
+  return typeof value === 'string' && Object.hasOwn(assets, value);
+}
 
 /** Visual references only: these associations never select a native model or its settings. */
 export const GENERIC_ART_KEYS: Readonly<Record<string, string>> = {
@@ -43,17 +47,18 @@ const CATEGORY_ART_KEYS: Readonly<Record<string, string>> = {
 };
 
 /** Generic equipment only. Native identities and targets always retain their own artwork. */
-export function genericArtKey(equipment?: Pick<Equipment, 'id' | 'category' | 'targets'>): string | undefined {
+export function genericArtKey(equipment?: Pick<Equipment, 'id' | 'category' | 'targets'>, selected?: string): string | undefined {
   if (!equipment || equipment.targets.length > 0) return undefined;
   const id = equipment.id.replace(/^reference:/, '');
   if (id.includes(':')) return undefined;
+  if (isGenericArtKey(selected)) return selected;
   // HeadRush has no tuner illustration; retain the existing schematic for that reference.
   if (id === 'boss-tu3') return undefined;
   const key = GENERIC_ART_KEYS[id] ?? CATEGORY_ART_KEYS[equipment.category];
   return key && Object.hasOwn(assets, key) ? key : undefined;
 }
 
-export function genericArtwork(equipment?: Pick<Equipment, 'id' | 'category' | 'targets'>): { key: string; file: string } | undefined {
-  const key = genericArtKey(equipment);
+export function genericArtwork(equipment?: Pick<Equipment, 'id' | 'category' | 'targets'>, selected?: string): { key: string; file: string } | undefined {
+  const key = genericArtKey(equipment, selected);
   return key ? { key, file: assets[key].file } : undefined;
 }
