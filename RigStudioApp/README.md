@@ -20,7 +20,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.0/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.1/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -32,6 +32,11 @@ sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
 
 ## Atelier des variantes — 0.4.0
+
+**Correctif desktop 0.4.1** : les commandes de création des variantes, préférence,
+historique et réglages hérités sont désormais autorisées par le preload Electron.
+Les erreurs restent visibles même après un clic en bas de page.
+[Reproduction et contrôles](docs/validation-0.4.1.md).
 
 Le parcours distingue trois objets : **conception musicale**, **adaptation éditable à un
 appareil**, puis **fichier ou transfert issu de cette adaptation**. La conception reste

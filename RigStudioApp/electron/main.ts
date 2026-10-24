@@ -33,6 +33,7 @@ import { runResourceUiSmoke } from './resource-ui-smoke.js';
 import { runSettingsUiSmoke } from './settings-ui-smoke.js';
 import { runChoiceUiSmoke } from './choice-ui-smoke.js';
 import { runWorkbenchUiSmoke } from './workbench-ui-smoke.js';
+import { configureAdaptationActionsProvider,runAdaptationActionsUiSmoke } from './adaptation-actions-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
@@ -48,7 +49,8 @@ const resourceSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'resources';
 const settingsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'languages';
 const choicesSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'choices';
 const workbenchSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'workbench';
-const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke;
+const adaptationActionsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'adaptation-actions';
+const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || adaptationActionsSmoke;
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -376,6 +378,7 @@ async function start(): Promise<void> {
     encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(Buffer.from(value)),
   });
   configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider)});
+  if(adaptationActionsSmoke)configureAdaptationActionsProvider(()=>appSettings.get());
   generationTraces=new GenerationTraceVault(join(directory,'generation-traces'));
   exportHistory=new ExportHistoryVault(join(directory,'export-history'));
   configureGenerationTracing(trace=>generationTraces.save(trace),{required:true});
@@ -389,7 +392,10 @@ async function start(): Promise<void> {
   if(headrushSettings.get().revision===0) headrushSettings.save(headrushSettings.get());
   const nativeRoot=app.isPackaged?join(process.resourcesPath,'native'):resolve(base,'../native-dist/headrush-worker');
   headrushWorker=new HeadrushWorker(join(nativeRoot,process.platform==='win32'?'headrush-worker.exe':'headrush-worker'));
-  configureHeadrushRuntime({request:isolatedSmoke?async()=>{throw new Error('Vérification UI isolée : connexion matériel désactivée.');}:headrushWorker.request,connection:()=>headrushSettings.get(),
+  configureHeadrushRuntime({request:isolatedSmoke?async(action,payload)=>{
+    if(adaptationActionsSmoke&&action==='validate')return headrushWorker.request(action,payload);
+    throw new Error('Vérification UI isolée : connexion matériel désactivée.');
+  }:headrushWorker.request,connection:()=>headrushSettings.get(),
     dataDirectory:join(directory,'headrush')});
   donorPath=join(directory,'valeton-donors.json');
   userDonors=await loadDonors(donorPath);
@@ -448,6 +454,7 @@ async function start(): Promise<void> {
     if(settingsSmoke)await runSettingsUiSmoke(window,out);
     if(choicesSmoke)await runChoiceUiSmoke(window,out);
     if(workbenchSmoke)await runWorkbenchUiSmoke(window,out);
+    if(adaptationActionsSmoke)await runAdaptationActionsUiSmoke(window,out);
     await writeFile(join(out,'desktop.png'),(await window.webContents.capturePage()).toPNG());
     app.quit();
   }
