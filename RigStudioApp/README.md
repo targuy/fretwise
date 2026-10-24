@@ -6,6 +6,12 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.9 : les rigs GP-150 utilisent les illustrations détaillées des modèles
+Valeton, découpées depuis les planches fournies. Le modèle natif sélectionné détermine
+l'image dans le catalogue, la chaîne et les propositions d'adaptation. Les modèles
+non représentés gardent leur pictogramme de module ; les autres équipements et la
+conception générique conservent leurs illustrations.
+
 Version 0.4.8 : toutes les illustrations HeadRush extraites ont désormais leur version
 générique redessinée dans le style Valeton : **267 images distinctes, 322 références**.
 Les 237 dessins manquants complètent les 30 de la version précédente. Dans l'éditeur
@@ -59,7 +65,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.8/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.9/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

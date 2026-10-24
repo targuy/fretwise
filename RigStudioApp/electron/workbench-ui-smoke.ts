@@ -14,6 +14,7 @@ import { translateMessage } from '../src/i18n.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 import { adaptationDraft } from '../src/rig-workflow.js';
 import { headrushArtKey } from '../src/headrush-art.js';
+import valetonArtCatalog from '../src/valeton-art-catalog.json';
 import { GENERIC_ART_CHOICES, GENERIC_ART_KEYS, genericArtKey } from '../src/generic-art.js';
 
 interface Fixture { source: Rig; rigs: Rig[]; resources: ToneResource[]; origin: string }
@@ -110,8 +111,10 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const images=Array.from(document.querySelectorAll(container+' img.valeton-pictogram'));
       for(let index=0;index<expected.length;index++){
         if(images[index].dataset.valetonModule!==expected[index].module||images[index].dataset.state!==expected[index].state)throw new Error('Incorrect Valeton pictogram identity/state in '+container+' at '+index);
+        if(images[index].dataset.valetonId!==expected[index].id)throw new Error('Incorrect Valeton model identity in '+container+' at '+index);
+        if((images[index].dataset.valetonArt||null)!==expected[index].art)throw new Error('Incorrect detailed Valeton artwork or NAM fallback in '+container+' at '+index);
       }
-      return images.map(image=>({module:image.dataset.valetonModule,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc}));
+      return images.map(image=>({module:image.dataset.valetonModule,model:image.dataset.valetonId,art:image.dataset.valetonArt||null,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc}));
     };
     const headrushPictograms=async(container,expected)=>{
       await wait(()=>{const images=Array.from(document.querySelectorAll(container+' img.headrush-pictogram'));return images.length===expected.length&&images.every(image=>image.complete&&image.naturalWidth>0);},'loaded HeadRush pictograms in '+container);
@@ -289,6 +292,8 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
           key: headrushArtKey({ id: block.equipmentId }, block.settings), state: block.enabled ? 'on' : 'off',
         })) : [],
         pictograms: rig.adaptation!.target === 'valeton' ? rig.blocks.map(block => ({
+          id: block.equipmentId,
+          art: (valetonArtCatalog.entries as Record<string, {key: string}>)[block.equipmentId]?.key ?? null,
           module: ['PRE', 'WAH', 'DST', 'NAM', 'AMP', 'NR', 'CAB', 'EQ', 'MOD', 'DLY', 'RVB', 'VOL'][Number(block.equipmentId.split(':')[1])],
           state: block.enabled && equipment.find(item => item.id === block.equipmentId)?.valetonModel?.kind.toLowerCase() !== 'none' ? 'on' : 'off',
         })) : [] };
@@ -418,9 +423,16 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const expected=['PRE','WAH','DST','NAM','AMP','NR','CAB','EQ','MOD','DLY','RVB','VOL'].sort();
       if(JSON.stringify(modules)!==JSON.stringify(expected))throw new Error('Catalogue lacks one of twelve Valeton module pictograms');
       if(images.some(image=>image.dataset.state!=='on'))throw new Error('Playable catalogue icons must be active');
+      const detailed=images.filter(image=>image.dataset.valetonArt);
+      if(!detailed.length)throw new Error('No detailed Valeton models displayed');
+      for(const image of images){
+        const expected=fixture.mapping[image.dataset.valetonId]?.key||null;
+        if((image.dataset.valetonArt||null)!==expected)throw new Error('Catalogue Valeton model artwork mismatch '+image.dataset.valetonId);
+        if(image.dataset.valetonModule==='NAM'&&image.dataset.valetonArt)throw new Error('NAM capture falsely illustrated as an internal amplifier');
+      }
       document.querySelector('.catalog-tools').scrollIntoView({block:'start'});await frames();
-      return {modules,loadedCatalogueImages:images.length,bypassRestored:true,comparisonVerified:true,exportSummaryVerified:true};
-    `);
+      return {modules,loadedCatalogueImages:images.length,detailedModelImages:detailed.length,exactModelMappingVerified:true,namFallbackVerified:true,bypassRestored:true,comparisonVerified:true,exportSummaryVerified:true};
+    `, { mapping: valetonArtCatalog.entries });
     await screenshot('valeton-pictogram-catalogue.png');
     report.headrushPictograms = await evaluate(`
       change(document.querySelector('.catalog-tools select'),'headrush');await frames();

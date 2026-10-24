@@ -5,6 +5,15 @@ SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacit
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
+User request 2026-10-24, detailed Valeton artwork: extract original model images from
+the supplied `data/valeton-icons` sheets and bundle them with readable model names.
+Native GP-150 model identities select these illustrations in catalogue, rig chains,
+adaptation comparisons and export previews. Generic designs, HeadRush and TONE3000
+must not use this collection. Unmatched models retain the existing module artwork;
+no fuzzy image match may change an audio model or suggest an unverified equivalence.
+Manufacturer references come from the existing Valeton catalogue. Personal IR labels
+on screenshots are observations, not confirmation of installed file identity.
+
 User request 2026-10-24: GP-150 graphics use the original Valeton module pictograms
 shown in the supplied screenshot. All 12 module families ship locally with on/off
 artwork. Mapping uses native module identities, not translated labels; module 3 is
