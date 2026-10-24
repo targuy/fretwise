@@ -4,7 +4,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, copyFileSync, constants, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Store } from '../electron/store.js';
-import { localDeviceEquipment } from '../electron/devices.js';
+import { localDeviceEquipment, valetonGenerationEquipment } from '../electron/devices.js';
+import { loadValetonReferences } from '../electron/valeton-reference.js';
 import { tonePresetEquipment } from '../electron/tone-native.js';
 import { buildAIContext, canonicalJSON } from '../electron/ai-context.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
@@ -67,8 +68,12 @@ try {
   if (canonicalJSON(store.listRigs()) !== beforeRigs) throw new Error('Import annulé : modification inattendue des rigs.');
   const resources = store.listResources();
   const references = resources.filter(resource => plan.referenceIds.includes(resource.id));
-  const context = buildAIContext({ description: 'Rechercher un son dans les références NAM ampli + baffle de l’utilisateur.',
-    kind: 'sound', target: 'reference', language: 'fr', equipment: REFERENCE_CATALOG, resources });
+  // Installed captures belong to device adaptation, never the independent
+  // musical conception. Validate this declared GP-150 bank against that target.
+  const valetonPack = await loadValetonReferences(resolve('resources/valeton-gp150/v1'));
+  const context = buildAIContext({ description: 'Adapter un son aux références NAM ampli + baffle installées sur le GP-150.',
+    kind: 'sound', target: 'valeton', language: 'fr',
+    equipment: valetonGenerationEquipment(valetonPack.template, valetonPack.donors), resources });
   const eligibleReferences = context.manifest.resources.filter(item => plan.referenceIds.includes(item.id) && item.eligible);
   const previousIDs = new Set(beforeResources.map(resource => resource.id));
   for (const id of plan.addedIds) {
@@ -119,8 +124,8 @@ try {
     resourceCountBefore: beforeResources.length, resourceCountAfter: resources.length,
     rigsUnchanged: true, hardwareWrites: false, providerCalls: false,
     referenceCandidates: Object.fromEntries((['reference', 'headrush', 'valeton'] as const).map(target =>
-      [target, references.filter(resource => resourceEligibleForAI(resource, target)).length])),
-    genericContextBytes: context.manifest.promptBytes, headrushVerification,
+      [target, target === 'reference' ? 0 : references.filter(resource => resourceEligibleForAI(resource, target)).length])),
+    valetonContextBytes: context.manifest.promptBytes, headrushVerification,
     references: references.map(({ id, name, role, aiEnabled, bindings }) => ({ id, name, role, aiEnabled, bindings })),
     invalidatedIds: plan.invalidatedIds,
   };

@@ -6,6 +6,11 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.10 : l'adaptation GP-150 vérifie les collisions de modules dès la
+génération. Une correction IA bornée conserve le compresseur et l'overdrive en
+utilisant des modules distincts lorsqu'un modèle compatible est disponible. Les
+choix et compromis restent tracés et la compilation PRST demeure obligatoire.
+
 Version 0.4.9 : les rigs GP-150 utilisent les illustrations détaillées des modèles
 Valeton, découpées depuis les planches fournies. Le modèle natif sélectionné détermine
 l'image dans le catalogue, la chaîne et les propositions d'adaptation. Les modèles
@@ -65,7 +70,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.9/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.10/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

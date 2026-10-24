@@ -14,6 +14,14 @@ no fuzzy image match may change an audio model or suggest an unverified equivale
 Manufacturer references come from the existing Valeton catalogue. Personal IR labels
 on screenshots are observations, not confirmation of installed file identity.
 
+0.4.10: GP-150 generation states the one-model-per-native-module constraint in a
+structured policy and permits one traced provider correction for collisions.
+Compression and overdrive must coexist in separate qualified modules when possible;
+the same overdrive may exist in both PRE and DST. Preserve unrelated blocks and
+explain any musical compromise. Do not renumber native module identifiers or silently
+drop an effect. Real user inventory repair is separate from the installer: confirmed
+personal NAM slots must never become universal installation defaults.
+
 User request 2026-10-24: GP-150 graphics use the original Valeton module pictograms
 shown in the supplied screenshot. All 12 module families ship locally with on/off
 artwork. Mapping uses native module identities, not translated labels; module 3 is

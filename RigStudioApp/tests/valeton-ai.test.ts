@@ -112,6 +112,60 @@ test('empty-only source and unproven donor IDs refuse before any provider call',
   await assert.rejects(generateRig({description:'Son punk',kind:'sound',rig:decodeValetonPrst(fixture()),target:'valeton'},[],equipment,[id(amp)]),/Aucun modèle sonore GP-150/);
 }));
 
+test('duplicate GP-150 modules receive one explicit musical correction and compile',()=>withFakeProvider(async()=>{
+  const bytes=fixture([amp,cab]),source=decodeValetonPrst(bytes);
+  const block=(item:typeof amp)=>({equipmentId:id(item),name:item.name,enabled:true,settings:{}});
+  let calls=0;
+  globalThis.fetch=(async(_url,options)=>{
+    calls++;const request=JSON.parse(String(options?.body)),prompt=JSON.parse(request.input[0].content);
+    assert.equal(prompt.modulePolicy.uniqueModule,true);
+    if(calls===1)return response(output([block(amp),block(amp),block(cab)]));
+    assert.deepEqual(prompt.parameterCorrection.valetonModules,['4']);
+    assert.equal(request.tools,undefined);
+    return response({...output([block(amp),block(cab)]),moduleResolutions:[{module:'4',reason:'Un seul ampli UK 800 combine les deux étages de crunch demandés ; le second étage ne peut pas être reproduit séparément.'}]});
+  }) as typeof fetch;
+  const result=await generateRig({description:'ZZ Top boogie crunch',kind:'song',target:'valeton',rig:source},[],equipment);
+  assert.equal(calls,2);assert.equal(result.blocks.length,2);assert.match(result.notes,/second étage/);
+  assert.equal(decodeValetonPrst(composeValetonPrst(result,bytes,{name:'ZZTOP',slot:8})).blocks.filter(block=>block.enabled).length,2);
+}));
+
+test('GP-150 correction cannot loop, silently omit conflicts, or remove unrelated blocks',()=>withFakeProvider(async()=>{
+  const source=decodeValetonPrst(fixture([amp,cab]));
+  const blocks=[amp,amp,cab].map(item=>({equipmentId:id(item),name:item.name,enabled:true,settings:{}}));
+  for(const mode of ['repeat','silent','unrelated']) {
+    let calls=0;globalThis.fetch=(async()=>{
+      calls++;if(calls===1||mode==='repeat')return response(output(blocks));
+      return response(output(mode==='silent'?[blocks[0],blocks[2]]:[blocks[0]]));
+    }) as typeof fetch;
+    await assert.rejects(generateRig({description:'ZZ Top boogie',kind:'song',target:'valeton',rig:source},[],equipment),/compromis|préserver/);
+    assert.equal(calls,2);
+  }
+}));
+
+test('observed ZZ Top PRE compressor and drive collision moves drive to free DST without losing effects',()=>withFakeProvider(async()=>{
+  const comp=definitions.models.find(item=>item.module===0&&item.uid===0)!;
+  const preDrive=definitions.models.find(item=>item.module===0&&item.uid===50331657)!;
+  const dstDrive=definitions.models.find(item=>item.module===2&&item.uid===50331657)!;
+  assert.ok(comp&&preDrive&&dstDrive);
+  const bytes=fixture([comp,amp,cab]),source=decodeValetonPrst(bytes);
+  const donors=[donor(fixture([preDrive,dstDrive]),0)];
+  const block=(item:typeof amp)=>({equipmentId:id(item),name:item.name,enabled:true,settings:{}});
+  let calls=0;
+  globalThis.fetch=(async()=>{
+    calls++;return response(calls===1?output([comp,preDrive,amp,cab].map(block)):{...output([comp,dstDrive,amp,cab].map(block)),moduleResolutions:[{module:'0',reason:'Le compresseur reste PRE et le drive est déplacé vers DST pour conserver les deux rôles avant ampli.'}]});
+  }) as typeof fetch;
+  const result=await generateRig({description:'Boogie country-rock façon ZZ Top',kind:'song',target:'valeton',rig:source},[],equipment,[],undefined,donors);
+  assert.equal(calls,2);assert.deepEqual(result.blocks.map(item=>item.equipmentId),[comp,dstDrive,amp,cab].map(id));
+  const exported=composeValetonPrst(result,bytes,{name:'ZZTOP',slot:8},donors.map(item=>Buffer.from(item.dataBase64,'base64')));
+  assert.equal(decodeValetonPrst(exported).blocks.filter(block=>block.enabled).length,4);
+  calls=0;
+  globalThis.fetch=(async()=>{
+    calls++;return response(calls===1?output([comp,preDrive,amp,cab].map(block)):{...output([preDrive,amp,cab].map(block)),moduleResolutions:[{module:'0',reason:'Compresseur supprimé pour libérer PRE, même si un overdrive DST est disponible.'}]});
+  }) as typeof fetch;
+  await assert.rejects(generateRig({description:'Boogie country-rock façon ZZ Top',kind:'song',target:'valeton',rig:source},[],equipment,[],undefined,donors),/conserver compresseur et overdrive/);
+  assert.equal(calls,2);
+}));
+
 test('all-None, all-disabled, unavailable models and invalid native settings are rejected',()=>withFakeProvider(async()=>{
   const source=decodeValetonPrst(fixture([amp,cab]));
   const enabled={equipmentId:id(amp),name:'UK 800',enabled:true,settings:{'0':57}};
