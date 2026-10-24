@@ -19,7 +19,7 @@ pixi run package
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L'installateur NSIS apparaît dans `release/0.3.9/`. Il installe une application autonome,
+L'installateur NSIS apparaît dans `release/0.3.11/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -31,6 +31,34 @@ sur `127.0.0.1:5179`, proxifié par Vite sur `127.0.0.1:5178`.
 Ce serveur n'est pas activable dans l'application installée.
 
 ## Choix des modèles et preuves de conception — 0.3.9
+
+### Conception et adaptation séparées — 0.3.11
+
+La conception initiale d'un son, genre ou morceau reçoit uniquement le catalogue
+des équipements musicaux de référence et le contexte musical du rig en cours.
+Elle ne reçoit aucun inventaire NAM/IR, même exclu ou précédemment sélectionné,
+ni lecteur de fichier, installation ou données d'appareil. Une modification de
+la bibliothèque personnelle ne change pas cette requête. Les blocs et leurs
+alternatives ne peuvent sélectionner aucune capture à cette étape.
+
+L'adaptation d'une copie au HeadRush ou au GP-150 reçoit ensuite les modèles
+natifs qualifiés et les captures éligibles dont l'installation est confirmée
+sur cet appareil. Les NAM/IR pertinents sont prioritaires ; choisir un modèle
+interne malgré des candidats disponibles exige une justification. Une capture
+AMP+CAB remplace l'ampli et le baffle, sans cabinet/IR actif supplémentaire.
+Le HeadRush utilise le chemin exact ; le GP-150 utilise le slot de fichier
+1–20, distinct du slot de preset 0–199. L'original musical reste indépendant.
+
+Les traces `rigstudio.context.v3` identifient `musical-design` ou
+`device-adaptation`. Une ancienne source PRST peut rester attachée localement
+pour l'export ultérieur ; ses données ne sont jamais envoyées à la conception.
+Vérification : [Back in Black, workflow 0.3.11](docs/validation-0.3.11.md).
+
+Le contrôle IA réel peut être relancé explicitement, hors appareils, avec
+`pixi run npx tsx scripts/check-back-in-black-workflow.ts --run-paid`.
+Il utilise les préférences et la clé Studio existantes, lit l'inventaire sans
+modifier la bibliothèque et écrit les résultats uniquement dans `artifacts/`.
+Un argument JSON facultatif permet de réutiliser une conception déjà générée.
 
 Qualification et essai réel : [rapport 0.3.9](docs/validation-0.3.9.md).
 

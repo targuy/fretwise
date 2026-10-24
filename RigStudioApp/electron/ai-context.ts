@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { DesignTarget, Equipment, Locale, Rig, ToneResource, Setting, Parameter } from '../src/domain.js';
 import { generationResourcePolicy, resourceRole, resourceInstalledForTarget, resourceIsAIEnabled, resourceUsableForBlock, equipmentResourceKind } from '../src/resource-policy.js';
 
-export const AI_CONTEXT_VERSION='rigstudio.context.v2';
+export const AI_CONTEXT_VERSION='rigstudio.context.v3';
 export const MAX_AI_PROMPT_BYTES=512*1024;
 export function canonicalJSON(value:unknown):string {
   const normalize=(item:unknown):unknown=>Array.isArray(item)?item.map(normalize):item&&typeof item==='object'
@@ -105,6 +105,16 @@ export interface ContextInput {
   description:string;kind:Rig['kind'];target:DesignTarget;language:Locale;rig?:unknown;previous?:Rig;
   equipment:Equipment[];resources:ToneResource[];additional?:Record<string,unknown>;
 }
+/** Only musical reference blocks enter first-stage design, including when editing an old adaptation. */
+function referenceRigContext(value:unknown,equipment:Equipment[]):unknown {
+  if(!value||typeof value!=='object'||Array.isArray(value))return undefined;
+  const rig=value as Partial<Rig>,allowed=new Set(equipment.map(model=>model.id));
+  const blocks=(rig.blocks??[]).filter(block=>allowed.has(block.equipmentId)&&!block.resourceId)
+    .map(({name,equipmentId,enabled,settings})=>({name,equipmentId,enabled,settings}));
+  const purelyMusical=(rig.blocks??[]).every(block=>allowed.has(block.equipmentId)&&!block.resourceId)&&!rig.adaptation;
+  return {name:rig.name,description:rig.description,kind:rig.kind,tags:rig.tags,
+    ...(purelyMusical?{notes:rig.notes}:{}),blocks};
+}
 /** Required identities stay directly readable even when the full catalogue is packed.
  * No defaults: every value must be chosen explicitly in both blocks and alternatives. */
 export function requiredEquipmentChoices(equipment:Equipment[]):Record<string,{
@@ -126,19 +136,26 @@ export function requiredEquipmentChoices(equipment:Equipment[]):Record<string,{
   }));
 }
 export function buildAIContext(input:ContextInput):{prompt:string;manifest:ContextManifest} {
+  const reference=input.target==='reference';
+  if(reference) {
+    const equipment=input.equipment.filter(model=>model.targets.length===0&&!equipmentResourceKind(model));
+    input={...input,equipment,resources:[],previous:undefined,additional:undefined,
+      rig:referenceRigContext(input.rig,equipment)};
+  }
   const catalogueSha256=contentHash(input.equipment),resourcesSha256=contentHash(input.resources);
   const manifestResources=resourceManifest(input.resources,input.equipment,input.target,input.previous);
   const policy=generationResourcePolicy(input.resources,input.equipment,input.target);
   const admitted=new Set(manifestResources.filter(item=>item.eligible).map(item=>item.id));
   const packed=Buffer.byteLength(JSON.stringify(input.equipment))>64*1024;
-  const payload:Record<string,unknown>={schemaVersion:AI_CONTEXT_VERSION,description:input.description,kind:input.kind,target:input.target,
+  const payload:Record<string,unknown>={schemaVersion:AI_CONTEXT_VERSION,stage:reference?'musical-design':'device-adaptation',description:input.description,kind:input.kind,target:input.target,
     language:input.language,rig:input.rig,...(packed?packEquipment(input.equipment):{equipment:input.equipment}),
     requiredEquipmentChoices:requiredEquipmentChoices(input.equipment),
     resources:input.resources.filter(resource=>admitted.has(resource.id)).map(resource=>resourceProjection(resource,input.target)),
     excludedResources:manifestResources.filter(resource=>!admitted.has(resource.id)).map(({id,name,kind,role,reasons,source,confidence})=>({id,name,kind,role,excludedReasons:reasons,source,confidence})),
     retainedResources:input.resources.filter(resource=>input.previous?.blocks.some(block=>block.resourceId===resource.id)).map(resource=>resourceProjection(resource,input.target)),
     resourcePolicy:{ampCandidateIds:policy.ampCandidates.map(resource=>resource.id),cabCandidateIds:policy.cabCandidates.map(resource=>resource.id),
-      preference:'NAM/IR compatibles avec le son demandé avant modèles internes ; sinon justification contrôlée dans resourceDecisions.',
+      preference:reference?'Conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus.':
+        'NAM/IR compatibles avec le son demandé avant modèles internes ; sinon justification contrôlée dans resourceDecisions.',
       installedOnly:input.target!=='reference',fixedEmbeddedCaptures:input.target==='tone3000'},
     catalogueSha256,resourcesSha256,...input.additional};
   // Deduplicate descriptions/evidence/bindings without truncation when needed.

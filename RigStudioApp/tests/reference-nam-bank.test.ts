@@ -62,14 +62,14 @@ test('optional old Valeton NAM invalidation preserves paths, notes, revision, ot
   assert.deepEqual(planReferenceNamImport(REFERENCE_NAM_BANK,existing.map(resource=>resource.id===updated.id?updated:resource),{invalidatePreviousValetonNamBindings:true}).resourcesToSave,[]);
 });
 
-test('20 combo declarations are generic and GP-150 candidates, remain unavailable for HeadRush and cannot stack a cabinet or IR',()=>{
+test('20 combo declarations enter only device adaptation and cannot stack a cabinet or IR',()=>{
   const resources=buildReferenceNamResources(),context=(target:'reference'|'headrush'|'valeton')=>buildAIContext({description:'User reference bank',kind:'sound',target,language:'fr',resources,
     equipment:target==='reference'?REFERENCE_CATALOG:target==='headrush'?headrushGenerationEquipment():localDeviceEquipment()});
-  assert.equal(context('reference').manifest.resources.filter(resource=>resource.eligible).length,20);
+  assert.equal(context('reference').manifest.resources.length,0);
   assert.equal(context('headrush').manifest.resources.filter(resource=>resource.eligible).length,0);
   assert.equal(context('valeton').manifest.resources.filter(resource=>resource.eligible).length,20);
   const nam={...makeBlock(REFERENCE_CATALOG.find(model=>model.id==='nam-player')!),resourceId:resources[0].id},rig={...newRig(),blocks:[nam]};
-  assert.doesNotThrow(()=>validateGeneratedResourcePolicy(rig,resources,REFERENCE_CATALOG,'reference',[]));
+  assert.throws(()=>validateGeneratedResourcePolicy(rig,resources,REFERENCE_CATALOG,'reference',[]),/conception musicale/);
   for(const model of [REFERENCE_CATALOG.find(model=>model.id==='ir-loader')!,REFERENCE_CATALOG.find(model=>model.category==='Baffle')!])
     assert.throws(()=>assertResourceChain({...rig,blocks:[nam,makeBlock(model)]},resources,REFERENCE_CATALOG),/contient déjà le baffle/);
 });

@@ -21,6 +21,9 @@ const ir=()=>resource({id:'tone3000:102',url:'https://www.tone3000.com/tones/cab
 const block=(id:string,resourceId?:string,enabled=true)=>({...makeBlock(REFERENCE_CATALOG.find(item=>item.id===id)!),resourceId,enabled});
 const rig=(blocks:Rig['blocks']):Rig=>({...newRig(),name:'POLICY',description:'British crunch',blocks});
 const decision=(stage:'amp'|'cab',id:string)=>({stage,reason:'Ce modèle interne correspond au grain précis demandé pour cette proposition.',consideredResourceIds:[id]});
+const nativeEquipment=headrushEquipment();
+const nativeBlock=(id:string,resourceId?:string,enabled=true)=>({...makeBlock(nativeEquipment.find(item=>item.id===`headrush:${id}`)!),resourceId,enabled});
+const installed=(item:ToneResource):ToneResource=>({...item,bindings:[{target:'headrush',confirmed:true,fileName:item.kind==='nam'?'Neural Amp Modeler/User/amp.nam':'Impulse Responses/cab.wav'}]});
 
 test('role is explicit or legacy metadata; unknown names never imply an amp or cabinet',()=>{
   assert.equal(resourceRole(resource({role:undefined,metadata:{gearType:'amp_cab'}})),'amp_cab');
@@ -72,45 +75,45 @@ test('combo capture blocks another active cabinet/IR and NAM replaces internal a
 });
 
 test('priority requires a selected compatible resource or an explicit reviewed exception',()=>{
-  const amp=resource(),cab=ir(),design=rig([block('marshall-jcm800'),block('marshall-1960a')]);
-  const policy=generationResourcePolicy([amp,cab,resource({id:'disabled',aiEnabled:false}),resource({id:'unknown',role:'unknown'})],REFERENCE_CATALOG,'reference');
+  const amp=installed(resource()),cab=installed(ir()),design=rig([nativeBlock('Amp'),nativeBlock('Cab')]);
+  const policy=generationResourcePolicy([amp,cab,installed(resource({id:'disabled',aiEnabled:false})),installed(resource({id:'unknown',role:'unknown'}))],nativeEquipment,'headrush');
   assert.deepEqual(policy.ampCandidates.map(item=>item.id),[amp.id]);
   assert.deepEqual(policy.cabCandidates.map(item=>item.id),[cab.id]);
-  assert.throws(()=>validateGeneratedResourcePolicy(design,[amp,cab],REFERENCE_CATALOG,'reference',undefined),/Priorité NAM\/IR/);
-  assert.throws(()=>validateGeneratedResourcePolicy(design,[amp,cab],REFERENCE_CATALOG,'reference',[decision('amp','invented')]),/Priorité NAM\/IR/);
-  const notes=validateGeneratedResourcePolicy(design,[amp,cab],REFERENCE_CATALOG,'reference',[decision('amp',amp.id),decision('cab',cab.id)]);
+  assert.throws(()=>validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',undefined),/Priorité NAM\/IR/);
+  assert.throws(()=>validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',[decision('amp','invented')]),/Priorité NAM\/IR/);
+  const notes=validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',[decision('amp',amp.id),decision('cab',cab.id)]);
   assert.equal(notes.length,2);assert.match(notes.join('\n'),/Ampli choisi/);
-  assert.deepEqual(validateGeneratedResourcePolicy(rig([block('nam-player',amp.id),block('ir-loader',cab.id)]),[amp,cab],REFERENCE_CATALOG,'reference',undefined),[]);
-  assert.throws(()=>validateGeneratedResourcePolicy(rig([block('nam-player',amp.id)]),[amp,cab],REFERENCE_CATALOG,'reference',undefined),/ressources baffle/);
+  assert.deepEqual(validateGeneratedResourcePolicy(rig([nativeBlock('Neural Amp Modeler',amp.id),nativeBlock('IR',cab.id)]),[amp,cab],nativeEquipment,'headrush',undefined),[]);
+  assert.throws(()=>validateGeneratedResourcePolicy(rig([nativeBlock('Neural Amp Modeler',amp.id)]),[amp,cab],nativeEquipment,'headrush',undefined),/ressources baffle/);
 });
 
 test('unchecked/unknown resource can stay manually attached but cannot be newly selected or activated by AI',()=>{
-  for(const selected of [resource({aiEnabled:false}),resource({role:'unknown'})]){
-    const active=rig([block('nam-player',selected.id)]),inactive=rig([block('nam-player',selected.id,false)]);
-    assert.throws(()=>validateGeneratedResourcePolicy(active,[selected],REFERENCE_CATALOG,'reference',undefined),/exclue/);
-    assert.doesNotThrow(()=>validateGeneratedResourcePolicy(active,[selected],REFERENCE_CATALOG,'reference',undefined,active));
-    assert.throws(()=>validateGeneratedResourcePolicy(active,[selected],REFERENCE_CATALOG,'reference',undefined,inactive),/exclue/);
-    assert.doesNotThrow(()=>validateGeneratedResourcePolicy(inactive,[selected],REFERENCE_CATALOG,'reference',undefined,active));
-    const duplicate=rig([block('nam-player',selected.id),block('nam-player',selected.id)]);
-    assert.throws(()=>validateGeneratedResourcePolicy(duplicate,[selected],REFERENCE_CATALOG,'reference',undefined,active),/exclue/);
-    const twoStates=rig([block('nam-player',selected.id),block('nam-player',selected.id,false)]);
-    const reversed=rig([block('nam-player',selected.id,false),block('nam-player',selected.id)]);
-    assert.doesNotThrow(()=>validateGeneratedResourcePolicy(reversed,[selected],REFERENCE_CATALOG,'reference',undefined,twoStates));
+  for(const selected of [installed(resource({aiEnabled:false})),installed(resource({role:'unknown'}))]){
+    const active=rig([nativeBlock('Neural Amp Modeler',selected.id)]),inactive=rig([nativeBlock('Neural Amp Modeler',selected.id,false)]);
+    assert.throws(()=>validateGeneratedResourcePolicy(active,[selected],nativeEquipment,'headrush',undefined),/exclue/);
+    assert.doesNotThrow(()=>validateGeneratedResourcePolicy(active,[selected],nativeEquipment,'headrush',undefined,active));
+    assert.throws(()=>validateGeneratedResourcePolicy(active,[selected],nativeEquipment,'headrush',undefined,inactive),/exclue/);
+    assert.doesNotThrow(()=>validateGeneratedResourcePolicy(inactive,[selected],nativeEquipment,'headrush',undefined,active));
+    const duplicate=rig([nativeBlock('Neural Amp Modeler',selected.id),nativeBlock('Neural Amp Modeler',selected.id)]);
+    assert.throws(()=>validateGeneratedResourcePolicy(duplicate,[selected],nativeEquipment,'headrush',undefined,active),/exclue/);
+    const twoStates=rig([nativeBlock('Neural Amp Modeler',selected.id),nativeBlock('Neural Amp Modeler',selected.id,false)]);
+    const reversed=rig([nativeBlock('Neural Amp Modeler',selected.id,false),nativeBlock('Neural Amp Modeler',selected.id)]);
+    assert.doesNotThrow(()=>validateGeneratedResourcePolicy(reversed,[selected],nativeEquipment,'headrush',undefined,twoStates));
   }
-  assert.throws(()=>validateGeneratedResourcePolicy(rig([block('nam-player')]),[],REFERENCE_CATALOG,'reference',undefined),/nouveau bloc NAM\/IR/);
+  assert.throws(()=>validateGeneratedResourcePolicy(rig([nativeBlock('Neural Amp Modeler')]),[],nativeEquipment,'headrush',undefined),/nouveau bloc NAM\/IR/);
 });
 
 test('a known cabinet NAM is considered when a compatible NAM player is available',()=>{
-  const cabinet=resource({role:'cab'});
-  const policy=generationResourcePolicy([cabinet],REFERENCE_CATALOG,'reference');
+  const cabinet=installed(resource({role:'cab'}));
+  const policy=generationResourcePolicy([cabinet],nativeEquipment,'headrush');
   assert.deepEqual(policy.ampCandidates,[]);
   assert.deepEqual(policy.cabCandidates.map(item=>item.id),[cabinet.id]);
-  const internal=rig([block('marshall-jcm800'),block('marshall-1960a')]);
-  assert.throws(()=>validateGeneratedResourcePolicy(internal,[cabinet],REFERENCE_CATALOG,'reference',undefined),/ressources baffle/);
-  assert.doesNotThrow(()=>validateGeneratedResourcePolicy(internal,[cabinet],REFERENCE_CATALOG,'reference',[decision('cab',cabinet.id)]));
-  const selected=rig([block('marshall-jcm800'),block('nam-player',cabinet.id)]);
-  assert.doesNotThrow(()=>validateGeneratedResourcePolicy(selected,[cabinet],REFERENCE_CATALOG,'reference',undefined));
-  assert.deepEqual(generationResourcePolicy([cabinet],REFERENCE_CATALOG.filter(item=>item.id!=='nam-player'),'reference').cabCandidates,[]);
+  const internal=rig([nativeBlock('Amp'),nativeBlock('Cab')]);
+  assert.throws(()=>validateGeneratedResourcePolicy(internal,[cabinet],nativeEquipment,'headrush',undefined),/ressources baffle/);
+  assert.doesNotThrow(()=>validateGeneratedResourcePolicy(internal,[cabinet],nativeEquipment,'headrush',[decision('cab',cabinet.id)]));
+  const selected=rig([nativeBlock('Amp'),nativeBlock('Neural Amp Modeler',cabinet.id)]);
+  assert.doesNotThrow(()=>validateGeneratedResourcePolicy(selected,[cabinet],nativeEquipment,'headrush',undefined));
+  assert.deepEqual(generationResourcePolicy([cabinet],nativeEquipment.filter(item=>!equipmentResourceKind(item)),'headrush').cabCandidates,[]);
 });
 
 test('manual HeadRush and GP150 exports enforce known combo semantics without treating unchecked as a ban',async()=>{
@@ -132,7 +135,7 @@ test('manual HeadRush and GP150 exports enforce known combo semantics without tr
   assert.deepEqual(pack.template,before);
 });
 
-test('mock providers apply resource priority to sound, genre and song, preserve explicit exception notes and exclude model bytes',async()=>{
+test('sound, genre and song design ignore local captures and reject resource selections',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'rigstudio-resource-ai-'));
   const prior={fetch:globalThis.fetch,config:process.env.FRETWISE_CONFIG_DIR,secrets:process.env.FRETWISE_RIG_AI_SECRETS_FILE,key:process.env.OPENAI_API_KEY};
   try{
@@ -141,28 +144,28 @@ test('mock providers apply resource priority to sound, genre and song, preserve 
     writeFileSync(join(directory,'secret.json'),JSON.stringify({OPENAI_API_KEY:'synthetic-resource-policy-key'}));
     const selected=resource({role:'amp_cab',metadata:{opaque:'PRIVATE MODEL PAYLOAD'},localFile:{sha256:'a'.repeat(64),byteLength:100,fileName:'private.nam',format:'nam'}});
     const disabled=resource({id:'tone3000:103',url:'https://www.tone3000.com/tones/excluded-103',name:'DO NOT SELECT',aiEnabled:false});
-    let candidate:unknown=rig([block('nam-player',selected.id)]);
+    let candidate:unknown=rig([block('marshall-jcm800'),block('marshall-1960a')]);
     globalThis.fetch=(async(_url,options)=>{
       const request=JSON.parse(String(options?.body)),prompt=JSON.parse(request.input[0].content);
-      assert.deepEqual(prompt.resources.map((item:ToneResource)=>item.id),[selected.id]);
-      assert.deepEqual(prompt.resourcePolicy.ampCandidateIds,[selected.id]);
+      assert.deepEqual(prompt.resources,[]);
+      assert.deepEqual(prompt.resourcePolicy.ampCandidateIds,[]);
+      assert.deepEqual(prompt.retainedResources,[]);
       assert.ok(!request.input[0].content.includes('PRIVATE MODEL PAYLOAD'));
       assert.ok(!request.input[0].content.includes('private.nam'));
-      assert.ok(prompt.excludedResources.some((item:{name:string;excludedReasons:string[]})=>item.name==='DO NOT SELECT'&&item.excludedReasons.includes('ai-disabled')));
-      assert.match(request.instructions,/aucune supériorité sonore objective/);
+      assert.deepEqual(prompt.excludedResources,[]);
+      assert.ok(prompt.equipment.every((item:Equipment)=>!equipmentResourceKind(item)));
+      assert.match(request.instructions,/Étape 1 : conception musicale indépendante/);
       return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(candidate))}]}]}));
     }) as typeof fetch;
     for(const kind of ['sound','genre','song'] as const){
       const generated=await generateRig({description:'Son britannique demandé',kind,target:'reference'},[selected,disabled],REFERENCE_CATALOG);
-      assert.equal(generated.blocks[0].resourceId,selected.id);
+      assert.equal(generated.blocks[0].equipmentId,'marshall-jcm800');
+      assert.equal(generated.blocks[0].resourceId,undefined);
     }
-    candidate=rig([block('marshall-jcm800')]);
-    await assert.rejects(generateRig({description:'Son britannique',kind:'sound'},[selected,disabled],REFERENCE_CATALOG),/Priorité NAM\/IR/);
-    candidate={...rig([block('marshall-jcm800')]),resourceDecisions:[decision('amp',selected.id)]};
-    const result=await generateRig({description:'Son britannique',kind:'song'},[selected,disabled],REFERENCE_CATALOG);
-    assert.match(result.notes,/Choix ampli.*grain précis/);
-    candidate=rig([block('nam-player',selected.id),block('marshall-1960a')]);
-    await assert.rejects(generateRig({description:'Son britannique',kind:'genre'},[selected,disabled],REFERENCE_CATALOG),/contient déjà le baffle/);
+    candidate=rig([block('nam-player',selected.id)]);
+    await assert.rejects(generateRig({description:'Son britannique',kind:'sound'},[selected,disabled],REFERENCE_CATALOG),/inconnu|absent|catalogue/i);
+    candidate=rig([block('marshall-jcm800',selected.id)]);
+    await assert.rejects(generateRig({description:'Son britannique',kind:'song'},[selected,disabled],REFERENCE_CATALOG),/ressource|inconnu|NAM\/IR/i);
   }finally{
     globalThis.fetch=prior.fetch;
     for(const [key,value]of [['FRETWISE_CONFIG_DIR',prior.config],['FRETWISE_RIG_AI_SECRETS_FILE',prior.secrets],['OPENAI_API_KEY',prior.key]]){if(value===undefined)delete process.env[key!];else process.env[key!]=value;}

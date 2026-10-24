@@ -201,7 +201,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return store.saveResource(enrichResources([mergeToneRefresh(tone,existing)]).resources[0]);
     }
     case 'generate': {
-      let candidate=input.rig?rig():undefined;
+      // Reference regeneration validates a musical projection in generateRig;
+      // removed resources from an old adaptation must not block that projection.
+      let candidate=input.rig&&input.target!=='reference'?rig():undefined;
       const destination=input.target ?? (candidate?inferDesignTarget(candidate):'reference');
       if(destination==='valeton') {
         candidate=validateRig(withAutomaticValetonSource(candidate,valetonReferences.template),equipment,store.listResources());

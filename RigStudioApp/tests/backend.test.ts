@@ -198,8 +198,8 @@ test('AI mock call reuses selected key privately, validates full rig and never l
       assert.ok(!request.input[0].content.includes(key));
       assert.ok(request.input[0].content.includes('Reference amp'));
       assert.ok(!request.input[0].content.includes('Native fixture hidden'));
-      assert.equal(JSON.parse(request.input[0].content).excludedResources[0].role, 'amp_cab');
-      assert.ok(JSON.parse(request.input[0].content).excludedResources[0].excludedReasons.includes('no-compatible-player'));
+      assert.deepEqual(JSON.parse(request.input[0].content).resources, []);
+      assert.deepEqual(JSON.parse(request.input[0].content).excludedResources, []);
       assert.ok(!request.input[0].content.includes('unnecessary-provenance-hash'));
       return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(withDecisions(rig())) }] }] }));
     }) as typeof fetch;

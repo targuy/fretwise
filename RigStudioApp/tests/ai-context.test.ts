@@ -3,11 +3,38 @@ import assert from 'node:assert/strict';
 import { buildAIContext,packEquipment,contentHash,requiredEquipmentChoices } from '../electron/ai-context.js';
 import { headrushEquipment } from '../electron/headrush.js';
 import type { ToneResource } from '../src/domain.js';
+import { REFERENCE_CATALOG } from '../src/catalog.js';
+import { makeBlock,newRig } from '../src/domain.js';
 
 const resources:ToneResource[]=Array.from({length:427},(_,index)=>({id:`test-resource-${index}`,name:`Capture ${index}`,kind:index<37?'nam':'ir',
   description:index<127?'':'Fichier listé sur le HeadRush Core ; contenu sonore non analysé.',role:index<127?'unknown':'cab',aiEnabled:true,
   url:'',retrievedAt:'2026-10-23T12:00:00.000Z',metadata:{source:'observed-device-inventory',confidence:'unqualified'},
   bindings:[{target:'headrush',confirmed:true,fileName:index<37?`Neural Amp Modeler/User/model-${index}.nam`:`Impulse Responses/cab-${index}.wav`}]}));
+
+test('Back in Black musical context is byte-identical for empty, JCM800 and unrelated capture inventories',()=>{
+  const base={description:'Back in Black — AC/DC, rythmique sèche, crunch britannique',kind:'song' as const,language:'fr' as const,target:'reference' as const,equipment:[...REFERENCE_CATALOG,...headrushEquipment()]};
+  const jcm={...resources[0],id:'jcm800',name:'Marshall Jcm800 + V30 1960',role:'amp_cab' as const};
+  const tweed={...jcm,id:'tweed',name:'Fender Tweed Deluxe'};
+  const empty=buildAIContext({...base,resources:[]});
+  for(const inventory of [[jcm],[tweed],resources]){
+    const result=buildAIContext({...base,resources:inventory});
+    assert.equal(result.prompt,empty.prompt);assert.deepEqual(result.manifest,empty.manifest);
+  }
+  const prompt=JSON.parse(empty.prompt);
+  assert.equal(prompt.stage,'musical-design');
+  assert.deepEqual(prompt.resources,[]);assert.deepEqual(prompt.excludedResources,[]);assert.deepEqual(prompt.retainedResources,[]);
+  assert.ok(!prompt.equipment.some((model:{id:string})=>model.id==='nam-player'||model.id==='ir-loader'||model.id.startsWith('headrush:')));
+});
+
+test('old capture block, source metadata and notes do not leak through a reference regeneration',()=>{
+  const nam=makeBlock(REFERENCE_CATALOG.find(model=>model.id==='nam-player')!);
+  const previous={...newRig(),name:'Back in Black',blocks:[{...nam,name:'PRIVATE CAPTURE',resourceId:resources[0].id}],notes:'Installed private capture details',
+    native:{dataBase64:'OPAQUE BINARY'},generationTrace:{id:'OLD TRACE'}};
+  const context=buildAIContext({description:'Back in Black',kind:'song',language:'fr',target:'reference',equipment:REFERENCE_CATALOG,resources,
+    rig:previous,additional:{sourcePreset:{name:'PRIVATE DONOR'}}});
+  assert.doesNotMatch(context.prompt,/PRIVATE CAPTURE|Installed private|OPAQUE BINARY|OLD TRACE|PRIVATE DONOR|test-resource-/);
+  assert.deepEqual(JSON.parse(context.prompt).rig.blocks,[]);
+});
 
 // Independent decoder proves that shared data retains exact values, not merely IDs.
 function unpack(prompt:Record<string,any>,id:number):any {

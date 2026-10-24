@@ -85,6 +85,7 @@ export const assertNoCabinetStacking=assertResourceChain;
 export interface ResourceDecision { stage:'amp'|'cab'; reason:string; consideredResourceIds:string[] }
 export interface GenerationResourcePolicy { resources:ToneResource[]; ampCandidates:ToneResource[]; cabCandidates:ToneResource[] }
 export function generationResourcePolicy(resources:ToneResource[],equipment:Equipment[],target:DesignTarget):GenerationResourcePolicy {
+  if(target==='reference')return {resources:[],ampCandidates:[],cabCandidates:[]};
   const eligible=resources.filter(resource=>resourceEligibleForAI(resource,target));
   const usable=eligible.filter(resource=>equipment.some(model=>resourceUsableForBlock(resource,model,{requireInstalled:true})));
   return {resources:eligible,ampCandidates:usable.filter(resource=>resource.kind==='nam'&&['amp','amp_cab'].includes(resourceRole(resource))),
@@ -94,6 +95,11 @@ export function generationResourcePolicy(resources:ToneResource[],equipment:Equi
 /** Enforce new selections and explicit, reviewable exceptions to resource priority. */
 export function validateGeneratedResourcePolicy(rig:Rig,resources:ToneResource[],equipment:Equipment[],target:DesignTarget,
   decisions:unknown,previous?:Rig):string[] {
+  if(target==='reference') {
+    if(rig.blocks.some(block=>block.resourceId||equipmentResourceKind({id:block.equipmentId})))
+      throw new Error('La conception musicale utilise des équipements de référence. Sélectionnez les NAM/IR lors de l’adaptation à un appareil.');
+    return [];
+  }
   assertResourceChain(rig,resources,equipment);
   if(target==='tone3000')return []; // Native codec enforces immutable captures and routing.
   const policy=generationResourcePolicy(resources,equipment,target);
