@@ -164,10 +164,17 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     report.genericChain = await evaluate(`
       await openRig(fixture.id);
       const images=await genericPictograms('.active-signal-chain',fixture.images);
+      const order=()=>Array.from(document.querySelectorAll('.active-signal-chain .block-card strong')).map(node=>node.textContent);
+      const original=order();
+      document.querySelectorAll('.active-signal-chain .chain-move-controls button')[1].click();await frames();
+      if(order()[0]!==original[1])throw new Error('Generic move failed');
+      document.querySelector('button[aria-label="Annuler la modification"]').click();await frames();
+      if(JSON.stringify(order())!==JSON.stringify(original))throw new Error('Generic move undo failed');
       document.querySelector('.active-signal-chain').scrollIntoView({block:'center'});await frames();
-      return {images,conceptualChainPreserved:true};
+      return {images,conceptualChainPreserved:true,reorderUndo:true};
     `, { id: seeded.source.id, images: genericSpec });
     await screenshot('generic-cartoon-chain.png');
+    await reload(); // Undo restores content; reload clears the deliberately unsaved UI exercise.
     report.stackedChains = await evaluate(`
       const generic=()=>document.querySelector('[data-chain-kind="generic"]');
       const hardware=()=>document.querySelector('[data-chain-kind="hardware"]');
@@ -286,7 +293,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       assert.ok(editable, 'Each fixture needs a visible numeric edit.');
       const after = Number((editable.before + editable.step <= editable.max ? editable.before + editable.step : editable.before - editable.step).toFixed(6));
       assert.ok(after >= editable.min && after <= editable.max && after !== editable.before);
-      const spec = { id: rig.id, name: rig.name, target: rig.adaptation!.target, variant: rig.adaptation!.variant,
+      const spec = { id: rig.id, name: rig.name, target: rig.adaptation!.target, variant: rig.adaptation!.variant, equipmentIds:rig.blocks.map(block=>block.equipmentId),
         identity, ...editable, after, explicitDefinition,
         headrushPictograms: rig.adaptation!.target === 'headrush' ? rig.blocks.map(block => ({
           key: headrushArtKey({ id: block.equipmentId }, block.settings), state: block.enabled ? 'on' : 'off',
@@ -305,6 +312,25 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
         if(!document.querySelector('.variant-card[data-variant="'+fixture.variant+'"].current'))throw new Error('Wrong current variant');
         const blocks=Array.from(document.querySelectorAll('.active-signal-chain .block-card'));
         if(blocks.length!==fixture.identity.length)throw new Error('Incomplete editor chain');
+        if(blocks.length>1){
+        const order=()=>Array.from(document.querySelectorAll('.active-signal-chain .block-card strong')).map(node=>node.textContent);
+        const originalOrder=order();
+        const move=document.querySelectorAll('.active-signal-chain .chain-move-controls button')[1];
+        if(!move||move.disabled)throw new Error('Missing visible chain move control');
+        move.click();await frames();
+        if(order()[0]!==originalOrder[1]||order()[1]!==originalOrder[0])throw new Error('Chain move not applied');
+        document.querySelector('button[aria-label="Annuler la modification"]').click();await frames();
+        if(JSON.stringify(order())!==JSON.stringify(originalOrder))throw new Error('Chain move undo failed');
+        document.querySelector('button[aria-label="Rétablir la modification"]').click();await frames();
+        document.querySelector('.rig-heading .toolbar button.primary').click();await ready();
+        await wait(()=>!document.querySelector('.save-indicator.dirty'),'save reordered variant');
+        const reordered=(await snapshot()).rigs.find(item=>item.id===fixture.id);
+        if(reordered.blocks[0].equipmentId!==fixture.equipmentIds[1]||reordered.blocks[1].equipmentId!==fixture.equipmentIds[0])throw new Error('Reorder persistence failed');
+        document.querySelectorAll('.active-signal-chain .chain-move-controls button')[1].click();await frames();
+        document.querySelector('.rig-heading .toolbar button.primary').click();await ready();
+        await wait(()=>!document.querySelector('.save-indicator.dirty'),'restore fixture order');
+        if(JSON.stringify(order())!==JSON.stringify(originalOrder))throw new Error('Restored chain order mismatch');
+        }
         for(let i=0;i<blocks.length;i++){
           blocks[i].click();await frames();
           if(document.querySelector('.native-identity strong')?.textContent.trim()!==fixture.identity[i])throw new Error('Wrong exact model '+i);

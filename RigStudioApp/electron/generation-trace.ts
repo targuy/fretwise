@@ -76,7 +76,9 @@ export function validateBlockDecisions(value:unknown,rig:Rig,equipment:Equipment
     seen.add(index);const block=rig.blocks[index],selected=equipment.find(model=>model.id===block.equipmentId)!;
     const selectedResource=resources.find(resource=>resource.id===block.resourceId);
     if(!Array.isArray(row.alternatives)||row.alternatives.length>5)throw new Error('Liste d’alternatives IA invalide.');
-    const alternatives=row.alternatives.map(item=>{
+    let duplicateCount=0;
+    let incompatibleRoleCount=0;
+    const alternatives=row.alternatives.flatMap(item=>{
       const alternative=record(item),model=equipment.find(model=>model.id===alternative.equipmentId);
       if(!model)throw new Error('Alternative IA absente du catalogue.');
       const answer:GenerationAlternative={equipmentId:model.id,reason:reason(alternative.reason)};
@@ -97,12 +99,22 @@ export function validateBlockDecisions(value:unknown,rig:Rig,equipment:Equipment
       if(model.id.startsWith('headrush:'))assertHeadRushModelSelections({blocks:[{...block,equipmentId:model.id,enabled:true,settings:answer.settings??{},resourceId:answer.resourceId}]},equipment);
       if(equipmentResourceKind(model)&&!answer.resourceId)throw new Error('Alternative NAM/IR sans ressource installée et éligible.');
       const stage=effectiveRole(selected,selectedResource),otherStage=effectiveRole(model,alternativeResource);
-      if(stage!=='other'&&otherStage!=='other'&&stage!==otherStage)throw new Error('Alternative IA de rôle musical incompatible.');
-      if(musicalModelId(answer.equipmentId)===musicalModelId(block.equipmentId)&&resourceIdentity(alternativeResource,target)===resourceIdentity(selectedResource,target)&&Object.entries(answer.settings??{}).every(([key,value])=>block.settings[key]===value))throw new Error('L’alternative IA est identique au choix retenu.');
-      return answer;
+      if(stage!=='other'&&otherStage!=='other'&&stage!==otherStage) {
+        incompatibleRoleCount++;return [];
+      }
+      if(musicalModelId(answer.equipmentId)===musicalModelId(block.equipmentId)&&resourceIdentity(alternativeResource,target)===resourceIdentity(selectedResource,target)&&Object.entries(answer.settings??{}).every(([key,value])=>block.settings[key]===value)) {
+        duplicateCount++;return [];
+      }
+      return [answer];
     });
     const decision:GenerationBlockDecision={blockIndex:index,reason:reason(row.reason),alternatives};
-    if(!alternatives.length)decision.noAlternativeReason=reason(row.noAlternativeReason);
+    // A redundant comparison is not a broken signal chain. Keep the raw provider
+    // answer in the trace and explicitly disclose its lack of a distinct proposal.
+    if(duplicateCount)decision.reason+=` Comparaison IA corrigée : ${duplicateCount} proposition(s) identique(s) au choix retenu écartée(s).`;
+    if(incompatibleRoleCount)decision.reason+=` Comparaison IA corrigée : ${incompatibleRoleCount} proposition(s) de rôle musical incompatible écartée(s) ; aucun remplacement automatique.`;
+    if(!alternatives.length)decision.noAlternativeReason=duplicateCount||incompatibleRoleCount
+      ? 'Les comparaisons IA étaient identiques ou de rôle incompatible ; aucune alternative distincte validée dans cette réponse.'
+      : reason(row.noAlternativeReason);
     return decision;
   });
   return result.sort((a,b)=>a.blockIndex-b.blockIndex);

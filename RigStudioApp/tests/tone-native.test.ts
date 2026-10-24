@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { decodeTonePresetRig, composeTonePresetRig, tonePresetEquipment } from '../electron/tone-native.js';
+import { decodeTonePresetRig, composeTonePresetRig, hydrateToneOrderGroups, tonePresetEquipment } from '../electron/tone-native.js';
 import { encodeTonePreset, parseTonePreset, getToneProperty, setToneProperty, toneEmbeddedDigests,
   type ToneTree, type TonePresetDocument } from '../electron/tone-preset.js';
 import { validateRig } from '../electron/store.js';
@@ -132,6 +132,39 @@ test('unsupported schema, topology, capture reassignment, invalid controls and g
 });
 
 const factory=process.env.TONE3000_FACTORY_DIR??'C:/ProgramData/TONE3000/Presets/Factory';
+test('legacy TONE rigs hydrate routing groups without changing musical content or revisions',()=>{
+  const bytes=fixture(),original=decodeTonePresetRig(bytes);
+  const legacy={...original,blocks:original.blocks.map(({toneOrderGroup:_group,...block})=>block)};
+  const before=JSON.stringify(legacy);
+  assert.deepEqual(hydrateToneOrderGroups(legacy,bytes),original);
+  assert.equal(JSON.stringify(legacy),before);
+  legacy.blocks[1].id='wrong';
+  assert.throws(()=>hydrateToneOrderGroups(legacy,bytes),/source incohérent/);
+});
+test('native reorder preserves complete capture nodes and settings while rejecting insert and stereo crossings',()=>{
+  const doc=parseTonePreset(fixture());
+  const lane=doc.root.children.find(n=>n.type==='ChainSnapshot')!.children.find(n=>n.type==='ChainBlocks')!;
+  const next=firstBlock(parseTonePreset(fixture()));
+  setToneProperty(next,'id','second-nam');setToneProperty(next,'mix',0.31);
+  lane.children.splice(1,0,next);
+  const source=encodeTonePreset(doc),rig=decodeTonePresetRig(source);
+  const before=rig.blocks.map(block=>block.id);
+  [rig.blocks[1],rig.blocks[2]]=[rig.blocks[2],rig.blocks[1]];
+  const saved=validateRig(rig,tonePresetEquipment(),[]);
+  const exported=composeTonePresetRig(saved,source);
+  const decoded=decodeTonePresetRig(exported);
+  assert.deepEqual(decoded.blocks.map(block=>block.id),[before[0],before[2],before[1],before[3]]);
+  assert.equal(decoded.blocks[1].settings.mix,31);
+  const outLane=parseTonePreset(exported).root.children.find(n=>n.type==='ChainSnapshot')!.children.find(n=>n.type==='ChainBlocks')!;
+  assert.deepEqual(outLane.children,[next,lane.children[0],lane.children[2]]);
+  [rig.blocks[2],rig.blocks[3]]=[rig.blocks[3],rig.blocks[2]];
+  assert.throws(()=>composeTonePresetRig(rig,source),/ordre incompatible/);
+  // A third NAM beyond an opaque insert cannot cross that insert.
+  const after=firstBlock(parseTonePreset(fixture()));setToneProperty(after,'id','after-insert');lane.children.push(after);
+  const barrierBytes=encodeTonePreset(doc),barrier=decodeTonePresetRig(barrierBytes);
+  [barrier.blocks[2],barrier.blocks[3]]=[barrier.blocks[3],barrier.blocks[2]];
+  assert.throws(()=>composeTonePresetRig(barrier,barrierBytes),/ordre incompatible/);
+});
 test('local factory corpus survives decode, store validation and native no-op without float drift',{skip:!existsSync(factory)},()=>{
   const paths=readdirSync(factory).filter(name=>name.endsWith('.t3kpreset'));
   assert.ok(paths.length>0);

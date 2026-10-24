@@ -16,7 +16,7 @@ const has=(node:ToneTree,key:string)=>node.properties.some(property=>property.na
 const aliases:Record<string,string>={transposeEnabled:'pitchEnabled',transposeSemitones:'pitchSemitones',
   transposeStep:'pitchStep',transposeTonality:'pitchTonality',transposeWindow:'pitchWindow'};
 interface Location { node:ToneTree; property:string; control:ToneControl }
-interface SourceBlock { block:Block; node?:ToneTree; locations:Map<string,Location> }
+interface SourceBlock { block:Block; node?:ToneTree; lane?:ToneTree; locations:Map<string,Location> }
 
 function title(node:ToneTree,side:string,index:number):string {
   let name='Modèle embarqué';
@@ -65,11 +65,11 @@ function describe(document:TonePresetDocument):SourceBlock[] {
   const right=one(snapshot,'RightChainBlocks');
   for(const [side,lane] of [['Gauche',left],['Droite',right]] as const) {
     if(!lane) continue;
-    let index=0;
+    let index=0, segment=0;
     for(const node of lane.children) {
-      if(node.type!=='ChainBlock') continue;
+      if(node.type!=='ChainBlock') {segment++;continue;}
       const type=getToneProperty(node,'type');
-      if(type==='insert') continue;
+      if(type==='insert') {segment++;continue;}
       if(type!=='nam'&&type!=='ir') fail('type de bloc non qualifié dans le preset source.');
       const nativeId=getToneProperty(node,'id');
       if(typeof nativeId!=='string'||!nativeId||ids.has(nativeId)) fail('identité de bloc absente ou dupliquée.');
@@ -78,7 +78,7 @@ function describe(document:TonePresetDocument):SourceBlock[] {
       const equipmentId=`tone3000:${type}`;
       const enabled=getToneProperty(node,'enabled')??true;
       if(typeof enabled!=='boolean' && enabled!==0 && enabled!==1) fail('bypass de bloc non qualifié.');
-      const item:SourceBlock={block:{id,equipmentId,name:title(node,side,index++),enabled:Boolean(enabled),settings:{}},node,locations:new Map()};
+      const item:SourceBlock={block:{id,equipmentId,name:title(node,side,index++),enabled:Boolean(enabled),settings:{},toneOrderGroup:`${side}:${segment}`},node,lane,locations:new Map()};
       const eq=one(node,'Eq');
       for(const control of toneControls(equipmentId)) {
         if(!control.key.startsWith('eq.')) addSetting(item.block.settings,item.locations,control,node,control.key);
@@ -106,7 +106,7 @@ export function decodeTonePresetRig(bytes:Uint8Array):Rig {
   if(typeof name!=='string'||!name.trim()) fail('nom du preset source absent.');
   const now=new Date().toISOString();
   return {id:randomUUID(),name:String(name).slice(0,160),kind:'sound',description:'Preset natif TONE3000. Modèles embarqués et routage du preset source conservés.',
-    notes:'Édition native des contrôles présents dans la source. Le nombre de blocs, les modèles, leur ordre et leur chaîne restent ceux du preset importé. Routage, éventuels inserts et contrôles non qualifiés conservés, non éditables ici. Bypass et réglages modifiables ; enregistrer une copie sous un autre nom.',
+    notes:'Édition native des contrôles présents dans la source. Le nombre de blocs, les modèles et leur chaîne restent ceux du preset importé. Ordre éditable dans chaque segment de chaîne, sans franchir les inserts. Routage, éventuels inserts et contrôles non qualifiés conservés, non éditables ici. Bypass et réglages modifiables ; enregistrer une copie sous un autre nom.',
     tags:['TONE3000','preset natif'],revision:0,createdAt:now,updatedAt:now,blocks:describe(document).map(item=>item.block)};
 }
 
@@ -117,15 +117,30 @@ function setCompatible(node:ToneTree,property:string,value:Setting):void {
   setToneProperty(node,property,compatible);
 }
 
+/** Recover routing metadata for older saved rigs from verified immutable source bytes. */
+export function hydrateToneOrderGroups(rig:Rig,bytes:Uint8Array):Rig {
+  const source=describe(parseTonePreset(bytes));
+  if(rig.blocks.length!==source.length || new Set(rig.blocks.map(block=>block.id)).size!==source.length) fail('identités de blocs source incohérentes.');
+  return {...rig,blocks:rig.blocks.map(block=>{
+    const original=source.find(item=>item.block.id===block.id);
+    if(!original || original.block.equipmentId!==block.equipmentId) fail('modèle source incohérent.');
+    const {toneOrderGroup:_old,...rest}=block;
+    return {...rest,...(original.block.toneOrderGroup?{toneOrderGroup:original.block.toneOrderGroup}:{})};
+  })};
+}
+
 /** Emit a distinct preset identity while retaining every original block identity and capture byte. */
 export function composeTonePresetRig(rig:Rig,bytes:Uint8Array,options:{name?:string}={}):Buffer {
   const name=options.name??rig.name;
   if(typeof name!=='string'||!name.trim()||name!==name.trim()||Buffer.byteLength(name)>256||/[\x00-\x1f\x7f]/.test(name)) fail('nom de preset invalide.');
   const document=parseTonePreset(bytes),source=describe(document),embedded=toneEmbeddedDigests(document);
   if(!Array.isArray(rig.blocks)||rig.blocks.length!==source.length) fail('ajout ou suppression de blocs non pris en charge : conserver la chaîne source et utiliser le bypass.');
+  const seen=new Set<string>();
   for(let index=0;index<source.length;index++) {
-    const original=source[index],candidate=rig.blocks[index];
-    if(candidate.id!==original.block.id||candidate.equipmentId!==original.block.equipmentId) fail('ordre, chaîne ou modèle changé : cette édition doit conserver les blocs du preset source.');
+    const candidate=rig.blocks[index],original=source.find(item=>item.block.id===candidate.id);
+    if(!original || seen.has(candidate.id) || candidate.equipmentId!==original.block.equipmentId) fail('ordre, chaîne ou modèle changé : cette édition doit conserver les blocs du preset source.');
+    seen.add(candidate.id);
+    if(original.block.toneOrderGroup!==source[index].block.toneOrderGroup || (!original.node && index!==0)) fail('ordre incompatible avec les chaînes et inserts du preset source.');
     if(candidate.resourceId!==undefined) fail('réaffectation NAM/IR non prise en charge : les modèles embarqués restent ceux du preset source.');
     if(typeof candidate.enabled!=='boolean') fail('bypass invalide.');
     if(!original.node && !candidate.enabled) fail('les contrôles généraux ne peuvent pas être retirés ou bypassés.');
@@ -139,11 +154,18 @@ export function composeTonePresetRig(rig:Rig,bytes:Uint8Array,options:{name?:str
       setCompatible(location.node,location.property,toneSettingToWire(location.control,value));
     }
   }
+  // Move complete nodes, preserving capture bytes, identities and opaque properties.
+  for(const lane of new Set(source.map(item=>item.lane).filter((item):item is ToneTree=>!!item))) {
+    const wanted=rig.blocks.map(block=>source.find(item=>item.block.id===block.id)!).filter(item=>item.lane===lane);
+    let cursor=0;
+    lane.children=lane.children.map(node=>source.some(item=>item.node===node)?wanted[cursor++].node!:node);
+  }
   const id=randomUUID().replaceAll('-','');
   for(const tree of [document.root,...(document.header?[document.header]:[])]) {
     setToneProperty(tree,'name',name);setToneProperty(tree,'id',id);
   }
   const encoded=encodeTonePreset(document);
-  if(JSON.stringify(toneEmbeddedDigests(parseTonePreset(encoded)))!==JSON.stringify(embedded)) fail('les données embarquées ont changé ; export refusé.');
+  const digests=(items:ReturnType<typeof toneEmbeddedDigests>)=>JSON.stringify(items.map(({path: _path,...rest})=>JSON.stringify(rest)).sort());
+  if(digests(toneEmbeddedDigests(parseTonePreset(encoded)))!==digests(embedded)) fail('les données embarquées ont changé ; export refusé.');
   return encoded;
 }

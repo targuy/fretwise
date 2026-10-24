@@ -74,17 +74,17 @@ test('combo capture blocks another active cabinet/IR and NAM replaces internal a
   assert.doesNotThrow(()=>assertResourceChain(rig([block('nam-player',amp.id),block('marshall-1960a')]),[{...amp,role:'unknown'}],REFERENCE_CATALOG));
 });
 
-test('priority requires a selected compatible resource or an explicit reviewed exception',()=>{
+test('internal and capture choices have equal standing; optional comparisons remain validated',()=>{
   const amp=installed(resource()),cab=installed(ir()),design=rig([nativeBlock('Amp'),nativeBlock('Cab')]);
   const policy=generationResourcePolicy([amp,cab,installed(resource({id:'disabled',aiEnabled:false})),installed(resource({id:'unknown',role:'unknown'}))],nativeEquipment,'headrush');
   assert.deepEqual(policy.ampCandidates.map(item=>item.id),[amp.id]);
   assert.deepEqual(policy.cabCandidates.map(item=>item.id),[cab.id]);
-  assert.throws(()=>validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',undefined),/Priorité NAM\/IR/);
-  assert.throws(()=>validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',[decision('amp','invented')]),/Priorité NAM\/IR/);
+  assert.deepEqual(validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',undefined),[]);
+  assert.throws(()=>validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',[decision('amp','invented')]),/Décision de ressource IA invalide/);
   const notes=validateGeneratedResourcePolicy(design,[amp,cab],nativeEquipment,'headrush',[decision('amp',amp.id),decision('cab',cab.id)]);
   assert.equal(notes.length,2);assert.match(notes.join('\n'),/Ampli choisi/);
   assert.deepEqual(validateGeneratedResourcePolicy(rig([nativeBlock('Neural Amp Modeler',amp.id),nativeBlock('IR',cab.id)]),[amp,cab],nativeEquipment,'headrush',undefined),[]);
-  assert.throws(()=>validateGeneratedResourcePolicy(rig([nativeBlock('Neural Amp Modeler',amp.id)]),[amp,cab],nativeEquipment,'headrush',undefined),/ressources baffle/);
+  assert.doesNotThrow(()=>validateGeneratedResourcePolicy(rig([nativeBlock('Neural Amp Modeler',amp.id)]),[amp,cab],nativeEquipment,'headrush',undefined));
 });
 
 test('unchecked/unknown resource can stay manually attached but cannot be newly selected or activated by AI',()=>{
@@ -109,7 +109,7 @@ test('a known cabinet NAM is considered when a compatible NAM player is availabl
   assert.deepEqual(policy.ampCandidates,[]);
   assert.deepEqual(policy.cabCandidates.map(item=>item.id),[cabinet.id]);
   const internal=rig([nativeBlock('Amp'),nativeBlock('Cab')]);
-  assert.throws(()=>validateGeneratedResourcePolicy(internal,[cabinet],nativeEquipment,'headrush',undefined),/ressources baffle/);
+  assert.doesNotThrow(()=>validateGeneratedResourcePolicy(internal,[cabinet],nativeEquipment,'headrush',undefined));
   assert.doesNotThrow(()=>validateGeneratedResourcePolicy(internal,[cabinet],nativeEquipment,'headrush',[decision('cab',cabinet.id)]));
   const selected=rig([nativeBlock('Amp'),nativeBlock('Neural Amp Modeler',cabinet.id)]);
   assert.doesNotThrow(()=>validateGeneratedResourcePolicy(selected,[cabinet],nativeEquipment,'headrush',undefined));

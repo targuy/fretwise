@@ -92,8 +92,9 @@ documents `.t3kpreset` files and the Windows user preset folder
 `T3KB` and `T3KH` containers containing JUCE ValueTrees and model data. Native
 serialization uses a bounded JUCE ValueTree codec, preserving opaque properties
 and embedded binary model data. Source-based export edits only qualified controls,
-bypass and preset identity/name. Block identity, order, lanes and embedded NAM/IR
-data remain unchanged. Generic designs require an explicit source and adaptation;
+bypass and preset identity/name. Block order can change within each source lane
+segment, without crossing opaque inserts. Master controls stay fixed; block identities,
+lane assignment and embedded NAM/IR data remain unchanged. Generic designs require an explicit source and adaptation;
 an URL alone never supplies model bytes. Transfer sheets remain distinct from
 native `.t3kpreset` output.
 

@@ -68,7 +68,7 @@ test('native alternatives require exact selectors and installed resource identit
   assert.throws(()=>validateBlockDecisions(decision({equipmentId:'headrush:Amp 2'}),rig,equipment,[],'headrush'),/choisir explicitement/);
   assert.throws(()=>validateBlockDecisions(decision({equipmentId:'headrush:Neural Amp Modeler',settings:{Doubling:false}}),rig,equipment,[],'headrush'),/ressource/);
   assert.throws(()=>validateBlockDecisions(decision({equipmentId:'headrush:Neural Amp Modeler',settings:{Doubling:false},resourceId:'invented'}),rig,equipment,[],'headrush'),/éligible/);
-  assert.throws(()=>validateBlockDecisions(decision({equipmentId:'headrush:Amp 2',settings:rig.blocks[0].settings}),rig,equipment,[],'headrush'),/identique/);
+  assert.equal(validateBlockDecisions(decision({equipmentId:'headrush:Amp 2',settings:rig.blocks[0].settings}),rig,equipment,[],'headrush')[0].alternatives.length,0);
   const anotherType=amp.parameters.find(parameter=>parameter.key==='Type')!.options![1];
   assert.equal(validateBlockDecisions(decision({equipmentId:'headrush:Amp 2',settings:{...rig.blocks[0].settings,Type:anotherType}}),rig,equipment,[],'headrush')[0].alternatives.length,1);
 });
@@ -79,22 +79,31 @@ test('alternative captures keep their effective amp or cabinet role and duplicat
   const capture={id:'cab-nam',name:'Cabinet capture',kind:'nam' as const,role:'cab' as const,description:'Known cabinet capture',url:'',retrievedAt:'2026-10-23T12:00:00.000Z',metadata:{},bindings:[{target:'headrush' as const,confirmed:true,fileName:'Neural Amp Modeler/User/cab.nam'}]};
   const alt={equipmentId:'headrush:Neural Amp Modeler',settings:{Doubling:false},resourceId:capture.id,reason:'This installed capture offers a different musical response.'};
   const decision={blockIndex:0,reason:'The chosen amp keeps a dry and articulate British crunch.',alternatives:[alt]};
-  assert.throws(()=>validateBlockDecisions([decision],rig,equipment,[capture],'headrush'),/rôle musical incompatible/);
+  assert.match(validateBlockDecisions([decision],rig,equipment,[capture],'headrush')[0].noAlternativeReason!,/rôle incompatible/);
   const ampCapture={...capture,id:'amp-nam',role:'amp' as const};
   assert.equal(validateBlockDecisions([{...decision,alternatives:[{...alt,resourceId:ampCapture.id}]}],rig,equipment,[ampCapture],'headrush')[0].alternatives.length,1);
   const selectedCaptureRig={...rig,blocks:[{...rig.blocks[0],equipmentId:alt.equipmentId,settings:alt.settings,resourceId:capture.id}]};
-  assert.throws(()=>validateBlockDecisions([{...decision,alternatives:[{equipmentId:amp.id,settings:rig.blocks[0].settings,reason:alt.reason}]}],selectedCaptureRig,equipment,[capture],'headrush'),/rôle musical incompatible/);
+  assert.equal(validateBlockDecisions([{...decision,alternatives:[{equipmentId:amp.id,settings:rig.blocks[0].settings,reason:alt.reason}]}],selectedCaptureRig,equipment,[capture],'headrush')[0].alternatives.length,0);
   const duplicate={...capture,id:'duplicate-cab-record'};
-  assert.throws(()=>validateBlockDecisions([{...decision,alternatives:[{...alt,equipmentId:'headrush:Neural Amp Modeler 2',resourceId:duplicate.id}]}],selectedCaptureRig,equipment,[capture,duplicate],'headrush'),/identique/);
+  assert.equal(validateBlockDecisions([{...decision,alternatives:[{...alt,equipmentId:'headrush:Neural Amp Modeler 2',resourceId:duplicate.id}]}],selectedCaptureRig,equipment,[capture,duplicate],'headrush')[0].alternatives.length,0);
 });
 
-test('structured decisions reject missing blocks, unknown alternatives, identical choices and invalid enum alternatives',()=>{
+test('structured decisions reject missing blocks, unknown alternatives and invalid enum alternatives while disclosing identical comparisons',()=>{
   const selected=REFERENCE_CATALOG.find(item=>item.id==='marshall-jcm800')!,rig={...newRig(),blocks:[makeBlock(selected)]};
   const other=REFERENCE_CATALOG.find(item=>item.id!==selected.id&&item.category===selected.category)!;
   const decision={blockIndex:0,reason:'This amp retains the required dry British attack.',alternatives:[{equipmentId:other.id,reason:'The cleaner response is less suitable for this requested crunch.'}]};
   assert.equal(validateBlockDecisions([decision],rig,REFERENCE_CATALOG,[],'reference')[0].alternatives[0].equipmentId,other.id);
   assert.throws(()=>validateBlockDecisions(undefined,rig,REFERENCE_CATALOG,[],'reference'),/chaque bloc/);
   assert.throws(()=>validateBlockDecisions([{...decision,alternatives:[{...decision.alternatives[0],equipmentId:'invented'}]}],rig,REFERENCE_CATALOG,[],'reference'),/absente/);
-  assert.throws(()=>validateBlockDecisions([{...decision,alternatives:[{...decision.alternatives[0],equipmentId:selected.id}]}],rig,REFERENCE_CATALOG,[],'reference'),/identique/);
+  assert.equal(validateBlockDecisions([{...decision,alternatives:[{...decision.alternatives[0],equipmentId:selected.id}]}],rig,REFERENCE_CATALOG,[],'reference')[0].alternatives.length,0);
+  const original=structuredClone(rig);
+  const redundant={...decision.alternatives[0],equipmentId:selected.id};
+  const cleaned=validateBlockDecisions([{...decision,alternatives:[redundant]}],rig,REFERENCE_CATALOG,[],'reference')[0];
+  assert.match(cleaned.noAlternativeReason!,/aucune alternative distincte validée dans cette réponse/);
+  assert.match(cleaned.reason,/identique.*écartée/);
+  assert.deepEqual(rig,original);
+  const mixed=validateBlockDecisions([{...decision,alternatives:[redundant,...decision.alternatives]}],rig,REFERENCE_CATALOG,[],'reference')[0];
+  assert.equal(mixed.alternatives.length,1);assert.equal(mixed.alternatives[0].equipmentId,other.id);
+  assert.equal(mixed.noAlternativeReason,undefined);
   assert.throws(()=>validateBlockDecisions([{...decision,alternatives:[{...decision.alternatives[0],settings:{invented:42}}]}],rig,REFERENCE_CATALOG,[],'reference'),/invalide|absente/);
 });

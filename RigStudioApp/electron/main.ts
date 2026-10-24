@@ -34,7 +34,7 @@ import { runSettingsUiSmoke } from './settings-ui-smoke.js';
 import { runChoiceUiSmoke } from './choice-ui-smoke.js';
 import { runWorkbenchUiSmoke } from './workbench-ui-smoke.js';
 import { configureAdaptationActionsProvider,runAdaptationActionsUiSmoke } from './adaptation-actions-ui-smoke.js';
-import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig } from './tone-native.js';
+import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig, hydrateToneOrderGroups } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
 import { translate, translateMessage } from '../src/i18n.js';
@@ -142,7 +142,11 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   const input = payload === undefined ? {} : object(payload);
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
-    case 'bootstrap': return {rigs:store.listRigs(),resources:store.listResources(),equipment,
+    case 'bootstrap': return {rigs:await Promise.all(store.listRigs().map(async value=>{
+      if(!value.toneNative)return value;
+      try{return hydrateToneOrderGroups(value,await toneSources.read(value.toneNative));}
+      catch(error){console.warn('TONE3000 routing metadata unavailable',value.id,error instanceof Error?error.message:String(error));return {...value,blocks:value.blocks.map(({toneOrderGroup:_group,...block})=>block)};}
+    })),resources:store.listResources(),equipment,
       capabilities:await probeDevices(appSettings.get().language),ai:aiStatus(),valetonDonors:donorInfo(),
       settings:appSettings.get(),aiCredentials:credentials.status(),
       headrushConnection:headrushSettings.get()};

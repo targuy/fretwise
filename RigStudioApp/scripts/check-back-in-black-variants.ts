@@ -23,7 +23,10 @@ if (process.argv[2] !== '--run-paid') throw new Error(
 const designPath = resolve(process.argv[3] ??
   'artifacts/back-in-black-workflow-2026-10-24T09-08-34-441Z/musical-design.json');
 assert.ok(process.env.APPDATA, 'APPDATA unavailable.');
-const userDirectory = join(process.env.APPDATA, 'RigStudio');
+// Explicit profile avoids MSIX AppData virtualization when testing the installed app.
+const userDirectory = process.argv[4] ? resolve(process.argv[4]) : join(process.env.APPDATA, 'RigStudio');
+const targets = process.argv[5] === 'headrush' ? ['headrush'] as const
+  : process.argv[5] === 'valeton' ? ['valeton'] as const : ['headrush', 'valeton'] as const;
 const databasePath = join(userDirectory, 'library.sqlite');
 const settingsPath = join(userDirectory, 'settings.json');
 const [designBytes, personalBytes, settingsBytes] = await Promise.all([
@@ -116,13 +119,13 @@ function auditValeton(rig: Rig, data: Uint8Array, variant: 'internal' | 'nam') {
 const report: Record<string, unknown> = {
   directory, startedAt: new Date().toISOString(), reusedMusicalDesign: designPath, designSha256: hash(designBytes),
   inventoryCount: resources.length, inventorySha256: hash(personalBytes), provider: aiStatus().provider, model: aiStatus().model,
-  generationRequests: 0, expectedGenerationRequests: 4, hardwareWrites: false, deviceConnections: false,
+  generationRequests: 0, expectedGenerationRequests: targets.length * 2, hardwareWrites: false, deviceConnections: false,
   audioQualified: false, officialEditorRoundTrip: false, stages: [],
 };
 const rigs: Rig[] = [];
 try {
   await write('musical-design.json', JSON.stringify(design, null, 2));
-  for (const target of ['headrush', 'valeton'] as const) {
+  for (const target of targets) {
     for (const variant of ['internal', 'nam'] as const) {
       const stage: Record<string, unknown> = { target, variant, success: false };
       (report.stages as unknown[]).push(stage);
@@ -135,8 +138,8 @@ try {
         const name = target === 'valeton' ? (variant === 'internal' ? 'BIBINT' : 'BIBNAM') : `#RS BIB ${variant}`;
         report.generationRequests = Number(report.generationRequests) + 1;
         const adapted = await generateRig({
-          description: 'Adapter la conception Back in Black conservée : même intention musicale, crunch britannique sec et dynamique. Expliquer les écarts, réglages et approximations sans prétendre avoir écouté les captures.',
-          kind: 'song', target, variant, rig: draft,
+          description: `Adapter la conception conservée « ${design.name} » : ${design.description}. Préserver son intention et présenter les modèles internes et les captures comme deux choix de même importance. Expliquer les écarts et réglages sans prétendre avoir écouté les captures.`,
+          kind: design.kind, target, variant, rig: draft,
         }, resources, equipment, [], undefined, pack.donors,
         async candidate => { await exportDevice(candidate, target, { resources, donors: pack.donors }); });
         assertAdaptationVariant(adapted, variant, resources, equipment, target);
@@ -175,7 +178,7 @@ try {
   report.designFileUnchanged = hash(await readFile(designPath)) === hash(designBytes);
   report.sourceDocumentsUnchanged = JSON.stringify(design) === original && JSON.stringify(resources) === resourcesOriginal;
   report.nativeSourcesUnchanged = JSON.stringify(nativeSources.map(hash)) === JSON.stringify(nativeHashes);
-  report.success = rigs.length === 4 && report.personalDatabaseUnchanged === true && report.settingsUnchanged === true &&
+  report.success = rigs.length === targets.length * 2 && report.personalDatabaseUnchanged === true && report.settingsUnchanged === true &&
     report.designFileUnchanged === true && report.sourceDocumentsUnchanged === true && report.nativeSourcesUnchanged === true;
   report.finishedAt = new Date().toISOString();
   await write('report.json', JSON.stringify(report, null, 2));

@@ -113,7 +113,7 @@ export function generationResourcePolicy(resources:ToneResource[],equipment:Equi
     cabCandidates:usable.filter(resource=>resourceRole(resource)==='cab')};
 }
 
-/** Enforce new selections and explicit, reviewable exceptions to resource priority. */
+/** Enforce compatible selections; internal and capture variants have equal standing. */
 export function validateGeneratedResourcePolicy(rig:Rig,resources:ToneResource[],equipment:Equipment[],target:DesignTarget,
   decisions:unknown,previous?:Rig):string[] {
   if(target==='reference') {
@@ -141,16 +141,15 @@ export function validateGeneratedResourcePolicy(rig:Rig,resources:ToneResource[]
       if(!retained&&!resourceEligibleForAI(resource,target))throw new Error('Ressource exclue des choix IA ou rôle ampli/baffle à qualifier.');
     } else if(block.enabled&&equipmentResourceKind(model)&&!retained)throw new Error('Un nouveau bloc NAM/IR IA doit désigner une ressource compatible et son installation confirmée sur la cible.');
   }
-  const active=rig.blocks.filter(block=>block.enabled);
-  const selected=active.flatMap(block=>resources.filter(resource=>resource.id===block.resourceId));
-  const internalAmp=active.some(block=>equipmentStage(equipment.find(item=>item.id===block.equipmentId)??{id:block.equipmentId})==='amp'&&!block.resourceId);
-  const internalCab=active.some(block=>equipmentStage(equipment.find(item=>item.id===block.equipmentId)??{id:block.equipmentId})==='cab'&&!block.resourceId);
-  const capturedAmp=selected.some(resource=>['amp','amp_cab'].includes(resourceRole(resource)));
-  const capturedCab=selected.some(resource=>['cab','amp_cab'].includes(resourceRole(resource)));
   const required:('amp'|'cab')[]=[];
-  if(internalAmp&&!capturedAmp&&policy.ampCandidates.length)required.push('amp');
-  if((internalCab||capturedAmp&&!capturedCab)&&!capturedCab&&policy.cabCandidates.length)required.push('cab');
   const entries=Array.isArray(decisions)?decisions:[];
+  // Musical comparisons remain traceable when supplied, but native models are
+  // never rejected merely because an installed capture is available.
+  for(const entry of entries){
+    const stage=(entry as ResourceDecision)?.stage;
+    if(stage!=='amp'&&stage!=='cab')throw new Error('Décision de ressource IA invalide.');
+    if(!required.includes(stage))required.push(stage);
+  }
   const notes:string[]=[];
   for(const stage of required){
     const candidates=stage==='amp'?policy.ampCandidates:policy.cabCandidates;
@@ -159,7 +158,7 @@ export function validateGeneratedResourcePolicy(rig:Rig,resources:ToneResource[]
     if(matching.length!==1||typeof decision?.reason!=='string'||decision.reason.trim().length<20||decision.reason.length>1200||
       !Array.isArray(decision.consideredResourceIds)||!decision.consideredResourceIds.length||decision.consideredResourceIds.length>40||
       decision.consideredResourceIds.some(id=>typeof id!=='string'||!candidates.some(resource=>resource.id===id))) {
-      throw new Error(`Priorité NAM/IR : expliquer pourquoi les ressources ${stage==='amp'?'ampli':'baffle'} compatibles disponibles ne sont pas retenues (resourceDecisions, raison et identifiants considérés).`);
+      throw new Error('Décision de ressource IA invalide : raison et identifiants considérés doivent être vérifiables.');
     }
     notes.push(`Choix ${stage==='amp'?'ampli':'baffle'} : ${decision.reason.trim()} Ressources considérées : ${decision.consideredResourceIds.map(id=>candidates.find(resource=>resource.id===id)!.name).join(', ')}.`);
   }

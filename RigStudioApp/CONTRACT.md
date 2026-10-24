@@ -5,6 +5,18 @@ SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacit
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs
 as a bundled executable over JSONL stdio. Build dependencies are locked in Pixi.
 
+0.4.11: internal and NAM variants have equal standing and no automatic capture
+priority. The user selects the preferred adaptation. Redundant or role-incompatible
+comparison suggestions are explicitly excluded from decision explanations without
+discarding an otherwise valid rig; the raw provider response stays archived.
+Unknown models and invalid selected settings remain rejected. HeadRush typed/range
+errors receive one bounded provider correction with unchanged selected topology.
+Visible move controls operate on both generic and hardware chains, with dirty-draft
+protection, undo and persistence. TONE3000 audio nodes can move within their original
+lane segment; master controls and opaque insert boundaries remain fixed. The codec
+derives boundaries from immutable source bytes, never trusting renderer metadata.
+Existing TONE rigs recover display movement groups from their source vault at load.
+
 User request 2026-10-24, detailed Valeton artwork: extract original model images from
 the supplied `data/valeton-icons` sheets and bundle them with readable model names.
 Native GP-150 model identities select these illustrations in catalogue, rig chains,
@@ -80,9 +92,9 @@ explicit preview/apply workflow, otherwise offline files or manual transfer shee
 
 0.3.5 resource workflow: NAM/IR catalogue selection for AI is distinct from installed-device
 declarations. A resource has an explicit acoustic role (amp, cab, amp_cab or unknown), with
-legacy metadata fallback. Confirmed compatible installed captures are preferred over native
-amp/cab models for sound/genre/song generation and device adaptations. This is user preference,
-not a measured sound-quality guarantee. An active amp_cab capture already includes the cabinet;
+legacy metadata fallback. As of 0.4.11, internal and NAM variants have equal priority;
+the user chooses the version. Capture availability only enters device adaptation,
+never initial musical design. An active amp_cab capture already includes the cabinet;
 an additional active cab/IR must not be generated silently. Unknown roles are never inferred
 from filenames. Local file import retains immutable hashed copies without installing hardware.
 

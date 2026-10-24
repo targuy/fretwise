@@ -6,6 +6,12 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.11 : variantes internes et NAM présentées à égalité, sans priorité
+automatique. Une comparaison IA redondante ne bloque plus une chaîne valide et reste
+signalée dans sa trace. Les flèches visibles sous les blocs permettent de modifier
+l'ordre dans les deux chaînes affichées. TONE3000 autorise les permutations dans
+chaque segment audio du preset source, sans franchir les inserts ou changer de voie.
+
 Version 0.4.10 : l'adaptation GP-150 vérifie les collisions de modules dès la
 génération. Une correction IA bornée conserve le compresseur et l'overdrive en
 utilisant des modules distincts lorsqu'un modèle compatible est disponible. Les
@@ -70,7 +76,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.10/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.11/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
@@ -104,9 +110,10 @@ La version préférée est conservée par conception et appareil ; les autres re
 Les modifications non enregistrées sont signalées avant un changement de version.
 
 Pour **TONE3000**, une seule version dérive du preset source. Les paramètres qualifiés et
-le bypass sont éditables ; ajout, suppression, ordre et remplacement des captures restent
-à effectuer dans le plugin source tant que ces opérations ne sont pas qualifiées dans son
-format. L'application explique cette limite et conserve le source intact.
+le bypass et l'ordre au sein d'un même segment audio sont éditables. Les contrôles
+généraux restent fixes ; les changements de voie, franchissements d'inserts, ajouts,
+suppression et remplacement des captures restent à effectuer dans le plugin source.
+L'application conserve les données embarquées et le fichier source intacts.
 
 L'export résume la version ouverte. Un PRST nécessite un **slot de preset 0–199**, distinct
 du **slot de capture NAM/IR**. Une modification invalide l'aperçu HeadRush. Les transferts
@@ -132,8 +139,8 @@ alternatives ne peuvent sélectionner aucune capture à cette étape.
 
 L'adaptation d'une copie au HeadRush ou au GP-150 reçoit ensuite les modèles
 natifs qualifiés et les captures éligibles dont l'installation est confirmée
-sur cet appareil. Les NAM/IR pertinents sont prioritaires ; choisir un modèle
-interne malgré des candidats disponibles exige une justification. Une capture
+sur cet appareil. Les variantes internes et NAM sont présentées à égalité ; aucune
+priorité aux captures n'est imposée. L'utilisateur choisit sa version. Une capture
 AMP+CAB remplace l'ampli et le baffle, sans cabinet/IR actif supplémentaire.
 Le HeadRush utilise le chemin exact ; le GP-150 utilise le slot de fichier
 1–20, distinct du slot de preset 0–199. L'original musical reste indépendant.
@@ -232,12 +239,11 @@ Les noms seuls ne suffisent pas à déterminer ce rôle. La case de sélection I
 indépendante de la confirmation d'installation, qui exige un slot ou un nom de fichier.
 Les listes par appareil montrent les installations confirmées et les entrées restant à vérifier.
 
-Les conceptions par son, genre ou chanson et les adaptations utilisent ce catalogue.
-Les captures sélectionnées, compatibles et confirmées pour la cible ont priorité sur
-les amplis/baffles internes. Ce choix exprime une préférence, pas une mesure de qualité.
-Une exception doit être motivée ; les chaînes avec capture ampli+baffle et baffle actif
-supplémentaire sont refusées. La topologie et les captures du preset source TONE3000
-restent fixes : déclarer un fichier installé ne permet pas de le substituer dans ce format.
+Seules les adaptations utilisent ce catalogue de captures ; la conception générique
+reste indépendante de leur disponibilité. Modèles internes et captures sont deux
+choix de même importance. Les chaînes avec capture ampli+baffle et baffle actif
+supplémentaire sont refusées. Les captures du preset source TONE3000 restent fixes :
+déclarer un fichier installé ne permet pas de le substituer dans ce format.
 
 Parcours conseillé :
 
@@ -248,7 +254,7 @@ Parcours conseillé :
    l'installation : GP-150, slots NAM/IR 1–20 ; HeadRush, chemin complet de bibliothèque.
 5. Dans **Mes appareils**, retrouver les fichiers confirmés et ceux restant à vérifier.
 6. Décrire le son, genre ou titre puis adapter le rig pour l'appareil. Les choix de
-   captures et les exceptions à leur priorité sont conservés avec le rig.
+   modèles et captures, ainsi que leurs justifications, sont conservés avec le rig.
 
 Les fichiers locaux sont conservés sous `resource-files/` dans le dossier de données
 RigStudio, séparé de l'installation. **Récupérer une copie du fichier** crée un nouveau

@@ -34,6 +34,8 @@ export interface Block {
   settings: Record<string, Setting>; resourceId?: string;
   /** Visual choice for the generic design only; never a native sound model. */
   genericArtKey?: string;
+  /** Source routing segment; native TONE export independently verifies this boundary. */
+  toneOrderGroup?: string;
 }
 export interface Rig {
   id: string; name: string; description: string; kind: IdeaKind; tags: string[];

@@ -7,12 +7,14 @@ import { resourceRole } from './resource-policy';
 import { RESOURCE_ROLE_LABELS } from './resource-workflow';
 import { t } from './i18n';
 import { chainWorkspace } from './chain-workspace';
+import { canMoveBlock } from './chain-order';
 
 export function ChainWorkspace({ current, library, target, targets, selectedId, activeBlock, equipment, resources, locale, dirty,
-  onTarget, onSelect, onAdd, canAdd, art }: {
+  onTarget, onSelect, onMove, onAdd, canAdd, art }: {
   current: Rig; library: Rig[]; target: Target; targets: Target[]; selectedId?: string; activeBlock: string | null;
   equipment: Equipment[]; resources: ToneResource[]; locale: Locale; dirty: boolean;
   onTarget: (target: Target) => void; onSelect: (rig: Rig, blockId?: string) => void; onAdd: () => void;
+  onMove: (rig: Rig, blockId: string, delta: number) => void;
   canAdd: boolean; art: (block: Block, gear?: Equipment) => ReactNode;
 }) {
   const { generic, hardware, candidates } = chainWorkspace(current, library, target, selectedId);
@@ -40,7 +42,10 @@ export function ChainWorkspace({ current, library, target, targets, selectedId, 
             {art(block, gear)}<strong title={nativeBlockName(block, gear)}>{nativeBlockName(block, gear)}</strong>
             {block.name !== nativeBlockName(block, gear) && <small>{block.name}</small>}
             {resource && <span className="block-capture"><b>{resource.name}</b><small>{t(locale, RESOURCE_ROLE_LABELS[resourceRole(resource)])}</small><code>{nativeResourceLocation(resource, kind === 'generic' ? 'reference' : target)}</code></span>}
-          </button><span className="connector"/></div>;
+          </button><div className="chain-move-controls">
+            <button type="button" className="icon-button" disabled={!canMoveBlock(value,block.id,-1)} title={t(locale,'Déplacer avant')} aria-label={`${t(locale,'Déplacer avant')} : ${block.name}`} onClick={()=>onMove(value,block.id,-1)}>←</button>
+            <button type="button" className="icon-button" disabled={!canMoveBlock(value,block.id,1)} title={t(locale,'Déplacer après')} aria-label={`${t(locale,'Déplacer après')} : ${block.name}`} onClick={()=>onMove(value,block.id,1)}>→</button>
+          </div><span className="connector"/></div>;
         })}
         {editing && <button className="add-block" disabled={!canAdd} onClick={onAdd}><span aria-hidden="true">＋</span>{t(locale, 'Ajouter un effet')}</button>}
         <span className="signal-end">{t(locale, 'OUT')}<span className="jack-dot"/></span>

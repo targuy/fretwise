@@ -19,11 +19,12 @@ interface Model { module: string; category: string; params: Param[]; order: stri
 const models = catalog.blocks as Model[];
 const id = (module: string) => `headrush:${module}`;
 
-export interface HeadRushParameterIssue { equipmentId:string; location:string; unknownKeys:string[]; allowedKeys:string[] }
+export interface HeadRushParameterIssue { equipmentId:string; location:string; unknownKeys:string[]; allowedKeys:string[];
+  invalidValues?:Array<{key:string;expectedType:string;min?:number;max?:number;allowedValues?:string[]}> }
 /** Provider mistakes are never rewritten into a different sound by the adapter. */
 export class HeadRushParameterKeysError extends Error {
   constructor(readonly issues:HeadRushParameterIssue[]) {
-    super(issues.map(issue=>`${issue.equipmentId}: réglages inconnus ${issue.unknownKeys.join(', ')} (${issue.location}). Réglages autorisés : ${issue.allowedKeys.join(', ')}.`).join('\n'));
+    super(issues.map(issue=>`${issue.equipmentId}: réglages inconnus ${issue.unknownKeys.join(', ')} (${issue.location}). Réglages autorisés : ${issue.allowedKeys.join(', ')}.${issue.invalidValues?.length?' Valeurs invalides : '+issue.invalidValues.map(value=>value.key+' ('+value.expectedType+')').join(', '):''}`).join('\n'));
     this.name='HeadRushParameterKeysError';
   }
 }
@@ -36,7 +37,13 @@ export function assertGeneratedHeadRushParameterKeys(candidate:Record<string,unk
     const block=value as Record<string,unknown>,model=equipment.find(item=>item.id===block.equipmentId);
     if(!model?.id.startsWith('headrush:')||!block.settings||typeof block.settings!=='object'||Array.isArray(block.settings))return;
     const allowedKeys=model.parameters.map(parameter=>parameter.key),unknownKeys=Object.keys(block.settings).filter(key=>!allowedKeys.includes(key));
-    if(unknownKeys.length)issues.push({equipmentId:model.id,location,unknownKeys,allowedKeys});
+    const invalidValues=model.parameters.flatMap(parameter=>{
+      if(!Object.hasOwn(block.settings!,parameter.key))return [];
+      const value=(block.settings as Record<string,unknown>)[parameter.key];
+      const invalid=typeof value!==typeof parameter.default||typeof value==='number'&&(!Number.isFinite(value)||parameter.min!==undefined&&value<parameter.min||parameter.max!==undefined&&value>parameter.max)||typeof value==='string'&&parameter.options&&!parameter.options.includes(value);
+      return invalid?[{key:parameter.key,expectedType:typeof parameter.default,min:parameter.min,max:parameter.max,allowedValues:parameter.options}]:[];
+    });
+    if(unknownKeys.length||invalidValues.length)issues.push({equipmentId:model.id,location,unknownKeys,allowedKeys,...(invalidValues.length?{invalidValues}:{})});
   };
   if(Array.isArray(candidate.blocks))candidate.blocks.forEach((block,index)=>check(block,`blocks[${index}]`));
   if(Array.isArray(candidate.blockDecisions))candidate.blockDecisions.forEach((value,index)=>{

@@ -43,6 +43,33 @@ test('known failed Satisfaction response is rejected without dropping or aliasin
   assert.throws(()=>assertGeneratedHeadRushParameterKeys(alternative,equipment),/Oct Fuzz.*blockDecisions\[0\].alternatives\[0\].*Drive/);
 });
 
+test('typed provider errors get exactly one correction without coercion or topology changes',async()=>{
+  const originalFetch=globalThis.fetch,traces:GenerationTrace[]=[];
+  configureAISettings({settings:()=>({language:'fr',ownedDevices:['headrush'],revision:1,ai:{provider:'openai',openaiModel:'fixture',anthropicModel:'fixture',webSearch:false}}),key:()=> 'synthetic-type-key'});
+  configureGenerationTracing(async trace=>{traces.push(trace);},{required:true});
+  const bad=withDecisions({name:'Typed drive',description:'Dry British crunch',tags:[],notes:'Proposed controls',blocks:[{equipmentId:'headrush:Glorious Drive',name:'Drive',enabled:true,settings:{Drive:28,Gain:35}}]});
+  const good={...bad,blocks:[{...bad.blocks[0],settings:{Drive:28,Gain:false}}]};
+  try {
+    let calls=0;
+    globalThis.fetch=(async(_url,options)=>{
+      calls++;if(calls===1)return response(bad);
+      const payload=JSON.parse(String(options?.body)),prompt=JSON.parse(payload.input[0].content);
+      assert.deepEqual(prompt.parameterCorrection.issues[0].invalidValues,[{key:'Gain',expectedType:'boolean'}]);
+      assert.equal(prompt.parameterCorrection.previousCandidate.blocks[0].settings.Gain,35);
+      return response(good);
+    }) as typeof fetch;
+    const rig=await generateRig({description:'British crunch',kind:'sound',target:'headrush',variant:'internal'},[],equipment);
+    assert.equal(calls,2);assert.equal(rig.blocks[0].settings.Gain,false);
+    assert.deepEqual(traces.map(trace=>trace.status),['rejected','accepted']);
+    assert.equal(bad.blocks[0].settings.Gain,35);
+    calls=0;globalThis.fetch=(async()=>{calls++;return response(bad);}) as typeof fetch;
+    await assert.rejects(generateRig({description:'British crunch',kind:'sound',target:'headrush'},[],equipment),/Gain \(boolean\)/);
+    assert.equal(calls,2);
+    for(const settings of [{Drive:'28'},{Drive:100000},{Gain:'false'}])
+      assert.throws(()=>assertGeneratedHeadRushParameterKeys({...bad,blocks:[{...bad.blocks[0],settings}]},equipment),/Valeurs invalides/);
+  }finally{globalThis.fetch=originalFetch;configureAISettings(undefined);configureGenerationTracing(undefined);}
+});
+
 test('one corrective provider response produces a valid fuzz and archives rejected plus accepted attempts',async()=>{
   const originalFetch=globalThis.fetch,traces:GenerationTrace[]=[];
   configureAISettings({settings:()=>({language:'fr',ownedDevices:['headrush'],revision:1,ai:{provider:'openai',openaiModel:'fixture',anthropicModel:'fixture',webSearch:false}}),key:()=> 'synthetic-fuzz-key'});

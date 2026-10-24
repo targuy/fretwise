@@ -1,5 +1,6 @@
 /** French, English, Chinese, Japanese, Spanish, Portuguese, German. */
 export const WORKBENCH_ROWS = [
+  ['TONE3000 : déplacez les blocs dans leur chaîne source. Contrôles généraux, séparation gauche/droite et inserts restent fixes.','TONE3000: move blocks within their source chain. Global controls, left/right boundaries and inserts stay fixed.','TONE3000：可在源链内移动模块。全局控制、左右边界和插入效果保持固定。','TONE3000：元のチェーン内でブロックを移動できます。全体設定、左右の境界、インサートは固定です。','TONE3000: mueve bloques dentro de su cadena original. Controles generales, límites izquierdo/derecho e inserciones permanecen fijos.','TONE3000: mova blocos dentro da cadeia de origem. Controlos gerais, limites esquerdo/direito e inserts permanecem fixos.','TONE3000: Blöcke innerhalb ihrer Quellkette verschieben. Globale Regler, Links/Rechts-Grenzen und Inserts bleiben fest.'],
   ['Illustration du bloc','Block illustration','模块插图','ブロックのイラスト','Ilustración del bloque','Ilustração do bloco','Blockillustration'],
   ['Rechercher une illustration','Search illustrations','搜索插图','イラストを検索','Buscar ilustración','Pesquisar ilustração','Illustration suchen'],
   ['Illustration automatique','Automatic illustration','自动插图','自動イラスト','Ilustración automática','Ilustração automática','Automatische Illustration'],

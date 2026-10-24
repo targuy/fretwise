@@ -161,7 +161,7 @@ export function buildAIContext(input:ContextInput):{prompt:string;manifest:Conte
     retainedResources:input.resources.filter(resource=>input.previous?.blocks.some(block=>block.resourceId===resource.id)).map(resource=>resourceProjection(resource,input.target)),
     resourcePolicy:{ampCandidateIds:policy.ampCandidates.map(resource=>resource.id),cabCandidateIds:policy.cabCandidates.map(resource=>resource.id),
       preference:reference?'Conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus.':input.variant==='internal'?'Variante modèles internes exclusivement : aucun NAM/IR ni priorité aux captures.':
-        'NAM/IR compatibles avec le son demandé avant modèles internes ; sinon justification contrôlée dans resourceDecisions.',
+        'Modèles internes et captures NAM sont deux versions de même importance ; aucune priorité automatique. Respecter la variante demandée puis laisser l’utilisateur choisir.',
       installedOnly:input.target!=='reference',fixedEmbeddedCaptures:input.target==='tone3000'},
     catalogueSha256,resourcesSha256,...input.additional};
   // Deduplicate descriptions/evidence/bindings without truncation when needed.

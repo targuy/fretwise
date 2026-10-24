@@ -91,6 +91,11 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
       settings[parameter.key] = current as number | string | boolean;
     }
     const result: Block = { id, equipmentId, name: text(block.name, 'Nom du bloc', 160), enabled: block.enabled, settings };
+    if (block.toneOrderGroup !== undefined && equipmentId.startsWith('tone3000:')) {
+      const group = text(block.toneOrderGroup, 'Segment TONE3000', 80);
+      if (!/^(Gauche|Droite):\d+$/.test(group)) throw new Error('Segment TONE3000 invalide.');
+      result.toneOrderGroup = group;
+    }
     if (block.genericArtKey !== undefined && model.targets.length === 0 && !model.id.replace(/^reference:/, '').includes(':')) {
       if (!isGenericArtKey(block.genericArtKey)) throw new Error('Illustration invalide.');
       result.genericArtKey = block.genericArtKey;
