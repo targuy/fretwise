@@ -4,7 +4,7 @@ import { nativeBlockName, nativeResourceLocation, visibleBlockParameters, editab
 import { resourceRole } from './resource-policy';
 import { RESOURCE_ROLE_LABELS } from './resource-workflow';
 import { t, translateMessage } from './i18n';
-import { ValetonPictogram } from './ValetonPictogram';
+import { DevicePictogram } from './DevicePictogram';
 
 export const VARIANT_LABELS: Record<AdaptationVariant, string> = {
   internal: 'Modèles internes', nam: 'Captures NAM', source: 'Preset source TONE3000',
@@ -40,7 +40,7 @@ export function AdaptationComparison({ locale, target, rigs, current, equipment,
               const resource = resources.find(item=>item.id===block.resourceId);
               const location = nativeResourceLocation(resource, target);
               return <li key={block.id} className={block.enabled ? '' : 'bypassed'}>
-                <span className={`led ${block.enabled ? 'on' : ''}`}/><ValetonPictogram equipment={gear} enabled={block.enabled}/><div><strong>{nativeBlockName(block, gear)}</strong>
+                <span className={`led ${block.enabled ? 'on' : ''}`}/><DevicePictogram equipment={gear} settings={block.settings} enabled={block.enabled}/><div><strong>{nativeBlockName(block, gear)}</strong>
                   {block.name !== nativeBlockName(block,gear) && <small>{block.name}</small>}
                   {resource && <span className="capture-line">{resource.name}<small>{t(locale, RESOURCE_ROLE_LABELS[resourceRole(resource)])}</small></span>}
                   {location && <code className="resource-location">{target === 'valeton' ? t(locale, 'Slot de capture {p0}', {p0:resource!.bindings.find(binding=>binding.target===target&&binding.confirmed)?.slot ?? '?'}) : location}</code>}
@@ -64,6 +64,6 @@ export function RigExportSummary({ rig, equipment, resources, locale }: {rig:Rig
   const target=rig.adaptation?.target;
   return <section className="export-rig-summary" aria-label={t(locale,'Version à exporter')}><strong>{t(locale,'Version à exporter')} : {rig.name}</strong>
     <p>{target ? `${TARGET_LABELS[target]} · ${rig.adaptation?.variant ? t(locale,VARIANT_LABELS[rig.adaptation.variant]) : t(locale,'Preset importé')}` : t(locale,'Conception générique')} · {t(locale,'Révision {p0}',{p0:rig.revision})}</p>
-    <ol>{rig.blocks.map(block=>{const gear=equipment.find(item=>item.id===block.equipmentId),resource=resources.find(item=>item.id===block.resourceId);return <li key={block.id}><ValetonPictogram equipment={gear} enabled={block.enabled}/><strong>{nativeBlockName(block,gear)}</strong> · {t(locale,block.enabled?'Actif':'Bypass')}{resource && <><br/><span>{resource.name}</span><small className="resource-location">{nativeResourceLocation(resource,target??'reference')}</small></>}</li>;})}</ol>
+    <ol>{rig.blocks.map(block=>{const gear=equipment.find(item=>item.id===block.equipmentId),resource=resources.find(item=>item.id===block.resourceId);return <li key={block.id}><DevicePictogram equipment={gear} settings={block.settings} enabled={block.enabled}/><strong>{nativeBlockName(block,gear)}</strong> · {t(locale,block.enabled?'Actif':'Bypass')}{resource && <><br/><span>{resource.name}</span><small className="resource-location">{nativeResourceLocation(resource,target??'reference')}</small></>}</li>;})}</ol>
   </section>;
 }

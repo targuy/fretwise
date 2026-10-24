@@ -1,5 +1,5 @@
 import type { Locale } from '../domain.js';
-import { HEADRUSH_FAMILY_DESCRIPTIONS } from '../headrush-models.js';
+import { HEADRUSH_EFFECT_DESCRIPTIONS, HEADRUSH_FAMILY_DESCRIPTIONS } from '../headrush-models.js';
 
 // Category identifier, then en / zh-Hans / ja / es / pt-PT / de. Model names stay native.
 const rows: Array<[string,string,string,string,string,string,string]> = [
@@ -152,10 +152,39 @@ const rows: Array<[string,string,string,string,string,string,string]> = [
     'Im nativen Katalog vorhandenes, vom Hersteller als unveröffentlicht eingestuftes Modul. Funktion und musikalischer Einsatz sind in RigStudio nicht qualifiziert.'],
 ];
 
+const effectRows:Array<[string,string,string,string,string,string,string]>=[
+  ['Tri Fuzz',
+    'Native Tri Fuzz: Volume, Sustain and Tone. Sustain sets distortion and sustain; Tone shapes colour. Starting point for sustained fuzz, to assess by listening. No Fuzz, Distortion or Cutoff control; no documented FZ-1 equivalence here.',
+    '原生 Tri Fuzz：Volume、Sustain 和 Tone。Sustain 调节失真与延音，Tone 调节音色。可作为持续型 fuzz 的起点，需试听验证。此型号没有 Fuzz、Distortion 或 Cutoff 参数；此处没有已证实的 FZ-1 对应关系。',
+    'ネイティブ Tri Fuzz：Volume、Sustain、Tone。Sustain は歪みと持続、Tone は音色を調整します。持続するファズの出発点として試聴してください。Fuzz、Distortion、Cutoff という設定はなく、FZ-1 との対応もここでは確認されていません。',
+    'Tri Fuzz nativo: Volume, Sustain y Tone. Sustain ajusta saturación y duración; Tone define el color. Punto de partida para una fuzz sostenida, pendiente de escucha. No tiene controles Fuzz, Distortion ni Cutoff; aquí no se documenta equivalencia con FZ-1.',
+    'Tri Fuzz nativo: Volume, Sustain e Tone. Sustain ajusta a saturação e a sustentação; Tone define o timbre. Ponto de partida para fuzz sustentada, a avaliar à escuta. Sem controlos Fuzz, Distortion ou Cutoff; não se afirma equivalência documentada com FZ-1.',
+    'Native Tri Fuzz: Volume, Sustain und Tone. Sustain regelt Verzerrung und Ausklang, Tone die Klangfarbe. Ausgangspunkt für anhaltenden Fuzz; durch Hören prüfen. Keine Regler namens Fuzz, Distortion oder Cutoff; keine hier dokumentierte FZ-1-Entsprechung.'],
+  ['Round Fuzz',
+    'Native Round Fuzz: Volume and Fuzz, without a dedicated tone control. Fuzz sets distortion; balance output with Volume. Assess picking and guitar-volume response by listening. No specific historical model is asserted.',
+    '原生 Round Fuzz：Volume 和 Fuzz，没有独立的音色旋钮。Fuzz 调节失真，Volume 平衡输出。请试听拨弦力度与吉他音量的响应；不宣称对应某个特定历史型号。',
+    'ネイティブ Round Fuzz：Volume と Fuzz。専用トーン調整はありません。Fuzz で歪み、Volume で出力を調整します。ピッキングやギター音量への反応を試聴してください。特定の歴史的モデルとの対応は断定しません。',
+    'Round Fuzz nativo: Volume y Fuzz, sin control de tono dedicado. Fuzz regula la saturación; equilibra la salida con Volume. Comprueba la respuesta al toque y al volumen de la guitarra. No se afirma un modelo histórico concreto.',
+    'Round Fuzz nativo: Volume e Fuzz, sem controlo de tonalidade dedicado. Fuzz regula a saturação; equilibre a saída com Volume. Avalie a resposta ao toque e ao volume da guitarra à escuta. Não se afirma um modelo histórico específico.',
+    'Native Round Fuzz: Volume und Fuzz, ohne eigenen Klangregler. Fuzz regelt die Verzerrung, Volume den Ausgangspegel. Reaktion auf Anschlag und Gitarrenlautstärke anhören. Keine bestimmte historische Modellentsprechung wird behauptet.'],
+  ['Oct Fuzz',
+    'Native Oct Fuzz: Volume and Drive. The HeadRush editor labels Drive as Fuzz; its native key remains Drive. The name indicates octave fuzz: assess this texture by listening, without automatically replacing a non-octave fuzz.',
+    '原生 Oct Fuzz：Volume 和 Drive。HeadRush 编辑器将 Drive 显示为 Fuzz，但原生键仍为 Drive。名称表示八度 fuzz；请试听这种质感，不应自动替代没有八度效果的 fuzz。',
+    'ネイティブ Oct Fuzz：Volume と Drive。HeadRush エディターでは Drive が Fuzz と表示されますが、ネイティブキーは Drive です。名称はオクターブファズを示します。試聴し、オクターブなしのファズを自動的に置き換えないでください。',
+    'Oct Fuzz nativo: Volume y Drive. El editor HeadRush muestra Drive como Fuzz; la clave nativa sigue siendo Drive. El nombre indica una fuzz con octava: comprueba su textura sin sustituir automáticamente una fuzz sin octava.',
+    'Oct Fuzz nativo: Volume e Drive. O editor HeadRush apresenta Drive como Fuzz; a chave nativa continua a ser Drive. O nome indica fuzz com oitava: avalie a textura sem substituir automaticamente uma fuzz sem oitava.',
+    'Native Oct Fuzz: Volume und Drive. Im HeadRush-Editor heißt Drive sichtbar Fuzz; der native Schlüssel bleibt Drive. Der Name deutet auf Oktav-Fuzz hin: Klang anhören, nicht automatisch einen Fuzz ohne Oktave ersetzen.'],
+];
+
 export const HEADRUSH_FAMILY_MESSAGES:Record<Locale,Record<string,string>>={fr:{},en:{},zh:{},ja:{},es:{},pt:{},de:{}};
 const locales:Locale[]=['en','zh','ja','es','pt','de'];
 for(const [category,...translations] of rows) {
   const source=HEADRUSH_FAMILY_DESCRIPTIONS[category];
+  HEADRUSH_FAMILY_MESSAGES.fr[source]=source;
+  for(let i=0;i<locales.length;i++)HEADRUSH_FAMILY_MESSAGES[locales[i]][source]=translations[i];
+}
+for(const [model,...translations] of effectRows) {
+  const source=HEADRUSH_EFFECT_DESCRIPTIONS[model];
   HEADRUSH_FAMILY_MESSAGES.fr[source]=source;
   for(let i=0;i<locales.length;i++)HEADRUSH_FAMILY_MESSAGES[locales[i]][source]=translations[i];
 }

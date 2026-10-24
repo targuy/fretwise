@@ -75,7 +75,7 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     const source = object(block.settings, 'Réglages');
     const settings: Block['settings'] = {};
     for (const key of Object.keys(source)) {
-      if (!model.parameters.some(parameter => parameter.key === key)) throw new Error(`Paramètre inconnu : ${key.slice(0, 80)}.`);
+      if (!model.parameters.some(parameter => parameter.key === key)) throw new Error(`Paramètre inconnu : ${key.slice(0, 80)} pour ${model.name}. Réglages autorisés : ${model.parameters.map(parameter=>parameter.key).join(', ')}.`);
     }
     for (const parameter of model.parameters) {
       // Native omissions represent opaque/synchronized values kept in the source file.

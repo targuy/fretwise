@@ -42,6 +42,12 @@ export const HEADRUSH_FAMILY_DESCRIPTIONS: Record<string,string> = {
 };
 
 const CATALOG_SOURCE = 'HeadRush Core 5.2.0.2a405ee · catalogue natif embarqué';
+/** Distinct native controls, not an asserted equivalence to a historical pedal. */
+export const HEADRUSH_EFFECT_DESCRIPTIONS:Record<string,string> = {
+  'Tri Fuzz':'Fuzz native Tri Fuzz : Volume, Sustain et Tone. Sustain dose la saturation et le maintien ; Tone règle la couleur. Point de départ pour une fuzz soutenue, à qualifier à l’écoute. Aucun réglage nommé Fuzz, Distortion ou Cutoff sur ce modèle ; aucune équivalence FZ-1 documentée ici.',
+  'Round Fuzz':'Fuzz native Round Fuzz : Volume et Fuzz, sans commande de tonalité dédiée. Fuzz dose la saturation ; équilibrer le niveau avec Volume. Comparer la réponse au jeu et au volume de la guitare à l’écoute. Aucun modèle historique précis n’est affirmé.',
+  'Oct Fuzz':'Fuzz native Oct Fuzz : Volume et Drive. Le contrôle Drive est affiché « Fuzz » dans l’éditeur HeadRush ; la clé native reste Drive. Le nom indique une fuzz octave : comparer cette texture à l’écoute, sans en faire le remplacement automatique d’une fuzz sans octave.',
+};
 const OFFICIAL_MODELS = 'https://www.headrushfx.com/products/pedalboard/index.html';
 // Only these exact equivalences were checked against the manufacturer's published list.
 const DOCUMENTED_AMPS:Record<string,string> = {

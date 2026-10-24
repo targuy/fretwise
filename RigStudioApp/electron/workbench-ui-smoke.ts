@@ -13,6 +13,7 @@ import { nativeBlockName, visibleBlockParameters } from '../src/adaptation-view.
 import { translateMessage } from '../src/i18n.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 import { adaptationDraft } from '../src/rig-workflow.js';
+import { headrushArtKey } from '../src/headrush-art.js';
 
 interface Fixture { source: Rig; rigs: Rig[]; resources: ToneResource[]; origin: string }
 
@@ -66,6 +67,7 @@ async function loadFixture(): Promise<Fixture> {
       if (variant === 'internal') rig.blocks[0].settings.Type = '69 Plexiglas 100W';
     } else rig.native = decodeValetonPrst(pack.template).native;
     if (variant === 'nam') rig.blocks[0].resourceId = resource.id;
+    if (target === 'headrush') rig.blocks.unshift(block(hr, 'headrush:Tri Fuzz'));
     rigs.push(rig);
   }
   return { source, rigs, resources: [resource], origin: 'synthetic fixtures; no AI calls' };
@@ -107,6 +109,15 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
         if(images[index].dataset.valetonModule!==expected[index].module||images[index].dataset.state!==expected[index].state)throw new Error('Incorrect Valeton pictogram identity/state in '+container+' at '+index);
       }
       return images.map(image=>({module:image.dataset.valetonModule,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc}));
+    };
+    const headrushPictograms=async(container,expected)=>{
+      await wait(()=>{const images=Array.from(document.querySelectorAll(container+' img.headrush-pictogram'));return images.length===expected.length&&images.every(image=>image.complete&&image.naturalWidth>0);},'loaded HeadRush pictograms in '+container);
+      const images=Array.from(document.querySelectorAll(container+' img.headrush-pictogram'));
+      for(let index=0;index<expected.length;index++){
+        if(images[index].dataset.headrushArt!==expected[index].key||images[index].dataset.state!==expected[index].state)throw new Error('Incorrect HeadRush pictogram identity/state in '+container+' at '+index);
+        if(!images[index].currentSrc.startsWith('file:')&&!images[index].currentSrc.startsWith('data:image/webp;base64,'))throw new Error('HeadRush pictogram not served from bundled assets');
+      }
+      return images.map(image=>({key:image.dataset.headrushArt,state:image.dataset.state,width:image.naturalWidth,source:image.currentSrc}));
     };
     ${body}
   })()`);
@@ -153,6 +164,9 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       assert.ok(after >= editable.min && after <= editable.max && after !== editable.before);
       const spec = { id: rig.id, name: rig.name, target: rig.adaptation!.target, variant: rig.adaptation!.variant,
         identity, ...editable, after, explicitDefinition,
+        headrushPictograms: rig.adaptation!.target === 'headrush' ? rig.blocks.map(block => ({
+          key: headrushArtKey({ id: block.equipmentId }, block.settings), state: block.enabled ? 'on' : 'off',
+        })) : [],
         pictograms: rig.adaptation!.target === 'valeton' ? rig.blocks.map(block => ({
           module: ['PRE', 'WAH', 'DST', 'NAM', 'AMP', 'NR', 'CAB', 'EQ', 'MOD', 'DLY', 'RVB', 'VOL'][Number(block.equipmentId.split(':')[1])],
           state: block.enabled && equipment.find(item => item.id === block.equipmentId)?.valetonModel?.kind.toLowerCase() !== 'none' ? 'on' : 'off',
@@ -186,6 +200,34 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
           if(toggle().checked!==enabled)throw new Error('GP-150 bypass not restored');
           if(JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id))!==before)throw new Error('Pictogram toggle unexpectedly persisted edits');
         }
+        if(fixture.target==='headrush'){
+          const comparison='.variant-card[data-variant="'+fixture.variant+'"] .variant-chain';
+          await headrushPictograms('.signal-chain',fixture.headrushPictograms);
+          await headrushPictograms(comparison,fixture.headrushPictograms);
+          const before=JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id));
+          document.querySelectorAll('.block-card')[0].click();await frames();
+          const toggle=()=>document.querySelector('.block-settings .toggle-label input[type=checkbox]');
+          if(!toggle()||toggle().disabled)throw new Error('Missing HeadRush bypass control');
+          const enabled=toggle().checked;
+          toggle().click();await frames();
+          const changed=fixture.headrushPictograms.map((item,index)=>index===0?{...item,state:enabled?'off':'on'}:item);
+          await headrushPictograms('.signal-chain',changed);await headrushPictograms(comparison,changed);
+          toggle().click();await frames();
+          await headrushPictograms('.signal-chain',fixture.headrushPictograms);
+          if(fixture.variant==='internal'){
+            const ampIndex=fixture.headrushPictograms.findIndex(item=>item.key.startsWith('amp:'));
+            if(ampIndex<0)throw new Error('No native amp artwork to exercise');
+            document.querySelectorAll('.block-card')[ampIndex].click();await frames();
+            const selector=Array.from(document.querySelectorAll('.parameter-grid select')).find(select=>Array.from(select.options).some(option=>option.value==='82 Lead 800 100W'));
+            if(!selector)throw new Error('Missing native amp Type selector');
+            const original=selector.value;change(selector,'82 Lead 800 100W');await frames();
+            const changedType=fixture.headrushPictograms.map((item,index)=>index===ampIndex?{...item,key:'amp:82 Lead 800 100W'}:item);
+            await headrushPictograms('.signal-chain',changedType);await headrushPictograms(comparison,changedType);
+            change(selector,original);await frames();
+            await headrushPictograms('.signal-chain',fixture.headrushPictograms);
+          }
+          if(JSON.stringify((await snapshot()).rigs.find(item=>item.id===fixture.id))!==before)throw new Error('HeadRush artwork exercise unexpectedly persisted edits');
+        }
         document.querySelectorAll('.block-card')[fixture.blockIndex].click();await frames();
         const control=()=>Array.from(document.querySelectorAll('.parameter-grid input[type=number]')).find(input=>input.getAttribute('aria-label')===fixture.label);
         if(fixture.explicitDefinition){
@@ -212,6 +254,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
         const summary=document.querySelector('.export-rig-summary').textContent;
         if(!summary.includes(fixture.name)||!summary.includes(fixture.variant==='nam'?'Captures NAM':'Modèles internes')||fixture.identity.some(name=>!summary.includes(name)))throw new Error('Export recap not selected variant');
         if(fixture.target==='valeton')await pictograms('.export-rig-summary',fixture.pictograms);
+        if(fixture.target==='headrush')await headrushPictograms('.export-rig-summary',fixture.headrushPictograms);
         document.querySelector('.modal > header button').click();await wait(()=>!document.querySelector('.modal'),'close export');
         document.querySelector('.variant-comparison').scrollIntoView({block:'start'});await frames();
         return saved;
@@ -222,7 +265,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       for (const [id, document] of expected) assert.deepEqual(state.rigs.find(item => item.id === id), document, 'Another variant changed.');
       (report.variants as unknown[]).push({ ...spec, undoRedo: true, savedRevision: result.revision, otherVariantsPreserved: true, exportRecap: true });
       await screenshot(`${spec.target}-${spec.variant}.png`);
-      if(spec.target==='valeton'){
+      if(spec.target==='valeton'||spec.target==='headrush'){
         await evaluate("document.querySelector('.signal-chain').scrollIntoView({block:'center'});await frames();");
         await screenshot(`${spec.target}-${spec.variant}-pictograms.png`);
       }
@@ -249,6 +292,18 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       return {modules,loadedCatalogueImages:images.length,bypassRestored:true,comparisonVerified:true,exportSummaryVerified:true};
     `);
     await screenshot('valeton-pictogram-catalogue.png');
+    report.headrushPictograms = await evaluate(`
+      change(document.querySelector('.catalog-tools select'),'headrush');await frames();
+      await wait(()=>{const images=Array.from(document.querySelectorAll('.gear-grid img.headrush-pictogram'));return images.length>0&&images.every(image=>image.complete&&image.naturalWidth>0);},'HeadRush catalogue artwork loaded');
+      const images=Array.from(document.querySelectorAll('.gear-grid img.headrush-pictogram'));
+      if(images.length!==fixture.count)throw new Error('HeadRush catalogue artwork coverage '+images.length+' / '+fixture.count);
+      const keys=Array.from(new Set(images.map(image=>image.dataset.headrushArt)));
+      if(!keys.includes('block:Tri Fuzz')||!keys.includes('block:Amp')||!keys.includes('block:Cab'))throw new Error('HeadRush catalogue lacks fuzz/amp/cab originals');
+      if(images.some(image=>image.dataset.state!=='on'||!image.currentSrc.startsWith('file:')&&!image.currentSrc.startsWith('data:image/webp;base64,')))throw new Error('HeadRush catalogue art not active/local');
+      images.find(image=>image.dataset.headrushArt==='block:Tri Fuzz').closest('.gear-card').scrollIntoView({block:'center'});await frames();
+      return {loadedCatalogueImages:images.length,distinctKeys:keys.length,fuzzPresent:true,bypassRestored:true,ampTypeChangedAndRestored:true,comparisonVerified:true,exportSummaryVerified:true};
+    `, { count: headrushEquipment().length });
+    await screenshot('headrush-fuzz-catalogue.png');
     assert.equal(attemptedRequests, 0, 'No API/network request should be attempted by editor smoke.');
     report.success = true;
   } catch (error) {

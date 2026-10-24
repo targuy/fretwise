@@ -8,7 +8,7 @@ import { assertAdaptationVariant, equipmentResourceKind, generationResourcePolic
 import { legacyPreferences, legacyCredential } from './settings.js';
 import { translate } from '../src/i18n.js';
 import { buildAIContext, contentHash, generationContextSnapshots } from './ai-context.js';
-import { assertHeadRushModelSelections } from './headrush.js';
+import { assertHeadRushModelSelections, assertGeneratedHeadRushParameterKeys, HeadRushParameterKeysError, type HeadRushParameterIssue } from './headrush.js';
 import { HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS, HEADRUSH_PLACEMENT_POLICY } from '../src/headrush-models.js';
 import { assertTraceSafe, assertTraceBudget, generationTraceSummary, rigGenerationHash, validateBlockDecisions, type GenerationTrace, type GenerationTraceSink } from './generation-trace.js';
 export { readPrivateJson } from './settings.js';
@@ -78,6 +78,7 @@ Pour un rig natif, ne réintroduis pas de paramètre absent du catalogue fourni 
 Les exports natifs sont vérifiés séparément, aucune promesse d'équivalence sonore.`;
 
 const CONTEXT_INSTRUCTIONS=`
+Les settings utilisent exclusivement les key natives du modèle choisi, jamais ses label d’affichage ni les contrôles d’un autre modèle. equipment[].parameterKeys expose directement toutes les clés autorisées lorsque le catalogue est compacté ; les plages et choix restent dans parameterSet. Cette règle couvre aussi les alternatives.
 Le contexte peut être compacté sans suppression de choix : equipment[].parameterSet indexe catalogueDefinitions.parameterSets,
 dont les nombres indexent catalogueDefinitions.parameters. Chaque paramètre est un tableau dont les colonnes sont catalogueDefinitions.parameterColumns ; null ou une colonne absente signifie champ non défini.
 equipment[].profileRef indexe catalogueDefinitions.profiles (catégorie, fabricant, description et modèles). Un paramètre enumRef indexe catalogueDefinitions.enums : tous ses choix restent disponibles.
@@ -162,6 +163,13 @@ export function parseProviderResponse(provider: string, response: unknown, searc
 
 export async function generateRig(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], _allowedEquipmentIds: string[] = [], toneTemplate?: Rig, valetonDonors: ValetonDonor[] = [], validateCandidate?: (rig:Rig)=>Promise<void>): Promise<Rig> {
   if (generating) throw new Error('Une génération IA est déjà en cours.');
+  return generateRigAttempt(input,resources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate);
+}
+
+interface ParameterCorrection { previousTraceId:string; previousCandidate:Record<string,unknown>; previousSources:string[]; issues:HeadRushParameterIssue[] }
+/** One bounded provider correction. Validation remains strict; no automatic aliases or omissions. */
+async function generateRigAttempt(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], _allowedEquipmentIds: string[], toneTemplate:Rig|undefined, valetonDonors:ValetonDonor[], validateCandidate:((rig:Rig)=>Promise<void>)|undefined, correction?:ParameterCorrection):Promise<Rig> {
+  const retryResources=resources;
   const request = object(input);
   if (typeof request.description !== 'string' || !request.description.trim() || request.description.length > 12000 || !['sound', 'genre', 'song'].includes(String(request.kind))) throw new Error('Description ou type de demande invalide.');
   if (input.target !== undefined && !['reference', 'headrush', 'valeton', 'tone3000'].includes(input.target)) throw new Error('Cible de génération inconnue.');
@@ -209,17 +217,18 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   const existingRig = input.rig ? { ...input.rig, generationTrace:undefined, native: nativeTemplate ? { target: nativeTemplate.target, profile: nativeTemplate.profile, slot: nativeTemplate.slot } : undefined, toneNative: toneNative ? {profile:input.rig.toneNative!.profile} : undefined,
     ...(variant==='internal'?{blocks:input.rig.blocks.filter(block=>!block.resourceId&&!equipmentResourceKind({id:block.equipmentId}))}:{}) } : undefined;
   const context=buildAIContext({description:input.description,kind:input.kind,target,variant,language:config.language,rig:existingRig,previous:input.rig,equipment:catalogue,resources,additional:{
+    ...(correction?{parameterCorrection:correction}:{}),
     ...(headrushNative?{excludedEquipment:HEADRUSH_UNAVAILABLE_MODELS.map(item=>({equipmentId:`headrush:${item.module}`,reason:item.reason})),placementPolicy:HEADRUSH_PLACEMENT_POLICY}:{}),
     ...(nativeTemplate ? {sourcePreset:{name:sourceRig!.name,blocks:sourceRig!.blocks.filter(block=>isValetonPlayableEquipment(block.equipmentId)&&(variant!=='internal'||!equipmentResourceKind({id:block.equipmentId})))}} : {}),
     ...(toneNative ? {fixedSourceChain:toneTemplate!.blocks,sourcePresetName:toneTemplate!.name,retainedResources:[]} : {}) }});
   const prompt=context.prompt;
-  const search = config.webSearch;
+  const search = config.webSearch && !correction;
   const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum ' + HEADRUSH_MAX_BLOCKS + ' blocs. Respecte placementPolicy : la capacité totale ne garantit pas le placement de plusieurs blocs d’une famille fixe. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Le catalogue equipment est vérifié dans les vrais PRST source et donneurs : choisis les modèles sonores disponibles adaptés au son demandé, avec au moins un bloc sonore enabled:true. Aucun modèle None, emplacement vide ou chaîne entièrement désactivée. Les blocs absents sont bypassés automatiquement : ne représente pas les emplacements vides dans blocks. Les anciens blocs et notes de rig sont un contexte musical, pas la liste des modèles disponibles ; leurs affirmations de catalogue vide ou limité ne remplacent jamais equipment. Les défauts des paramètres viennent du PRST qui sera effectivement utilisé : pars de ces valeurs puis ajuste. Ne réintroduis jamais de réglage absent des paramètres autorisés. Pour remplacer une sélection NAM/IR, associe un resourceId compatible avec slot Valeton confirmé. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.' : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
   const toneInstructions = toneNative ? '\nLa cible est un preset TONE3000 issu de fixedSourceChain. Garde exactement tous ses blocs, leurs id, equipmentId, ordre et resourceId. Les captures NAM/IR et le routage sont fixes. Ne modifie que enabled et les clés settings présentes dans chaque bloc source, selon les limites du catalogue. Ne crée, supprime, réordonne ni remplace aucun bloc/capture. Retourne les id de fixedSourceChain dans chaque bloc. Propose un nouveau nom distinct de sourcePresetName. Si la demande musicale nécessite des effets ou captures absents, indique cette limite dans notes au lieu de prétendre les créer. Les autres appareils dans rig sont un contexte musical, pas une chaîne à copier.' : '';
   const outputLanguages:Record<Locale,string>={fr:'French',en:'English',zh:'Simplified Chinese',ja:'Japanese',es:'Spanish',pt:'Portuguese',de:'German'};
   const stageInstructions=target==='reference' ? '\nÉtape 1 : conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus. Choisis exclusivement des équipements de référence, leurs rôles et leurs réglages selon le son demandé. Aucun resourceId ni lecteur NAM/IR, même dans les alternatives. Aucune priorité aux captures, aucune justification resourceDecisions requise. La sélection des fichiers installés appartient uniquement à une adaptation ultérieure. Ne limite pas les choix à un appareil. Pour une chanson, distingue équipement documenté et approximation disponible dans le catalogue.' : '';
   const variantInstructions=variant==='internal'?'\nVariante « Modèles internes » : utilise exclusivement ampli, cabinet et pédales internes disponibles. Aucun lecteur NAM/IR, aucun resourceId, même désactivé ou dans une alternative. Les règles de priorité aux captures et resourceDecisions ne s’appliquent pas à cette variante. Conserve la même intention musicale que la conception d’origine.':variant==='nam'?'\nVariante « Captures NAM » : au moins une capture NAM ampli ou ampli + baffle installée, qualifiée et active est obligatoire. Choisis la capture pertinente à partir des métadonnées, sans prétendre avoir écouté le fichier. N’ajoute aucun ampli interne actif. Pour un NAM ampli + baffle, aucun cabinet/IR supplémentaire actif. Pour un NAM ampli seul, choisis le baffle/IR pertinent. Complète avec les pédales internes nécessaires. Si aucune capture ne correspond raisonnablement au son demandé, retourne JSON {unavailableReason:"explication musicale précise"} plutôt que fabriquer une équivalence.':'';
-  const languageInstructions=stageInstructions+CONTEXT_INSTRUCTIONS+variantInstructions+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
+  const languageInstructions=stageInstructions+CONTEXT_INSTRUCTIONS+variantInstructions+(correction?'\nCorrection unique : parameterCorrection contient ta proposition rejetée et les erreurs vérifiées. Reprends la même intention musicale, les blocs et leurs alternatives avec les réglages natifs exacts du catalogue. Ne supprime pas un effet pour cacher son erreur. Ne recopie pas les noms de contrôles invalides ; justifie tes choix et valeurs corrigés. Retourne le JSON complet, sans nouvelle recherche web.':'')+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
   const isOpenAI = config.provider === 'openai';
   const payload: Record<string, unknown> = isOpenAI
     ? { model: config.model, instructions: instructions + toneInstructions + languageInstructions, input: [{ role: 'user', content: prompt }], max_output_tokens: 10000, store: false }
@@ -230,6 +239,7 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   }
   const traceId=randomUUID(),traceCreatedAt=new Date().toISOString(),traceRigId=input.rig?.id??randomUUID();
   let responseRaw='',responseSources:string[]=[],responseStatus:number|undefined,archiveAttempted=false;
+  let parsedCandidate:Record<string,unknown>|undefined;
   const traceRequest={instructions:instructions+toneInstructions+languageInstructions,prompt,payload};
   const traceSnapshots=generationContextSnapshots(catalogue,resources);
   if(JSON.stringify(traceRequest).includes(config.key)||JSON.stringify(traceSnapshots).includes(config.key))throw new Error('Contexte IA refusé : donnée confidentielle détectée.');
@@ -259,6 +269,7 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
     try { envelope = JSON.parse(raw); } catch { throw new Error('Réponse IA non JSON.'); }
     if (JSON.stringify(envelope).includes(config.key)) throw new Error('Réponse IA refusée.');
     const result = parseProviderResponse(config.provider, envelope, search);
+    result.sources=[...new Set([...(correction?.previousSources??[]),...result.sources])];
     responseSources=result.sources;
     let candidate: Record<string, unknown>;
     try { candidate = object(JSON.parse(result.text.trim().replace(/^```json\s*([\s\S]*?)\s*```$/, '$1'))); }
@@ -267,6 +278,15 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
     if(variant&&typeof candidate.unavailableReason==='string'&&candidate.unavailableReason.trim().length>=20)
       throw new Error(`Variante indisponible : ${candidate.unavailableReason.trim().slice(0,1600)}`);
     if (!Array.isArray(candidate.blocks) || !candidate.blocks.length) throw new Error('Rig IA sans chaîne d’effets.');
+    if(correction) {
+      const topology=(blocks:unknown[])=>blocks.map(value=>{
+        const block=object(value);
+        return {equipmentId:block.equipmentId,enabled:block.enabled,resourceId:block.resourceId};
+      });
+      if(!Array.isArray(correction.previousCandidate.blocks)||
+          contentHash(topology(candidate.blocks))!==contentHash(topology(correction.previousCandidate.blocks)))
+        throw new Error('Correction HeadRush refusée : conserver tous les blocs, leur ordre, leur activation et leurs captures. Seuls les réglages invalides doivent être corrigés.');
+    }
     if (toneNative) {
       if (candidate.blocks.length !== toneTemplate!.blocks.length) throw new Error('TONE3000 : la proposition doit conserver tous les blocs de la source.');
       candidate.blocks.forEach((item, index) => {
@@ -298,6 +318,8 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
       toneNative: input.rig?.toneNative,
       adaptation: input.rig?.adaptation?{...input.rig.adaptation,...(variant?{variant}:{})}:undefined,
     };
+    parsedCandidate=candidate;
+    if(headrushNative)assertGeneratedHeadRushParameterKeys(candidate,catalogue);
     let validated=validateRig(rig,catalogue,resources);
     let inheritedSettings:Array<{blockIndex:number;parameterKeys:string[]}>|undefined;
     if(nativeTemplate){
@@ -331,8 +353,12 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
         selection:{blocks:[],blockDecisions:[],resourceDecisions:[]}};
       assertTraceSafe(trace,[config.key]);archiveAttempted=true;await traceSink(trace);
     }
+    if(error instanceof HeadRushParameterKeysError&&!correction&&parsedCandidate) {
+      return await generateRigAttempt(input,retryResources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate,
+        {previousTraceId:traceId,previousCandidate:parsedCandidate,previousSources:responseSources,issues:error.issues});
+    }
     throw error;
-  } finally { generating = false; }
+  } finally { if(!correction)generating = false; }
 }
 
 /** Generate independent device documents. A failed variant never becomes an empty saved rig. */

@@ -93,7 +93,10 @@ export function packEquipment(equipment:Equipment[]) {
     const profile={...rest,descriptionText:text(description),
       ...(modelDescriptions?{modelDescriptions:Object.fromEntries(Object.entries(modelDescriptions).map(([key,values])=>[key,
         intern(Object.fromEntries(Object.entries(values).map(([value,entry])=>[value,{confidence:entry.confidence,descriptionText:text(entry.description),...(entry.source?{sourceText:text(entry.source)}:{})}])),optionDescriptions,optionMap)]))}:{})};
-    return {id,name,profileRef:intern(profile,profiles,profileMap),parameterSet:intern(ids,parameterSets,maps[2])};
+    // Keep exact writable keys beside the model. Resolving multiple shared tables
+    // must not encourage borrowing similarly named controls from another pedal.
+    return {id,name,parameterKeys:model.parameters.map(parameter=>parameter.key),
+      profileRef:intern(profile,profiles,profileMap),parameterSet:intern(ids,parameterSets,maps[2])};
   });
   const parameterColumns=['key','label','default','min','max','step','unit','enumRef','required','visibleWhen','booleanLabels','description'];
   for(const parameter of parameters)for(const key of Object.keys(parameter))if(!parameterColumns.includes(key))parameterColumns.push(key);
@@ -163,7 +166,9 @@ export function buildAIContext(input:ContextInput):{prompt:string;manifest:Conte
     catalogueSha256,resourcesSha256,...input.additional};
   // Deduplicate descriptions/evidence/bindings without truncation when needed.
   let prompt=JSON.stringify(payload),resourceTextPacked=false;
-  if(Buffer.byteLength(prompt)>192*1024) {
+  // A large equipment catalogue alone is not a reason to encode tiny resource
+  // lists through several lookup tables. Pack only a materially large inventory.
+  if(Buffer.byteLength(prompt)>192*1024 && Buffer.byteLength(JSON.stringify([payload.resources,payload.retainedResources,payload.excludedResources]))>32*1024) {
     const definitions:unknown[]=[],map=new Map<string,number>(),fragments:string[]=[],fragmentMap=new Map<string,number>();
     const shapes:string[][]=[],shapeMap=new Map<string,number>();
     const fragment=(value:string)=>{const found=fragmentMap.get(value);if(found!==undefined)return found;const id=fragments.length;fragments.push(value);fragmentMap.set(value,id);return id;};

@@ -6,7 +6,7 @@ import type { DeviceExport } from './devices.js';
 import { headrushConnection, requestHeadrush } from './headrush-runtime.js';
 import { headrushRigName } from '../src/headrush-name.js';
 import { assertAdaptationVariant, assertResourceChain } from '../src/resource-policy.js';
-import { HEADRUSH_FAMILY_DESCRIPTIONS, HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS,
+import { HEADRUSH_EFFECT_DESCRIPTIONS, HEADRUSH_FAMILY_DESCRIPTIONS, HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS,
   headrushModelDescriptions, headrushParameterIsVisible } from '../src/headrush-models.js';
 
 interface Param {
@@ -17,6 +17,34 @@ interface Param {
 interface Model { module: string; category: string; params: Param[]; order: string[]; labels: string[] }
 const models = catalog.blocks as Model[];
 const id = (module: string) => `headrush:${module}`;
+
+export interface HeadRushParameterIssue { equipmentId:string; location:string; unknownKeys:string[]; allowedKeys:string[] }
+/** Provider mistakes are never rewritten into a different sound by the adapter. */
+export class HeadRushParameterKeysError extends Error {
+  constructor(readonly issues:HeadRushParameterIssue[]) {
+    super(issues.map(issue=>`${issue.equipmentId}: réglages inconnus ${issue.unknownKeys.join(', ')} (${issue.location}). Réglages autorisés : ${issue.allowedKeys.join(', ')}.`).join('\n'));
+    this.name='HeadRushParameterKeysError';
+  }
+}
+
+/** Check chosen blocks and alternatives before accepting or compiling AI output. */
+export function assertGeneratedHeadRushParameterKeys(candidate:Record<string,unknown>,equipment:Equipment[]):void {
+  const issues:HeadRushParameterIssue[]=[];
+  const check=(value:unknown,location:string)=>{
+    if(!value||typeof value!=='object'||Array.isArray(value))return;
+    const block=value as Record<string,unknown>,model=equipment.find(item=>item.id===block.equipmentId);
+    if(!model?.id.startsWith('headrush:')||!block.settings||typeof block.settings!=='object'||Array.isArray(block.settings))return;
+    const allowedKeys=model.parameters.map(parameter=>parameter.key),unknownKeys=Object.keys(block.settings).filter(key=>!allowedKeys.includes(key));
+    if(unknownKeys.length)issues.push({equipmentId:model.id,location,unknownKeys,allowedKeys});
+  };
+  if(Array.isArray(candidate.blocks))candidate.blocks.forEach((block,index)=>check(block,`blocks[${index}]`));
+  if(Array.isArray(candidate.blockDecisions))candidate.blockDecisions.forEach((value,index)=>{
+    if(!value||typeof value!=='object'||Array.isArray(value))return;
+    const alternatives=(value as Record<string,unknown>).alternatives;
+    if(Array.isArray(alternatives))alternatives.forEach((item,alternative)=>check(item,`blockDecisions[${index}].alternatives[${alternative}]`));
+  });
+  if(issues.length)throw new HeadRushParameterKeysError(issues);
+}
 
 function exposed(p: Param): boolean {
   return p.name !== 'On' && p.file_type === undefined &&
@@ -75,7 +103,7 @@ export function headrushEquipment(): Equipment[] {
     return {
     id: id(model.module), name: `HeadRush ${model.module}`, manufacturer: 'HeadRush',
     category: `HeadRush ${model.category}`, targets: ['headrush'],
-    description: HEADRUSH_FAMILY_DESCRIPTIONS[model.category] ?? 'Bloc natif HeadRush : fonction musicale non qualifiée.',
+    description: HEADRUSH_EFFECT_DESCRIPTIONS[model.module.replace(/ 2$/,'')] ?? HEADRUSH_FAMILY_DESCRIPTIONS[model.category] ?? 'Bloc natif HeadRush : fonction musicale non qualifiée.',
     parameters, modelDescriptions:headrushModelDescriptions(model.module,parameters),
   }; });
 }

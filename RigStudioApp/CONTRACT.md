@@ -12,6 +12,14 @@ displayed as NAM. Graphics identify families only: exact models and capture loca
 remain visible in the editor, variant comparison and export summary. No rig data or
 device behavior changes with this presentation update.
 
+0.4.3 adds original HeadRush artwork read from the Core Remote Editor. Native module
+identity selects pedal graphics; explicit Type/CabType selects the corresponding amp
+or cabinet artwork. Images are bundled and do not require hardware connectivity.
+The native fuzz catalogue includes Tri Fuzz, Round Fuzz and Oct Fuzz, each with its
+own parameter keys and labels. AI contexts expose exact keys per model; invalid
+HeadRush parameter keys may trigger one provider correction, with both attempts
+traced. No silent parameter aliases, dropped effects or hardware retries are allowed.
+
 All work scoped to RigStudioApp, on codex/rigstudio-app. Preserve parent dirty files.
 The 0.3.4 workflow separates generic designs, linked device adaptations, and export artifacts.
 GP-150 references ship as versioned, hash-verified installation resources. A validated blank
