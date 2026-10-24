@@ -23,7 +23,7 @@ export function createValetonBluetoothSmokeRequest(evidenceDirectory: string, te
     await new Promise(resolveDelay => setTimeout(resolveDelay, 250));
     if (action === 'gp150.scan') return { devices: [device] };
     assert.equal(payload.address, device.id);
-    if (action === 'gp150.inventory') return { device,
+    if (action === 'gp150.inventory') return { device, observedAt: new Date().toISOString(),
       presets: Array.from({ length: 200 }, (_, slot) => ({ slot, name: `QA ${slot}` })),
       nams: Array.from({ length: 101 }, (_, index) => ({ slot: index, name: index === 0 ? 'None' : index <= 20 ? `QA NAM ${index}` : '', empty: index === 0 || index > 20 })),
       irs: Array.from({ length: 20 }, (_, index) => ({ slot: index, name: `QA IR ${index + 1}` })),
@@ -110,7 +110,11 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
       await devices();button('scan').scrollIntoView({block:'center'});button('scan').click();await busy();await ready();await frames();
       const select=document.querySelector('[data-ble-device]');if(select.options.length!==1||!select.textContent.includes('GP-150 BLE QA'))throw new Error('Discovery missing');
       button('inventory').click();await busy();await ready();await frames();
-      if(document.querySelector('[data-ble-slot]').options.length!==200)throw new Error('Preset list incomplete');
+      const destination=document.querySelector('[data-ble-slot]');
+      if(destination.options.length!==201)throw new Error('Preset list incomplete');
+      if(destination.value!==''||!button('read').disabled||!button('save').disabled||!button('test').disabled)throw new Error('Destination chosen automatically');
+      if(destination.size<5||!document.querySelector('[data-ble-save-panel]').contains(destination))throw new Error('Destination not visible beside save');
+      if(!destination.querySelector('option[value="0"]').textContent.includes('Preset 001 · index 0'))throw new Error('Pedal display number and raw index ambiguous');
       const lists=Array.from(document.querySelectorAll('.valeton-ble-list'));if(lists.length!==3)throw new Error('Observed resource groups missing');
       for(const [kind,count]of [['nam',20],['ir',20],['snaptone',50]]){
         const list=document.querySelector('[data-ble-inventory-kind="'+kind+'"]');
@@ -121,16 +125,37 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
       if(document.querySelectorAll('[data-ble-inventory-kind="nam"] li small').length!==20)throw new Error('Qualified NAM rig slots missing');
       if(document.querySelectorAll('[data-ble-inventory-kind="ir"] li small').length)throw new Error('Invented IR rig slot');
       if(!document.querySelector('.valeton-bluetooth').textContent.includes('QA 1.0'))throw new Error('Firmware missing');
+      const snapshot=await window.rigStudio.call('bootstrap');
+      if(snapshot.resources.filter(resource=>resource.kind==='snaptone').length!==50||!snapshot.valetonInventory)throw new Error('Inventory not persisted to resource library');
+      document.querySelector('nav button[data-view=resources]').click();await frames();
+      const type=Array.from(document.querySelectorAll('select')).find(element=>element.querySelector('option[value="snaptone"]'));
+      change(type,'snaptone');await frames();
+      const rows=Array.from(document.querySelectorAll('.resource-table tbody tr'));
+      if(rows.length!==50||!rows.some(row=>row.textContent.includes('QA SnapTone 50')))throw new Error('SnapTone resource filter incomplete');
+      if(rows.some(row=>!row.querySelector('.resource-ai input').disabled||row.querySelector('.resource-ai input').checked))throw new Error('SnapTone offered to AI');
+      await devices();
+      if(!document.querySelector('[data-device-id="valeton"] .device-file-list').textContent.includes('QA SnapTone 50'))throw new Error('SnapTone missing from installed equipment');
       change(document.querySelector('[data-ble-slot]'),'199');await frames();
       if(!button('test').disabled||!button('save').disabled)throw new Error('Generic design allowed hardware write');
       button('read').click();await busy();await wait(()=>document.querySelector('.rig-heading input'),'Imported rig editor');await ready();await frames();
       if(!document.querySelector('.rig-heading').textContent.includes('Modifications non enregistrées'))throw new Error('Read preset not editable unsaved copy');
+      const rigName=document.querySelector('#rig-name').value;
+      const direct=document.querySelector('[data-action="send-valeton"]');
+      if(!direct||!document.querySelector('[data-action="send-valeton-stage"]'))throw new Error('Rig workflow direct transfer missing');
+      direct.click();await frames();
+      if(!document.querySelector('nav button[data-view=rigs].active')||document.querySelector('[data-valeton-send-workflow]').hidden||document.querySelector('#rig-name').value!==rigName)throw new Error('Direct send left rig workflow or discarded draft');
+      if(!document.querySelector('.rig-heading .toolbar button.primary').textContent.includes('bibliothèque'))throw new Error('Library save indistinguishable from device save');
       await devices();if(document.querySelector('[data-ble-slot]').value!=='199')throw new Error('Inventory lost when returning from editor');
       button('read').click();await wait(()=>document.querySelector('.modal'),'Unsaved guard');
       document.querySelector('.modal-actions .secondary').click();await frames();
-      return {deviceCount:1,presets:200,namRecords:101,namsShown:20,snaptoneRecords:101,snaptonesShown:50,irs:20,irZeroPreserved:true,noInventedIrRigSlots:true,firmwareVisible:true,readSlot:199,unsavedGuard:true,inventoryPreserved:true,genericWriteDisabled:true};
+      return {deviceCount:1,presets:200,namRecords:101,namsShown:20,snaptoneRecords:101,snaptonesShown:50,irs:20,irZeroPreserved:true,noInventedIrRigSlots:true,firmwareVisible:true,readSlot:199,unsavedGuard:true,inventoryPreserved:true,genericWriteDisabled:true,mandatoryExplicitSlot:true,pedalNumberAndIndex:true,directSendKeepsUnsavedRig:true,snaptoneLibraryAndInstalledList:true,snaptoneExcludedFromAI:true};
     `);
     assert.equal(state.calls.filter(call => call.action === 'gp150.read').length, 1, 'Cancel must not read another preset.');
+    await evaluate(`document.querySelector('nav button[data-view=rigs]').click();await frames();document.querySelector('[data-action="send-valeton"]').click();await frames();document.querySelector('[data-ble-save-panel]').scrollIntoView({block:'start'});await frames();`);
+    await screenshot('rig-direct-transfer-destination.png');
+    await evaluate(`document.querySelector('nav button[data-view=resources]').click();await frames();document.querySelector('.resource-table').scrollIntoView({block:'start'});await frames();`);
+    await screenshot('snaptone-library.png');
+    await evaluate('await devices();');
     if (saveOutcome) {
       report.permanentSave = await evaluate(`
         const name=document.querySelector('[data-ble-save-name]');
@@ -200,8 +225,23 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
     }
     // Persist the editable copy in this isolated library so the normal unsaved-change
     // guard does not prevent Electron from closing after the completed smoke.
-    await evaluate(`document.querySelector('nav button[data-view=rigs]').click();await frames();document.querySelector('.rig-heading .toolbar button.primary').click();await ready();await wait(()=>!document.querySelector('.save-indicator.dirty'),'Save isolated imported rig');await devices();`);
+    await evaluate(`document.querySelector('nav button[data-view=rigs]').click();await frames();document.querySelector('.rig-heading .toolbar button.primary').click();await wait(()=>document.querySelector('.save-indicator:not(.dirty)')?.textContent.includes('r1'),'Save isolated imported rig');await ready();await frames();await devices();await wait(()=>{const event=new Event('beforeunload',{cancelable:true});window.dispatchEvent(event);return !event.defaultPrevented;},'All local edits persisted before reload');`);
     report.importedCopySaved = true;
+    await writeFile(join(directory, 'before-reload.json'), JSON.stringify(report));
+    await new Promise<void>((resolveLoaded, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Isolated saved library reload did not complete.')), 15000);
+      window.webContents.once('did-finish-load', () => { clearTimeout(timeout); resolveLoaded(); });
+      window.webContents.reload();
+    });
+    report.persistedInventory = await evaluate(`
+      await devices();await wait(()=>document.querySelector('[data-ble-offline]'),'offline inventory');
+      const select=document.querySelector('[data-ble-slot]');
+      if(select.value!==''||!select.disabled||!button('save').disabled||!button('test').disabled||!button('read').disabled)throw new Error('Cached snapshot falsely connected or destination remembered');
+      if(document.querySelectorAll('[data-ble-inventory-kind="snaptone"] li').length!==50)throw new Error('Cached SnapTone inventory missing');
+      document.querySelector('.valeton-bluetooth').scrollIntoView({block:'start'});await frames();
+      return {persisted:true,markedOffline:true,slotSelectionCleared:true,cachedWritesDisabled:true};
+    `);
+    await screenshot('cached-inventory-offline.png');
     report.globalBusyLock = true; report.success = true;
   } catch (error) {
     report.success = false; report.error = error instanceof Error ? error.message : String(error);

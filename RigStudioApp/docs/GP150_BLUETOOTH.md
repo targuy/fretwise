@@ -24,10 +24,12 @@ confirmé d'une adaptation GP-150. Elle ne gère pas l'installation de fichiers 
 
 Le processus principal choisit le répertoire de preuve `valeton-bluetooth` sous le
 répertoire de données RigStudio. Aucun chemin fourni par le renderer n'est utilisé.
-La lecture ne remplace aucune déclaration NAM/IR personnelle. Les opérations
-Bluetooth ne sauvegardent pas de rig dans SQLite et ne modifient pas les sources
-PRST installées. Enregistrer dans la bibliothèque locale et enregistrer dans le
-GP-150 restent deux actions distinctes.
+La lecture complète synchronise les noms et emplacements dans la bibliothèque,
+en conservant les descriptions et rôles personnels des associations reconnues.
+Elle retire la confirmation des emplacements absents ou remplacés et garde les
+nouvelles observations non qualifiées pour l'IA. Les opérations Bluetooth ne
+sauvegardent pas de rig dans SQLite et ne modifient pas les sources PRST installées.
+Enregistrer un rig dans la bibliothèque locale et dans le GP-150 reste distinct.
 
 ## Protocole et provenance
 
@@ -64,8 +66,12 @@ rapportée n'est pas la preuve qu'un fichier jouable occupe cet emplacement.
 
 Le bridge conserve les indices bruts. Seuls les NAM non vides des slots 1–20
 reçoivent `rigSlot`, plage déjà qualifiée par le compilateur PRST. Les lignes NAM
-21–100 ne deviennent pas de nouveaux slots utilisables. Aucun décalage d'indice IR
-ni association avec une ressource locale n'est déduit automatiquement.
+21–100 ne deviennent pas de nouveaux slots utilisables. La synchronisation conserve
+l'indice brut IR 0–19 et expose sa correspondance explicite avec les slots 1–20
+de la bibliothèque. Elle rapproche les références connues par emplacement et
+libellé compatible, ou par libellé exact unique ; les cas ambigus créent une
+observation non qualifiée. Les SnapTone 1–100 restent inventoriés séparément et
+exclus des lecteurs NAM et de la génération IA.
 
 La lecture fournit des noms et des indices, pas les fichiers audio, leurs empreintes,
 leur licence ou leur rôle acoustique. La qualification `amp`, `cab` ou `amp_cab`
@@ -162,10 +168,21 @@ Le rapport indique une émission du candidat, une émission de restauration,
 restauration. Cette preuve démontre la conformité des données et la restauration
 sur cet appareil ; elle ne constitue pas une validation sonore à l'écoute.
 
-Cette qualification porte sur le test temporaire. Elle ne constitue pas une preuve
-d'exécution matérielle de la nouvelle commande `gp150.save`. Les simulations de son
-succès permanent et de ses échecs doivent rester identifiées comme tests hors
-matériel jusqu'à publication d'un rapport réel spécifique à cette commande.
+Une seconde opération réelle, demandée pour rétablir `New GEN.` au slot protocole
+0 (emplacement affiché 001), qualifie le chemin permanent `gp150.save`. Le rapport
+`artifacts/restore-new-gen/restoration-report.json` indique une émission du candidat,
+aucune émission de rollback, `saved=true`, `verified=true`, `ok=true`. Le preset
+reste sélectionné après réussite. Le nom fait huit caractères, PRST 1128 octets.
+
+| État permanent | Preuve SHA-256 |
+|---|---|
+| `001-New GEN.prst` et `independent-readback.prst` | `90bd3fc14ee1711dfd1627ccf0e3e0f98b89ba827f712bfd3e231f1048df7f8a` |
+| Ancien `Rock50s.prst`, conservé avant remplacement | `011156a88c9a2070422654316e094f02c65fe087a03954d0be6dd1872fc101d6` |
+
+La relecture indépendante correspond aux 1128 octets source. Ce cas valide une
+restauration volontaire par enregistrement permanent ; les échecs et rollbacks
+spécifiques à cette commande restent éprouvés par simulation. Il ne qualifie ni
+l'import de fichiers NAM/IR/SnapTone ni leur identité audio.
 
 ## Limites et validation hors matériel
 

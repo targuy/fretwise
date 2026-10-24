@@ -61,7 +61,10 @@ export function resourceManifest(resources:ToneResource[],equipment:Equipment[],
     const reasons:string[]=[];
     if(!resourceIsAIEnabled(resource))reasons.push('ai-disabled');
     if(resourceRole(resource)==='unknown')reasons.push('role-unknown');
-    if(resource.kind==='unknown'||resource.kind==='ir'&&resourceRole(resource)!=='cab')reasons.push('kind-role-incompatible');
+    if(resource.kind==='unknown'||resource.kind==='snaptone'||resource.kind==='ir'&&resourceRole(resource)!=='cab')reasons.push('kind-role-incompatible');
+    const observed=resource.metadata.valetonObservation;
+    if(target==='valeton'&&observed&&typeof observed==='object'&&
+      (observed as Record<string,unknown>).status==='observed-ambiguous')reasons.push('ambiguous-device-installation');
     if(target==='tone3000')reasons.push('embedded-captures-fixed');
     else if(!resourceInstalledForTarget(resource,target))reasons.push('installation-not-confirmed');
     if(!equipment.some(model=>resourceUsableForBlock(resource,model,{requireInstalled:true})))reasons.push('no-compatible-player');

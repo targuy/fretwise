@@ -5,7 +5,8 @@ import { generationTraceSummary, rigGenerationHash, type GenerationTrace } from 
 export function reviewGeneration(trace:GenerationTrace,rig:Rig):GenerationReview {
   const reasons:Record<string,string>={'ai-disabled':'Écartée par votre préférence IA','role-unknown':'Rôle sonore à confirmer',
     'kind-role-incompatible':'Type de fichier et rôle incompatibles','embedded-captures-fixed':'Captures fixées par le preset source',
-    'installation-not-confirmed':'Installation non confirmée pour cet appareil','no-compatible-player':'Aucun lecteur compatible sur cette cible'};
+    'installation-not-confirmed':'Installation non confirmée pour cet appareil','no-compatible-player':'Aucun lecteur compatible sur cette cible',
+    'ambiguous-device-installation':'Association au fichier GP-150 ambiguë : vérifier le slot'};
   const resources=trace.manifest.resources;
   const modelName=(equipmentId:string,settings:Record<string,unknown>={})=>{
     const model=trace.snapshots.catalogue.find(item=>item.id===equipmentId);

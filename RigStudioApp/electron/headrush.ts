@@ -204,7 +204,7 @@ export function prepareHeadrushBinding(rig: Rig, resources: ToneResource[] = [],
       { module: model.module, why: block.name, params };
     if (block.resourceId) {
       const resource = resources.find(r => r.id === block.resourceId);
-      if (!resource || resource.kind === 'unknown') throw new Error('Ressource NAM/IR inconnue.');
+      if (!resource || !['nam','ir'].includes(resource.kind)) throw new Error('Ressource NAM/IR inconnue.');
       const bindings = resource.bindings.filter(b => b.target === 'headrush' && b.confirmed);
       const file = bindings.length === 1 ? bindings[0].fileName : undefined;
       if (!file || file.includes('..') || file.includes('\\') || file.startsWith('/') || !file.includes('/')) {

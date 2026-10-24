@@ -21,6 +21,19 @@ application shutdown during a write/restore transaction. Packaging, simulations,
 radio discovery, protocol replies, full preset readback and audio qualification
 remain distinct evidence levels; never describe a transport ACK as a saved rig.
 
+0.4.16: integrate direct GP-150 saving in the rig workflow alongside local-library
+saving and file export. Never preselect a destination; show pedal preset 001..200
+and protocol index 0..199 together beside the final save action. A complete fresh
+inventory synchronizes installed resources and preset names atomically in SQLite.
+NAM 1..20, IR wire 0..19 / rig 1..20, and SnapTone 1..100 are separate namespaces.
+Absent installations become unconfirmed; descriptions, local files, rig references
+and other-device bindings survive. Truncated names are observation evidence, never
+proof of identical audio bytes. SnapTone appears as its own resource kind and remains
+excluded from automatic rig generation until its player/format is qualified.
+Previously observed inventory is date-stamped and never presented as a live link.
+Resource-file upload is research only in this release: neither PRST backup nor a
+remote name constitutes a recoverable copy of an overwritten NAM/IR/SnapTone file.
+
 0.4.15, subsequent user request: add a separate "Enregistrer sur le GP-150" action.
 Its confirmation identifies the actual native name, target slot and replaced preset.
 Default name is the open rig's name, never RSTEST or a silently truncated value;

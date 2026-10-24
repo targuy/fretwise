@@ -164,7 +164,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     })),resources:store.listResources(),equipment,
       capabilities:await probeDevices(appSettings.get().language),ai:aiStatus(),valetonDonors:donorInfo(),
       settings:appSettings.get(),aiCredentials:credentials.status(),
-      headrushConnection:headrushSettings.get()};
+      headrushConnection:headrushSettings.get(),valetonInventory:store.lastValetonInventory()};
     case 'saveSettings': return appSettings.save(payload);
     case 'setLanguage': return appSettings.setLanguage(input.language,input.revision);
     case 'setAIKey': return credentials.configure(payload);
@@ -270,10 +270,37 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'probeDevices': return probeDevices(appSettings.get().language);
     case 'valetonBleScan': return valetonBluetooth.scan();
-    case 'valetonBleInventory': return valetonBluetooth.inventory(input.address);
-    case 'valetonBleReadPreset': return valetonBluetooth.readPreset(input.address,input.slot);
-    case 'valetonBleTestRig': return valetonBluetooth.testRig(input.address,input.slot,rig(),input.confirmed);
-    case 'valetonBleSaveRig': return valetonBluetooth.saveRig(input.address,input.slot,rig(),input.name,input.confirmed);
+    case 'valetonBleInventory': {
+      const synced=store.syncValetonInventory(await valetonBluetooth.inventory(input.address));
+      return {...synced.inventory,resources:synced.resources,sync:synced.summary};
+    }
+    case 'valetonBleReadPreset': {
+      const synced=store.syncValetonInventory(await valetonBluetooth.inventory(input.address));
+      return {...await valetonBluetooth.readPreset(input.address,input.slot),
+        inventory:synced.inventory,resources:synced.resources,sync:synced.summary};
+    }
+    case 'valetonBleTestRig': {
+      const synced=store.syncValetonInventory(await valetonBluetooth.inventory(input.address));
+      return {...await valetonBluetooth.testRig(input.address,input.slot,rig(),input.confirmed),
+        inventory:synced.inventory,resources:synced.resources,sync:synced.summary};
+    }
+    case 'valetonBleSaveRig': {
+      // Refresh installations before compilation: a stale slot declaration must
+      // not silently select a newly replaced capture on the pedalboard.
+      const synced=store.syncValetonInventory(await valetonBluetooth.inventory(input.address));
+      const result=await valetonBluetooth.saveRig(input.address,input.slot,rig(),input.name,input.confirmed);
+      let inventory=synced.inventory;
+      if(result.saved&&result.verified)try {
+        store.recordValetonSavedPreset(String(input.address),result.slot,result.name);
+        inventory=store.lastValetonInventory()??inventory;
+      }catch(error) {
+        // Hardware success is already proven. A library error must never erase
+        // its receipt or encourage another upload of the same rig.
+        result.warnings=[...(result.warnings??[]),'Le rig est enregistré sur le GP-150, mais la liste locale des presets doit être actualisée.'];
+        console.warn('GP-150 inventory persistence after verified save',error instanceof Error?error.message:String(error));
+      }
+      return {...result,inventory,resources:synced.resources,sync:synced.summary};
+    }
     case 'previewHeadrush': return previewHeadrush(rig(),store.listResources(),typeof input.name==='string'?input.name:undefined);
     case 'exportHistory': return exportHistory.list(String(input.rigId));
     case 'resolveValetonSettings': {

@@ -4,10 +4,11 @@ import { dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
-import type { AdaptationVariant, Block, Equipment, Rig, ToneResource } from '../src/domain.js';
+import type { AdaptationVariant, Block, Equipment, Rig, ToneResource, ValetonBleInventory, ValetonInventorySyncSummary } from '../src/domain.js';
 import { TONE_PRESET_MAX_BYTES } from '../src/domain.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 import { isGenericArtKey } from '../src/generic-art.js';
+import { planValetonInventorySync, validateValetonInventory } from './valeton-inventory.js';
 
 const MAX_DOCUMENT = 512 * 1024;
 const MAX_DATABASE = 64 * 1024 * 1024;
@@ -108,7 +109,7 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
       const nativeKind = equipmentResourceKind(model);
       const isIR = nativeKind==='ir' || category.includes('cab') || category.includes('baffle') || category === 'ir' || equipmentId === 'headrush:Impulse Response';
       const isNAM = nativeKind==='nam' || category.includes('amp') || category.includes('nam');
-      if ((!isIR && !isNAM) || (resource.kind === 'ir' && !isIR) || (resource.kind === 'nam' && !isNAM)) throw new Error('Ressource NAM/IR incompatible avec cet équipement.');
+      if ((!isIR && !isNAM) || !['nam', 'ir'].includes(resource.kind) || (resource.kind === 'ir' && !isIR) || (resource.kind === 'nam' && !isNAM)) throw new Error('Ressource NAM/IR incompatible avec cet équipement.');
       result.resourceId = resourceId;
     }
     return result;
@@ -192,7 +193,7 @@ export function validateResource(value: unknown): VersionedResource {
     const toneId = url.match(/([0-9]+)$/)![1];
     if (row.id !== `tone3000:${toneId}`) throw new Error('Identité TONE3000 incohérente.');
   }
-  if (!['nam', 'ir', 'unknown'].includes(String(row.kind))) throw new Error('Type de ressource invalide.');
+  if (!['nam', 'ir', 'snaptone', 'unknown'].includes(String(row.kind))) throw new Error('Type de ressource invalide.');
   const targets = new Set<string>();
   const bindings = array(row.bindings, 'Affectations', 3).map(item => {
     const binding = object(item, 'Affectation');
@@ -202,7 +203,7 @@ export function validateResource(value: unknown): VersionedResource {
     if (typeof binding.confirmed !== 'boolean') throw new Error('Confirmation invalide.');
     const result: ToneResource['bindings'][number] = { target: target as ToneResource['bindings'][number]['target'], confirmed: binding.confirmed };
     if (binding.slot !== undefined) {
-      if (target !== 'valeton' || !Number.isInteger(binding.slot) || Number(binding.slot) < 1 || Number(binding.slot) > 20) throw new Error('Slot NAM/IR GP-150 attendu entre 1 et 20 (distinct du slot de preset 0–199).');
+      if (target !== 'valeton' || !Number.isInteger(binding.slot) || Number(binding.slot) < 1 || Number(binding.slot) > (row.kind === 'snaptone' ? 100 : 20)) throw new Error(row.kind === 'snaptone' ? 'Slot SnapTone GP-150 attendu entre 1 et 100.' : 'Slot NAM/IR GP-150 attendu entre 1 et 20 (distinct du slot de preset 0–199).');
       result.slot = Number(binding.slot);
     }
     if (binding.fileName !== undefined && binding.fileName !== '') {
@@ -270,6 +271,7 @@ export class Store {
       if (schemaVersion > 1) throw new Error('Cette bibliothèque exige une version plus récente de RigStudio.');
       database.run('CREATE TABLE IF NOT EXISTS rigs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, document TEXT NOT NULL); PRAGMA user_version = 1;');
       database.run('CREATE TABLE IF NOT EXISTS deleted_resources (id TEXT PRIMARY KEY);');
+      database.run('CREATE TABLE IF NOT EXISTS device_inventory (target TEXT PRIMARY KEY, document TEXT NOT NULL);');
       return database;
     } catch (error) { database.close(); throw error; }
   }
@@ -336,6 +338,40 @@ export class Store {
 
   listRigs(): Rig[] { return this.documents<Rig>('rigs'); }
   listResources(): VersionedResource[] { return this.documents<VersionedResource>('resources').map(validateResource); }
+
+  /** Last complete observation, available offline without claiming a fresh connection. */
+  lastValetonInventory(): ValetonBleInventory | undefined {
+    const row = this.ready().exec("SELECT document FROM device_inventory WHERE target='valeton'")[0]?.values[0]?.[0];
+    return typeof row === 'string' ? validateValetonInventory(JSON.parse(row)) : undefined;
+  }
+
+  /** Publish observation and installation bindings together after a fresh snapshot read. */
+  syncValetonInventory(value: unknown): { resources: VersionedResource[]; summary: ValetonInventorySyncSummary; inventory: ValetonBleInventory } {
+    return this.withCurrentSnapshot(() => {
+      const plan = planValetonInventorySync(this.listResources(), value), previous = this.lastValetonInventory();
+      if (previous && Date.parse(plan.inventory.observedAt!) < Date.parse(previous.observedAt!)) throw new Error('Inventaire GP-150 plus ancien que la dernière lecture enregistrée.');
+      if (previous && Date.parse(plan.inventory.observedAt!) === Date.parse(previous.observedAt!) && JSON.stringify(plan.inventory) !== JSON.stringify(previous)) throw new Error('Deux inventaires GP-150 différents portent la même date. Relire l’appareil.');
+      if (JSON.stringify(previous) === JSON.stringify(plan.inventory)) return { resources: this.listResources(), summary: plan.summary, inventory: plan.inventory };
+      const saved = this.prepareResourcesInSnapshot(plan.updates);
+      if (saved.length || JSON.stringify(previous) !== JSON.stringify(plan.inventory)) this.mutate(database => {
+        this.writeResources(database, saved);
+        database.run('INSERT OR REPLACE INTO device_inventory (target,document) VALUES (?,?)', ['valeton', JSON.stringify(plan.inventory)]);
+      });
+      return { resources: this.listResources(), summary: plan.summary, inventory: plan.inventory };
+    });
+  }
+
+  /** A verified write changes the cached preset name, never the resource-read date. */
+  recordValetonSavedPreset(address: string, slot: number, name: string): ValetonBleInventory | undefined {
+    if (!Number.isInteger(slot) || slot < 0 || slot > 199 || !/^[\x20-\x7e]{1,8}$/.test(name) || name !== name.trim()) throw new Error('Nom ou slot de preset GP-150 invalide.');
+    return this.withCurrentSnapshot(() => {
+      const inventory = this.lastValetonInventory();
+      if (!inventory || inventory.device.id.toLowerCase() !== address.toLowerCase()) return undefined;
+      inventory.presets[slot] = { slot, name, empty: false };
+      this.mutate(database => database.run('INSERT OR REPLACE INTO device_inventory (target,document) VALUES (?,?)', ['valeton', JSON.stringify(inventory)]));
+      return inventory;
+    });
+  }
 
   /** Explicit removals are excluded from automatic reference imports across upgrades. */
   deletedResourceIds(): string[] {
@@ -431,6 +467,12 @@ export class Store {
   }
 
   private saveResourcesInSnapshot(values: unknown[]): VersionedResource[] {
+    const saved = this.prepareResourcesInSnapshot(values);
+    this.mutate(database => this.writeResources(database, saved));
+    return structuredClone(saved);
+  }
+
+  private prepareResourcesInSnapshot(values: unknown[]): VersionedResource[] {
     if (!Array.isArray(values) || values.length > 2000) throw new Error('Lot de ressources invalide.');
     const current = new Map(this.listResources().map(item => [item.id, item]));
     const seen = new Set<string>();
@@ -451,13 +493,14 @@ export class Store {
       occupied.set(key,resource.id);
     }
     for (const rig of this.listRigs()) validateRig(rig, this.equipment, [...current.values()]);
-    this.mutate(database => {
-      for (const resource of saved) {
-        database.run('INSERT OR REPLACE INTO resources (id,revision,document) VALUES (?,?,?)', [resource.id, resource.revision, JSON.stringify(resource)]);
-        database.run('DELETE FROM deleted_resources WHERE id = ?', [resource.id]);
-      }
-    });
-    return structuredClone(saved);
+    return saved;
+  }
+
+  private writeResources(database: Database, saved: VersionedResource[]): void {
+    for (const resource of saved) {
+      database.run('INSERT OR REPLACE INTO resources (id,revision,document) VALUES (?,?,?)', [resource.id, resource.revision ?? 0, JSON.stringify(resource)]);
+      database.run('DELETE FROM deleted_resources WHERE id = ?', [resource.id]);
+    }
   }
 
   close(): void { this.database?.close(); this.database = undefined; }

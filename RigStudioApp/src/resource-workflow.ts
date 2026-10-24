@@ -58,7 +58,8 @@ export function bindingLocation(binding: Binding): string {
 }
 export function canConfirmBinding(resource: ToneResource, binding?: Binding): boolean {
   if (!binding || resource.kind === 'unknown') return false;
-  if (binding.target === 'valeton') return Number.isInteger(binding.slot) && binding.slot! >= 1 && binding.slot! <= 20;
+  if (binding.target === 'valeton') return Number.isInteger(binding.slot) && binding.slot! >= 1 && binding.slot! <= (resource.kind === 'snaptone' ? 100 : 20);
+  if (resource.kind === 'snaptone') return false;
   if (binding.target === 'headrush') return resourceInstalledForTarget({ ...resource, bindings: [{ ...binding, confirmed: true }] }, 'headrush');
   return !!binding.fileName?.trim();
 }

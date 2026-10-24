@@ -62,7 +62,7 @@ export interface Binding {
   target: Target; slot?: number; fileName?: string; confirmed: boolean; notes?: string;
 }
 export interface ToneResource {
-  id: string; url: string; name: string; description: string; kind: 'nam' | 'ir' | 'unknown';
+  id: string; url: string; name: string; description: string; kind: 'nam' | 'ir' | 'snaptone' | 'unknown';
   creator?: string; license?: string; image?: string; metadata: Record<string, unknown>;
   retrievedAt: string; bindings: Binding[];
   revision?: number;
@@ -79,6 +79,7 @@ export interface Bootstrap {
   rigs: Rig[]; resources: ToneResource[]; equipment: Equipment[];
   capabilities: Capability[]; ai: { provider: string; configured: boolean };
   valetonDonors?: ValetonDonors;
+  valetonInventory?: ValetonBleInventory;
   headrushConnection: HeadRushConnection;
   settings: AppSettings; aiCredentials: AICredentialStatus;
 }
@@ -103,11 +104,22 @@ export interface ValetonBleInventory {
   device: ValetonBleDevice; presets: ValetonBleSlot[]; nams: ValetonBleSlot[];
   irs: ValetonBleSlot[]; snaptones: ValetonBleSlot[]; observedAt?: string; warnings?: string[];
 }
-export interface ValetonBleReadResult { rig: Rig; slot: number; name: string; backupPath?: string }
+export interface ValetonInventorySyncSummary {
+  observedAt: string; installed: { nam: number; ir: number; snaptone: number };
+  created: number; matched: number; deactivated: number; ambiguous: number; warnings: string[];
+}
+export interface ValetonBleInventorySyncResult extends ValetonBleInventory {
+  resources: ToneResource[]; sync: ValetonInventorySyncSummary;
+}
+export interface ValetonBleReadResult {
+  rig: Rig; slot: number; name: string; backupPath?: string;
+  inventory?: ValetonBleInventory; resources?: ToneResource[]; sync?: ValetonInventorySyncSummary;
+}
 export interface ValetonBleTestResult {
   ok: boolean; verified: boolean; restored: boolean; backupPath: string;
   deviceRestored?: boolean; selectionRestored?: boolean; recoveryRequired?: boolean;
   reportPath?: string; pendingPath?: string; message: string; warnings?: string[];
+  inventory?: ValetonBleInventory; resources?: ToneResource[]; sync?: ValetonInventorySyncSummary;
 }
 /** A saved candidate remains in device memory; restored refers only to rollback after failure. */
 export interface ValetonBleSaveResult extends ValetonBleTestResult {

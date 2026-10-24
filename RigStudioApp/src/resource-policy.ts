@@ -8,7 +8,8 @@ export function resourceRole(resource:ToneResource):ResourceRole {
   return value==='amp'||value==='cab'||value==='amp_cab'?value:'unknown';
 }
 export function resourceIsAIEnabled(resource:ToneResource):boolean {
-  return (resource as ToneResource & {aiEnabled?:boolean}).aiEnabled!==false;
+  // SnapTone inventory is observable; assigning its native player is not yet qualified.
+  return resource.kind!=='snaptone'&&(resource as ToneResource & {aiEnabled?:boolean}).aiEnabled!==false;
 }
 
 /** Exact native player identities; physical amp/cab references are not file loaders. */
@@ -30,7 +31,7 @@ export function resourceInstalledForTarget(resource:ToneResource,target:DesignTa
   const bindings=resource.bindings.filter(binding=>binding.target===target&&binding.confirmed);
   if(bindings.length!==1)return false;
   const binding=bindings[0];
-  if(target==='valeton')return Number.isInteger(binding.slot)&&binding.slot!>=1&&binding.slot!<=20;
+  if(target==='valeton')return resource.kind!=='unknown'&&Number.isInteger(binding.slot)&&binding.slot!>=1&&binding.slot!<=(resource.kind==='snaptone'?100:20);
   const path=binding.fileName;
   if(typeof path!=='string'||path.includes('\\')||path.split('/').some(part=>!part||part==='.'||part==='..'))return false;
   return resource.kind==='nam'?/^Neural Amp Modeler\/(?:User|Tone 3000)\/.+\.nam$/i.test(path):resource.kind==='ir'&&/^Impulse Responses\/.+\.wav$/i.test(path);
@@ -46,6 +47,9 @@ export function resourceUsableForBlock(resource:ToneResource,equipment:Pick<Equi
 
 /** A role is necessary for automatic amp/cab composition. Unknown remains manual metadata. */
 export function resourceEligibleForAI(resource:ToneResource,target:DesignTarget):boolean {
+  const observed=resource.metadata.valetonObservation;
+  if(target==='valeton'&&observed&&typeof observed==='object'&&
+      (observed as Record<string,unknown>).status==='observed-ambiguous')return false;
   const role=resourceRole(resource);
   return resourceIsAIEnabled(resource)&&role!=='unknown'&&
     (resource.kind==='nam'||resource.kind==='ir'&&role==='cab')&&resourceInstalledForTarget(resource,target);

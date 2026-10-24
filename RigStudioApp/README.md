@@ -6,6 +6,14 @@ du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWi
 
 ## Démarrer et compiler
 
+Version 0.4.16 : l'envoi GP-150 est accessible depuis le rig et son étape d'export.
+Le choix de destination est obligatoire, sans slot présélectionné : **Preset 001**
+correspond à l'**index 0**. Chaque lecture d'inventaire actualise les installations
+dans la bibliothèque : 20 NAM, 20 IR et jusqu'à 100 SnapTone, avec leurs noms et slots.
+Les anciennes associations absentes deviennent non confirmées, sans suppression
+des ressources. SnapTone possède son filtre et ses fiches, distincts des NAM/IR ;
+sa sélection automatique pour créer un rig reste non qualifiée.
+
 Version 0.4.15 : **Enregistrer sur le GP-150** conserve le rig et son nom sur le
 slot choisi. Une confirmation indique le preset remplacé, puis RigStudio sauvegarde
 l'original, envoie le rig et vérifie sa relecture. Le nouveau rig reste enregistré
@@ -101,7 +109,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.15/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/0.4.16/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.

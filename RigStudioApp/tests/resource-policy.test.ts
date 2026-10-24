@@ -33,6 +33,14 @@ test('role is explicit or legacy metadata; unknown names never imply an amp or c
   assert.equal(resourceIsAIEnabled(resource({aiEnabled:false})),false);
 });
 
+test('ambiguous Valeton observation excludes only that adaptation without erasing resource choices elsewhere',()=>{
+  const item=installed(resource({role:'amp_cab',metadata:{valetonObservation:{status:'observed-ambiguous'}}}));
+  item.bindings.push({target:'valeton',slot:8,confirmed:true});
+  assert.equal(resourceEligibleForAI(item,'valeton'),false);
+  assert.equal(resourceEligibleForAI(item,'headrush'),true);
+  assert.equal(resourceIsAIEnabled(item),true);
+});
+
 test('player identities follow observed catalogues rather than labels',()=>{
   const gear=headrushEquipment();
   for(const id of ['headrush:Neural Amp Modeler','headrush:Neural Amp Modeler 2']){

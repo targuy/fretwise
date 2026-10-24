@@ -12,6 +12,21 @@ const amp = resource('ampli', { name: 'Référence vintage', description: 'Son c
 const cab = resource('baffle', { kind: 'ir', role: 'cab', aiEnabled: false, bindings: [{ target: 'valeton', slot: 8, confirmed: true }] });
 const unknown = resource('inconnu', { role: 'unknown' });
 
+test('SnapTone has its own 100-slot installation space and never qualifies as a NAM or IR player', () => {
+  const snap = resource('snap:100', { kind: 'snaptone', role: 'amp_cab', aiEnabled: true,
+    bindings: [{ target: 'valeton', slot: 100, confirmed: true }] });
+  assert.equal(canConfirmBinding(snap, snap.bindings[0]), true);
+  assert.equal(canConfirmBinding(snap, { target: 'valeton', slot: 101, confirmed: true }), false);
+  assert.equal(canConfirmBinding({ ...snap, kind: 'nam' }, snap.bindings[0]), false);
+  assert.equal(canConfirmBinding({ ...snap, kind: 'ir' }, snap.bindings[0]), false);
+  assert.equal(canConfirmBinding(snap, { target: 'headrush', fileName: 'Impulse Responses/test.wav', confirmed: true }), false);
+  assert.equal(canConfirmBinding(snap, { target: 'tone3000', fileName: 'test.nam', confirmed: true }), false);
+  assert.deepEqual(filterResources([snap], { ...EMPTY_RESOURCE_FILTERS, kind: 'snaptone', target: 'valeton', installation: 'confirmed' }), [snap]);
+  assert.deepEqual(filterResources([snap], { ...EMPTY_RESOURCE_FILTERS, ai: 'enabled' }), []);
+  assert.equal(resourceUsableForBlock(snap, { id: `valeton:3:${0x10000000}` }), false);
+  assert.equal(resourceUsableForBlock(snap, { id: 'headrush:IR' }), false);
+});
+
 test('catalog search combines accent-insensitive terms and finds filenames or slots', () => {
   assert.equal(resourceMatchesQuery(amp, 'REFERENCE vintage'), true);
   assert.equal(resourceMatchesQuery(amp, 'clean 65.nam'), true);
