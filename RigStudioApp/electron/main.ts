@@ -27,6 +27,7 @@ import { HeadrushConnectionStore, legacyHeadrushHost } from './headrush-connecti
 import { HeadrushWorker, configureHeadrushRuntime, requestHeadrush } from './headrush-runtime.js';
 import { invalidateHeadrushPreviews, isHeadrushWriting } from './headrush.js';
 import { ValetonBluetooth } from './valeton-bluetooth.js';
+import { ReaperService } from './reaper.js';
 import { createValetonBluetoothSmokeRequest, runValetonBluetoothUiSmoke } from './valeton-bluetooth-ui-smoke.js';
 import { rigHtml } from './pdf.js';
 import { ToneSourceVault, readBoundedToneFile, writeNewTonePreset } from './tone-source-vault.js';
@@ -65,6 +66,7 @@ let donorPath: string;
 let headrushSettings: HeadrushConnectionStore;
 let headrushWorker: HeadrushWorker;
 let valetonBluetooth: ValetonBluetooth;
+let reaper: ReaperService;
 let toneSources: ToneSourceVault;
 let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
@@ -157,6 +159,18 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   const input = payload === undefined ? {} : object(payload);
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
+    case 'reaperStatus': return reaper.status();
+    case 'reaperLaunch': return reaper.launch();
+    case 'reaperCatalog': return reaper.catalog();
+    case 'reaperCreate': return reaper.create(input.name, input.starter);
+    case 'reaperCommand': return reaper.command(payload);
+    case 'reaperSave': return reaper.save();
+    case 'reaperOpen': return reaper.open(input.id);
+    case 'reaperShowBridge': {
+      await reaper.prepare();
+      shell.showItemInFolder(reaper.scriptPath);
+      return { path: reaper.scriptPath };
+    }
     case 'bootstrap': return {rigs:await Promise.all(store.listRigs().map(async value=>{
       if(!value.toneNative)return value;
       try{return hydrateToneOrderGroups(value,await toneSources.read(value.toneNative));}
@@ -424,6 +438,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
 async function start(): Promise<void> {
   equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment(),...tonePresetEquipment()];
   const directory=app.getPath('userData');
+  reaper = new ReaperService(join(directory, 'reaper'), {
+    templatePath: app.isPackaged ? join(process.resourcesPath, 'reaper', 'bridge.lua') : resolve(base, '../resources/reaper/bridge.lua'),
+  });
   appSettings=new SettingsStore(join(directory,'settings.json'));
   credentials=new CredentialStore(join(directory,'ai-credentials.json'),{
     available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),

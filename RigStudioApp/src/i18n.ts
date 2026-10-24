@@ -9,6 +9,7 @@ import { TONE_MESSAGES } from './locales/tone';
 import { AUDIT_ROWS } from './locales/audit';
 import { HEADRUSH_FAMILY_MESSAGES } from './locales/headrush-families';
 import { WORKBENCH_ROWS } from './locales/workbench';
+import { REAPER_ROWS } from './locales/reaper';
 import { EXPORT_HISTORY_ROWS } from './locales/export-history';
 import { LIBRARY_ROWS } from './locales/library';
 import { VALETON_BLUETOOTH_ROWS } from './locales/valeton-bluetooth';
@@ -27,7 +28,7 @@ export const LOCALES = LANGUAGES.map(item=>item.code);
 export function isLocale(value:unknown):value is Locale { return LOCALES.includes(value as Locale); }
 export type TranslationParams = Record<string,string|number>;
 export const MESSAGES:Record<Locale,Record<string,string>> = Object.fromEntries(LOCALES.map((locale,index)=>[
-  locale, {...SYSTEM_MESSAGES[locale], ...ROOT_MESSAGES[locale], ...BACKEND_MESSAGES[locale], ...SETTINGS_ERROR_MESSAGES[locale], ...NATIVE_MESSAGES[locale], ...TONE_MESSAGES[locale], ...HEADRUSH_FAMILY_MESSAGES[locale], ...Object.fromEntries([...UI_ROWS,...AUDIT_ROWS,...WORKBENCH_ROWS,...EXPORT_HISTORY_ROWS,...LIBRARY_ROWS,...VALETON_BLUETOOTH_ROWS].map(row=>[row[0],row[index]]))},
+  locale, {...SYSTEM_MESSAGES[locale], ...ROOT_MESSAGES[locale], ...BACKEND_MESSAGES[locale], ...SETTINGS_ERROR_MESSAGES[locale], ...NATIVE_MESSAGES[locale], ...TONE_MESSAGES[locale], ...HEADRUSH_FAMILY_MESSAGES[locale], ...Object.fromEntries([...UI_ROWS,...AUDIT_ROWS,...WORKBENCH_ROWS,...EXPORT_HISTORY_ROWS,...LIBRARY_ROWS,...VALETON_BLUETOOTH_ROWS,...REAPER_ROWS].map(row=>[row[0],row[index]]))},
 ])) as Record<Locale,Record<string,string>>;
 
 function interpolate(text:string, params:TranslationParams):string {

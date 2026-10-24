@@ -18,6 +18,7 @@ import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
 import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
 import { ChainWorkspace } from './ChainWorkspace';
+import { ReaperWorkspace } from './ReaperWorkspace';
 import { canMoveBlock, moveRigBlock } from './chain-order';
 import { GenericArtPicker } from './GenericArtPicker';
 import { chainWorkspace } from './chain-workspace';
@@ -32,7 +33,7 @@ import type { ResourceFilters } from './resource-workflow';
 import type { AdaptationVariant, GenerationReview } from './domain';
 import type { AppSettings, AICredentialStatus, Locale, Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
 
-type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings' | 'library';
+type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings' | 'library' | 'reaper';
 const LanguageContext = createContext<Locale>('fr');
 type IconName = 'grid' | 'plus' | 'sliders' | 'layers' | 'device' | 'spark' | 'arrow' | 'save' | 'download' | 'search' | 'close' | 'trash' | 'copy' | 'refresh' | 'music' | 'link' | 'check' | 'up' | 'down';
 const icons: Record<IconName, ReactNode> = {
@@ -120,6 +121,7 @@ export default function App() {
   const firstBootstrap = useRef(true);
   const locale = preferredLocale ?? data?.settings?.language ?? 'fr';
   const [view, setView] = useState<View>('rigs');
+  const [reaperBusy, setReaperBusy] = useState(false);
   const [rig, setRig] = useState<Rig>(() => newRig());
   const automaticTitleRigId = useRef<string | null>(rig.id);
   const [dirty, setDirty] = useState(false);
@@ -663,13 +665,13 @@ export default function App() {
 
   if (!data) return <main className="startup"><div className="brand-symbol"><Icon name="sliders" size={32}/></div><h1>{'Rig'}<span>{'Studio'}</span></h1><p>{t(locale, "Votre atelier de création sonore.")}</p>{busy ? <div className="loading"><span className="spinner"/>{translateMessage(locale, busy)}</div> : <><p className="error-panel">{translateMessage(locale, error)}</p><button className="primary" onClick={() => void load()}><Icon name="refresh"/>{t(locale, "Réessayer")}</button><button className="text-button" onClick={() => { client.enableDemo(); void load(); }}>{t(locale, "Explorer une démonstration locale")}</button><p className="muted small-text">{t(locale, "Démonstration : données dans ce navigateur uniquement, sans IA ni export vers les appareils.")}</p></>}</main>;
 
-  return <LanguageContext.Provider value={locale}><fieldset className="app-controls" disabled={!!busy} aria-busy={!!busy}><div className="app-shell">
+  return <LanguageContext.Provider value={locale}><fieldset className="app-controls" disabled={!!busy || reaperBusy} aria-busy={!!busy || reaperBusy}><div className="app-shell">
     {busy && <div className="operation-overlay" role="status" aria-live="polite" aria-label={translateMessage(locale,busy)}><span className="spinner"/><span>{translateMessage(locale,busy)}</span></div>}
     <aside className="sidebar">
       <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('rigs'); }}><span className="brand-symbol"><Icon name="sliders" size={23}/></span><span>{'Rig'}<span className="brand-light">{'Studio'}</span><small>{t(locale, "YOUR SOUND, DESIGNED.")}</small></span></a>
       <button className="primary new-rig" disabled={!!busy} onClick={() => guard(() => { loadRig(localizedNewRig(locale), true, true); })}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
       <span className="nav-label">{t(locale, "ATELIER")}</span>
-      <nav aria-label={t(locale, "Navigation principale")}>{([['rigs', 'grid', t(locale, 'Mes rigs')], ['library', 'layers', t(locale, 'Bibliothèque')], ['equipment', 'sliders', t(locale, 'Équipements')], ['resources', 'layers', t(locale, 'NAM & IR')], ['devices', 'device', t(locale, 'Mes appareils')], ['settings', 'sliders', t(locale, 'Paramètres')]] as const).map(([id, icon, label]) => <button key={id} data-view={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{t(locale, label)}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
+      <nav aria-label={t(locale, "Navigation principale")}>{([['rigs', 'grid', t(locale, 'Mes rigs')], ['library', 'layers', t(locale, 'Bibliothèque')], ['reaper', 'device', t(locale, 'PC · REAPER')], ['equipment', 'sliders', t(locale, 'Équipements')], ['resources', 'layers', t(locale, 'NAM & IR')], ['devices', 'device', t(locale, 'Mes appareils')], ['settings', 'sliders', t(locale, 'Paramètres')]] as const).map(([id, icon, label]) => <button key={id} data-view={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{t(locale, label)}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
       <div className="sidebar-divider"/>
       <div className="library-label"><span className="nav-label">{t(locale, "BIBLIOTHÈQUE")}</span><button className="icon-button" title={t(locale, "Actualiser la bibliothèque")} aria-label={t(locale, "Actualiser la bibliothèque")} disabled={!!busy} onClick={() => void load()}><Icon name="refresh" size={14}/></button></div>
       <label className="search compact"><Icon name="search" size={15}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t(locale, "Retrouver un rig…")} aria-label={t(locale, "Chercher dans mes rigs")}/></label>
@@ -677,7 +679,7 @@ export default function App() {
       <div className="sidebar-bottom"><span className="status-dot"/><div><strong>{client.isDemo() ? t(locale, "Démonstration navigateur") : t(locale, "Bibliothèque locale")}</strong><small>{client.isDemo() ? t(locale, "Stockage navigateur uniquement") : t(locale, "Rigs et ressources sur cet ordinateur")}</small></div></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Appareils'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
+      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), reaper: t(locale, 'PC · REAPER'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Appareils'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
       {view==='rigs'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
       {!busy && (error || notice) && <div className={`notification operation-feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} aria-atomic="true"><Icon name={error ? 'close' : 'check'} size={17}/><span>{translateMessage(locale, error || notice)}</span><button className="icon-button" aria-label={t(locale, "Fermer le message")} onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></div>}
@@ -758,6 +760,7 @@ export default function App() {
         <section id="rig-export" className="workflow-panel export-stage"><div><span className="eyebrow">{t(locale, "VOTRE VERSION PRÊTE À PARTAGER OU À CHARGER")}</span><h2>{t(locale, "3. Exporter ou envoyer")}</h2><p>{t(locale, "PDF ou JSON pour toute conception. Fichier appareil depuis la version adaptée, avec son nom d’export et, pour le GP-150, le slot de preset choisi de 0 à 199.")}</p></div><div className="export-stage-actions"><button className="secondary" disabled={!!busy || !rig.blocks.length} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Choisir l’export")}</button>{rigTarget === 'valeton' && ownedDevices.includes('valeton') && <button className="primary" data-action="send-valeton-stage" disabled={!!busy || !rig.blocks.length} onClick={openValetonSend}><Icon name="device"/>{t(locale, "Envoyer au GP-150")}</button>}</div></section>
         <footer className="editor-foot"><span>{t(locale, "Concevoir · Adapter · Exporter")}</span><span>{t(locale, "Les réglages sont un point de départ musical, à ajuster à votre guitare et votre écoute.")}</span></footer>
       </div>}
+      <div hidden={view !== 'reaper'}><ReaperWorkspace locale={locale} active={view === 'reaper'} onPendingChange={setReaperBusy}/></div>
       {view === 'library' && <LibraryManager locale={locale} rigs={data.rigs} resources={data.resources} busy={!!busy} onDelete={deleteLibraryItems} onOpen={value => guard(() => loadRig(value))}/>}
       {view === 'equipment' && GearBrowser({})}
       {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "VOTRE COLLECTION SONORE")}</span><h1>{t(locale, "Catalogue NAM & IR")}</h1><p>{t(locale, "Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.")}</p></div><button className="primary" onClick={importLocalResources}><Icon name="plus"/>{t(locale, "Importer des fichiers NAM / WAV")}</button></div>
