@@ -92,8 +92,9 @@ export function packEquipment(equipment:Equipment[]) {
       const {options,...definition}=parameter;
       return intern({...definition,...(options?{enumRef:intern(options,enums,maps[0])}:{})},parameters,maps[1]);
     });
-    const {id,name,parameters:_parameters,description,modelDescriptions,...rest}=model;
+    const {id,name,parameters:_parameters,description,modelDescriptions,referenceSources,...rest}=model;
     const profile={...rest,descriptionText:text(description),
+      ...(referenceSources?{referenceSources:referenceSources.map(({source,...entry})=>({...entry,sourceText:text(source)}))}:{}),
       ...(modelDescriptions?{modelDescriptions:Object.fromEntries(Object.entries(modelDescriptions).map(([key,values])=>[key,
         intern(Object.fromEntries(Object.entries(values).map(([value,entry])=>[value,{confidence:entry.confidence,descriptionText:text(entry.description),...(entry.source?{sourceText:text(entry.source)}:{})}])),optionDescriptions,optionMap)]))}:{})};
     // Keep exact writable keys beside the model. Resolving multiple shared tables

@@ -4,6 +4,15 @@ Application de conception et d'édition de rigs guitare. Spécification : demand
 du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWise et de
 [`docs/valeton_studio.md`](../docs/valeton_studio.md). M5/Viterbi reste hors périmètre.
 
+Le catalogue **Références musicales** rassemble les modèles musicaux uniques des
+catalogues Valeton et HeadRush embarqués, y compris chaque choix d’ampli et de
+baffle. Les doublons de placement sont regroupés ; les correspondances physiques
+reposent sur des identités documentées, sans fusion des révisions ou canaux distincts.
+L’IA utilise ce même catalogue indépendamment des appareils possédés et des fichiers
+installés. Les anciens rigs conservent leurs identifiants et réglages. Les commandes
+relatives des nouvelles références expriment une intention musicale, à traduire lors
+de l’adaptation. Le compteur suit les filtres de catalogue, catégorie et recherche.
+
 ## Démarrer et compiler
 
 Version 0.4.19 : **PC · REAPER** charge TONE3000, ReaEQ, ReaDelay et ReaVerbate,
@@ -422,7 +431,7 @@ est produit depuis cette copie, sans remplacer la conception d'origine.
 
 | Cible | Conception et édition | Sortie disponible |
 | --- | --- | --- |
-| Références musicales | 28 équipements physiques/virtuels et leurs réglages | SQLite, JSON, PDF |
+| Références musicales | Union des modèles musicaux uniques Valeton + HeadRush et références historiques | SQLite, JSON, PDF |
 | Valeton GP-150 | 347 définitions natives ; 137 modèles utilisables dans les références livrées | Nouveau PRST, nom ASCII 1–8 caractères, slot 0–199 ; Bluetooth : lecture, enregistrement vérifié et test temporaire |
 | HeadRush Core | 275 définitions natives observées, génération ciblée | Binding v2, aperçu puis application confirmée directement au Core |
 | Plugin TONE3000 | Réglages et bypass de la chaîne d'un preset source, édition ou IA | Nouveau `.t3kpreset` avec NAM/IR embarqués conservés |

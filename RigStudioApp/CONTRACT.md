@@ -1,5 +1,19 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-25: the generic musical catalogue must contain at least the
+union of unique Valeton and HeadRush sound models. Derive it from the bundled
+catalogues independently of owned devices, installed resources and PRST donors.
+Expand individual amp/cab selector choices; collapse repeated HeadRush slots and
+identical Valeton PRE/DST identities. Merge physical references only through
+documented identities, preserving revisions, channels and model suffixes such as
+6505+. File-loader slots and empty modules are not additional sound references.
+Retain all historical generic IDs and their parameter contracts. New relative
+musical controls are intentions, never native export mappings. Preserve source
+coverage and provenance, keep the entire eligible union in AI context, reuse
+generic illustrations, and count the actually displayed equipment after filters.
+Once shipped, generic IDs are persisted identities. Future changes to documented
+alias tables require retaining old IDs or an explicit compatibility migration.
+
 User brief 2026-10-23 is the product specification. Standalone Electron + React/TypeScript,
 SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacitor storage/native
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs

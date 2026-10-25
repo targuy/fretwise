@@ -434,10 +434,23 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
     report.genericCatalogue = await evaluate(`
       await ready();document.querySelector('nav button[data-view=equipment]').click();await frames();
       change(document.querySelector('.catalog-tools select'),'references');await frames();
+      const cards=()=>document.querySelectorAll('.gear-grid .gear-card').length;
+      const count=()=>Number(document.querySelector('.page-heading .count-tag').textContent.match(/\\d+/)[0]);
+      if(cards()!==fixture.count||count()!==fixture.count)throw new Error('Generic catalogue count does not match the full union');
+      change(document.querySelector('.catalog-tools input'),'TS9');await frames();
+      if(cards()!==1||count()!==1)throw new Error('Search must find the single deduplicated TS9 and update its counter');
+      change(document.querySelector('.catalog-tools input'),'');await frames();
+      change(document.querySelectorAll('.catalog-tools select')[1],'Overdrive');await frames();
+      if(cards()!==fixture.overdrives||count()!==fixture.overdrives)throw new Error('Category counter ignores its filter');
+      change(document.querySelectorAll('.catalog-tools select')[1],'Tous');await frames();
+      change(document.querySelector('.catalog-tools select'),'headrush');await frames();
+      if(count()!==cards()||count()===fixture.count)throw new Error('Scope counter still shows the combined catalogue');
+      change(document.querySelector('.catalog-tools select'),'references');await frames();
       const images=await genericPictograms('.gear-grid',fixture.images);
-      document.querySelector('.catalog-tools').scrollIntoView({block:'start'});await frames();
-      return {loadedCatalogueImages:images.length,images};
-    `, { images: REFERENCE_CATALOG.map(model => ({ key: genericArtKey(model), state: 'on' })).filter(item => !!item.key) });
+      document.querySelector('.page-heading').scrollIntoView({block:'start'});await frames();
+      return {referenceCount:cards(),filteredCounterVerified:true,deduplicatedSearchVerified:true,loadedCatalogueImages:images.length,images};
+    `, { count: REFERENCE_CATALOG.length, overdrives: REFERENCE_CATALOG.filter(model => model.category === 'Overdrive').length,
+      images: REFERENCE_CATALOG.map(model => ({ key: genericArtKey(model), state: 'on' })).filter(item => !!item.key) });
     await screenshot('generic-cartoon-catalogue.png');
     report.valetonPictograms = await evaluate(`
       await ready();document.querySelector('nav button[data-view=equipment]').click();await frames();

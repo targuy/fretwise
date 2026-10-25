@@ -1,5 +1,7 @@
 import manifest from './assets/generic-illustrated/manifest.json';
 import type { Equipment } from './domain';
+import { REFERENCE_DERIVED_ART_KEYS } from './catalog.js';
+import { REFERENCE_CATEGORY_ART_KEYS } from './reference-catalog.js';
 
 const assets: Readonly<Record<string, { file: string }>> = manifest.assets;
 export const GENERIC_ART_CHOICES = Object.keys(assets).sort().map(key => ({ key, label: key.replace(/^[^:]+:/, '') }));
@@ -9,6 +11,7 @@ export function isGenericArtKey(value: unknown): value is string {
 
 /** Visual references only: these associations never select a native model or its settings. */
 export const GENERIC_ART_KEYS: Readonly<Record<string, string>> = {
+  ...REFERENCE_DERIVED_ART_KEYS,
   'boss-ns2': 'block:Gate',
   'mxr-dynacomp': 'block:Gray Comp',
   'keeley-compressor-plus': 'block:Budda Comp',
@@ -39,6 +42,7 @@ export const GENERIC_ART_KEYS: Readonly<Record<string, string>> = {
 };
 
 const CATEGORY_ART_KEYS: Readonly<Record<string, string>> = {
+  ...REFERENCE_CATEGORY_ART_KEYS,
   Gate: 'block:Gate', Compresseur: 'block:Gray Comp', Wah: 'block:Black Wah',
   Overdrive: 'block:Green JRC-OD', Distorsion: 'block:D1 Dist', Fuzz: 'block:Tri Fuzz',
   Modulation: 'block:Chorus', Delay: 'block:Dyn Delay', Réverbération: 'block:Eleven Reverb',

@@ -1,4 +1,5 @@
 import type { Equipment, Parameter } from './domain';
+import { buildReferenceCatalog } from './reference-catalog.js';
 
 const knob = (key: string, label: string, value: number, unit = '/10', min = 0, max = 10, step = 0.1): Parameter =>
   ({ key, label, default: value, min, max, step, unit });
@@ -13,7 +14,7 @@ const entry = (id: string, manufacturer: string, name: string, category: string,
   ({ id, manufacturer, name, category, description, parameters, targets: [] });
 
 /** Musical reference controls, not undocumented device parameter mappings. */
-export const REFERENCE_CATALOG: Equipment[] = [
+const LEGACY_REFERENCE_CATALOG: Equipment[] = [
   entry('boss-tu3', 'BOSS', 'TU-3', 'Accordeur', 'Outil d’accordage séparé de la chaîne sonore. Conservé pour la lecture des anciens rigs, exclu de la génération IA.', [choice('mode', 'Mode', 'Chromatic', ['Chromatic', 'Guitar', 'Bass'])]),
   entry('boss-ns2', 'BOSS', 'NS-2', 'Gate', 'Réduction de bruit pour les passages silencieux. Le câblage en boucle dépend du matériel.', [knob('threshold', 'Threshold', 4), knob('decay', 'Decay', 4), choice('mode', 'Mode', 'Reduction', ['Reduction', 'Mute'])]),
   entry('mxr-dynacomp', 'MXR', 'Dyna Comp', 'Compresseur', 'Compression marquée, attaque et sustain pour country, funk et rock.', [knob('output', 'Output', 5), knob('sensitivity', 'Sensitivity', 4)]),
@@ -43,3 +44,8 @@ export const REFERENCE_CATALOG: Equipment[] = [
   entry('nam-player', 'Neural Amp Modeler', 'Capture NAM', 'Capture NAM', 'Capture externe. Associer une ressource et déclarer son emplacement sur chaque appareil. Le contenu peut inclure un baffle.', [knob('inputGain', 'Gain entrée', 0, 'dB', -24, 24, 0.5), knob('outputGain', 'Gain sortie', 0, 'dB', -24, 24, 0.5)]),
   entry('ir-loader', 'Référence virtuelle', 'Chargeur IR', 'IR', 'Réponse impulsionnelle externe. Le fichier doit être chargé par l’utilisateur sur la cible.', [knob('level', 'Niveau', 0, 'dB', -24, 12, 0.5), knob('lowCut', 'Coupe-bas', 80, 'Hz', 20, 500, 1), knob('highCut', 'Coupe-haut', 8000, 'Hz', 1000, 20000, 100)]),
 ];
+
+const referenceCatalogue = buildReferenceCatalog(LEGACY_REFERENCE_CATALOG);
+export const REFERENCE_CATALOG = referenceCatalogue.equipment;
+export const REFERENCE_MODEL_COVERAGE = referenceCatalogue.coverage;
+export const REFERENCE_DERIVED_ART_KEYS = referenceCatalogue.artKeys;
