@@ -240,7 +240,7 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const count=picker.querySelectorAll('.generic-art-grid button').length;
       if(count!==fixture.count||count<=200)throw new Error('Full illustration collection not exposed');
       change(picker.querySelector('input'),fixture.key);await frames();
-      const choice=Array.from(picker.querySelectorAll('.generic-art-grid button')).find(button=>button.title===fixture.key);
+      const choice=Array.from(picker.querySelectorAll('.generic-art-grid button')).find(button=>button.dataset.genericArtChoice===fixture.key);
       if(!choice)throw new Error('New illustration absent from searchable picker');
       choice.click();await frames();
       await wait(()=>document.querySelector('[data-chain-kind="generic"] .block-card img')?.dataset.genericArt===fixture.key,'selected generic artwork in chain');
@@ -438,6 +438,12 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const cards=()=>document.querySelectorAll('.gear-grid .gear-card').length;
       const count=()=>Number(document.querySelector('.page-heading .count-tag').textContent.match(/\\d+/)[0]);
       if(cards()!==fixture.count||count()!==fixture.count)throw new Error('Generic catalogue count does not match the full union');
+      for(const [brand,name] of [['Fender','Tweed Deluxe'],['Marshall','JCM800 (Bright)'],['Soldano','SLO-100 (Drive)']]){
+        const card=Array.from(document.querySelectorAll('.gear-card')).find(card=>card.querySelector('h3')?.textContent===name);
+        if(card?.querySelector('.gear-info .eyebrow')?.textContent!==brand)throw new Error('Missing physical identity: '+brand+' '+name);
+      }
+      const names=Array.from(document.querySelectorAll('.gear-card h3')).map(node=>node.textContent);
+      if(names.some(name=>/^(59|64|65|66|67|68|69|82|83|84|85|89|92|93|97) /.test(name)))throw new Error('Native year alias still displayed as musical model');
       change(document.querySelector('.catalog-tools input'),'TS9');await frames();
       if(cards()!==1||count()!==1)throw new Error('Search must find the single deduplicated TS9 and update its counter');
       change(document.querySelector('.catalog-tools input'),'');await frames();
@@ -449,10 +455,17 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       change(document.querySelector('.catalog-tools select'),'references');await frames();
       const images=await genericPictograms('.gear-grid',fixture.images);
       document.querySelector('.page-heading').scrollIntoView({block:'start'});await frames();
-      return {referenceCount:cards(),filteredCounterVerified:true,deduplicatedSearchVerified:true,loadedCatalogueImages:images.length,images};
+      return {referenceCount:cards(),physicalNamesVerified:true,filteredCounterVerified:true,deduplicatedSearchVerified:true,loadedCatalogueImages:images.length,images};
     `, { count: REFERENCE_CATALOG.length, overdrives: REFERENCE_CATALOG.filter(model => model.category === 'Overdrive').length,
       images: REFERENCE_CATALOG.map(model => ({ key: genericArtKey(model), state: 'on' })).filter(item => !!item.key) });
     await screenshot('generic-cartoon-catalogue.png');
+    await evaluate(`
+      change(document.querySelectorAll('.catalog-tools select')[1],'Amplificateur');await frames();
+      const images=Array.from(document.querySelectorAll('.gear-grid img.generic-pictogram'));
+      await wait(()=>images.every(image=>image.complete&&image.naturalWidth>0),'physical amplifier artwork');
+      document.querySelector('.page-heading').scrollIntoView({block:'start'});await frames();
+    `);
+    await screenshot('physical-amplifier-catalogue.png');
     report.valetonPictograms = await evaluate(`
       await ready();document.querySelector('nav button[data-view=equipment]').click();await frames();
       change(document.querySelector('.catalog-tools select'),'native');await frames();

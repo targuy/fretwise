@@ -1,5 +1,15 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-25: musical references display the real manufacturer's brand
+and physical model from published model lists, without native year prefixes or
+HeadRush/Valeton aliases. Keep meaningful product numbers, channels, circuit
+families and modifications. Original software effects retain their actual author;
+never invent physical hardware for them. Native device catalogues keep their
+original names and artwork. Generic illustrations remove misleading HeadRush
+branding. Display corrections preserve every persisted reference ID, parameter
+contract and source alias used to read existing rigs and search the catalogue.
+The frozen source-to-reference associations live in src/reference-catalog-ids.json.
+
 User request 2026-10-25: the generic musical catalogue must contain at least the
 union of unique Valeton and HeadRush sound models. The HeadRush browser and AI
 palette omit an exact trailing " 2" identity whenever its unsuffixed original is

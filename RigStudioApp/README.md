@@ -13,6 +13,8 @@ installés. Les anciens rigs conservent leurs identifiants et réglages. Les com
 relatives des nouvelles références expriment une intention musicale, à traduire lors
 de l’adaptation. Le compteur suit les filtres de catalogue, catégorie et recherche.
 
+Version 0.4.22 : références musicales avec fabricants et modèles réels, préfixes d’année retirés, 76 illustrations sans logo HeadRush. Identifiants et réglages existants préservés. Reprend intégralement 0.4.21 (101 amplis, 82 baffles et bibliothèque de fichiers HeadRush à plat), les fonctions REAPER/TONE3000 et la suppression GP-150. Voir [correspondances et sources](docs/MUSICAL_REFERENCE_IDENTITIES.md).
+
 ## Démarrer et compiler
 
 Version 0.4.21 : catalogue HeadRush à plat par modèles réels — 101 amplis et

@@ -2,9 +2,11 @@
 import headrush from '../electron/headrush-catalog.json';
 import valeton from '../electron/valeton-catalog.json';
 import illustrations from './assets/generic-illustrated/manifest.json';
+import persistedIds from './reference-catalog-ids.json';
 import type { Equipment, Parameter, Setting } from './domain.js';
 import { HEADRUSH_REFERENCE_IDENTITIES, VALETON_LEGACY_IDENTITIES,
   PHYSICAL_REFERENCE_ALIASES } from './reference-identities.js';
+import { valetonReferenceIdentity } from './valeton-reference-identities.js';
 
 export interface ReferenceModelSource {
   target: 'headrush' | 'valeton';
@@ -29,6 +31,10 @@ interface HeadRushModel {
 const slug = (value: string): string => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/\+/g, '-plus-').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const identity = (value: string): string => slug(PHYSICAL_REFERENCE_ALIASES[value] ?? value);
+// Display corrections must never rename a reference already stored in a personal rig.
+const historicalIds: Readonly<Record<string, string>> = persistedIds;
+export const referenceSourceKey = (source: Pick<ReferenceModelSource, 'equipmentId' | 'selector'>): string =>
+  source.equipmentId + (source.selector ? `|${source.selector.value}` : '');
 const controlsNote = 'Cibles musicales relatives /10. Réglages natifs déterminés séparément à l’adaptation.';
 const relative = (key: string, label: string, fraction: number): Parameter => ({
   key: slug(key), label, default: Math.round(Math.max(0, Math.min(1, fraction)) * 100) / 10,
@@ -106,7 +112,8 @@ function headrushCandidates(): Candidate[] {
           : slug(`headrush ${family} ${value ?? ''}`),
         legacyId: documented?.legacyId, name: documented?.name ?? label,
         manufacturer: documented?.manufacturer ?? 'HeadRush', category,
-        description: documented ? `Référence publiée par HeadRush : ${documented.manufacturer} ${documented.name}. ${controlsNote}`
+        description: documented?.original ? `Modèle original ${documented.manufacturer} : ${documented.name}. Aucun équivalent matériel revendiqué. ${controlsNote}`
+          : documented ? `Référence publiée par HeadRush : ${documented.manufacturer} ${documented.name}. ${controlsNote}`
           : `Référence de modèle ${family}${value ? ` : ${value}` : ''}, catalogue HeadRush. ${controlsNote}`,
         parameters: headrushParameters(canonical, selector),
         artKey: art(value ? `${model.category === 'Amp' ? 'amp' : 'cab'}:${value}` : `block:${family}`, category),
@@ -143,14 +150,14 @@ function valetonCandidates(): Candidate[] {
     const amplifierVariant = model.module === 4;
     const canonical = PHYSICAL_REFERENCE_ALIASES[origin] ?? origin;
     const legacyId = !amplifierVariant ? VALETON_LEGACY_IDENTITIES[origin] : undefined;
-    const brand = physical ? /^(Electro-Harmonix|Dallas-Arbiter|B\. K\. Butler|Bad Cat|Mesa Boogie|Mesa\/Boogie|Dr\. Z|MI Audio|Pro Co|[\w-]+)/.exec(canonical)?.[0] : undefined;
+    const presentation = valetonReferenceIdentity(model);
     const category = valetonCategory(model);
-    const name = physical ? canonical.slice(brand?.length ?? 0).trim() + (amplifierVariant ? ` · ${model.name}` : '') : model.name;
     return [{
       identity: amplifierVariant ? slug(`valeton amp ${model.name}`) : physical ? identity(canonical)
         : slug(`valeton ${model.kind} ${model.name}`), legacyId,
-      name, manufacturer: brand ?? 'Valeton', category,
-      description: `${physical ? `Référence fabricant : ${origin}. ` : `Référence de modèle ${model.name}, catalogue Valeton. `}${controlsNote}`,
+      name: presentation.name, manufacturer: presentation.manufacturer, category,
+      description: `${presentation.physical ? `Référence fabricant : ${presentation.manufacturer} ${presentation.name}. `
+        : `Modèle Valeton : ${presentation.name}. Aucun équivalent matériel documenté. `}${controlsNote}`,
       parameters: model.parameters.filter(parameter => [0, 1, 2].includes(parameter.widget) &&
         parameter.name.toLowerCase() !== 'sync' && parameter.maximum > parameter.minimum).map(parameter =>
         parameter.widget === 1 && parameter.minimum === 0 && parameter.maximum === 1
@@ -159,7 +166,7 @@ function valetonCandidates(): Candidate[] {
       artKey: art(undefined, category),
       sources: [{ target: 'valeton' as const, equipmentId: `valeton:${model.module}:${model.uid}`,
         name: model.name,
-        source: 'RigStudioApp/electron/valeton-catalog.json' }],
+        source: presentation.source }],
     }];
   });
 }
@@ -173,9 +180,11 @@ export function buildReferenceCatalog(legacy: Equipment[]): {
   const identities = new Map<string, Equipment>();
   const coverage: ReferenceModelCoverage[] = [], artKeys: Record<string, string> = {};
   for (const candidate of [...headrushCandidates(), ...valetonCandidates()]) {
-    let model = candidate.legacyId ? byId.get(candidate.legacyId) : identities.get(candidate.identity);
+    const persistedId = historicalIds[referenceSourceKey(candidate.sources[0])];
+    let model = persistedId ? byId.get(persistedId)
+      : candidate.legacyId ? byId.get(candidate.legacyId) : identities.get(candidate.identity);
     if (!model) {
-      const id = `ref-${candidate.identity}`;
+      const id = persistedId ?? `ref-${candidate.identity}`;
       if (byId.has(id)) throw new Error(`Identité de référence ambiguë : ${id}`);
       model = { id, name: candidate.name, manufacturer: candidate.manufacturer, category: candidate.category,
         description: candidate.description, parameters: candidate.parameters, targets: [] };

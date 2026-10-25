@@ -7,6 +7,28 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import originals from '../src/assets/headrush/manifest.json';
 import illustrations from '../src/assets/generic-illustrated/manifest.json';
+import brandingCleanupKeys from '../design/generic-illustrated/branding-cleanup/keys.json';
+
+test('reviewed logo removals preserve source aliases and verified editing provenance', async () => {
+  const assets: Readonly<Record<string, {
+    sourceFile: string; brandingCleanup?: string; brandingCleanupSha256?: string;
+  }>> = illustrations.assets;
+  const sources = new Set(brandingCleanupKeys.map(key => assets[key].sourceFile));
+  assert.equal(sources.size, 76);
+  const cleaned = Object.values(assets).filter(item => item.brandingCleanup);
+  assert.deepEqual(new Set(cleaned.map(item => item.sourceFile)), sources);
+  const atlases = new Map<string, string>();
+  for (const item of cleaned) {
+    const id = item.brandingCleanup!;
+    if (!atlases.has(id)) {
+      const bytes = await readFile(new URL(
+        `../design/generic-illustrated/branding-cleanup/${id}/generated.png`, import.meta.url));
+      atlases.set(id, createHash('sha256').update(bytes).digest('hex'));
+    }
+    assert.equal(item.brandingCleanupSha256, atlases.get(id));
+  }
+  assert.equal(atlases.size, 4);
+});
 
 test('every bundled illustration has verified HeadRush provenance and a transparent-capable PNG', async () => {
   const expectedKeys = Object.keys(originals.assets).sort();

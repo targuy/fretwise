@@ -10,6 +10,8 @@ import { Store, validateRig } from '../electron/store.js';
 import { REFERENCE_CATALOG, REFERENCE_MODEL_COVERAGE } from '../src/catalog.js';
 import { makeBlock, newRig } from '../src/domain.js';
 import type { ReferenceModelSource } from '../src/reference-catalog.js';
+import { referenceSourceKey } from '../src/reference-catalog.js';
+import persistedIds from '../src/reference-catalog-ids.json';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 
 interface ValetonModel {
@@ -34,6 +36,12 @@ const legacyIds = [
   'vox-ac30', 'marshall-jcm800', 'soldano-slo100', 'mesa-dual-rectifier',
   'marshall-1960a', 'nam-player', 'ir-loader',
 ];
+
+test('musical display corrections retain every persisted source-to-reference identity', () => {
+  const current = Object.fromEntries(REFERENCE_MODEL_COVERAGE.map(source =>
+    [referenceSourceKey(source), source.referenceId]));
+  for (const [key, id] of Object.entries(persistedIds)) assert.equal(current[key], id, key);
+});
 
 function valetonCoverage(model: ValetonModel): string {
   const id = `valeton:${model.module}:${model.uid}`;
@@ -160,7 +168,7 @@ test('every reference has valid editable defaults and old physical settings rema
     assert.equal(amp.parameters.find(parameter => parameter.key === key)?.label, label,
       'A captured amp label must not be reused for every model');
   }
-  for (const [name, brand] of [['Tube Driver', 'B. K. Butler'], ['5-band EQ', 'Mesa Boogie']]) {
+  for (const [name, brand] of [['Tube Driver', 'B. K. Butler'], ['5-band EQ', 'Mesa/Boogie']]) {
     assert.ok(REFERENCE_CATALOG.some(row => row.name === name && row.manufacturer === brand),
       `Multi-word manufacturer stays complete: ${brand}`);
   }

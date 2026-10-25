@@ -2,9 +2,14 @@ import manifest from './assets/generic-illustrated/manifest.json';
 import type { Equipment } from './domain';
 import { REFERENCE_DERIVED_ART_KEYS } from './catalog.js';
 import { REFERENCE_CATEGORY_ART_KEYS } from './reference-catalog.js';
+import { HEADRUSH_REFERENCE_IDENTITIES } from './reference-identities.js';
 
 const assets: Readonly<Record<string, { file: string }>> = manifest.assets;
-export const GENERIC_ART_CHOICES = Object.keys(assets).sort().map(key => ({ key, label: key.replace(/^[^:]+:/, '') }));
+export const GENERIC_ART_CHOICES = Object.keys(assets).sort().map(key => {
+  const nativeName = key.replace(/^[^:]+:/, '');
+  const reference = HEADRUSH_REFERENCE_IDENTITIES[nativeName];
+  return { key, label: reference ? `${reference.manufacturer} ${reference.name}` : nativeName };
+});
 export function isGenericArtKey(value: unknown): value is string {
   return typeof value === 'string' && Object.hasOwn(assets, value);
 }
