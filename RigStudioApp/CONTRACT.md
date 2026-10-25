@@ -1,7 +1,11 @@
 ﻿# RigStudioApp implementation contract
 
 User request 2026-10-25: the generic musical catalogue must contain at least the
-union of unique Valeton and HeadRush sound models. Derive it from the bundled
+union of unique Valeton and HeadRush sound models. The HeadRush browser and AI
+palette omit an exact trailing " 2" identity whenever its unsuffixed original is
+present. Orphaned second identities and distinct V2/model names remain available.
+Historical native identities remain importable and exportable for existing rigs.
+Derive the generic catalogue from the bundled
 catalogues independently of owned devices, installed resources and PRST donors.
 Expand individual amp/cab selector choices; collapse repeated HeadRush slots and
 identical Valeton PRE/DST identities. Merge physical references only through

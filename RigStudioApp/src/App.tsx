@@ -13,6 +13,7 @@ import { makeBlock, newRig, TARGET_LABELS } from './domain';
 import { adaptationDraft, inferDesignTarget, toneExportIssue, valetonExportIssue, withValetonSource, withToneSource, isValetonUsableEquipment, valetonUsableModels, valetonChainSummary, valetonPresetSlot } from './rig-workflow';
 import { headrushRigName, headrushPreviewName } from './headrush-name';
 import { headrushPreviewRows } from './headrush-preview';
+import { uniqueHeadRushEquipment } from './headrush-models';
 import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
@@ -654,7 +655,7 @@ export default function App() {
     } else setResourceEdit(null);
   }
   const filteredRigs = (data?.rigs ?? []).filter(value => rigMatchesQuery(value, data?.resources ?? [], query));
-  const scopedEquipment = equipment.filter(item => (!item.id.startsWith('valeton:') || isValetonUsableEquipment(item)) && (catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : catalogScope === 'tone3000' ? item.id.startsWith('tone3000:') : !/^(valeton|headrush|tone3000):/.test(item.id))));
+  const scopedEquipment = uniqueHeadRushEquipment(equipment).filter(item => (!item.id.startsWith('valeton:') || isValetonUsableEquipment(item)) && (catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : catalogScope === 'tone3000' ? item.id.startsWith('tone3000:') : !/^(valeton|headrush|tone3000):/.test(item.id))));
   const filteredGear = scopedEquipment.filter(item => (category === 'Tous' || item.category === category) && `${item.name} ${item.manufacturer} ${item.description} ${item.category} ${translateMessage(locale, item.description)} ${t(locale, item.category)}`.toLocaleLowerCase(locale).includes(gearQuery.toLocaleLowerCase(locale)));
 
   function GearBrowser({ modal = false }: { modal?: boolean }) {

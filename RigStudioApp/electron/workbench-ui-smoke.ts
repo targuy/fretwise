@@ -14,6 +14,7 @@ import { translateMessage } from '../src/i18n.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 import { adaptationDraft } from '../src/rig-workflow.js';
 import { headrushArtKey } from '../src/headrush-art.js';
+import { uniqueHeadRushEquipment } from '../src/headrush-models.js';
 import valetonArtCatalog from '../src/valeton-art-catalog.json';
 import { GENERIC_ART_CHOICES, GENERIC_ART_KEYS, genericArtKey } from '../src/generic-art.js';
 
@@ -479,12 +480,14 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const images=Array.from(document.querySelectorAll('.gear-grid img.headrush-pictogram'));
       if(document.querySelector('.gear-grid img.generic-pictogram'))throw new Error('Generic cartoons replaced native HeadRush originals');
       if(images.length!==fixture.count)throw new Error('HeadRush catalogue artwork coverage '+images.length+' / '+fixture.count);
+      const names=Array.from(document.querySelectorAll('.gear-card h3')).map(node=>node.textContent);
+      if(names.some(name=>name.endsWith(' 2')&&names.includes(name.slice(0,-2))))throw new Error('Duplicate HeadRush second instance remains in catalogue');
       const keys=Array.from(new Set(images.map(image=>image.dataset.headrushArt)));
       if(!keys.includes('block:Tri Fuzz')||!keys.includes('block:Amp')||!keys.includes('block:Cab'))throw new Error('HeadRush catalogue lacks fuzz/amp/cab originals');
       if(images.some(image=>image.dataset.state!=='on'||!image.currentSrc.startsWith('file:')&&!image.currentSrc.startsWith('data:image/webp;base64,')))throw new Error('HeadRush catalogue art not active/local');
       images.find(image=>image.dataset.headrushArt==='block:Tri Fuzz').closest('.gear-card').scrollIntoView({block:'center'});await frames();
       return {loadedCatalogueImages:images.length,distinctKeys:keys.length,fuzzPresent:true,bypassRestored:true,ampTypeChangedAndRestored:true,comparisonVerified:true,exportSummaryVerified:true};
-    `, { count: headrushEquipment().length });
+    `, { count: uniqueHeadRushEquipment(headrushEquipment()).length });
     await screenshot('headrush-fuzz-catalogue.png');
     const deletionFixture = await evaluate<Rig>(`
       const before=await snapshot();

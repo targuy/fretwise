@@ -8,7 +8,7 @@ import { headrushRigName } from '../src/headrush-name.js';
 import { HEADRUSH_ORDER_ERROR, headrushOrderedPlacements } from '../src/headrush-preview.js';
 import { assertAdaptationVariant, assertResourceChain } from '../src/resource-policy.js';
 import { HEADRUSH_EFFECT_DESCRIPTIONS, HEADRUSH_FAMILY_DESCRIPTIONS, HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS,
-  headrushModelDescriptions, headrushParameterIsVisible } from '../src/headrush-models.js';
+  headrushModelDescriptions, headrushParameterIsVisible, uniqueHeadRushEquipment } from '../src/headrush-models.js';
 
 interface Param {
   name: string; type: string; minimum?: number; maximum?: number; default?: Setting;
@@ -119,7 +119,7 @@ export function headrushEquipment(): Equipment[] {
 /** Models without qualified file bindings stay visible for inspection, never offered as working AI output. */
 export function headrushGenerationEquipment(): Equipment[] {
   const excluded=new Set(HEADRUSH_UNAVAILABLE_MODELS.map(model=>id(model.module)));
-  return headrushEquipment().filter(model=>!excluded.has(model.id));
+  return uniqueHeadRushEquipment(headrushEquipment()).filter(model=>!excluded.has(model.id));
 }
 
 /** Names such as “Marshall” or an old PresetName are not native model selections. */

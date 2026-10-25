@@ -111,7 +111,7 @@ test('every native identity option has musical guidance and provenance without i
 });
 
 test('unqualified native readers are visible for inspection but cannot generate an active output',()=>{
-  assert.equal(equipment.length,275);assert.equal(headrushGenerationEquipment().length,268);
+  assert.equal(equipment.length,275);assert.equal(headrushGenerationEquipment().length,135);
   assert.equal(HEADRUSH_UNAVAILABLE_MODELS.length,9);assert.equal(HEADRUSH_MAX_BLOCKS,14);
   assert.ok(!equipment.some(item=>item.id==='headrush:ReValver Amp 2'));
   for(const module of ['Amp Clone','Pedal Clone','SuperClone','C-Verb']) {

@@ -2,6 +2,13 @@
 import type { Equipment, ModelDescription, Parameter, Setting } from './domain.js';
 
 export const HEADRUSH_MAX_BLOCKS = 14;
+
+/** Offer one catalogue entry per HeadRush model while retaining orphaned secondary identities. */
+export function uniqueHeadRushEquipment<T extends Pick<Equipment, 'id'>>(equipment: T[]): T[] {
+  const ids = new Set(equipment.map(model => model.id));
+  return equipment.filter(model => !model.id.startsWith('headrush:') ||
+    !model.id.endsWith(' 2') || !ids.has(model.id.slice(0, -2)));
+}
 export const HEADRUSH_UNAVAILABLE_MODELS: ReadonlyArray<{module:string;reason:string}> = [
   ...['ReValver Amp 2', 'C-Verb 2'].map(module => ({module,
     reason:'Identité annoncée par le Core, mais métadonnées de réglage absentes du catalogue embarqué. Aucun remplacement inventé.'})),
@@ -13,7 +20,7 @@ export const HEADRUSH_UNAVAILABLE_MODELS: ReadonlyArray<{module:string;reason:st
 export const HEADRUSH_PLACEMENT_POLICY = {
   maxBlocks:HEADRUSH_MAX_BLOCKS,
   chainOrder:'as-listed', routing:'serial',
-  note:'Les blocs suivent exactement l’ordre de la chaîne affichée, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Choisir musicalement la position du fuzz, de l’égaliseur et des autres effets. Deux exemplaires exigent des identités natives distinctes, par exemple Tri Fuzz et Tri Fuzz 2.',
+  note:'Les blocs suivent exactement l’ordre de la chaîne affichée, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Choisir musicalement la position du fuzz, de l’égaliseur et des autres effets. Choisir uniquement les identités proposées dans le catalogue, sans créer de doublon de module.',
 } as const;
 
 export const HEADRUSH_FAMILY_DESCRIPTIONS: Record<string,string> = {

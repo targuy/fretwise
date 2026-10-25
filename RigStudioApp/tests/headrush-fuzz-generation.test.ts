@@ -17,12 +17,12 @@ function response(value:unknown):Response {
   return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(value)}]}]}));
 }
 
-test('all six fuzz entries preserve native controls and stay directly readable in compact AI catalogue',()=>{
+test('all six fuzz identities stay readable while only the three originals are offered for generation',()=>{
   const packed=packEquipment(equipment);
   for(const [family,keys] of [['Tri Fuzz',['Volume','Sustain','Tone','In-Bus']],['Round Fuzz',['Volume','Fuzz','In-Bus']],['Oct Fuzz',['Volume','Drive','In-Bus']]] as const) {
     for(const suffix of ['', ' 2']) {
       const id=`headrush:${family}${suffix}`,gear=equipment.find(model=>model.id===id)!;
-      assert.ok(headrushGenerationEquipment().some(model=>model.id===id));
+      assert.equal(headrushGenerationEquipment().some(model=>model.id===id), suffix === '');
       assert.deepEqual(gear.parameters.map(parameter=>parameter.key),keys);
       assert.deepEqual(packed.equipment.find(model=>model.id===id)!.parameterKeys,keys);
       const block={equipmentId:id,name:family,enabled:true,id:'fuzz',settings:Object.fromEntries(gear.parameters.map(parameter=>[parameter.key,parameter.default]))};
