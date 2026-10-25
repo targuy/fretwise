@@ -8,6 +8,29 @@ import { createHash } from 'node:crypto';
 import originals from '../src/assets/headrush/manifest.json';
 import illustrations from '../src/assets/generic-illustrated/manifest.json';
 import brandingCleanupKeys from '../design/generic-illustrated/branding-cleanup/keys.json';
+import flatBaseline from '../design/generic-illustrated/flat-colors-v2/baseline-manifest.json';
+
+test('every reference illustration was redrawn in the same reviewed flat-color family', async () => {
+  const assets: Readonly<Record<string, {
+    file: string; sha256: string; sourceFile: string; flatBatch: string; flatAtlasSha256: string;
+  }>> = illustrations.assets;
+  const baseline: Readonly<Record<string, { sha256: string }>> = flatBaseline.assets;
+  assert.equal(illustrations.style, 'reference-flat-v2');
+  assert.deepEqual(Object.keys(assets).sort(), Object.keys(baseline).sort());
+  const batches = new Map<string, string>();
+  for (const [key, item] of Object.entries(assets)) {
+    assert.notEqual(item.sha256, baseline[key].sha256, `Old texture must not survive: ${key}`);
+    assert.match(item.flatBatch, /^batch-\d{2}$/);
+    if (!batches.has(item.flatBatch)) {
+      const bytes = await readFile(new URL(
+        `../design/generic-illustrated/flat-colors-v2/${item.flatBatch}/generated.png`, import.meta.url));
+      batches.set(item.flatBatch, createHash('sha256').update(bytes).digest('hex'));
+    }
+    assert.equal(item.flatAtlasSha256, batches.get(item.flatBatch), key);
+  }
+  assert.equal(batches.size, 12);
+  assert.equal(new Set(Object.values(assets).map(item => item.sourceFile)).size, 267);
+});
 
 test('reviewed logo removals preserve source aliases and verified editing provenance', async () => {
   const assets: Readonly<Record<string, {
@@ -36,7 +59,7 @@ test('every bundled illustration has verified HeadRush provenance and a transpar
   assert.equal(expectedKeys.length, 322, 'Entire extracted HeadRush catalogue');
   assert.equal(new Set(Object.values(illustrations.assets).map(item => item.file)).size, 267);
   assert.equal(illustrations.schema, 1);
-  assert.equal(illustrations.style, 'valeton-inspired-v1');
+  assert.equal(illustrations.style, 'reference-flat-v2');
   for (const key of Object.keys(illustrations.assets) as (keyof typeof illustrations.assets)[]) {
     const item = illustrations.assets[key], original = originals.assets[key];
     assert.equal(item.sourceSha256, original.sha256);

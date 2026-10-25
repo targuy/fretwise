@@ -72,22 +72,24 @@ function PedalArt({ equipment, small = false, enabled = true, settings, genericA
   const isAmp = equipment?.category === 'Amplificateur' || equipment?.category === 'Baffle';
   return <svg className={`pedal-art ${small ? 'small' : ''}`} viewBox="0 0 180 142" role="img" aria-label={t(locale, "Illustration schématique originale : {p0}", { p0: equipment?.name ?? 'effet' })}>
     {isAmp ? <>
-      <rect x="19" y="23" width="142" height="98" rx="8" fill="#181a1c" stroke={color} strokeWidth="2"/>
+      <rect x="19" y="23" width="142" height="98" rx="8" fill="#181a1c" stroke="#101213" strokeWidth="4"/>
       <rect x="28" y="33" width="124" height="20" rx="3" fill={color}/>
       {[43, 63, 83, 103, 123, 141].map(x => <circle key={x} cx={x} cy="43" r="3" fill="#292927"/>)}
       <rect x="28" y="61" width="124" height="50" rx="2" fill="#292a28"/>
-      {[67, 74, 81, 88, 95, 102].map(y => <path key={y} d={`M31 ${y}h118`} stroke="#555348" strokeWidth="1" opacity=".6"/>)}
-      <path d="M70 23v-7h40v7" stroke={color} strokeWidth="3" fill="none"/>
-      <text x="90" y="92" textAnchor="middle" fill="#e7ddc6" fontSize="12" fontFamily="Georgia,serif" fontStyle="italic">{equipment?.manufacturer}</text>
+      {[73, 87, 101].map(y => <path key={y} d={`M34 ${y}h112`} stroke="#555348" strokeWidth="2"/>)}
+      <path d="M70 23v-7h40v7" stroke="#101213" strokeWidth="4" fill="none"/>
     </> : <>
-      <rect x="48" y="10" width="84" height="124" rx="9" fill="#101213" opacity=".35" transform="translate(3 4)"/>
-      <rect x="46" y="8" width="88" height="124" rx="8" fill={color}/>
-      <rect x="51" y="13" width="78" height="114" rx="5" fill="none" stroke="#fff" strokeOpacity=".18"/>
-      <rect x="39" y="67" width="7" height="15" rx="2" fill="#86857d"/><rect x="134" y="67" width="7" height="15" rx="2" fill="#86857d"/>
-      {[66, 90, 114].map((x, i) => <g key={x}><circle cx={x} cy="34" r="9" fill="#222729"/><path d={`M${x} 28v4`} stroke="#f5ead1" strokeWidth="1.5" transform={`rotate(${i * 45 - 30} ${x} 34)`}/></g>)}
-      <text x="90" y="60" textAnchor="middle" fill="#172220" fontSize="8" fontWeight="700" letterSpacing=".4">{equipment?.manufacturer?.slice(0, 19).toUpperCase() ?? 'RIG STUDIO'}</text>
-      <text x="90" y="75" textAnchor="middle" fill="#14201f" fontSize="9" fontWeight="700">{equipment?.name?.slice(0, 19) ?? t(locale, "EFFECT")}</text>
-      <circle cx="90" cy="89" r="2" fill="#eaf6d0"/><circle cx="90" cy="110" r="9" fill="#cac6b5" stroke="#f0eddf" strokeWidth="2"/><circle cx="90" cy="110" r="5" fill="#999b91"/>
+      <rect x="39" y="67" width="7" height="15" rx="2" fill="#b8b8ae" stroke="#101213" strokeWidth="3"/><rect x="134" y="67" width="7" height="15" rx="2" fill="#b8b8ae" stroke="#101213" strokeWidth="3"/>
+      <rect x="46" y="8" width="88" height="124" rx="8" fill={color} stroke="#101213" strokeWidth="4"/>
+      {equipment?.category === 'Accordeur' ? <>
+        <rect x="58" y="23" width="64" height="37" rx="3" fill="#222729" stroke="#101213" strokeWidth="3"/>
+        {[68, 79, 90, 101, 112].map((x, index) => <path key={x} d={`M${x} ${index === 2 ? 31 : 39}v${index === 2 ? 19 : 8}`} stroke={index === 2 ? '#72c48b' : '#89928b'} strokeWidth="3"/>)}
+        <rect x="58" y="73" width="64" height="43" rx="3" fill="#222729" stroke="#101213" strokeWidth="3"/>
+      </> : <>
+        {[66, 90, 114].map((x, i) => <g key={x}><circle cx={x} cy="34" r="9" fill="#222729" stroke="#101213" strokeWidth="2"/><path d={`M${x} 28v4`} stroke="#f5ead1" strokeWidth="2" transform={`rotate(${i * 45 - 30} ${x} 34)`}/></g>)}
+        <circle cx="90" cy="75" r="3" fill="#df514b" stroke="#101213" strokeWidth="1.5"/>
+        <circle cx="90" cy="110" r="9" fill="#cac6b5" stroke="#101213" strokeWidth="3"/>
+      </>}
     </>}
   </svg>;
 }

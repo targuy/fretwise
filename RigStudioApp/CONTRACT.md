@@ -1,5 +1,13 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-25: all musical-reference illustrations must share the same
+flat-color family: recognizable silhouettes, consistent dark outlines, simple
+controls and no photographic cloth/metal/wood texture or realistic shading.
+Review every final thumbnail, including the historical 28 references and manual
+illustration choices; metadata style labels alone do not qualify appearance.
+Preserve all illustration keys, source aliases, equipment identities and native
+device artwork. See docs/REFERENCE_ICON_STYLE.md for prompts and visual evidence.
+
 User request 2026-10-25: musical references display the real manufacturer's brand
 and physical model from published model lists, without native year prefixes or
 HeadRush/Valeton aliases. Keep meaningful product numbers, channels, circuit
