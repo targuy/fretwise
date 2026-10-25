@@ -111,7 +111,9 @@ export async function runValetonResourceDeleteUiSmoke(window: BrowserWindow, _ou
       if(!document.querySelector('nav button[data-view=devices].active'))throw new Error('Catalog entry point missing');
       if(kind().value!==''||slot().value!==''||!slot().disabled||!button('preview').disabled)throw new Error('Implicit destination');
       change(kind(),'nam');await frames();if(!slot().disabled)throw new Error('Offline deletion possible');
+      document.querySelector('[data-device-section=connection]').click();await frames();
       document.querySelector('[data-ble-action=scan]').click();await busy();await ready();document.querySelector('[data-ble-action=inventory]').click();await busy();await ready();await frames();
+      document.querySelector('[data-device-section=content]').click();await frames();
       if(slot().value!==''||slot().options.length!==21||!slot().querySelector('option[value="8"]').textContent.includes('QA NAM 8'))throw new Error('NAM slots wrong');
       change(kind(),'ir');await frames();if(slot().value!==''||slot().options.length!==21||!slot().querySelector('option[value="1"]').textContent.includes('QA IR 1'))throw new Error('IR indexing wrong');
       if(slot().querySelector('option[value="2"]').disabled||!slot().querySelector('option[value="2"]').textContent.includes('Nom illisible'))throw new Error('Corrupt occupied IR mislabeled empty');

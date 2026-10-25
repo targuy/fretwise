@@ -25,6 +25,8 @@ import type { AIUsageAction } from './ai-usage-domain';
 import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
 import { ChainWorkspace } from './ChainWorkspace';
 import { ReaperWorkspace } from './ReaperWorkspace';
+import { HardwareOverview } from './HardwareOverview';
+import type { HardwarePanel, HardwareSection } from './HardwareOverview';
 import { canMoveBlock, moveRigBlock } from './chain-order';
 import { GenericArtPicker } from './GenericArtPicker';
 import { chainWorkspace } from './chain-workspace';
@@ -39,7 +41,7 @@ import type { ResourceFilters } from './resource-workflow';
 import type { AdaptationVariant, GenerationReview } from './domain';
 import type { AppSettings, AICredentialStatus, Locale, Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
 
-type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings' | 'library' | 'reaper';
+type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings' | 'library';
 const LanguageContext = createContext<Locale>('fr');
 type IconName = 'grid' | 'plus' | 'sliders' | 'layers' | 'device' | 'spark' | 'arrow' | 'save' | 'download' | 'search' | 'close' | 'trash' | 'copy' | 'refresh' | 'music' | 'link' | 'check' | 'up' | 'down';
 const icons: Record<IconName, ReactNode> = {
@@ -133,6 +135,10 @@ export default function App() {
   const locale = preferredLocale ?? data?.settings?.language ?? 'fr';
   const [view, setView] = useState<View>('rigs');
   const [reaperBusy, setReaperBusy] = useState(false);
+  const [rigWorkspace, setRigWorkspace] = useState<'design' | 'reaper'>('design');
+  const [createRigOpen, setCreateRigOpen] = useState(false);
+  const [hardwarePanel, setHardwarePanel] = useState<HardwarePanel>('headrush');
+  const [hardwareSection, setHardwareSection] = useState<HardwareSection>('content');
   const [pendingSourceRig, setPendingSourceRig] = useState<Rig | null>(null);
   const [rig, setRig] = useState<Rig>(() => newRig());
   const automaticTitleRigId = useRef<string | null>(rig.id);
@@ -163,7 +169,6 @@ export default function App() {
   const [resourceFilters, setResourceFilters] = useState<ResourceFilters>({ ...EMPTY_RESOURCE_FILTERS });
   const [blockResourceQuery, setBlockResourceQuery] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
-  const [valetonSendOpen, setValetonSendOpen] = useState(false);
   const [target, setTarget] = useState<Target>('valeton');
   const [targetSlot, setTargetSlot] = useState('');
   const [targetName, setTargetName] = useState('');
@@ -214,6 +219,9 @@ export default function App() {
       ? { ...value, name: t(locale, 'Nouveau rig') } : value);
   }, [locale]);
   useEffect(() => { if (ownedDevices.length && !ownedDevices.includes(designTarget)) setDesignTarget(ownedDevices[0]); }, [data?.settings?.ownedDevices]);
+  useEffect(() => {
+    if (hardwarePanel !== 'reaper' && !ownedDevices.includes(hardwarePanel) && !(hardwarePanel === 'headrush' && hardwareSection === 'connection')) setHardwarePanel(ownedDevices[0] ?? 'reaper');
+  }, [data?.settings?.ownedDevices, hardwarePanel, hardwareSection]);
   useEffect(() => { setBlockResourceQuery(''); setShowUnspecified(false); }, [activeBlock]);
   useEffect(() => { invalidateHeadRushPreview(); }, [rig, target, targetName, targetSlot, deviceFormat, exportOpen, data?.resources, connectionDraft, data?.headrushConnection]);
   useEffect(() => {
@@ -371,7 +379,7 @@ export default function App() {
     automaticTitleRigId.current = automaticTitle ? value.id : null;
     setRefreshAdaptationResearch(false);
     setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
-    setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
+    setIdea(value.description); setIdeaKind(value.kind); setRigWorkspace('design'); setView('rigs');
     const inferred = value.adaptation?.target ?? inferDesignTarget(value); if (inferred !== 'reference') {
       setDesignTarget(inferred);
       setChainSelections(previous => ({...previous,[`${value.adaptation?.sourceRigId ?? value.id}:${inferred}`]:value.id}));
@@ -386,20 +394,27 @@ export default function App() {
     setTargetName(chosen === 'tone3000' ? t(locale, "{p0} - copie", { p0: rig.name.slice(0, 110) }) : chosen === 'headrush' ? headrushRigName(rig.name,rig.adaptation?.variant) : valetonPresetName(rig.name,rig.adaptation?.variant));
     setTargetSlot('');
   }
+  function openHardware(panel: HardwarePanel, section: HardwareSection = 'content') {
+    if (panel === 'reaper' && section === 'content') {
+      setRigWorkspace('reaper'); setView('rigs'); return;
+    }
+    setHardwarePanel(panel); setHardwareSection(section); setView('devices');
+    requestAnimationFrame(() => document.getElementById('hardware-manager')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  }
   function openValetonSend() {
-    setExportOpen(false); setValetonSendOpen(true); setView('rigs');
-    requestAnimationFrame(() => document.getElementById('valeton-bluetooth')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    setExportOpen(false); openHardware('valeton', 'transfer');
+    requestAnimationFrame(() => document.getElementById('hardware-manager')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
   function openValetonResourceUpload() {
-    setView('devices');
+    openHardware('valeton', 'content');
     requestAnimationFrame(() => document.getElementById('valeton-resource-upload')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
   function openValetonResourceDelete() {
-    setView('devices');
+    openHardware('valeton', 'content');
     requestAnimationFrame(() => document.getElementById('valeton-resource-delete')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }
   function showAdaptation(destination: Target) {
-    invalidateHeadRushPreview(); setExportOpen(false); setView('rigs'); setDesignTarget(destination);
+    invalidateHeadRushPreview(); setExportOpen(false); setRigWorkspace('design'); setView('rigs'); setDesignTarget(destination);
     requestAnimationFrame(() => document.getElementById('rig-adaptation')?.scrollIntoView({behavior:'smooth',block:'start'}));
   }
   function guard(action: () => void) {
@@ -736,9 +751,9 @@ export default function App() {
     {busy && <div className="operation-overlay" role="status" aria-live="polite" aria-label={translateMessage(locale,busy)}><span className="spinner"/><span>{translateMessage(locale,busy)}</span></div>}
     <aside className="sidebar">
       <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('rigs'); }}><span className="brand-symbol"><Icon name="sliders" size={23}/></span><span>{'Rig'}<span className="brand-light">{'Studio'}</span><small>{t(locale, "YOUR SOUND, DESIGNED.")}</small></span></a>
-      <button className="primary new-rig" disabled={!!busy} onClick={() => guard(() => { loadRig(localizedNewRig(locale), true, true); })}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
+      <button className="primary new-rig" disabled={!!busy} onClick={() => setCreateRigOpen(true)}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
       <span className="nav-label">{t(locale, "ATELIER")}</span>
-      <nav aria-label={t(locale, "Navigation principale")}>{([['rigs', 'grid', t(locale, 'Mes rigs')], ['library', 'layers', t(locale, 'Bibliothèque')], ['reaper', 'device', t(locale, 'PC · REAPER')], ['equipment', 'sliders', t(locale, 'Équipements')], ['resources', 'layers', t(locale, 'NAM & IR')], ['devices', 'device', t(locale, 'Mes appareils')], ['settings', 'sliders', t(locale, 'Paramètres')]] as const).map(([id, icon, label]) => <button key={id} data-view={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{t(locale, label)}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
+      <nav aria-label={t(locale, "Navigation principale")}>{([['rigs', 'grid', t(locale, 'Mes rigs')], ['library', 'layers', t(locale, 'Bibliothèque')], ['equipment', 'sliders', t(locale, 'Équipements')], ['resources', 'layers', t(locale, 'NAM & IR')], ['devices', 'device', t(locale, 'Matériel & Logiciel')], ['settings', 'sliders', t(locale, 'Paramètres')]] as const).map(([id, icon, label]) => <button key={id} data-view={id} className={view === id ? 'active' : ''} onClick={() => setView(id)}><Icon name={icon}/><span>{t(locale, label)}</span>{id === 'rigs' && <span className="nav-count">{data.rigs.length}</span>}{id === 'resources' && !!data.resources.length && <span className="nav-count">{data.resources.length}</span>}</button>)}</nav>
       <div className="sidebar-divider"/>
       <div className="library-label"><span className="nav-label">{t(locale, "BIBLIOTHÈQUE")}</span><button className="icon-button" title={t(locale, "Actualiser la bibliothèque")} aria-label={t(locale, "Actualiser la bibliothèque")} disabled={!!busy} onClick={() => void load()}><Icon name="refresh" size={14}/></button></div>
       <label className="search compact"><Icon name="search" size={15}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t(locale, "Retrouver un rig…")} aria-label={t(locale, "Chercher dans mes rigs")}/></label>
@@ -746,12 +761,13 @@ export default function App() {
       <div className="sidebar-bottom"><span className="status-dot"/><div><strong>{client.isDemo() ? t(locale, "Démonstration navigateur") : t(locale, "Bibliothèque locale")}</strong><small>{client.isDemo() ? t(locale, "Stockage navigateur uniquement") : t(locale, "Rigs et ressources sur cet ordinateur")}</small></div></div>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), reaper: t(locale, 'PC · REAPER'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Appareils'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
+      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Matériel & Logiciel'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
       {view === 'rigs' && <AIUsageLatest action={aiUsage[0]} locale={locale} error={aiUsageError} onOpen={() => setView('settings')}/>}
-      {view==='rigs'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
+      {view==='rigs'&&rigWorkspace==='design'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
       {!busy && (error || notice) && <div className={`notification operation-feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} aria-atomic="true"><Icon name={error ? 'close' : 'check'} size={17}/><span>{translateMessage(locale, error || notice)}</span><button className="icon-button" aria-label={t(locale, "Fermer le message")} onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></div>}
-      {view === 'rigs' && <div className="editor-page">
+      {view === 'rigs' && <div className="rig-workspace-bar"><div className="segmented" aria-label={t(locale, 'Espace de création')}><button data-rig-workspace="design" className={rigWorkspace === 'design' ? 'active' : ''} onClick={() => setRigWorkspace('design')}>{t(locale, 'Rigs et presets')}</button><button data-rig-workspace="reaper" className={rigWorkspace === 'reaper' ? 'active' : ''} onClick={() => setRigWorkspace('reaper')}>{t(locale, 'Rigs REAPER')}</button></div><button className="primary" data-action="create-rig" onClick={() => setCreateRigOpen(true)}><Icon name="plus"/>{t(locale, 'Nouveau rig')}</button></div>}
+      {view === 'rigs' && rigWorkspace === 'design' && <div className="editor-page">
         {unownedRig && <p className="info-panel">{t(locale, 'Ce rig utilise un appareil non sélectionné dans Paramètres. Il reste consultable et modifiable ; activez cet appareil pour adapter ou exporter vers lui.')}</p>}
         <label className="mobile-library field">{t(locale, "Ouvrir un rig enregistré")}<select value={data.rigs.some(value => value.id === rig.id) ? rig.id : ''} onChange={event => { const value = data.rigs.find(item => item.id === event.target.value); if (value) guard(() => loadRig(value)); }}><option value="">{t(locale, "Sélectionner dans la bibliothèque…")}</option>{data.rigs.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
         <div className="page-heading"><div><span className="eyebrow">{t(locale, "UNE CONCEPTION, PLUSIEURS VERSIONS POUR JOUER")}</span><h1>{t(locale, "Façonnez votre son")}<span className="accent">.</span></h1><p>{t(locale, "Concevez librement. Adaptez une copie. Choisissez le fichier à créer.")}</p></div><button className="secondary" onClick={importRig} disabled={!!busy}><Icon name="download"/>{t(locale, "Importer un rig / preset")}</button></div>
@@ -764,7 +780,7 @@ export default function App() {
         </section>
         <section id="rig-workbench" className="rig-workbench" aria-label={t(locale, "Éditeur de rig")}><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">{t(locale, "Nom du rig")}</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? t(locale, "Modifications non enregistrées") : rig.revision ? t(locale, "Enregistré · r{p0}", { p0: rig.revision }) : t(locale, "Brouillon")}</span></div><div className="toolbar"><button className="icon-button" title={t(locale,'Annuler la modification')} aria-label={t(locale,'Annuler la modification')} disabled={!editHistory.past.length||!!busy} onClick={()=>travelHistory('undo')}>↶</button><button className="icon-button" title={t(locale,'Rétablir la modification')} aria-label={t(locale,'Rétablir la modification')} disabled={!editHistory.future.length||!!busy} onClick={()=>travelHistory('redo')}>↷</button><button className="icon-button" title={t(locale, "Dupliquer le rig")} aria-label={t(locale, "Dupliquer le rig")} onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Exporter")}</button><>{rigTarget === 'valeton' && ownedDevices.includes('valeton') && <button className="secondary" data-action="send-valeton" disabled={!!busy || !rig.blocks.length} onClick={openValetonSend}><Icon name="device"/>{t(locale, "Envoyer au GP-150")}</button>}</><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>{t(locale, "Enregistrer dans la bibliothèque")}</button></div></div>
           <div className="current-version-banner"><Icon name={rigTarget==='reference'?'music':'device'}/><strong>{t(locale,'Version ouverte dans l’éditeur')} : {rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}</strong>{rig.adaptation?.preferred && <span className="preferred-badge">★ {t(locale,'Préférée')}</span>}</div>
-          {toneFixedChain && <div className="info-panel toolbar reaper-handoff"><span>{t(locale, 'Jouez ce preset TONE3000 sur PC avec vos effets VST et vos scènes MIDI.')}</span><button className="primary" disabled={!!busy || !!toneIssue} onClick={() => { setPendingSourceRig(structuredClone(rig)); setView('reaper'); }}><Icon name="device"/>{t(locale, 'Jouer dans REAPER')}</button></div>}
+          {toneFixedChain && <div className="info-panel toolbar reaper-handoff"><span>{t(locale, 'Jouez ce preset TONE3000 sur PC avec vos effets VST et vos scènes MIDI.')}</span><button className="primary" disabled={!!busy || !!toneIssue} onClick={() => { setPendingSourceRig(structuredClone(rig)); setRigWorkspace('reaper'); setView('rigs'); }}><Icon name="device"/>{t(locale, 'Jouer dans REAPER')}</button></div>}
           <ChainWorkspace current={rig} library={data.rigs} target={designTarget} targets={selectableTargets(ownedDevices, designTarget)} selectedId={chainSelections[`${sourceRigId}:${designTarget}`]} activeBlock={activeBlock} equipment={equipment} resources={data.resources} locale={locale} dirty={dirty}
             onTarget={selectChainTarget} onSelect={selectChain} onMove={moveChainBlock} onAdd={() => openCatalog()} canAdd={!toneFixedChain && !(rigTarget==='headrush' && rig.blocks.length>=14) && !(rigTarget==='valeton' && rig.blocks.length>=12)}
             art={(block, gear) => <PedalArt equipment={gear ? {...gear, name:nativeBlockName(block,gear)} : gear} small enabled={block.enabled} settings={block.settings} genericArtKey={block.genericArtKey}/>}/>
@@ -825,12 +841,11 @@ export default function App() {
           <AdaptationComparison locale={locale} target={designTarget} rigs={familyVariants} current={rig} equipment={equipment} resources={data.resources} unavailable={variantFailures?.sourceRigId===sourceRigId&&variantFailures.target===designTarget?variantFailures.unavailable:[]} busy={!!busy} onPreferred={preferVariant} onSelect={value=>guard(()=>{loadRig(value);requestAnimationFrame(()=>document.getElementById('rig-workbench')?.scrollIntoView({behavior:'smooth',block:'start'}));})}/>
           {!ownedDevices.length && <p className="info-panel">{t(locale, 'Sélectionnez vos appareils dans Paramètres pour créer une adaptation.')}</p>}
           {!rig.blocks.length && <p className="small-text muted">{t(locale, "Commencez par concevoir un son ou ajoutez des équipements à votre rig.")}</p>}
-          {designTarget === 'valeton' && valetonReferencePanel()}{designTarget === 'tone3000' && toneSourceControls()}{designTarget === 'headrush' && <p className="small-text muted">{t(locale, "La création de la copie utilise le catalogue HeadRush. La connexion au Core et la confirmation d’envoi interviennent ensuite, séparément.")}</p>}
+          {designTarget === 'valeton' && <details className="advanced-sources"><summary>{t(locale, 'Source PRST de ce rig')}</summary>{sourceControls()}</details>}{designTarget === 'tone3000' && toneSourceControls()}{designTarget === 'headrush' && <p className="small-text muted">{t(locale, "La création de la copie utilise le catalogue HeadRush. La connexion au Core et la confirmation d’envoi interviennent ensuite, séparément.")}</p>}
         </section>
         <section id="rig-export" className="workflow-panel export-stage"><div><span className="eyebrow">{t(locale, "VOTRE VERSION PRÊTE À PARTAGER OU À CHARGER")}</span><h2>{t(locale, "3. Exporter ou envoyer")}</h2><p>{t(locale, "PDF ou JSON pour toute conception. Fichier appareil depuis la version adaptée, avec son nom d’export et, pour le GP-150, le slot de preset choisi de 0 à 199.")}</p></div><div className="export-stage-actions"><button className="secondary" disabled={!!busy || !rig.blocks.length} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Choisir l’export")}</button>{rigTarget === 'valeton' && ownedDevices.includes('valeton') && <button className="primary" data-action="send-valeton-stage" disabled={!!busy || !rig.blocks.length} onClick={openValetonSend}><Icon name="device"/>{t(locale, "Envoyer au GP-150")}</button>}</div></section>
         <footer className="editor-foot"><span>{t(locale, "Concevoir · Adapter · Exporter")}</span><span>{t(locale, "Les réglages sont un point de départ musical, à ajuster à votre guitare et votre écoute.")}</span></footer>
       </div>}
-      <div hidden={view !== 'reaper'}><ReaperWorkspace locale={locale} active={view === 'reaper'} onPendingChange={setReaperBusy} toneRigs={data.rigs} pendingSourceRig={pendingSourceRig} onSourceConsumed={() => setPendingSourceRig(null)} onImportTonePreset={importTonePresetForReaper}/></div>
       {view === 'library' && <LibraryManager locale={locale} rigs={data.rigs} resources={data.resources} busy={!!busy} onDelete={deleteLibraryItems} onOpen={value => guard(() => loadRig(value))}/>}
       {view === 'equipment' && GearBrowser({})}
       {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "VOTRE COLLECTION SONORE")}</span><h1>{t(locale, "Catalogue NAM & IR")}</h1><p>{t(locale, "Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.")}</p></div><div className="export-stage-actions"><button className="primary" onClick={importLocalResources}><Icon name="plus"/>{t(locale, "Importer des fichiers NAM / WAV")}</button>{ownedDevices.includes('valeton') && <button className="secondary" data-action="upload-valeton-resource" disabled={!!busy} onClick={openValetonResourceUpload}><Icon name="device"/>{t(locale, "Installer un fichier sur le GP-150")}</button>}{ownedDevices.includes('valeton') && <button className="secondary danger" data-action="delete-valeton-resource" disabled={!!busy} onClick={openValetonResourceDelete}><Icon name="trash"/>{t(locale, "Supprimer un fichier du GP-150")}</button>}</div></div>
@@ -855,35 +870,53 @@ export default function App() {
         {!filteredResources.length && <div className="empty-state"><Icon name="layers" size={38}/><h2>{data.resources.length ? t(locale, "Aucun fichier dans ces filtres") : t(locale, "Votre collection commence ici")}</h2><p>{data.resources.length ? t(locale, "Modifiez la recherche ou réinitialisez les filtres.") : t(locale, "Importez des fichiers NAM / WAV, collez une URL TONE3000 ou reprenez un inventaire existant.")}</p></div>}
         <details className="advanced-sources legacy-import"><summary>{t(locale, "Reprendre un ancien inventaire Studio")}</summary><p className="muted small-text">{t(locale, "Importe les fiches et emplacements déclarés. Vérifiez séparément leur installation sur vos appareils.")}</p><button className="secondary" disabled={!!busy} onClick={importLegacyResources}><Icon name="download" size={15}/>{t(locale, "Importer un inventaire Studio")}</button></details>
       </div>}
-      <div hidden={view !== 'devices'} className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "UNE CONCEPTION, PLUSIEURS DESTINATIONS")}</span><h1>{t(locale, "Mes appareils")}</h1><p>{t(locale, "Chaque cible garde ses possibilités de lecture, d’export et de transfert.")}</p></div><button className="secondary" disabled={!!busy || connectionDirty} onClick={testConnection}><Icon name="refresh"/>{t(locale, "Actualiser")}</button></div>
-        <div className="info-panel toolbar reaper-handoff"><div><strong>{t(locale, 'PC · REAPER')}</strong><p>{t(locale, 'TONE3000 et vos effets VST sur ordinateur : chaîne, réglages, bibliothèque PC et scènes MIDI.')}</p></div><button className="primary" onClick={() => setView('reaper')}><Icon name="device"/>{t(locale, 'Ouvrir le studio PC')}</button></div>
-        {!ownedDevices.length && <div className="empty-state"><h2>{t(locale, 'Aucun appareil sélectionné')}</h2><p>{t(locale, 'Vos rigs et fichiers restent conservés. Sélectionnez vos appareils dans Paramètres.')}</p><button className="primary" onClick={() => setView('settings')}>{t(locale, 'Ouvrir les paramètres')}</button></div>}
-        <div className="device-grid">{ownedDevices.map(id => {
+      <div hidden={view !== 'devices' && !(view === 'rigs' && rigWorkspace === 'reaper')} className="page-content hardware-page">
+        <div hidden={view !== 'devices'}>
+          <div className="page-heading"><div><span className="eyebrow">{t(locale, 'UNE CONCEPTION, PLUSIEURS DESTINATIONS')}</span><h1>{t(locale, 'Matériel & Logiciel')}</h1><p>{t(locale, 'Vos appareils, vos plugins et votre studio PC.')}</p></div><button className="secondary" disabled={!!busy || connectionDirty} onClick={testConnection}><Icon name="refresh"/>{t(locale, 'Actualiser')}</button></div>
+          <HardwareOverview data={data} locale={locale} selected={hardwarePanel} onSelect={openHardware}/>
+          <section id="hardware-manager" className="hardware-manager" aria-label={t(locale, 'Gestion de la destination')}>
+            <div className="section-heading"><h2>{hardwarePanel === 'reaper' ? 'REAPER' : hardwarePanel === 'headrush' ? 'HeadRush Core' : t(locale, TARGET_LABELS[hardwarePanel])}</h2><button className="text-button" onClick={() => { setView('rigs'); setRigWorkspace(hardwarePanel === 'reaper' ? 'reaper' : 'design'); }}>{t(locale, 'Retour à Mes rigs')}<Icon name="arrow"/></button></div>
+            {hardwarePanel !== 'reaper' && <div className="hardware-tabs" aria-label={t(locale, 'Gestion de la destination')}>{(['content', 'connection', 'transfer'] as const).map(section => <button key={section} data-device-section={section} className="secondary" aria-pressed={hardwareSection === section} onClick={() => setHardwareSection(section)}>{t(locale, section === 'content' ? 'Contenu' : section === 'connection' ? hardwarePanel === 'tone3000' ? 'Configuration' : 'Connexion' : hardwarePanel === 'tone3000' ? 'Export' : 'Transfert')}</button>)}</div>}
+            {(hardwarePanel === 'headrush' && hardwareSection === 'connection' ? (['headrush'] as Target[]) : ownedDevices).filter(id => id === hardwarePanel).map(id => {
           const capability = data.capabilities.find(item => item.id === id);
           const files = deviceResources(data.resources, id);
           const fileList = (entries: typeof files.confirmed) => <ul className="device-file-list">{entries.map(({ resource, binding }) => <li key={resource.id}><button onClick={() => setResourceEdit(structuredClone(resource))}><strong>{resource.name}</strong><span>{resource.kind.toUpperCase()} · {t(locale, RESOURCE_ROLE_LABELS[resourceRole(resource)])}</span><small>{translateMessage(locale, bindingLocation(binding))}</small><small>{resourceIsAIEnabled(resource) ? t(locale, "Retenu pour l’IA") : t(locale, "Écarté de l’IA")}</small></button></li>)}</ul>;
-          return <article className="device-card" key={id} data-device-id={id}>
-            <div className="device-illustration"><Icon name={id === 'tone3000' ? 'sliders' : 'device'} size={66}/><span>{id === 'tone3000' ? t(locale, "PLUGIN") : id === 'headrush' ? t(locale, "CORE") : t(locale, "GP-150")}</span></div>
-            <span className="eyebrow">{translateMessage(locale, capability?.status ?? "Non vérifié")}</span><h2>{t(locale, TARGET_LABELS[id])}</h2><p>{translateMessage(locale, capability?.detail ?? "Disponibilité à vérifier sur cet ordinateur.")}</p>
-            <div className="capabilities"><span>{t(locale, "Lecture")}{' '}<b>{capability?.read ? t(locale, "Disponible") : t(locale, "Non disponible")}</b></span><span>{t(locale, "Export fichier")}{' '}<b>{capability?.export ? t(locale, "Disponible") : t(locale, "Non disponible")}</b></span><span>{t(locale, "Écriture directe")}{' '}<b>{capability?.write ? t(locale, "Disponible") : t(locale, "Non disponible")}</b></span></div>
-            <button className="secondary" onClick={() => openExport(id)}>{t(locale, "Préparer le rig ouvert")}<Icon name="arrow" size={16}/></button>{id === 'tone3000' && <button className="secondary" onClick={importTonePreset}><Icon name="download" size={15}/>{t(locale, "Importer un preset .t3kpreset")}</button>}
-            {id === 'valeton' && valetonReferencePanel()}
-            <section className="device-files"><h3>{t(locale, "Installations confirmées")}{' '}<span>{files.confirmed.length}</span></h3><p>{t(locale, id === 'valeton' ? "Déclarées par vous ou relevées sur le GP-150. Actualisez sa connexion pour vérifier les installations." : "Déclarées et confirmées par vous. La connexion ne détecte pas automatiquement ces fichiers.")}</p>{files.confirmed.length ? fileList(files.confirmed) : <p className="muted">{t(locale, "Aucun fichier confirmé pour cet appareil.")}</p>}
+
+          const fileSection = (<section className="device-files"><h3>{t(locale, "Installations confirmées")}{' '}<span>{files.confirmed.length}</span></h3><p>{t(locale, id === 'valeton' ? "Déclarées par vous ou relevées sur le GP-150. Actualisez sa connexion pour vérifier les installations." : "Déclarées et confirmées par vous. La connexion ne détecte pas automatiquement ces fichiers.")}</p>{files.confirmed.length ? fileList(files.confirmed) : <p className="muted">{t(locale, "Aucun fichier confirmé pour cet appareil.")}</p>}
               <details><summary>{t(locale, "À vérifier ·")}{' '}{files.unconfirmed.length}</summary>{files.unconfirmed.length ? fileList(files.unconfirmed) : <p className="muted">{t(locale, "Aucun emplacement en attente.")}</p>}</details>
               {id === 'tone3000' && <p>{t(locale, "Les captures d’un preset source restent intégrées au preset. Cette liste documente votre bibliothèque ; leur remplacement automatique n’est pas disponible.")}</p>}
               <button className="text-button" onClick={() => { setResourceFilters({ ...EMPTY_RESOURCE_FILTERS, target: id }); setView('resources'); }}>{t(locale, "Gérer les fichiers de cet appareil")}<Icon name="arrow" size={14}/></button>
-            </section>
-          </article>;
-        })}</div><p className="muted">{t(locale, "Une référence d’équipement décrit un son. Sa conversion nécessite un modèle et des paramètres compatibles avec la cible.")}</p>
-      </div>
-      {ownedDevices.includes('valeton') && <div hidden={view !== 'devices' && !(view === 'rigs' && valetonSendOpen)} className="page-content" data-valeton-send-workflow>
-        <ValetonBluetoothPanel locale={locale} busy={!!busy} rig={rig} initialInventory={data.valetonInventory}
+            </section>);
+              return <div key={id} data-device-id={id} className="hardware-detail">
+                {id !== 'valeton' && <p className="small-text muted">{translateMessage(locale, capability?.detail ?? 'Disponibilité à vérifier sur cet ordinateur.')}</p>}
+                {hardwareSection === 'content' && <>
+                  {id !== 'valeton' && <div className="export-stage-actions"><button className="secondary" onClick={() => openExport(id)}>{t(locale, 'Préparer le rig ouvert')}<Icon name="arrow" size={16}/></button>{id === 'tone3000' && <button className="primary" onClick={importTonePreset}>{t(locale, 'Importer un preset .t3kpreset')}</button>}</div>}
+                  {id === 'tone3000' && <div className="hardware-preset-list">{data.rigs.filter(value => value.toneNative).map(value => <button className="secondary" key={value.id} onClick={() => guard(() => loadRig(value))}>{value.name}<Icon name="arrow" size={14}/></button>)}</div>}
+                  {id === 'valeton' ? <details className="advanced-sources"><summary>{t(locale, 'Installations confirmées')} · {files.confirmed.length}</summary>{fileSection}</details> : fileSection}
+                </>}
+                {hardwareSection === 'connection' && id === 'headrush' && connectionPanel}
+                {hardwareSection === 'connection' && id === 'tone3000' && <div className="export-stage-actions"><button className="secondary" onClick={testConnection}>{t(locale, 'Actualiser')}</button><button className="secondary" onClick={importTonePreset}>{t(locale, 'Importer un preset .t3kpreset')}</button></div>}
+                {hardwareSection === 'connection' && id === 'valeton' && valetonReferencePanel()}
+                {hardwareSection === 'transfer' && id !== 'valeton' && <><p>{t(locale, 'Rig ouvert : {p0}', { p0: rig.name })}</p><button className="primary" onClick={() => openExport(id)}>{t(locale, 'Préparer le rig ouvert')}<Icon name="arrow" size={16}/></button></>}
+              </div>;
+            })}
+          </section>
+        </div>
+        {ownedDevices.includes('valeton') && <div hidden={view !== 'devices' || hardwarePanel !== 'valeton'} className="hardware-native-panel" data-valeton-send-workflow>
+        <ValetonBluetoothPanel section={hardwareSection === 'connection' ? 'connection' : hardwareSection === 'transfer' ? 'transfer' : 'content'} locale={locale} busy={!!busy} rig={rig} initialInventory={data.valetonInventory}
           onSynced={(resources, inventory) => setData(previous => previous ? { ...previous, resources, valetonInventory: inventory } : previous)}
           testIssue={rigTarget !== 'valeton' ? t(locale, 'Ouvrez une adaptation GP-150 avant de tester son envoi.') : valetonIssue || activeRigIssues[0]}
           run={run} guard={guard} confirm={setConfirm} onOpen={async value => { loadRig(value, true); }}/>
-      </div>}
-      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} connection={connectionPanel} usage={<AIUsagePanel actions={aiUsage} locale={locale} error={aiUsageError} onRefresh={refreshAIUsage} disabled={!!busy || usageRefreshing}/>}/></div>
+        </div>}
+        <div hidden={!((view === 'devices' && hardwarePanel === 'reaper') || (view === 'rigs' && rigWorkspace === 'reaper'))} className="hardware-reaper-panel"><ReaperWorkspace locale={locale} active={(view === 'devices' && hardwarePanel === 'reaper') || (view === 'rigs' && rigWorkspace === 'reaper')} toneRigs={data.rigs} pendingSourceRig={pendingSourceRig} onSourceConsumed={() => setPendingSourceRig(null)} onImportTonePreset={importTonePresetForReaper} mode={view === 'devices' ? 'equipment' : 'rigs'} onOpenEquipment={() => openHardware('reaper', 'connection')} onOpenRigs={() => { setRigWorkspace('reaper'); setView('rigs'); }} onPendingChange={setReaperBusy}/></div>
+      </div>
+      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} connection={<button className="secondary" onClick={() => openHardware('headrush', 'connection')}>{t(locale, 'Connexion directe au HeadRush Core')}<Icon name="arrow"/></button>} usage={<AIUsagePanel actions={aiUsage} locale={locale} error={aiUsageError} onRefresh={refreshAIUsage} disabled={!!busy || usageRefreshing}/>}/></div>
     </main>
+    {createRigOpen && <Modal title={t(locale, 'Créer un rig')} onClose={() => setCreateRigOpen(false)}><div className="modal-body rig-create-choices">
+      <button className="export-choice" data-create-rig="reference" onClick={() => { setCreateRigOpen(false); guard(() => loadRig(localizedNewRig(locale), true, true)); }}><Icon name="music"/><span><strong>{t(locale, 'Conception et rig appareil')}</strong><small>{t(locale, 'Concevoir un son, puis adapter à votre équipement.')}</small></span><Icon name="arrow"/></button>
+      <button className="export-choice" data-create-rig="reaper" onClick={() => { setCreateRigOpen(false); setRigWorkspace('reaper'); setView('rigs'); }}><Icon name="device"/><span><strong>{t(locale, 'Créer un rig REAPER')}</strong><small>{t(locale, 'Projet PC, plugins, scènes et sauvegarde locale.')}</small></span><Icon name="arrow"/></button>
+      <button className="export-choice" data-create-rig="tone3000" onClick={() => { setCreateRigOpen(false); importTonePreset(); }}><Icon name="sliders"/><span><strong>{t(locale, 'Créer un rig TONE3000')}</strong><small>{t(locale, 'Partir d’un preset .t3kpreset et conserver ses captures.')}</small></span><Icon name="arrow"/></button>
+    </div></Modal>}
     {catalogOpen && <Modal title={t(locale, catalogReplaceId?'Remplacer le bloc':'Ajouter un équipement')} wide onClose={() => {setCatalogOpen(false);setCatalogReplaceId(undefined);}}>{GearBrowser({ modal: true })}</Modal>}
     {exportOpen && <Modal title={t(locale, "3. Créer le fichier d’export")} onClose={() => { invalidateHeadRushPreview(); setExportOpen(false); }}>
       <div className="modal-body">
@@ -900,7 +933,7 @@ export default function App() {
         <label className="field">{t(locale, "Format de préparation")}<select value={deviceFormat} onChange={event => { invalidateHeadRushPreview(); setDeviceFormat(event.target.value as 'native' | 'transfer'); }}><option value="native">{target === 'tone3000' ? t(locale, "Preset TONE3000 (.t3kpreset)") : t(locale, "Fichier natif — modèles compatibles requis")}</option><option value="transfer">{target === 'tone3000' ? t(locale, "Fiche PDF de réglages") : t(locale, "Fiche de transfert manuel — tous les rigs")}</option></select></label>
         <label className="field">{t(locale, "Nom du rig exporté")}<input value={targetName} onChange={event => { invalidateHeadRushPreview(); setTargetName(event.target.value); }} maxLength={valetonNativeExport ? 8 : 120}/>{valetonNativeExport && <small>{t(locale, "1 à 8 caractères sans accent. Le nom du rig dans la bibliothèque reste inchangé.")}</small>}{target === 'headrush' && <small>{t(locale, "Nom sur le Core :")}{' '}<strong>{headrushRigName(targetName)}</strong>{' '}{t(locale, "· 32 caractères maximum, préfixe #RS inclus. Le titre de la bibliothèque reste inchangé.")}</small>}</label>
         {valetonNativeExport && <label className="field">{t(locale, "Slot de preset GP-150 (0 à 199) · obligatoire")}<input type="number" required min="0" max="199" step="1" placeholder={t(locale, "Choisir un slot, par exemple 105")} value={targetSlot} onChange={event => setTargetSlot(event.target.value)}/><small>{t(locale, "Emplacement où enregistrer le nouveau rig lors du chargement du PRST. Ce choix est distinct des références de modèles et des slots NAM / IR.")}</small></label>}
-        {valetonNativeExport && <>{valetonReferencePanel()}{valetonIssue && <div className="source-required"><p>{translateMessage(locale, valetonIssue)}</p><button className="secondary full-width" disabled={!!busy} onClick={() => showAdaptation('valeton')}><Icon name="arrow" size={15}/>{t(locale, "Étape 2 · adapter au GP-150")}</button></div>}</>}
+        {valetonNativeExport && <>{sourceControls()}{valetonIssue && <div className="source-required"><p>{translateMessage(locale, valetonIssue)}</p><button className="secondary full-width" disabled={!!busy} onClick={() => showAdaptation('valeton')}><Icon name="arrow" size={15}/>{t(locale, "Étape 2 · adapter au GP-150")}</button></div>}</>}
         {toneNativeExport && <>{toneIssue && <div className="source-required"><p>{translateMessage(locale, toneIssue)}</p><button className="secondary full-width" disabled={!!busy} onClick={() => showAdaptation('tone3000')}><Icon name="arrow" size={15}/>{t(locale, "Étape 2 · adapter à TONE3000")}</button></div>}<p className="small-text muted">{t(locale, "Export sous un nouveau nom, sans écraser un preset existant. Le fichier créé contient les captures de la source.")}</p></>}
         {target === 'tone3000' && deviceFormat === 'transfer' && <p className="info-panel">{t(locale, "La fiche PDF décrit les réglages à reporter dans le plugin ; ce document ne s’importe pas comme preset.")}</p>}
         <p className="info-panel">{translateMessage(locale, data.capabilities.find(item => item.id === target)?.detail ?? "Un fichier natif est produit lorsque la conversion est établie. Sinon, une fiche de transfert explicite les réglages à reporter.")}</p>

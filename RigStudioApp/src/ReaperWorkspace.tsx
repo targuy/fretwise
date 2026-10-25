@@ -12,10 +12,13 @@ type SceneDraft = { id: string; name: string; type: 'none' | 'pc' | 'cc'; channe
 const ReaperErrorContext = createContext('');
 
 /** Real host workspace: native REAPER projects own plugins, opaque state and audio. */
-export function ReaperWorkspace({ locale, active, onPendingChange, toneRigs = [], pendingSourceRig, onSourceConsumed, onImportTonePreset }: {
+export function ReaperWorkspace({ locale, active, onPendingChange, toneRigs = [], pendingSourceRig, onSourceConsumed, onImportTonePreset, mode = 'full', onOpenEquipment, onOpenRigs }: {
   locale: Locale; active: boolean; onPendingChange: (pending: boolean) => void;
   toneRigs?: Rig[]; pendingSourceRig?: Rig | null; onSourceConsumed?: () => void;
   onImportTonePreset?: () => void;
+  mode?: 'full' | 'rigs' | 'equipment';
+  onOpenEquipment?: () => void;
+  onOpenRigs?: () => void;
 }) {
   const [status, setStatus] = useState<ReaperStatus | null>(null);
   const statusRef = useRef<ReaperStatus | null>(null);
@@ -107,13 +110,16 @@ export function ReaperWorkspace({ locale, active, onPendingChange, toneRigs = []
   const filteredPlugins = filterReaperPlugins(catalog, query);
   const parameters = fx?.parameters.filter(parameter => parameter.name.toLocaleLowerCase(locale).includes(parameterQuery.toLocaleLowerCase(locale))) ?? [];
 
-  return <ReaperErrorContext.Provider value={error}><div className="page-content reaper-workspace" data-reaper-workspace aria-busy={busy}>
-    <div className="page-heading"><div><span className="eyebrow">{t(locale, 'PÉDALIER SUR ORDINATEUR')}</span><h1>{t(locale, 'PC · REAPER')}</h1><p>{t(locale, 'Vos plugins, vos scènes et votre pédalier MIDI dans une même chaîne.')}</p></div>
-      <span className={`connection-mode ${connected ? 'writable' : ''}`} role="status">{t(locale, connected ? 'REAPER connecté' : 'REAPER non connecté')}</span></div>
+  return <ReaperErrorContext.Provider value={error}><div className={`${mode === 'equipment' ? '' : 'page-content '}reaper-workspace`} data-reaper-workspace data-reaper-mode={mode} aria-busy={busy}>
+    <div className="page-heading"><div><span className="eyebrow">{t(locale, 'PÉDALIER SUR ORDINATEUR')}</span>{mode === 'equipment' ? <h2>{t(locale, 'PC · REAPER')}</h2> : <h1>{t(locale, 'PC · REAPER')}</h1>}<p>{t(locale, 'Vos plugins, vos scènes et votre pédalier MIDI dans une même chaîne.')}</p></div>
+      <div className="reaper-actions"><span className={`connection-mode ${connected ? 'writable' : ''}`} role="status">{t(locale, connected ? 'REAPER connecté' : 'REAPER non connecté')}</span>
+        {mode === 'rigs' && onOpenEquipment && <button className="secondary" disabled={busy} onClick={onOpenEquipment}>{t(locale, 'Connexion locale')}</button>}
+        {mode === 'equipment' && onOpenRigs && <button className="primary" disabled={busy} onClick={onOpenRigs}>{t(locale, 'Mes rigs')}</button>}
+      </div></div>
     {busy && <p className="reaper-progress" role="status"><span className="spinner"/>{t(locale, 'Opération REAPER en cours…')}</p>}
     {error && <p className="error-panel" role="alert">{translateMessage(locale, error)}</p>}
     {client.isDemo() ? <p className="info-panel">{t(locale, 'Le pilotage REAPER nécessite l’application de bureau RigStudio.')}</p> : <>
-      <section className="connection-panel reaper-connection">
+      <section className="connection-panel reaper-connection" hidden={mode === 'rigs'} style={mode === 'rigs' ? { display: 'none' } : undefined}>
         <div><h2>{t(locale, 'Connexion locale')}</h2><p>{t(locale, 'REAPER exécute les plugins et gère votre interface audio. RigStudio pilote les réglages.')}</p></div>
         <div className="reaper-actions"><button className="secondary" disabled={busy} onClick={() => void run(async () => accept(await client.reaperStatus()))}>{t(locale, 'Actualiser')}</button>
           <button className="primary" disabled={busy || !status?.installed} onClick={() => void run(async () => accept(await client.reaperLaunch()))}>{t(locale, 'Lancer REAPER')}</button></div>
@@ -124,7 +130,7 @@ export function ReaperWorkspace({ locale, active, onPendingChange, toneRigs = []
             {status?.bridgePath && <code>{status.bridgePath}</code>}</details></div>}
         {status?.detail && <small className="muted">{translateMessage(locale, status.detail)}</small>}
       </section>
-      <div className="reaper-library-layout">
+      <div hidden={mode === 'equipment'} style={{ display: mode === 'equipment' ? 'none' : 'contents' }} data-reaper-rig-editor><div className="reaper-library-layout">
         <section className="reaper-panel"><div className="reaper-section-heading"><h2>{t(locale, 'Bibliothèque PC')}</h2>{onImportTonePreset && <button className="text-button" disabled={busy} title={t(locale, 'Importer un preset .t3kpreset')} aria-label={t(locale, 'Importer un preset .t3kpreset')} onClick={onImportTonePreset}>{t(locale, 'Importer')}</button>}</div>
           <p className="small-text muted">{t(locale, 'Projets REAPER locaux. Les ressources externes des plugins restent nécessaires à leur emplacement.')}</p>
           <div className="reaper-rigs">{status?.rigs.map(rig => <button key={rig.id} className={`reaper-rig ${snapshot?.projectId === rig.id ? 'selected' : ''}`} disabled={!connected || busy} onClick={() => requestSwitch({ kind: 'open', id: rig.id })} title={rig.path}><strong>{rig.name}</strong><small>{new Date(rig.savedAt).toLocaleString(locale)}</small></button>)}
@@ -182,6 +188,7 @@ export function ReaperWorkspace({ locale, active, onPendingChange, toneRigs = []
             <div className="reaper-actions"><button className="text-button" disabled={!connected || busy} onClick={() => editScene(scene)}>{t(locale, 'Nom et MIDI')}</button><button className="text-button" disabled={!connected || busy} onClick={() => setRecaptureScene(scene)}>{t(locale, 'Recapturer')}</button><button className="text-button danger" disabled={!connected || busy} onClick={() => setRemoveScene(scene)}>{t(locale, 'Supprimer')}</button></div></article>)}</div>
         </section>
       </>}
+      </div>
     </>}
     {catalogOpen && <ReaperDialog title={t(locale, 'Plugins installés dans REAPER')} onClose={() => setCatalogOpen(false)} busy={busy} locale={locale}>
       <label className="field">{t(locale, 'Rechercher un plugin')}<input autoFocus value={query} onChange={event => setQuery(event.target.value)}/></label>

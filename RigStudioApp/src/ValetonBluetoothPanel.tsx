@@ -11,6 +11,7 @@ interface Props {
   rig: Rig;
   testIssue?: string;
   initialInventory?: ValetonBleInventory;
+  section?: 'all' | 'connection' | 'content' | 'transfer';
   onSynced: (resources: ToneResource[], inventory: ValetonBleInventory) => void;
   run: <T>(label: string, action: () => Promise<T>, complete?: (result: T) => void) => Promise<void>;
   guard: (action: () => void) => void;
@@ -19,7 +20,7 @@ interface Props {
 }
 
 /** A persisted inventory is useful offline, but only a fresh device read enables transfers. */
-export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInventory, onSynced, run, guard, confirm, onOpen }: Props) {
+export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInventory, section = 'all', onSynced, run, guard, confirm, onOpen }: Props) {
   const [scan, setScan] = useState<ValetonBleScanResult | null>(null);
   const [address, setAddress] = useState('');
   const [inventory, setInventory] = useState<ValetonBleInventory | null>(null);
@@ -41,6 +42,9 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
   const validName = /^[\x20-\x7e]{1,8}$/.test(saveName) && saveName.trim() === saveName && !!saveName.trim();
   const presetLocation = (index: number) => t(locale, 'Preset {p0} · index {p1}', { p0: String(index + 1).padStart(3, '0'), p1: index });
   const selectedLocation = selectedPreset ? presetLocation(selectedPreset.slot) : t(locale, 'Choisissez un emplacement');
+  const showConnection = section === 'all' || section === 'connection';
+  const showContent = section === 'all' || section === 'content';
+  const showTransfer = section === 'all' || section === 'transfer';
   useEffect(() => {
     if (initialInventory && !inventory && !scan && !pending.current) {
       setInventory(initialInventory); setAddress(initialInventory.device.id);
@@ -145,6 +149,7 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
     </details>;
   };
   return <section id="valeton-bluetooth" className="valeton-bluetooth" aria-labelledby="valeton-bluetooth-title">
+    <div hidden={!showConnection}>
     <div className="page-heading"><div><span className="eyebrow">{t(locale, 'CONNEXION DIRECTE · EXPÉRIMENTAL')}</span>
       <h2 id="valeton-bluetooth-title">{t(locale, 'GP-150 Bluetooth')}</h2>
       <p>{t(locale, 'Détectez le GP-150, consultez ses presets et fichiers, puis enregistrez votre rig ou lancez un test temporaire.')}</p>
@@ -157,23 +162,27 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
       </select></label>
       <button className="primary" data-ble-action="inventory" disabled={locked || !address} onClick={readInventory}>{t(locale, 'Connecter et actualiser les presets et fichiers')}</button>
     </div>}
+    </div>
+    {!currentInventory && !showConnection && <p className="info-panel">{t(locale, 'Connecter et actualiser les presets et fichiers')}</p>}
     {currentInventory && <>
       <p className="info-panel">{t(locale, 'Inventaire lu sur {p0}. Les noms relevés ne déterminent pas le rôle sonore des captures.', { p0: currentInventory.device.name })}</p>
       {!freshInventory && <p className="info-panel" data-ble-offline>{t(locale, 'Dernier inventaire mémorisé. Reconnectez le GP-150 avant toute lecture ou tout envoi.')}</p>}
       {currentInventory.observedAt && <p className="small-text muted">{t(locale, 'Dernier relevé : {p0}', { p0: new Date(currentInventory.observedAt).toLocaleString(locale) })}</p>}
       {currentInventory.device.firmware && <p className="small-text muted">{t(locale, 'Firmware : {p0}', { p0: currentInventory.device.firmware })}</p>}
       {!!currentInventory.warnings?.length && <ul className="info-panel">{currentInventory.warnings.map((warning, index) => <li key={index}>{translateMessage(locale, warning)}</li>)}</ul>}
-      <section className="valeton-ble-test" data-ble-save-panel><h3>{t(locale, 'Enregistrer sur le GP-150')}</h3>
-        <p><strong>{rig.name}</strong> · {selectedLocation}</p>
-        <p>{t(locale, 'Le nouveau preset restera enregistré et sélectionné sur le pédalier. Le preset remplacé sera conservé dans une sauvegarde locale.')}</p>
-        <div className="valeton-ble-destination"><div className="valeton-ble-presets">
-          <label className="field">{t(locale, 'Emplacement à remplacer · choix obligatoire')}<select data-ble-slot size={7} disabled={locked || !freshInventory} value={slot} onChange={event => { setSlot(event.target.value); clearCompletedResults(); }}>
+      <section className="valeton-ble-test" data-ble-save-panel hidden={!showContent && !showTransfer}><h3>{t(locale, showTransfer ? 'Enregistrer sur le GP-150' : 'Lire et ouvrir dans l’éditeur')}</h3>
+        <div hidden={!showTransfer}>
+          <p><strong>{rig.name}</strong> · {selectedLocation}</p>
+          <p>{t(locale, 'Le nouveau preset restera enregistré et sélectionné sur le pédalier. Le preset remplacé sera conservé dans une sauvegarde locale.')}</p>
+        </div>
+        <div className="valeton-ble-destination" style={!showTransfer ? { gridTemplateColumns: '1fr' } : undefined}><div className="valeton-ble-presets">
+          <label className="field">{t(locale, showTransfer ? 'Emplacement à remplacer · choix obligatoire' : 'Choisissez un emplacement')}<select data-ble-slot size={7} disabled={locked || !freshInventory} value={slot} onChange={event => { setSlot(event.target.value); clearCompletedResults(); }}>
             <option value="">{t(locale, 'Choisissez un emplacement')}</option>
             {currentInventory.presets.map(preset => <option key={preset.slot} value={preset.slot}>{presetLocation(preset.slot)} · {preset.name || t(locale, 'Emplacement vide')}</option>)}
           </select></label>
           <p className="small-text muted">{t(locale, 'Le preset 001 du pédalier correspond à l’index 0. Aucun emplacement n’est choisi automatiquement.')}</p>
           {selectedPreset && <p data-ble-selected-preset><strong>{selectedLocation}</strong> · {selectedPreset.name || t(locale, 'Emplacement vide')}</p>}
-        </div><div>
+        </div><div hidden={!showTransfer}>
         <label className="field">{t(locale, 'Nom du preset sur le GP-150')}<input data-ble-save-name value={saveName} disabled={locked} maxLength={120}
           aria-invalid={!validName} aria-describedby="valeton-ble-name-help" onChange={event => setNameDraft({ rigId: rig.id, sourceName: rig.name, value: event.target.value })}/></label>
         <p id="valeton-ble-name-help" className={validName ? 'small-text muted' : 'info-panel'}>{t(locale, 'Choisissez 1 à 8 caractères ASCII, sans accent ni espace au début ou à la fin. Le nom de la bibliothèque reste inchangé.')}</p>
@@ -183,15 +192,16 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
         <button className="secondary" data-ble-action="read" disabled={locked || !freshInventory || !validSlot} onClick={readPreset}>{t(locale, 'Lire et ouvrir dans l’éditeur')}</button>
         <p className="small-text muted">{t(locale, 'La lecture crée une copie éditable. Enregistrez-la pour la conserver dans votre bibliothèque.')}</p>
       </section>
-      <section className="valeton-ble-test"><h3>{t(locale, 'Tester temporairement puis restaurer')}</h3>
+      <section className="valeton-ble-test" hidden={!showTransfer}><h3>{t(locale, 'Tester temporairement puis restaurer')}</h3>
         <p><strong>{rig.name}</strong> · {selectedLocation}</p>
         <p>{t(locale, 'Ce test remplace temporairement le slot sélectionné. Il conserve une sauvegarde locale et restaure le preset d’origine après relecture. Le rig testé ne reste pas installé.')}</p>
         <p className="small-text muted">{t(locale, 'Nom temporaire sur le pédalier : RSTEST. Le nom du rig dans votre bibliothèque reste inchangé.')}</p>
         {testIssue && <p className="info-panel">{translateMessage(locale, testIssue)}</p>}
         <button className="secondary" data-ble-action="test" disabled={locked || !freshInventory || !validSlot || !!testIssue || restorationUncertain} onClick={testRig}>{t(locale, 'Préparer le test avec restauration')}</button>
       </section>
-      <div className="valeton-ble-inventory">{resourceList(t(locale, 'Fichiers NAM'), currentInventory.nams, 'nam')}{resourceList(t(locale, 'Fichiers IR'), currentInventory.irs, 'ir')}{!!currentInventory.snaptones?.length && resourceList('SnapTone', currentInventory.snaptones, 'snaptone')}</div>
+      <div hidden={!showContent}><div className="valeton-ble-inventory">{resourceList(t(locale, 'Fichiers NAM'), currentInventory.nams, 'nam')}{resourceList(t(locale, 'Fichiers IR'), currentInventory.irs, 'ir')}{!!currentInventory.snaptones?.length && resourceList('SnapTone', currentInventory.snaptones, 'snaptone')}</div></div>
     </>}
+    <div hidden={!showContent}>
     <ValetonResourceUploadPanel locale={locale} busy={locked} address={address} inventory={currentInventory}
       connected={freshInventory} writeBlocked={restorationUncertain} run={run} confirm={confirm}
       onUncertain={() => setResourceWriteUncertain(true)} onSynced={(resources, snapshot) => { setInventory(snapshot); onSynced(resources, snapshot); }}/>
@@ -199,8 +209,9 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
       connected={freshInventory} writeBlocked={restorationUncertain} run={run} confirm={confirm}
       onUncertain={() => setResourceWriteUncertain(true)} onInventoryStale={() => setFreshInventory(false)}
       onSynced={(resources, snapshot) => { setInventory(snapshot); onSynced(resources, snapshot); }}/>
+    </div>
     {error && <p className="error-panel" role="alert">{translateMessage(locale, error)}</p>}
-    {saveResult && <section data-ble-save-result className={saveResult.ok ? 'info-panel' : 'error-panel'} role="status">
+    {saveResult && <section data-ble-save-result hidden={!showTransfer && !restorationUncertain} className={saveResult.ok ? 'info-panel' : 'error-panel'} role="status">
       <h3>{saveResult.saved && saveResult.verified ? t(locale, 'Preset enregistré et vérifié') : saveResult.restored ? t(locale, 'Enregistrement échoué · preset d’origine restauré') : t(locale, 'Enregistrement non confirmé')}</h3>
       {saveResult.saved && saveResult.verified && <p>{t(locale, '« {p0} » reste enregistré et sélectionné dans le slot {p1}.', { p0: saveResult.name, p1: presetLocation(saveResult.slot) })}</p>}
       {saveResult.restored && <p>{t(locale, 'Le preset d’origine a été restauré et relu. Le nouveau rig n’est pas resté enregistré.')}</p>}
@@ -213,7 +224,7 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
         {saveResult.pendingPath && <><dt>{t(locale, 'Dossier de récupération')}</dt><dd>{saveResult.pendingPath}</dd></>}
       </dl>
     </section>}
-    {result && <section data-ble-result className={result.restored && result.ok ? 'info-panel' : 'error-panel'} role="status">
+    {result && <section data-ble-result hidden={!showTransfer && !restorationUncertain} className={result.restored && result.ok ? 'info-panel' : 'error-panel'} role="status">
       <h3>{result.restored ? t(locale, 'Restauration vérifiée') : t(locale, 'Restauration non confirmée')}</h3>
       <p>{result.verified ? t(locale, 'Le rig envoyé correspond à la relecture.') : t(locale, 'La conformité du rig envoyé n’a pas été confirmée.')}</p>
       {!result.restored && <p>{t(locale, 'Ne relancez pas l’envoi. Vérifiez le pédalier et conservez la sauvegarde ci-dessous pour restaurer le slot.')}</p>}

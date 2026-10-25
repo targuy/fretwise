@@ -104,10 +104,13 @@ export async function runValetonResourceUploadUiSmoke(window: BrowserWindow, _ou
       await ready();document.querySelector('nav button[data-view=resources]').click();await frames();
       document.querySelector('[data-action="upload-valeton-resource"]').click();await frames();
       if(!document.querySelector('nav button[data-view=devices].active'))throw new Error('Catalog entry point missing');
+      if(!document.querySelector('#valeton-resource-upload').checkVisibility())throw new Error('Catalog entry did not open GP-150 content');
       button('pick').click();await busy();await ready();await frames();
       const select=document.querySelector('[data-ble-resource-slot]');if(!select.disabled||select.value!=='')throw new Error('Offline destination available or preselected');
+      document.querySelector('[data-device-section=connection]').click();await frames();
       document.querySelector('[data-ble-action=scan]').click();await busy();await ready();
       document.querySelector('[data-ble-action=inventory]').click();await busy();await ready();await frames();
+      document.querySelector('[data-device-section=content]').click();await frames();
       if(select.value!==''||!button('preview').disabled)throw new Error('Destination selected implicitly');
       if(select.options.length!==21||!select.querySelector('option[value="1"]').textContent.includes('QA NAM 1'))throw new Error('NAM file slots wrong');
       button('pick').click();await busy();await ready();await frames();

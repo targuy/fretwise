@@ -17,7 +17,7 @@ const toneRig: Rig = { ...newRig(), id: 'qa-native-tone', name: 'Native Tone QA'
   blocks: [{ id: 'qa-nam', equipmentId: 'tone3000:nam', name: 'NAM QA', enabled: true, settings: { outputGain: -3 } }] };
 const bootstrap: Bootstrap = { rigs: [], resources: [], equipment: [...REFERENCE_CATALOG, ...tonePresetEquipment()], capabilities: [],
   ai: { provider: 'manual', configured: false }, headrushConnection: { host: '', allowWrite: false, revision: 0 },
-  settings: { language: 'fr', revision: 0, ownedDevices: [], ai: { provider: 'manual', openaiModel: 'test', anthropicModel: 'test', webSearch: false } },
+  settings: { language: 'fr', revision: 0, ownedDevices: ['headrush', 'valeton', 'tone3000'], ai: { provider: 'manual', openaiModel: 'test', anthropicModel: 'test', webSearch: false } },
   aiCredentials: { openai: { configured: false, source: 'none' }, anthropic: { configured: false, source: 'none' } } };
 let snapshot: ReaperSnapshot = { protocol: 1, version: 'QA simulated host', projectId: 'qa-one', name: 'PC Studio QA',
   projectPath: join(output, 'qa-one.rpp'), trackGuid: '{QA-TRACK}', dirty: false, monitoring: false, input: -1,
@@ -27,7 +27,7 @@ let snapshot: ReaperSnapshot = { protocol: 1, version: 'QA simulated host', proj
     parameters: [{ ident: 'gain', index: 0, name: index === 0 ? 'Input Gain' : 'Mix', value: 0.5, formatted: index === 0 ? '0.0 dB' : '50 %' }] })) };
 const starterEffects = structuredClone(snapshot.effects);
 const commands: string[] = [], captures: string[] = [];
-let saveCount = 0, openCount = 0, toneCreateCount = 0, failSave = false, failToneLoad = false, hostConnected = false;
+let saveCount = 0, openCount = 0, toneCreateCount = 0, toneImportCount = 0, cancelToneImport = true, failSave = false, failToneLoad = false, hostConnected = false;
 const rigs = [{ id: 'qa-one', name: 'PC Studio QA', path: snapshot.projectPath, savedAt: new Date().toISOString() },
   { id: 'qa-two', name: 'PC Clean QA', path: join(output, 'qa-two.rpp'), savedAt: new Date().toISOString() }];
 const status = (): ReaperStatus => ({ installed: true, connected: hostConnected, executable: 'SIMULATED', bridgePath: join(output, 'RigStudio.lua'), detail: '', snapshot: hostConnected ? structuredClone(snapshot) : undefined, rigs });
@@ -37,7 +37,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   await new Promise(resolveDelay => setTimeout(resolveDelay, 70));
   if (action === 'reaperLaunch') { hostConnected = true; return status(); }
   if (action === 'reaperCatalog') return [{ name: 'VST: ReaEQ (Cockos)', ident: 'qa-eq' }];
-  if (action === 'importTonePreset') { bootstrap.rigs = [toneRig]; return structuredClone(toneRig); }
+  if (action === 'importTonePreset') { toneImportCount++; if (cancelToneImport) return null; bootstrap.rigs = [toneRig]; return structuredClone(toneRig); }
   if (action === 'reaperCreateFromToneRig') {
     if (failToneLoad) throw new Error('QA_TONE_LOAD_FAILED');
     const request = (payload as { rig: Rig }).rig;
@@ -114,7 +114,36 @@ async function main() {
     const painted=()=>Promise.race([new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(resolve,200)))),new Promise(resolve=>setTimeout(resolve,350))]);
     ${body}
   })()`);
-  await evaluate(`await ready();q('nav button[data-view="reaper"]').click();await wait(()=>button('Lancer REAPER')&&!button('Lancer REAPER').disabled,'host detection');if(q('.reaper-advanced').open)throw new Error('Manual connection must start collapsed');await click('Lancer REAPER');await wait(()=>q('[data-reaper-workspace] .block-card'),'PC chain');await wait(()=>Array.from(q('[data-reaper-workspace]').querySelectorAll('img')).every(img=>img.complete&&img.naturalWidth>0),'bundled art');`);
+  await evaluate(`
+    await ready();
+    if(q('nav button[data-view="reaper"]'))throw new Error('Standalone REAPER navigation still present');
+    if(!q('nav button[data-view="devices"]')?.textContent.includes('Matériel & Logiciel'))throw new Error('Unified navigation missing');
+    q('.new-rig').click();await wait(()=>q('[data-create-rig="reaper"]'),'creation choices');
+    for(const target of ['reference','reaper','tone3000'])if(!q('[data-create-rig="'+target+'"]'))throw new Error('Missing creation target '+target);
+    const priorRigName=q('#rig-name').value;
+    q('[data-create-rig="tone3000"]').click();await pause();await ready();
+    if(q('#rig-name').value!==priorRigName)throw new Error('Cancelled TONE3000 source selection replaced current rig');
+    q('.new-rig').click();await wait(()=>q('[data-create-rig="reaper"]'),'REAPER creation choice');q('[data-create-rig="reaper"]').click();await pause();
+    q('nav button[data-view="devices"]').click();await pause();q('[data-device-connection="reaper"]').click();await pause();
+    await wait(()=>button('Lancer REAPER')&&!button('Lancer REAPER').disabled,'host detection');
+    if(q('.reaper-advanced').open)throw new Error('Manual connection must start collapsed');await click('Lancer REAPER');await ready();
+    q('nav button[data-view="rigs"]').click();await pause();q('[data-rig-workspace="reaper"]').click();
+    await wait(()=>q('[data-reaper-workspace] .block-card'),'PC chain');await wait(()=>Array.from(q('[data-reaper-workspace]').querySelectorAll('img')).every(img=>img.complete&&img.naturalWidth>0),'bundled art');
+  `);
+  assert.equal(toneImportCount, 1, 'TONE3000 creation must use the native source import workflow.');
+  cancelToneImport = false;
+  await evaluate(`
+    const form=q('.reaper-library-layout form');change(form.querySelector('input'),'Unfinished PC draft');await pause();
+    q('nav button[data-view="devices"]').click();await pause();q('[data-device-connection="reaper"]').click();await pause();
+    if(!q('.reaper-connection')?.checkVisibility())throw new Error('REAPER connection not reachable in unified page');
+    if(q('.reaper-library-layout')?.checkVisibility())throw new Error('PC editing duplicated in equipment page');
+    q('nav button[data-view="rigs"]').click();await pause();q('[data-rig-workspace="reaper"]').click();await pause();
+    if(q('.reaper-library-layout form input').value!=='Unfinished PC draft')throw new Error('REAPER draft lost across equipment navigation');
+    if(q('.reaper-connection')?.checkVisibility())throw new Error('Full connection duplicated in rigs workflow');
+  `);
+  assert.equal(saveCount, 0, 'Browsing equipment must not save or switch projects.');
+  assert.equal(openCount, 0, 'Browsing equipment must not reopen native projects.');
+  assert.deepEqual(commands, [], 'Browsing equipment must not mutate the REAPER chain.');
   const overview = await evaluate<{ width: number; height: number; chainTop: number; cardBottom: number }>(`await painted();const card=q('[data-reaper-workspace] .block-card').getBoundingClientRect();return {width:innerWidth,height:innerHeight,chainTop:card.top,cardBottom:card.bottom};`);
   assert.ok(overview.cardBottom <= overview.height, `Chain cards must be visible at 1440x900: ${JSON.stringify(overview)}`);
   await writeFile(join(output, 'overview-1440x900.png'), (await window.webContents.capturePage()).toPNG());
@@ -171,9 +200,17 @@ async function main() {
   const toneOverview = await evaluate<{ height: number; cardBottom: number }>(`window.scrollTo(0,0);await painted();return {height:innerHeight,cardBottom:q('[data-reaper-workspace] .block-card').getBoundingClientRect().bottom};`);
   assert.ok(toneOverview.cardBottom <= toneOverview.height, `Chain stays visible with a TONE3000 source library: ${JSON.stringify(toneOverview)}`);
   await writeFile(join(output, 'tone-handoff.png'), (await window.webContents.capturePage()).toPNG());
-  await evaluate(`q('nav button[data-view="devices"]').click();await pause();await click('Ouvrir le studio PC');await wait(()=>q('nav button[data-view="reaper"]').classList.contains('active'),'PC entry from devices');`);
+  await evaluate(`q('nav button[data-view="devices"]').click();await pause();q('[data-device-connection="reaper"]').click();await pause();await click('Mes rigs',q('[data-reaper-workspace]'));await wait(()=>q('nav button[data-view="rigs"]').classList.contains('active')&&q('[data-reaper-workspace]').checkVisibility(),'PC entry from equipment');`);
+  await evaluate(`q('nav button[data-view="devices"]').click();await pause();q('[data-device-panel="headrush"]').click();await pause();window.scrollTo(0,0);q('.hardware-overview').scrollIntoView({block:'start'});await painted();if(q('.hardware-overview').querySelectorAll('[data-hardware-card]').length!==4)throw new Error('Four destination panels missing');`);
+  await writeFile(join(output, 'hardware-1440x900.png'), (await window.webContents.capturePage()).toPNG());
+  window.setSize(600, 900);
+  const narrow = await evaluate<{ width: number; scrollWidth: number }>(`await painted();return {width:innerWidth,scrollWidth:document.documentElement.scrollWidth};`);
+  assert.ok(narrow.scrollWidth <= narrow.width, `Unified page must not overflow horizontally: ${JSON.stringify(narrow)}`);
+  await writeFile(join(output, 'hardware-600x900.png'), (await window.webContents.capturePage()).toPNG());
   const report = { ok: true, mode: 'simulated IPC; real renderer and preload', realReaperStarted: false, hardwareUsed: false,
-    screenshot: join(output, 'workspace.png'), overview, toneOverview, commands, saveCount, openCount, toneCreateCount, captures, consoleErrors };
+    screenshot: join(output, 'workspace.png'), overview, toneOverview, commands, saveCount, openCount, toneCreateCount, captures, consoleErrors,
+    unifiedNavigation: true, creationChoices: ['reference', 'reaper', 'tone3000'], navigationPreservesDraft: true,
+    cancelledToneImportPreservesRig: true, toneImportCount, hardwarePanels: 4, narrow };
   assert.deepEqual(consoleErrors, []);
   await writeFile(join(output, 'reaper-ui-smoke.json'), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report)); window.destroy(); app.quit();

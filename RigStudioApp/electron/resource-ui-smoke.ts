@@ -56,8 +56,11 @@ export async function runResourceUiSmoke(window: BrowserWindow, outputDirectory:
       document.querySelector('.resource-save button').click();await wait(()=>!document.querySelector('.resource-editor'),'fiche enregistrée');await ready();
       const saved=(await bootstrap()).resources.find(value=>value.id===${resourceId});
       if(saved.role!=='amp'||!saved.bindings.find(binding=>binding.target==='valeton').confirmed)throw new Error('Rôle ou installation non persisté');
-      await navigate('Mes appareils');
+      await navigate('Matériel & Logiciel');
+      document.querySelector('[data-device-panel=valeton]').click();await frames();
+      document.querySelector('[data-device-section=content]').click();await frames();
       const card=document.querySelector('[data-device-id=valeton]');
+      const installations=card.querySelector('.device-files')?.closest('details');if(installations&&!installations.open){installations.querySelector('summary').click();await frames();}
       if(!card.querySelector('.device-files > .device-file-list')?.textContent.includes(${JSON.stringify(original.name)}))throw new Error('Installation confirmée absente de Mes appareils');
       if(!card.querySelector('.device-files details summary').textContent.includes('À vérifier'))throw new Error('Séparation à vérifier absente');
       card.querySelector('.device-files').scrollIntoView({block:'center'});await frames();

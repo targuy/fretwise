@@ -27,6 +27,7 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
   }
   await evaluate(`
     document.querySelector('.new-rig').click();await frames();
+    document.querySelector('[data-create-rig=reference]').click();await frames();
     if(document.querySelector('#rig-name').value!==${JSON.stringify(translate('de','Nouveau rig'))})throw new Error('New action title not localized');
     change(document.querySelector('#rig-name'),'Nouveau rig');await frames();
     document.querySelector('.topbar .language-trigger').click();await frames();document.querySelector('.topbar [data-language=en]').click();
@@ -64,7 +65,8 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     document.querySelector('[data-action=save-settings]').click();
     await wait(async()=>{const data=await bootstrap();return data.settings.ai.provider==='manual'&&data.settings.ai.openaiModel==='qa-unsaved-model'&&data.settings.ownedDevices.length===0;},'settings saved');
     await wait(()=>!document.querySelector('.settings-controls').disabled,'settings form available');
-    await nav('devices');if(document.querySelectorAll('.device-grid .device-card').length)throw new Error('Unowned device still listed');
+    await nav('devices');if(document.querySelectorAll('[data-hardware-card]:not([data-hardware-card="reaper"])').length)throw new Error('Unowned device still listed');
+    if(!document.querySelector('[data-hardware-card="reaper"]'))throw new Error('PC workspace unavailable without owned hardware');
     await nav('settings');
   `);
   evidence.allViewsHaveLanguageMenu=true;evidence.unsavedDraftPreserved=true;evidence.settingsSaved=true;evidence.ownedDevicesApplied=true;evidence.credentialsNeverDisplayed=true;

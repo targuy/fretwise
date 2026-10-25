@@ -1,5 +1,13 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-25: merge Mes appareils and PC · REAPER into Matériel & Logiciel,
+using four compact destination panels and the existing charcoal/olive/gold UI.
+Preserve installed 0.4.27 behavior, including TONE3000-to-REAPER creation. Mes rigs
+owns conception, editing, adaptation, project creation and saving; the destination
+workspace owns connections, inventories, resources and transfers. Keep one mounted
+REAPER workspace and GP-150 controller across navigation. New rig offers generic,
+REAPER and TONE3000 source-preset workflows. See docs/HARDWARE_SOFTWARE_WORKSPACE.md.
+
 User request 2026-10-25: prevent malformed NAM/IR resource identities after the
 Interstate Love Song provider response transposed 83db/83bd in an installed
 JCM800 ID. Use request-local short aliases, constrained resource choices and

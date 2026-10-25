@@ -99,7 +99,7 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
     const change=(element,value)=>{if(!element)throw new Error('Missing control');Object.getOwnPropertyDescriptor(element.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype,'value').set.call(element,String(value));element.dispatchEvent(new Event(element.tagName==='SELECT'?'change':'input',{bubbles:true}));};
     const button=action=>document.querySelector('[data-ble-action="'+action+'"]');
     const busy=()=>wait(()=>document.querySelector('.app-controls')?.disabled&&document.querySelector('.operation-overlay'),'global interface lock');
-    const devices=async()=>{await ready();document.querySelector('nav button[data-view=devices]').click();await frames();};
+    const devices=async(section='transfer')=>{await ready();document.querySelector('nav button[data-view=devices]').click();await frames();document.querySelector('[data-device-panel=valeton]').click();await frames();document.querySelector('[data-device-section='+section+']').click();await frames();};
     ${body}
   })()`);
   const screenshot = async (name: string) => writeFile(join(directory, name), (await window.webContents.capturePage()).toPNG(), { flag: 'wx' });
@@ -107,9 +107,10 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
     await evaluate(`await ready();const before=await window.rigStudio.call('bootstrap');await window.rigStudio.call('saveSettings',{...before.settings,language:'fr',ownedDevices:['valeton']});`);
     await new Promise<void>(resolveLoaded => { window.webContents.once('did-finish-load', () => resolveLoaded()); window.webContents.reload(); });
     report.scanAndInventory = await evaluate(`
-      await devices();button('scan').scrollIntoView({block:'center'});button('scan').click();await busy();await ready();await frames();
+      await devices('connection');button('scan').scrollIntoView({block:'center'});button('scan').click();await busy();await ready();await frames();
       const select=document.querySelector('[data-ble-device]');if(select.options.length!==1||!select.textContent.includes('GP-150 BLE QA'))throw new Error('Discovery missing');
       button('inventory').click();await busy();await ready();await frames();
+      await devices('content');
       const destination=document.querySelector('[data-ble-slot]');
       if(destination.options.length!==201)throw new Error('Preset list incomplete');
       if(destination.value!==''||!button('read').disabled||!button('save').disabled||!button('test').disabled)throw new Error('Destination chosen automatically');
@@ -133,7 +134,8 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
       const rows=Array.from(document.querySelectorAll('.resource-table tbody tr'));
       if(rows.length!==50||!rows.some(row=>row.textContent.includes('QA SnapTone 50')))throw new Error('SnapTone resource filter incomplete');
       if(rows.some(row=>!row.querySelector('.resource-ai input').disabled||row.querySelector('.resource-ai input').checked))throw new Error('SnapTone offered to AI');
-      await devices();
+      await devices('content');
+      const installations=document.querySelector('[data-device-id="valeton"] .device-files')?.closest('details');if(installations&&!installations.open){installations.querySelector('summary').click();await frames();}
       if(!document.querySelector('[data-device-id="valeton"] .device-file-list').textContent.includes('QA SnapTone 50'))throw new Error('SnapTone missing from installed equipment');
       change(document.querySelector('[data-ble-slot]'),'199');await frames();
       if(!button('test').disabled||!button('save').disabled)throw new Error('Generic design allowed hardware write');
@@ -143,9 +145,11 @@ export async function runValetonBluetoothUiSmoke(window: BrowserWindow, _outputD
       const direct=document.querySelector('[data-action="send-valeton"]');
       if(!direct||!document.querySelector('[data-action="send-valeton-stage"]'))throw new Error('Rig workflow direct transfer missing');
       direct.click();await frames();
-      if(!document.querySelector('nav button[data-view=rigs].active')||document.querySelector('[data-valeton-send-workflow]').hidden||document.querySelector('#rig-name').value!==rigName)throw new Error('Direct send left rig workflow or discarded draft');
+      if(!document.querySelector('nav button[data-view=devices].active')||!document.querySelector('[data-ble-save-panel]').checkVisibility())throw new Error('Direct send did not open unified transfer');
+      document.querySelector('nav button[data-view=rigs]').click();await frames();
+      if(document.querySelector('#rig-name').value!==rigName)throw new Error('Direct send discarded draft');
       if(!document.querySelector('.rig-heading .toolbar button.primary').textContent.includes('bibliothèque'))throw new Error('Library save indistinguishable from device save');
-      await devices();if(document.querySelector('[data-ble-slot]').value!=='199')throw new Error('Inventory lost when returning from editor');
+      await devices('content');if(document.querySelector('[data-ble-slot]').value!=='199')throw new Error('Inventory lost when returning from editor');
       button('read').click();await wait(()=>document.querySelector('.modal'),'Unsaved guard');
       document.querySelector('.modal-actions .secondary').click();await frames();
       return {deviceCount:1,presets:200,namRecords:101,namsShown:20,snaptoneRecords:101,snaptonesShown:50,irs:20,irZeroPreserved:true,noInventedIrRigSlots:true,firmwareVisible:true,readSlot:199,unsavedGuard:true,inventoryPreserved:true,genericWriteDisabled:true,mandatoryExplicitSlot:true,pedalNumberAndIndex:true,directSendKeepsUnsavedRig:true,snaptoneLibraryAndInstalledList:true,snaptoneExcludedFromAI:true};

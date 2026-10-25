@@ -16,6 +16,7 @@ import { VALETON_BLUETOOTH_ROWS } from './locales/valeton-bluetooth';
 import { HEADRUSH_CATALOGUE_ROWS } from './locales/headrush-catalogue';
 import { AI_USAGE_ROWS } from './locales/ai-usage';
 import { AI_RESOURCE_ERROR_ROWS } from './locales/ai-resource-errors';
+import { HARDWARE_WORKSPACE_ROWS } from './locales/hardware-workspace';
 
 export type { Locale } from './domain';
 export const LANGUAGES: ReadonlyArray<{code:Locale; nativeName:string; label:string; flag:string}> = [
@@ -31,7 +32,7 @@ export const LOCALES = LANGUAGES.map(item=>item.code);
 export function isLocale(value:unknown):value is Locale { return LOCALES.includes(value as Locale); }
 export type TranslationParams = Record<string,string|number>;
 export const MESSAGES:Record<Locale,Record<string,string>> = Object.fromEntries(LOCALES.map((locale,index)=>[
-  locale, {...SYSTEM_MESSAGES[locale], ...ROOT_MESSAGES[locale], ...BACKEND_MESSAGES[locale], ...SETTINGS_ERROR_MESSAGES[locale], ...NATIVE_MESSAGES[locale], ...TONE_MESSAGES[locale], ...HEADRUSH_FAMILY_MESSAGES[locale], ...Object.fromEntries([...UI_ROWS,...AUDIT_ROWS,...WORKBENCH_ROWS,...EXPORT_HISTORY_ROWS,...LIBRARY_ROWS,...VALETON_BLUETOOTH_ROWS,...REAPER_ROWS,...HEADRUSH_CATALOGUE_ROWS,...AI_USAGE_ROWS,...AI_RESOURCE_ERROR_ROWS].map(row=>[row[0],row[index]]))},
+  locale, {...SYSTEM_MESSAGES[locale], ...ROOT_MESSAGES[locale], ...BACKEND_MESSAGES[locale], ...SETTINGS_ERROR_MESSAGES[locale], ...NATIVE_MESSAGES[locale], ...TONE_MESSAGES[locale], ...HEADRUSH_FAMILY_MESSAGES[locale], ...Object.fromEntries([...UI_ROWS,...AUDIT_ROWS,...WORKBENCH_ROWS,...EXPORT_HISTORY_ROWS,...LIBRARY_ROWS,...VALETON_BLUETOOTH_ROWS,...REAPER_ROWS,...HEADRUSH_CATALOGUE_ROWS,...AI_USAGE_ROWS,...AI_RESOURCE_ERROR_ROWS,...HARDWARE_WORKSPACE_ROWS].map(row=>[row[0],row[index]]))},
 ])) as Record<Locale,Record<string,string>>;
 
 function interpolate(text:string, params:TranslationParams):string {
