@@ -20,6 +20,8 @@ import { HeadRushFiles } from './HeadRushFiles';
 import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
+import { AIUsageLatest, AIUsagePanel } from './AIUsagePanel';
+import type { AIUsageAction } from './ai-usage-domain';
 import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
 import { ChainWorkspace } from './ChainWorkspace';
 import { ReaperWorkspace } from './ReaperWorkspace';
@@ -122,6 +124,9 @@ function Modal({ title, children, onClose, wide = false }: { title: string; chil
 
 export default function App() {
   const [data, setData] = useState<Bootstrap | null>(null);
+  const [aiUsage, setAIUsage] = useState<AIUsageAction[]>([]);
+  const [aiUsageError, setAIUsageError] = useState('');
+  const [usageRefreshing, setUsageRefreshing] = useState(false);
   const [preferredLocale, setPreferredLocale] = useState<Locale | null>(null);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const firstBootstrap = useRef(true);
@@ -240,7 +245,7 @@ export default function App() {
   }
   async function load() {
     setBusy('Ouverture de la bibliothèque'); setError('');
-    try { const value = await client.bootstrap(); setData(value); if (firstBootstrap.current) { const draft = localizedNewRig(value.settings.language); automaticTitleRigId.current = draft.id; setRig(draft); firstBootstrap.current = false; } }
+    try { const value = await client.bootstrap(); setData(value); setAIUsage(value.aiUsage ?? []); setAIUsageError(value.aiUsageError ?? ''); if (firstBootstrap.current) { const draft = localizedNewRig(value.settings.language); automaticTitleRigId.current = draft.id; setRig(draft); firstBootstrap.current = false; } }
     catch (cause) { setError(message(cause)); }
     finally { setBusy(''); }
   }
@@ -249,6 +254,16 @@ export default function App() {
     try { const result = await action(); complete?.(result); }
     catch (cause) { setError(message(cause)); }
     finally { setBusy(''); }
+  }
+  async function refreshAIUsage(): Promise<void> {
+    setUsageRefreshing(true);
+    try { setAIUsage(await client.aiUsage()); setAIUsageError(''); }
+    catch { setAIUsageError('Historique des coûts indisponible. Actualisez pour réessayer.'); }
+    finally { setUsageRefreshing(false); }
+  }
+  async function withAIUsage<T,>(action: () => Promise<T>): Promise<T> {
+    try { return await action(); }
+    finally { await refreshAIUsage(); }
   }
   function updateRig(patch: Partial<Rig>) {
     if (Object.hasOwn(patch, 'name')) automaticTitleRigId.current = null;
@@ -567,7 +582,7 @@ export default function App() {
     void run('Conception du son avec des équipements de référence', async () => {
       const isDeviceVersion = inferDesignTarget(rig) !== 'reference' || !!rig.adaptation;
       const context = isDeviceVersion ? { ...adaptationDraft(await persistCurrentRig()), adaptation: undefined } : rig;
-      return client.generate(idea, ideaKind, context, 'reference');
+      return withAIUsage(() => client.generate(idea, ideaKind, context, 'reference'));
     }, value => { loadRig(value, true); setExportOpen(false); setNotice('Conception générique prête : équipements réels, intentions et réglages. Éditez-la, puis adaptez une copie à votre appareil.'); });
   }
   function adaptForDevice(destination: Target) {
@@ -579,7 +594,7 @@ export default function App() {
       const original = saved.adaptation ? data?.rigs.find(value=>value.id===saved.adaptation!.sourceRigId) : saved;
       if(!original)throw new Error('Conception d’origine introuvable dans la bibliothèque.');
       const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${original.description || original.name}`;
-      const result=await client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination);
+      const result=await withAIUsage(() => client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination));
       // Generation can observe an inventory refresh made after the renderer was opened.
       // Resolve returned resource identities from that same persisted catalogue before rendering.
       const refreshed = await client.bootstrap();
@@ -729,6 +744,7 @@ export default function App() {
     <main className="main">
       <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), reaper: t(locale, 'PC · REAPER'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Appareils'), settings: t(locale, 'Paramètres') })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
+      {view === 'rigs' && <AIUsageLatest action={aiUsage[0]} locale={locale} error={aiUsageError} onOpen={() => setView('settings')}/>}
       {view==='rigs'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
       {!busy && (error || notice) && <div className={`notification operation-feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} aria-atomic="true"><Icon name={error ? 'close' : 'check'} size={17}/><span>{translateMessage(locale, error || notice)}</span><button className="icon-button" aria-label={t(locale, "Fermer le message")} onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></div>}
       {view === 'rigs' && <div className="editor-page">
@@ -861,7 +877,7 @@ export default function App() {
           testIssue={rigTarget !== 'valeton' ? t(locale, 'Ouvrez une adaptation GP-150 avant de tester son envoi.') : valetonIssue || activeRigIssues[0]}
           run={run} guard={guard} confirm={setConfirm} onOpen={async value => { loadRig(value, true); }}/>
       </div>}
-      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} connection={connectionPanel}/></div>
+      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} connection={connectionPanel} usage={<AIUsagePanel actions={aiUsage} locale={locale} error={aiUsageError} onRefresh={refreshAIUsage} disabled={!!busy || usageRefreshing}/>}/></div>
     </main>
     {catalogOpen && <Modal title={t(locale, catalogReplaceId?'Remplacer le bloc':'Ajouter un équipement')} wide onClose={() => {setCatalogOpen(false);setCatalogReplaceId(undefined);}}>{GearBrowser({ modal: true })}</Modal>}
     {exportOpen && <Modal title={t(locale, "3. Créer le fichier d’export")} onClose={() => { invalidateHeadRushPreview(); setExportOpen(false); }}>

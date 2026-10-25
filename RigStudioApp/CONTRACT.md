@@ -1,5 +1,15 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-25: reduce AI cost without reducing the catalogue or rig
+quality. Preserve all eligible models, parameter contracts, musical evidence,
+validation, configured model and output budget. Separate stable catalogue context
+from the changing request for supported provider caching; reuse complete recent
+research only for the same musical subject. Record local estimated USD cost per
+user action, including variants, corrections and rejected attempts. Missing usage
+or unknown pricing must remain explicitly unknown, never silently zero. Prepare
+version 0.4.25 with offline tests and verified installer provenance. See
+docs/AI_COST_OPTIMIZATION.md for implementation, accounting and proof boundaries.
+
 User request 2026-10-25: native Valeton model icons must have a transparent
 exterior instead of the navy screenshot background. Use the original matching
 Suite PNGs without repainting or changing native identity. Preserve transparent

@@ -9,7 +9,7 @@ import { hash, inside, provenancePath, verifyPayload, writeBuildProvenance } fro
 const artifacts = resolve(import.meta.dirname, '../artifacts');
 const gitSha = '1234567890123456789012345678901234567890';
 const actions = ['reaperStatus', 'reaperLaunch', 'reaperCatalog', 'reaperCreate', 'reaperCreateFromToneRig', 'reaperCommand',
-  'reaperSave', 'reaperOpen', 'reaperShowBridge', 'valeton.resource.delete.preview', 'valeton.resource.delete.apply'];
+  'reaperSave', 'reaperOpen', 'reaperShowBridge', 'valeton.resource.delete.preview', 'valeton.resource.delete.apply', 'aiUsage'];
 
 async function fixture(t, modify = () => {}) {
   await mkdir(artifacts, { recursive: true });
@@ -20,7 +20,7 @@ async function fixture(t, modify = () => {}) {
     'package.json': JSON.stringify({ version: '0.4.19' }),
     'dist-electron/main.mjs': actions.join('\n'),
     'dist-electron/preload.cjs': actions.join('\n'),
-    'dist/assets/app.js': 'PC · REAPER data-reaper-workspace data-view',
+    'dist/assets/app.js': 'PC · REAPER data-reaper-workspace data-view data-ai-usage data-ai-usage-latest',
   };
   const bridge = "if action == 'loadTonePreset' then return {} end", worker = 'fixture worker';
   const sourceFiles = { 'native/provenance.json': hash('snapshot'), 'pixi.lock': hash('lock'),
@@ -52,6 +52,7 @@ test('release payload verifies PC workspace, committed provenance and GP-150 del
   assert.equal(result.pcWorkspaceIncluded, true);
   assert.equal(result.toneRigTransferIncluded, true);
   assert.equal(result.gp150DeletionIncluded, true);
+  assert.equal(result.aiUsageIncluded, true);
   assert.equal(result.gitSha, gitSha);
 });
 
@@ -63,10 +64,25 @@ test('release payload rejects a bridge changed after application build', async t
 
 test('release payload rejects missing PC navigation even when renderer hash agrees', async t => {
   const resources = await fixture(t, state => {
-    state.appFiles['dist/assets/app.js'] = 'data-reaper-workspace data-view';
+    state.appFiles['dist/assets/app.js'] = 'data-reaper-workspace data-view data-ai-usage data-ai-usage-latest';
     state.provenance.applicationFiles['dist/assets/app.js'] = hash(state.appFiles['dist/assets/app.js']);
   });
   await assert.rejects(verifyPayload(resources), /Missing PC workspace\/navigation/);
+});
+
+test('release payload requires AI cost IPC and visible history even when hashes agree', async t => {
+  for (const name of ['dist-electron/main.mjs', 'dist-electron/preload.cjs']) {
+    const resources = await fixture(t, state => {
+      state.appFiles[name] = actions.filter(action => action !== 'aiUsage').join('\n');
+      state.provenance.applicationFiles[name] = hash(state.appFiles[name]);
+    });
+    await assert.rejects(verifyPayload(resources), /Missing AI cost history (?:handler|IPC)/);
+  }
+  const missingUi = await fixture(t, state => {
+    state.appFiles['dist/assets/app.js'] = 'PC · REAPER data-reaper-workspace data-view data-ai-usage';
+    state.provenance.applicationFiles['dist/assets/app.js'] = hash(state.appFiles['dist/assets/app.js']);
+  });
+  await assert.rejects(verifyPayload(missingUi), /Missing AI cost presentation: data-ai-usage-latest/);
 });
 
 test('release payload requires native TONE rig transfer in both main and preload', async t => {
@@ -109,8 +125,10 @@ test('release payload rejects corrupted native files', async t => {
 });
 
 test('release payload rejects private data accidentally packaged', async t => {
-  const resources = await fixture(t, state => { state.appFiles['settings.json'] = '{}'; });
-  await assert.rejects(verifyPayload(resources), /Personal data/);
+  for (const name of ['settings.json', 'ai-usage/history.json', 'ai-usage.json']) {
+    const resources = await fixture(t, state => { state.appFiles[name] = '{}'; });
+    await assert.rejects(verifyPayload(resources), /Personal data/);
+  }
 });
 
 test('rollback baseline permits legacy provenance absence without certifying PC release', async t => {
@@ -121,6 +139,7 @@ test('rollback baseline permits legacy provenance absence without certifying PC 
   const result = await verifyPayload(resources, { requirePc: false });
   assert.equal(result.pcWorkspaceIncluded, false);
   assert.equal(result.toneRigTransferIncluded, false);
+  assert.equal(result.aiUsageIncluded, false);
   assert.equal(result.gitSha, null);
   await assert.rejects(verifyPayload(resources), /Missing REAPER handler/);
 });

@@ -112,6 +112,9 @@ export interface ContextInput {
   description:string;kind:Rig['kind'];target:DesignTarget;language:Locale;rig?:unknown;previous?:Rig;
   variant?:AdaptationVariant;
   equipment:Equipment[];resources:ToneResource[];additional?:Record<string,unknown>;
+  /** Complete target catalogue shared across variants; eligibility remains in equipment. */
+  cacheEquipment?:Equipment[];
+  researchEvidence?:{researchedAt:string;responseText:string;sources:string[]};
 }
 /** Only musical reference blocks enter first-stage design, including when editing an old adaptation. */
 function referenceRigContext(value:unknown,equipment:Equipment[]):unknown {
@@ -143,11 +146,11 @@ export function requiredEquipmentChoices(equipment:Equipment[]):Record<string,{
     }]];
   }));
 }
-export function buildAIContext(input:ContextInput):{prompt:string;manifest:ContextManifest} {
+export function buildAIContext(input:ContextInput):{prompt:string;stablePrompt:string;dynamicPrompt:string;manifest:ContextManifest} {
   const reference=input.target==='reference';
   if(reference) {
     const equipment=input.equipment.filter(model=>model.targets.length===0&&!equipmentResourceKind(model));
-    input={...input,equipment,resources:[],previous:undefined,additional:undefined,
+    input={...input,equipment,cacheEquipment:equipment,resources:[],previous:undefined,additional:undefined,
       rig:referenceRigContext(input.rig,equipment)};
   }
   if(input.variant==='internal')input={...input,resources:[],previous:undefined,
@@ -167,7 +170,7 @@ export function buildAIContext(input:ContextInput):{prompt:string;manifest:Conte
       preference:reference?'Conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus.':input.variant==='internal'?'Variante modèles internes exclusivement : aucun NAM/IR ni priorité aux captures.':
         'Modèles internes et captures NAM sont deux versions de même importance ; aucune priorité automatique. Respecter la variante demandée puis laisser l’utilisateur choisir.',
       installedOnly:input.target!=='reference',fixedEmbeddedCaptures:input.target==='tone3000'},
-    catalogueSha256,resourcesSha256,...input.additional};
+    catalogueSha256,resourcesSha256,...(input.researchEvidence?{researchEvidence:input.researchEvidence}:{}),...input.additional};
   // Deduplicate descriptions/evidence/bindings without truncation when needed.
   let prompt=JSON.stringify(payload),resourceTextPacked=false;
   // A large equipment catalogue alone is not a reason to encode tiny resource
@@ -209,7 +212,15 @@ export function buildAIContext(input:ContextInput):{prompt:string;manifest:Conte
   }
   const promptBytes=Buffer.byteLength(prompt);
   if(promptBytes>MAX_AI_PROMPT_BYTES)throw new Error(`Contexte IA complet trop volumineux (${promptBytes} octets, maximum ${MAX_AI_PROMPT_BYTES}). Aucun choix n’a été supprimé. Réduisez la demande ou les descriptions de la bibliothèque.`);
-  return {prompt,manifest:{version:AI_CONTEXT_VERSION,catalogueSha256,resourcesSha256,equipmentIds:input.equipment.map(item=>item.id),
+  // Only immutable catalogue data precedes the breakpoint. Request text, IDs,
+  // timestamps, inventories, variant policy and corrections follow it unchanged.
+  const cacheEquipment=input.cacheEquipment??input.equipment;
+  const stablePrompt=JSON.stringify({schemaVersion:AI_CONTEXT_VERSION,
+    ...(Buffer.byteLength(JSON.stringify(cacheEquipment))>64*1024?packEquipment(cacheEquipment):{equipment:cacheEquipment}),
+    requiredEquipmentChoices:requiredEquipmentChoices(cacheEquipment)});
+  const {equipment:_equipment,catalogueDefinitions:_definitions,requiredEquipmentChoices:_required,...dynamic}=payload;
+  const dynamicPrompt=JSON.stringify({...dynamic,allowedEquipmentIds:input.equipment.map(item=>item.id)});
+  return {prompt,stablePrompt,dynamicPrompt,manifest:{version:AI_CONTEXT_VERSION,catalogueSha256,resourcesSha256,equipmentIds:input.equipment.map(item=>item.id),
     resources:manifestResources,promptBytes,equipmentPacked:packed,resourceTextPacked,
     ...(Array.isArray(input.additional?.excludedEquipment)?{excludedEquipment:input.additional.excludedEquipment as Array<{equipmentId:string;reason:string}>}:{}),
     projection:['Every available equipment ID, qualified parameter and enum option retained. Shared data interned without clipping.',

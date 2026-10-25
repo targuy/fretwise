@@ -12,8 +12,9 @@ interface Props {
   onSave: (settings: AppSettings) => Promise<AppSettings>;
   onLanguage: (locale: Locale) => void; onCredentials: (status: AICredentialStatus) => void;
   onDirty: (dirty: boolean) => void; connection: ReactNode;
+  usage?: ReactNode;
 }
-export function SettingsPage({ locale, settings, credentials, onSave, onLanguage, onCredentials, onDirty, connection }: Props) {
+export function SettingsPage({ locale, settings, credentials, onSave, onLanguage, onCredentials, onDirty, connection, usage }: Props) {
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
   const previous = useRef(settings);
   const [keys, setKeys] = useState<Record<AIKeyProvider, string>>({ openai: '', anthropic: '' });
@@ -58,6 +59,7 @@ export function SettingsPage({ locale, settings, credentials, onSave, onLanguage
       </section>
       {(error || notice || busy) && <div className={`modal-result ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{busy ? t(locale, 'Enregistrement…') : translateMessage(locale, error || notice)}</div>}
     </fieldset>
+    {usage}
     {connection}
   </div>;
 }

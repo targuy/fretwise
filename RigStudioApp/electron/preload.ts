@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-const actions = new Set(['bootstrap','saveSettings','setLanguage','setAIKey','saveRig','deleteRig','deleteLibraryItems','importTone','saveResource','generate','generateVariants','setPreferredRig','exportHistory','resolveValetonSettings',
+const actions = new Set(['bootstrap','aiUsage','saveSettings','setLanguage','setAIKey','saveRig','deleteRig','deleteLibraryItems','importTone','saveResource','generate','generateVariants','setPreferredRig','exportHistory','resolveValetonSettings',
   'reaperStatus','reaperLaunch','reaperCatalog','reaperCreate','reaperCreateFromToneRig','reaperCommand','reaperSave','reaperOpen','reaperShowBridge',
   'exportPdf','exportJson','importRig','exportDevice','probeDevices','openExternal',
   'previewHeadrush','applyHeadrush','importValetonDonors','attachValetonSource','importTonePreset','attachToneSource','importLegacyResources','importLocalResources','exportResourceFile',

@@ -8,6 +8,7 @@ import { Store, validateRig, validateResource, object } from './store.js';
 import { generateRig, generateRigVariants, aiStatus, configureAISettings, type GenerationInput } from './ai.js';
 import { configureGenerationTracing } from './ai.js';
 import { GenerationTraceVault } from './generation-trace.js';
+import { AIUsageLedger } from './ai-usage.js';
 import { ExportHistoryVault, exportRecord } from './export-history.js';
 import type { RigExportRecord } from '../src/export-history.js';
 import { reviewGeneration } from './generation-review.js';
@@ -46,7 +47,7 @@ import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { browseHeadRushFilesFlat } from './headrush-file-browser.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
 import { translate, translateMessage } from '../src/i18n.js';
-import type { Rig, Equipment, Target } from '../src/domain.js';
+import type { Rig, Equipment, Target, DesignTarget } from '../src/domain.js';
 
 const base = dirname(fileURLToPath(import.meta.url));
 // Stable across packaged/development names, with an isolated location for verification.
@@ -82,6 +83,7 @@ let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
 let credentials: CredentialStore;
 let generationTraces: GenerationTraceVault;
+let aiUsage: AIUsageLedger;
 let exportHistory: ExportHistoryVault;
 const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
   coverage:valetonReferences.coverage,referenceCount:valetonReferences.donors.length,
@@ -209,7 +211,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     })),resources:store.listResources(),equipment,
       capabilities:await probeDevices(appSettings.get().language),ai:aiStatus(),valetonDonors:donorInfo(),
       settings:appSettings.get(),aiCredentials:credentials.status(),
-      headrushConnection:headrushSettings.get(),valetonInventory:store.lastValetonInventory()};
+      headrushConnection:headrushSettings.get(),valetonInventory:store.lastValetonInventory(),
+      ...await aiUsageSnapshot()};
+    case 'aiUsage': return aiUsage.list();
     case 'saveSettings': return appSettings.save(payload);
     case 'setLanguage': return appSettings.setLanguage(input.language,input.revision);
     case 'setAIKey': return credentials.configure(payload);
@@ -309,9 +313,13 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       };
       if(action==='generateVariants') {
         if(!candidate||!['headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Choisissez une conception et un appareil pour créer ses adaptations.');
-        return generateRigVariants({...input,rig:candidate,target:destination} as GenerationInput & {rig:Rig;target:Target},store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate,generated=>store.saveRig(generated));
+        return aiUsage.runAction({kind:'adaptation',target:destination as Target},()=>
+          generateRigVariants({...input,rig:candidate,target:destination} as GenerationInput & {rig:Rig;target:Target},store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate,generated=>store.saveRig(generated)),
+          result=>!result.rigs.length?'failed':result.unavailable.length?'partial':'completed');
       }
-      return generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate);
+      if(!['reference','headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Cible de génération inconnue.');
+      return aiUsage.runAction({kind:destination==='reference'?'generation':'adaptation',target:destination as DesignTarget},()=>
+        generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate));
     }
     case 'probeDevices': return probeDevices(appSettings.get().language);
     case 'valetonBleScan': return valetonBluetooth.scan();
@@ -521,6 +529,12 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   }
 }
 
+/** Accounting failures remain visible without hiding the user's local library. */
+async function aiUsageSnapshot() {
+  try { return {aiUsage:await aiUsage.list(),aiUsageError:''}; }
+  catch { return {aiUsage:[],aiUsageError:'Historique des coûts indisponible. Actualisez pour réessayer.'}; }
+}
+
 async function start(): Promise<void> {
   equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment(),...tonePresetEquipment()];
   const directory=app.getPath('userData');
@@ -535,8 +549,16 @@ async function start(): Promise<void> {
   configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider)});
   if(adaptationActionsSmoke)configureAdaptationActionsProvider(()=>appSettings.get());
   generationTraces=new GenerationTraceVault(join(directory,'generation-traces'));
+  aiUsage=new AIUsageLedger(join(directory,'ai-usage'));
   exportHistory=new ExportHistoryVault(join(directory,'export-history'));
-  configureGenerationTracing(trace=>generationTraces.save(trace),{required:true});
+  configureGenerationTracing(async trace=>{
+    // Account for a paid attempt even when its larger evidence archive cannot be written.
+    let archiveError:unknown;
+    try { await generationTraces.save(trace); } catch(error) { archiveError=error; }
+    try { await aiUsage.recordTrace(trace); }
+    catch(error) { aiUsage.markIncomplete(); throw error; }
+    if(archiveError)throw archiveError;
+  },{required:true});
   if(isolatedSmoke) {
     const inside=relative(resolve(base,'../artifacts'),resolve(directory));
     if(!process.env.RIGSTUDIO_DATA_DIR||!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw new Error('Le smoke NAM/IR exige une bibliothèque isolée dans artifacts.');

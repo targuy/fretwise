@@ -1,3 +1,4 @@
+import type { AIUsageAction } from './ai-usage-domain';
 export type Target = 'headrush' | 'valeton' | 'tone3000';
 export type Locale = 'fr' | 'en' | 'zh' | 'ja' | 'es' | 'pt' | 'de';
 export type AIKeyProvider = 'openai' | 'anthropic';
@@ -86,6 +87,8 @@ export interface Capability {
   recoveryRequired?: boolean;
 }
 export interface Bootstrap {
+  aiUsage?: AIUsageAction[];
+  aiUsageError?: string;
   rigs: Rig[]; resources: ToneResource[]; equipment: Equipment[];
   capabilities: Capability[]; ai: { provider: string; configured: boolean };
   valetonDonors?: ValetonDonors;

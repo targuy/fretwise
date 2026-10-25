@@ -1,5 +1,6 @@
 import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
+import type { AIUsageAction } from './ai-usage-domain';
 import { applicationErrorMessage } from './rig-workflow';
 import type { RigExportRecord } from './export-history';
 import type { HeadRushFileListing } from './domain';
@@ -26,6 +27,7 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
     const data = demoData();
     let result: unknown;
     if (action === 'bootstrap') result = { ...data, settings:data.settings??demoSettings(),aiCredentials:{openai:{configured:false,source:'none'},anthropic:{configured:false,source:'none'}}, equipment: REFERENCE_CATALOG, capabilities: [], ai: { provider: 'Démonstration locale', configured: false }, headrushConnection: { host: '', allowWrite: false, revision: 0 } } satisfies Bootstrap;
+    else if(action==='aiUsage') result=[];
     else if(action==='saveSettings'||action==='setLanguage') {
       const current=data.settings??demoSettings(),input=payload as AppSettings;
       if(input.revision!==current.revision)throw new Error('Paramètres modifiés ailleurs. Rechargez avant d’enregistrer.');
@@ -86,6 +88,7 @@ export const client = {
   enableDemo(): void { demo = true; },
   isDemo(): boolean { return demo; },
   bootstrap: () => call<Bootstrap>('bootstrap'),
+  aiUsage: () => call<AIUsageAction[]>('aiUsage'),
   saveSettings: (settings:AppSettings) => call<AppSettings>('saveSettings',settings),
   setLanguage: (language:Locale,revision:number) => call<AppSettings>('setLanguage',{language,revision}),
   setAIKey: (action:AIKeyAction) => call<AICredentialStatus>('setAIKey',action),

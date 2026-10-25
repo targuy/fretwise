@@ -10,6 +10,7 @@ import { headrushEquipment } from './headrush.js';
 import { loadValetonReferences } from './valeton-reference.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { makeBlock, newRig, type AppSettings, type Rig, type ToneResource } from '../src/domain.js';
+import type { AIUsageAction } from '../src/ai-usage-domain.js';
 
 const SYNTHETIC_KEY = 'synthetic-adaptation-actions-only';
 const resourceIdentity = 'isolated-satisfaction-amp-cab';
@@ -23,15 +24,25 @@ export function configureAdaptationActionsProvider(settings: () => AppSettings):
   assert.ok(process.env.RIGSTUDIO_DATA_DIR);
   providerState.installed = true;
   configureAISettings({ settings: () => ({ ...settings(), ai: { ...settings().ai, provider: 'openai',
-    openaiModel: 'qa-adaptation-actions', webSearch: false } }), key: () => SYNTHETIC_KEY });
+    openaiModel: 'gpt-6-luna', webSearch: false } }), key: () => SYNTHETIC_KEY });
   globalThis.fetch = (async (input, options) => {
     if (String(input) !== 'https://api.openai.com/v1/responses' || options?.method !== 'POST' ||
         new Headers(options.headers).get('Authorization') !== `Bearer ${SYNTHETIC_KEY}`) {
       providerState.unexpectedRequests++;
       throw new Error('Unexpected transport: adaptation-actions smoke never sends network requests.');
     }
-    const body = JSON.parse(String(options.body)) as { input: { content: string }[] };
-    const prompt = JSON.parse(body.input[0].content) as { target: string; variant: string; resources: { id: string }[] };
+    const body = JSON.parse(String(options.body)) as {
+      input: { content: string | { type: string; text?: string }[] }[];
+    };
+    // The provider sees stable catalogue and dynamic request as separate messages.
+    // Decode both independently; non-JSON developer instructions remain instructions.
+    const parts = body.input.flatMap(message => typeof message.content === 'string'
+      ? [message.content] : message.content.filter(block => block.type === 'input_text').map(block => block.text ?? ''));
+    const context = Object.assign({}, ...parts.flatMap(text => {
+      try { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? [value] : []; }
+      catch { return []; }
+    }));
+    const prompt = context as { target: string; variant: string; resources: { id: string }[] };
     assert.ok(['headrush', 'valeton'].includes(prompt.target));
     assert.ok(['internal', 'nam'].includes(prompt.variant));
     const rejected = providerState.rejectRemaining > 0;
@@ -68,7 +79,12 @@ export function configureAdaptationActionsProvider(settings: () => AppSettings):
       blockDecisions: blocks.map((_block, blockIndex) => ({ blockIndex,
         reason: 'Ce bloc natif vérifie le parcours de création et la conservation de la chaîne fuzz / amplification.',
         alternatives: [], noAlternativeReason: 'Fixture de non-régression déterministe ; aucune comparaison sonore réalisée.' })) };
-    return new Response(JSON.stringify({ status: 'completed', output: [{ type: 'message',
+    return new Response(JSON.stringify({ id: `resp_smoke_${providerState.requests.length}`, model: 'gpt-6-luna',
+      service_tier: 'default', status: 'completed',
+      usage: { input_tokens: 12000, input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 8000,
+        cache_write_tokens_details: { ttl_30m_tokens: 8000, ttl_12h_tokens: 0 } },
+        output_tokens: 2000, output_tokens_details: { reasoning_tokens: 1500 }, total_tokens: 14000 },
+      tool_usage: { web_search: { num_requests: 0 } }, output: [{ type: 'message',
       content: [{ type: 'output_text', text: JSON.stringify(candidate) }] }] }));
   }) as typeof fetch;
 }
@@ -111,7 +127,7 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
   try {
     const savedSource = await evaluate<Rig>(`
       await ready();const before=await snapshot();
-      await window.rigStudio.call('saveSettings',{...before.settings,language:'fr',ownedDevices:['headrush','valeton'],ai:{...before.settings.ai,provider:'openai',openaiModel:'qa-adaptation-actions',webSearch:false}});
+      await window.rigStudio.call('saveSettings',{...before.settings,language:'fr',ownedDevices:['headrush','valeton'],ai:{...before.settings.ai,provider:'openai',openaiModel:'gpt-6-luna',webSearch:false}});
       await window.rigStudio.call('saveResource',fixture.resource);
       return window.rigStudio.call('saveRig',fixture.source);
     `, { source, resource });
@@ -142,6 +158,24 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
         return family;
       `, { sourceId: savedSource.id, target, resourceId });
       assert.deepEqual(families.map(rig => rig.adaptation!.variant).sort(), ['internal', 'nam']);
+      const costs = await evaluate<AIUsageAction[]>("return window.rigStudio.call('aiUsage');");
+      const action = costs.find(entry => entry.kind === 'adaptation' && entry.target === target);
+      assert.ok(action, 'Both variants must belong to one persisted user action.');
+      assert.equal(costs.filter(entry => entry.kind === 'adaptation' && entry.target === target).length, 1);
+      assert.equal(action.status, 'completed');
+      assert.equal(action.totals.attempts, 2);
+      assert.equal(action.totals.inputTokens, 24000);
+      assert.equal(action.totals.outputTokens, 4000);
+      assert.equal(action.totals.reasoningTokens, 3000, 'Reasoning is already part of output.');
+      assert.equal(action.totals.cacheWrite30mTokens, 16000);
+      assert.equal(action.totals.costStatus, 'estimated');
+      assert.ok(Math.abs(action.totals.knownEstimatedUsd - 0.00462) < 1e-10);
+      assert.deepEqual(action.attempts.map(attempt => attempt.variant).sort(), ['internal', 'nam']);
+      await evaluate(`
+        await wait(()=>document.querySelector('[data-ai-usage-latest]'),'latest action cost visible');
+        const summary=document.querySelector('[data-ai-usage-latest]');
+        if(!summary.textContent.includes('USD')&&!summary.textContent.includes('$'))throw new Error('Latest cost has no currency');
+      `);
       for (const rig of families) {
         assert.notEqual(rig.id, savedSource.id);
         const trace = JSON.parse(await readFile(join(directory, 'generation-traces', `${rig.generationTrace!.id}.json`), 'utf8')) as {
@@ -176,7 +210,8 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
       const current = await evaluate<{ rigs: Rig[] }>('return snapshot();');
       assert.deepEqual(current.rigs.find(rig => rig.id === savedSource.id), savedSource, 'Generic source changed.');
       (report.targets as unknown[]).push({ target, buttonClickCreated: families.map(rig => ({ id: rig.id, variant: rig.adaptation!.variant,
-        traceId: rig.generationTrace!.id, revision: rig.revision })), favorites, nativeValidation: true, busyVisibleAndControlsLocked: true });
+        traceId: rig.generationTrace!.id, revision: rig.revision })), favorites, nativeValidation: true, busyVisibleAndControlsLocked: true,
+        costActionId: action.id, knownEstimatedUsd: action.totals.knownEstimatedUsd, attempts: action.totals.attempts });
       await screenshot(`${target}-generated-and-preferred.png`);
     }
     report.inheritedSettings = await evaluate(`
@@ -206,10 +241,32 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
     `, { sourceId: savedSource.id });
     const afterFailure = await evaluate<{ rigs: Rig[] }>('return snapshot();');
     assert.deepEqual(afterFailure.rigs, beforeFailure.rigs, 'Deliberate provider failure changed saved library.');
+    const costsBeforeReload = await evaluate<AIUsageAction[]>("return window.rigStudio.call('aiUsage');");
+    assert.equal(costsBeforeReload.length, 3, 'A user action includes every variant, not one row per variant.');
+    const failedAction = costsBeforeReload.find(action => action.status === 'failed');
+    assert.ok(failedAction, 'Failed paid/unknown attempts remain visible.');
+    assert.equal(failedAction.totals.attempts, 2);
+    assert.equal(failedAction.totals.costStatus, 'unknown');
+    assert.equal(failedAction.totals.unknownCostAttempts, 2);
+    assert.ok(failedAction.attempts.every(attempt => attempt.estimatedUsd === null));
+    assert.ok(!JSON.stringify(costsBeforeReload).includes(SYNTHETIC_KEY), 'Usage IPC must not expose credentials.');
     await screenshot('provider-failure-visible.png');
     await reload();
     const final = await evaluate<{ rigs: Rig[] }>('return snapshot();');
     assert.deepEqual(final.rigs, afterFailure.rigs, 'Reload lost persistent results.');
+    const costsAfterReload = await evaluate<AIUsageAction[]>("return window.rigStudio.call('aiUsage');");
+    assert.deepEqual(costsAfterReload, costsBeforeReload, 'Reload lost action costs or changed unknown usage.');
+    report.aiUsage = { actions: costsAfterReload.length, knownSuccessfulActions: 2,
+      variantsPerAction: 2, estimatedUsdPerSuccessfulAction: 0.00462, failedCostsRemainUnknown: true,
+      reloadPreserved: true, credentialsExposed: false };
+    await evaluate(`
+      document.querySelector('nav button[data-view=settings]').click();await frames();
+      await wait(()=>document.querySelector('[data-ai-usage]'),'AI cost history mounted');
+      document.querySelector('[data-ai-usage]').scrollIntoView({block:'start'});await frames();
+      const history=document.querySelector('[data-ai-usage]');
+      if(!/inconnu|incompl|indisponible/i.test(history.textContent))throw new Error('Unknown cost not explained in visible history');
+    `);
+    await screenshot('ai-cost-history.png');
     assert.equal(providerState.requests.length, 6); assert.equal(providerState.requests.filter(request => request.rejected).length, 2);
     assert.equal(providerState.unexpectedRequests, 0);
     report.reloadPreserved = true; report.success = true;

@@ -1,5 +1,12 @@
 # RigStudio
 
+Version 0.4.25 : catalogue complet placé dans un préfixe stable pour le cache IA,
+recherches identiques réutilisées pendant 30 minutes et coût estimé par action
+visible après génération et dans **Paramètres → Consommation IA**. Variantes,
+corrections et tentatives rejetées sont comptées ; coût inconnu signalé explicitement.
+Modèle configuré, paramètres et validations des rigs conservés.
+Voir [fonctionnement, tarifs et limites](docs/AI_COST_OPTIMIZATION.md).
+
 Application de conception et d'édition de rigs guitare. Spécification : demande utilisateur
 du 23 octobre 2026, dans la continuité des domaines `gears`/`devices` de FretWise et de
 [`docs/valeton_studio.md`](../docs/valeton_studio.md). M5/Viterbi reste hors périmètre.

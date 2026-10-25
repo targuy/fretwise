@@ -64,13 +64,13 @@ export async function compareDirectories(expected, actual) {
   return names.length;
 }
 
-export async function verifyPayload(resources, { expectedVersion, expectedGitSha, requirePc = true } = {}) {
+export async function verifyPayload(resources, { expectedVersion, expectedGitSha, requirePc = true, requireAiUsage = requirePc } = {}) {
   const archive = join(resources, 'app.asar');
   const names = listPackage(archive).map(name => name.replaceAll('\\', '/').replace(/^\//, ''));
   const readArchive = name => extractFile(archive, join(...name.split('/')));
   const packaged = JSON.parse(readArchive('package.json').toString('utf8'));
   if (expectedVersion) assert.equal(packaged.version, expectedVersion, 'Packaged version mismatch');
-  assert.ok(!names.some(name => /(?:^|\/)(?:library\.sqlite(?:-wal|-shm)?|settings\.json|ai-credentials\.json|artifacts)(?:\/|$)/.test(name)), 'Personal data must not be packaged');
+  assert.ok(!names.some(name => /(?:^|\/)(?:library\.sqlite(?:-wal|-shm)?|settings\.json|ai-credentials\.json|ai-usage(?:\.json)?|artifacts)(?:\/|$)/.test(name)), 'Personal data must not be packaged');
   const main = readArchive('dist-electron/main.mjs').toString('utf8');
   const preload = readArchive('dist-electron/preload.cjs').toString('utf8');
   const renderer = names.filter(name => name.startsWith('dist/') && name.endsWith('.js'))
@@ -78,6 +78,13 @@ export async function verifyPayload(resources, { expectedVersion, expectedGitSha
   for (const action of deleteActions) {
     assert.ok(main.includes(action), `Missing GP-150 deletion handler: ${action}`);
     assert.ok(preload.includes(action), `Missing GP-150 deletion IPC: ${action}`);
+  }
+  if (requireAiUsage) {
+    assert.ok(main.includes('aiUsage'), 'Missing AI cost history handler: aiUsage');
+    assert.ok(preload.includes('aiUsage'), 'Missing AI cost history IPC: aiUsage');
+    for (const marker of ['data-ai-usage', 'data-ai-usage-latest']) {
+      assert.ok(renderer.includes(marker), `Missing AI cost presentation: ${marker}`);
+    }
   }
   const nativeManifestBytes = await readFile(join(resources, 'native/build-manifest.json'));
   const nativeManifest = JSON.parse(nativeManifestBytes.toString('utf8'));
@@ -124,6 +131,6 @@ export async function verifyPayload(resources, { expectedVersion, expectedGitSha
   return { version: packaged.version, gitSha: provenance?.gitSha ?? null,
     sourceDirty: provenance?.sourceDirty ?? null, archiveSha256: hash(await readFile(archive)),
     reaperBridgeSha256, pcWorkspaceIncluded: requirePc, toneRigTransferIncluded: requirePc,
-    gp150DeletionIncluded: true, nativeFiles: nativeNames.size,
+    gp150DeletionIncluded: true, aiUsageIncluded: requireAiUsage, nativeFiles: nativeNames.size,
     nativeManifestSha256: hash(nativeManifestBytes), personalDataIncluded: false, provenance };
 }

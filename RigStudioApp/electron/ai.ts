@@ -7,24 +7,31 @@ import { inferDesignTarget } from '../src/rig-workflow.js';
 import { assertAdaptationVariant, equipmentResourceKind, generationResourcePolicy, validateGeneratedResourcePolicy } from '../src/resource-policy.js';
 import { legacyPreferences, legacyCredential } from './settings.js';
 import { translate } from '../src/i18n.js';
-import { buildAIContext, contentHash, generationContextSnapshots } from './ai-context.js';
+import { buildAIContext, contentHash, generationContextSnapshots, MAX_AI_PROMPT_BYTES } from './ai-context.js';
 import { assertHeadRushModelSelections, assertGeneratedHeadRushParameterKeys, HeadRushParameterKeysError, type HeadRushParameterIssue } from './headrush.js';
 import { HEADRUSH_MAX_BLOCKS, HEADRUSH_UNAVAILABLE_MODELS, HEADRUSH_PLACEMENT_POLICY, uniqueHeadRushEquipment } from '../src/headrush-models.js';
 import { assertTraceSafe, assertTraceBudget, generationTraceSummary, rigGenerationHash, validateBlockDecisions, type GenerationTrace, type GenerationTraceSink } from './generation-trace.js';
+import { ResearchCache, type ResearchSubject } from './research-cache.js';
 export { readPrivateJson } from './settings.js';
 
 interface Configuration { provider: string; model: string; key: string; webSearch: boolean; language:Locale }
-export interface GenerationInput { description: string; kind: Rig['kind']; rig?: Rig; target?: DesignTarget; variant?:AdaptationVariant }
+export interface GenerationInput { description: string; kind: Rig['kind']; rig?: Rig; target?: DesignTarget; variant?:AdaptationVariant; refreshResearch?:boolean }
 let generating = false;
 let generatingVariants = false;
 let runtime:{settings:()=>AppSettings;key:(provider:AIKeyProvider)=>string}|undefined;
 let traceSink:GenerationTraceSink|undefined;
 let traceRequired=false;
+const researchCache=new ResearchCache();
 /** Tuning utilities are not tone-shaping blocks; keep pitch effects available. */
 const isTuner = (model: Equipment): boolean => model.id === 'boss-tu3' || model.category === 'Accordeur';
 export function configureGenerationTracing(sink:GenerationTraceSink|undefined,options:{required?:boolean}={}):void {traceSink=sink;traceRequired=options.required===true;}
 /** Inject main-process stores. Renderer requests can never supply credentials or provider preferences. */
-export function configureAISettings(value:typeof runtime):void {runtime=value;}
+export function configureAISettings(value:typeof runtime):void {runtime=value;researchCache.clear();}
+
+/** Explicit cache controls are supported by these documented model generations only. */
+export function supportsExplicitPromptCaching(model:string):boolean {
+  return /^gpt-(?:5\.6|6(?:\.\d+)?)(?:-|$)/.test(model);
+}
 
 function configuration(): Configuration {
   const settings=runtime?.settings()??legacyPreferences(),provider=settings.ai.provider;
@@ -81,6 +88,7 @@ Pour un rig natif, ne réintroduis pas de paramètre absent du catalogue fourni 
 Les exports natifs sont vérifiés séparément, aucune promesse d'équivalence sonore.`;
 
 const CONTEXT_INSTRUCTIONS=`
+Le catalogue peut être transmis dans un premier message JSON stable, suivi d'un contexte JSON variable. Réunis leurs champs sans ignorer aucun paramètre, choix, description ou provenance. Lorsque allowedEquipmentIds existe, seuls ces equipmentId sont éligibles pour les blocs ET alternatives ; les autres modèles du catalogue partagé ne sont pas autorisés pour cette variante.
 Les settings utilisent exclusivement les key natives du modèle choisi, jamais ses label d’affichage ni les contrôles d’un autre modèle. equipment[].parameterKeys expose directement toutes les clés autorisées lorsque le catalogue est compacté ; les plages et choix restent dans parameterSet. Cette règle couvre aussi les alternatives.
 Le contexte peut être compacté sans suppression de choix : equipment[].parameterSet indexe catalogueDefinitions.parameterSets,
 dont les nombres indexent catalogueDefinitions.parameters. Chaque paramètre est un tableau dont les colonnes sont catalogueDefinitions.parameterColumns ; null ou une colonne absente signifie champ non défini.
@@ -191,6 +199,7 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
     }else input={...input,rig:validateRig(input.rig,equipment,resources)};
   }
   const config = configuration();
+  if(input.refreshResearch!==undefined&&typeof input.refreshResearch!=='boolean')throw new Error('Préférence de recherche invalide.');
   if (config.provider === 'manual') throw new Error('Sélectionnez OpenAI ou Anthropic dans Paramètres → Configuration IA.');
   if (!config.key) throw new Error('Aucune clé disponible pour ce fournisseur. Ouvrez les paramètres IA de RigStudio.');
   if(traceRequired&&!traceSink)throw new Error('Stockage de la trace IA indisponible. Aucune génération lancée.');
@@ -214,6 +223,7 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   let catalogue = nativeTemplate ? valetonGenerationEquipment(Buffer.from(nativeTemplate.dataBase64, 'base64'), valetonDonors)
     .filter(item => equipment.some(model => model.id === item.id))
     : toneNative ? equipment.filter(item => item.id.startsWith('tone3000:') && toneTemplate!.blocks.some(block => block.equipmentId === item.id)) : headrushNative ? uniqueHeadRushEquipment(equipment).filter(item => item.id.startsWith('headrush:')&&!HEADRUSH_UNAVAILABLE_MODELS.some(excluded=>item.id===`headrush:${excluded.module}`)) : equipment.filter(item => item.targets.length === 0&&!equipmentResourceKind(item)&&!isTuner(item));
+  const cacheEquipment=catalogue;
   if(variant==='internal')catalogue=catalogue.filter(model=>!equipmentResourceKind(model));
   if(variant==='nam'&&!generationResourcePolicy(resources,catalogue,target).ampCandidates.length)
     throw new Error('Variante NAM indisponible : aucune capture ampli ou ampli + baffle installée et qualifiée pour cet appareil.');
@@ -223,14 +233,19 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   // Opaque binary template bytes are not musical context and never need to leave the PC.
   const existingRig = input.rig ? { ...input.rig, generationTrace:undefined, native: nativeTemplate ? { target: nativeTemplate.target, profile: nativeTemplate.profile, slot: nativeTemplate.slot } : undefined, toneNative: toneNative ? {profile:input.rig.toneNative!.profile} : undefined,
     ...(variant==='internal'?{blocks:input.rig.blocks.filter(block=>!block.resourceId&&!equipmentResourceKind({id:block.equipmentId}))}:{}) } : undefined;
-  const context=buildAIContext({description:input.description,kind:input.kind,target,variant,language:config.language,rig:existingRig,previous:input.rig,equipment:catalogue,resources,additional:{
+  const researchSubject:ResearchSubject={provider:config.provider,model:config.model,language:config.language,description:input.description,kind:input.kind,rig:input.rig};
+  if(input.refreshResearch&&!correction)researchCache.delete(researchSubject);
+  const reusedResearch=config.webSearch&&!input.refreshResearch?researchCache.get(researchSubject):undefined;
+  let completedResearch=reusedResearch;
+  const context=buildAIContext({description:input.description,kind:input.kind,target,variant,language:config.language,rig:existingRig,previous:input.rig,equipment:catalogue,cacheEquipment,resources,
+    ...(!correction&&reusedResearch?{researchEvidence:reusedResearch}:{}),additional:{
     ...(correction?{parameterCorrection:correction}:{}),
     ...(nativeTemplate?{modulePolicy:{maximumBlocks:12,uniqueModule:true,moduleId:'Second segment of valeton:<module>:<model>',conflictResolution:'Select one model per module. Explain combined or omitted musical roles in notes; never duplicate a module, even bypassed.'}}:{}),
     ...(headrushNative?{excludedEquipment:HEADRUSH_UNAVAILABLE_MODELS.map(item=>({equipmentId:`headrush:${item.module}`,reason:item.reason})),placementPolicy:HEADRUSH_PLACEMENT_POLICY}:{}),
     ...(nativeTemplate ? {sourcePreset:{name:sourceRig!.name,blocks:sourceRig!.blocks.filter(block=>isValetonPlayableEquipment(block.equipmentId)&&(variant!=='internal'||!equipmentResourceKind({id:block.equipmentId})))}} : {}),
     ...(toneNative ? {fixedSourceChain:toneTemplate!.blocks,sourcePresetName:toneTemplate!.name,retainedResources:[]} : {}) }});
   const prompt=context.prompt;
-  const search = config.webSearch && !correction;
+  const search = config.webSearch && !correction && !reusedResearch;
   const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum ' + HEADRUSH_MAX_BLOCKS + ' blocs. Respecte placementPolicy : l’ordre de blocks est exactement l’ordre du signal en série, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Chaque module exige une identité native distincte proposée dans le catalogue ; ne crée pas de doublon de module. La position du fuzz et de l’égaliseur avant ou après ampli doit suivre l’intention sonore. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Un compresseur COMP/COMP4 et un overdrive doivent coexister quand demandés : choisis le compresseur dans PRE (module 0) et le drive dans DST (module 2), notamment Blues OD existe dans les deux modules. Ne supprime pas le compresseur pour résoudre une collision avec un drive PRE. Identifiants et disponibilité du catalogue restent la référence. Le catalogue equipment est vérifié dans les vrais PRST source et donneurs : choisis les modèles sonores disponibles adaptés au son demandé, avec au moins un bloc sonore enabled:true. Aucun modèle None, emplacement vide ou chaîne entièrement désactivée. Les blocs absents sont bypassés automatiquement : ne représente pas les emplacements vides dans blocks. Les anciens blocs et notes de rig sont un contexte musical, pas la liste des modèles disponibles ; leurs affirmations de catalogue vide ou limité ne remplacent jamais equipment. Les défauts des paramètres viennent du PRST qui sera effectivement utilisé : pars de ces valeurs puis ajuste. Ne réintroduis jamais de réglage absent des paramètres autorisés. Pour remplacer une sélection NAM/IR, associe un resourceId compatible avec slot Valeton confirmé. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.' : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
   const toneInstructions = toneNative ? '\nLa cible est un preset TONE3000 issu de fixedSourceChain. Garde exactement tous ses blocs, leurs id, equipmentId et resourceId. Les captures NAM/IR et le routage sont fixes. Ne modifie que enabled et les clés settings présentes dans chaque bloc source, selon les limites du catalogue. Ne crée, supprime ni remplace aucun bloc/capture. Tu peux réordonner les blocs partageant le même toneOrderGroup, sans changer de chaîne ni franchir les inserts. Le contrôle master reste premier. Retourne les id de fixedSourceChain dans chaque bloc. Propose un nouveau nom distinct de sourcePresetName. Si la demande musicale nécessite des effets ou captures absents, indique cette limite dans notes au lieu de prétendre les créer. Les autres appareils dans rig sont un contexte musical, pas une chaîne à copier.' : '';
   const outputLanguages:Record<Locale,string>={fr:'French',en:'English',zh:'Simplified Chinese',ja:'Japanese',es:'Spanish',pt:'Portuguese',de:'German'};
@@ -238,17 +253,27 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   const variantInstructions=variant==='internal'?'\nVariante « Modèles internes » : utilise exclusivement ampli, cabinet et pédales internes disponibles. Aucun lecteur NAM/IR, aucun resourceId, même désactivé ou dans une alternative. Les règles de priorité aux captures et resourceDecisions ne s’appliquent pas à cette variante. Conserve la même intention musicale que la conception d’origine.':variant==='nam'?'\nVariante « Captures NAM » : au moins une capture NAM ampli ou ampli + baffle installée, qualifiée et active est obligatoire. Choisis la capture pertinente à partir des métadonnées, sans prétendre avoir écouté le fichier. N’ajoute aucun ampli interne actif. Pour un NAM ampli + baffle, aucun cabinet/IR supplémentaire actif. Pour un NAM ampli seul, choisis le baffle/IR pertinent. Complète avec les pédales internes nécessaires. Si aucune capture ne correspond raisonnablement au son demandé, retourne JSON {unavailableReason:"explication musicale précise"} plutôt que fabriquer une équivalence.':'';
   const languageInstructions=stageInstructions+CONTEXT_INSTRUCTIONS+variantInstructions+(correction?.valetonModules?'\nCorrection GP-150 unique : parameterCorrection.previousCandidate contient la proposition rejetée. Les modules dans parameterCorrection.valetonModules sont dupliqués, matériellement impossible. Conserve les blocs hors conflit, leur ordre, activation et captures. Pour chaque module en conflit, choisis un unique modèle disponible qui préserve au mieux les rôles musicaux demandés. Cherche en priorité un effet équivalent dans un autre module libre (par exemple overdrive DST plutôt que PRE si PRE sert au compresseur), avant de sacrifier un rôle. Retourne moduleResolutions:[{module:"numéro",reason:"explication précise des rôles combinés ou sacrifiés et du compromis sonore"}] pour chaque conflit. Ne cache aucune omission. Mets aussi le compromis dans notes et actualise blockDecisions. Retourne le JSON complet sans recherche web.':correction?'\nCorrection unique : parameterCorrection contient ta proposition rejetée et les erreurs vérifiées. Reprends la même intention musicale, les blocs et leurs alternatives avec les réglages natifs exacts du catalogue. Ne supprime pas un effet pour cacher son erreur. Ne recopie pas les noms de contrôles invalides ; justifie tes choix et valeurs corrigés. Retourne le JSON complet, sans nouvelle recherche web.':'')+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
   const isOpenAI = config.provider === 'openai';
+  const explicitCache=isOpenAI&&supportsExplicitPromptCaching(config.model);
+  if(explicitCache&&Buffer.byteLength(context.stablePrompt)+Buffer.byteLength(context.dynamicPrompt)>MAX_AI_PROMPT_BYTES)
+    throw new Error('Contexte IA partagé trop volumineux. Aucun choix n’a été supprimé. Réduisez la demande ou les descriptions de la bibliothèque.');
+  const reusedResearchInstructions=reusedResearch&&!correction?'\nresearchEvidence est une recherche antérieure du même sujet, datée et accompagnée de ses sources complètes. Aucune nouvelle recherche web n’a été réalisée pour cet appel. Réutilise uniquement ses faits musicaux et incertitudes pertinents. Sa responseText contient aussi une proposition de chaîne antérieure : ses blocs, réglages, ressources, variante et préférences ne sont JAMAIS des contraintes ni une référence supérieure. Conçois indépendamment la variante actuelle à partir de la demande et du catalogue éligible. Ne transforme pas une approximation antérieure en fait documenté.':'';
+  const completeInstructions=instructions+toneInstructions+languageInstructions+reusedResearchInstructions;
   const payload: Record<string, unknown> = isOpenAI
-    ? { model: config.model, instructions: instructions + toneInstructions + languageInstructions, input: [{ role: 'user', content: prompt }], max_output_tokens: 10000, store: false }
-    : { model: config.model, system: instructions + toneInstructions + languageInstructions, messages: [{ role: 'user', content: prompt }], max_tokens: 10000 };
-  if (search) {
-    if (isOpenAI) Object.assign(payload, { tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: 'required', max_tool_calls: 3, include: ['web_search_call.action.sources'] });
+    ? { model: config.model, instructions:explicitCache?INSTRUCTIONS+CONTEXT_INSTRUCTIONS:completeInstructions,
+      input:explicitCache?[
+        {role:'developer',content:[{type:'input_text',text:context.stablePrompt,prompt_cache_breakpoint:{mode:'explicit'}}]},
+        {role:'developer',content:instructions.slice(INSTRUCTIONS.length)+toneInstructions+languageInstructions.replace(CONTEXT_INSTRUCTIONS,'')+reusedResearchInstructions},
+        {role:'user',content:context.dynamicPrompt}]:[{role:'user',content:prompt}],
+      ...(explicitCache?{prompt_cache_options:{mode:'explicit',ttl:'30m'}}:{}),max_output_tokens: 10000, store: false }
+    : { model: config.model, system: completeInstructions, messages: [{ role: 'user', content: prompt }], max_tokens: 10000 };
+  if (search||explicitCache&&config.webSearch) {
+    if (isOpenAI) Object.assign(payload, { tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: search?'required':'none', max_tool_calls: 3, include: ['web_search_call.action.sources'] });
     else payload.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }];
   }
   const traceId=randomUUID(),traceCreatedAt=new Date().toISOString(),traceRigId=input.rig?.id??randomUUID();
   let responseRaw='',responseSources:string[]=[],responseStatus:number|undefined,archiveAttempted=false;
   let parsedCandidate:Record<string,unknown>|undefined;
-  const traceRequest={instructions:instructions+toneInstructions+languageInstructions,prompt,payload};
+  const traceRequest={instructions:completeInstructions,prompt,payload};
   const traceSnapshots=generationContextSnapshots(catalogue,resources);
   if(JSON.stringify(traceRequest).includes(config.key)||JSON.stringify(traceSnapshots).includes(config.key))throw new Error('Contexte IA refusé : donnée confidentielle détectée.');
   assertTraceBudget({request:traceRequest,snapshots:traceSnapshots,manifest:context.manifest});
@@ -277,7 +302,8 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
     try { envelope = JSON.parse(raw); } catch { throw new Error('Réponse IA non JSON.'); }
     if (JSON.stringify(envelope).includes(config.key)) throw new Error('Réponse IA refusée.');
     const result = parseProviderResponse(config.provider, envelope, search);
-    result.sources=[...new Set([...(correction?.previousSources??[]),...result.sources])];
+    if(search)completedResearch=researchCache.put(researchSubject,result.text,result.sources);
+    result.sources=[...new Set([...(correction?.previousSources??[]),...(reusedResearch?.sources??[]),...result.sources])];
     responseSources=result.sources;
     let candidate: Record<string, unknown>;
     try { candidate = object(JSON.parse(result.text.trim().replace(/^```json\s*([\s\S]*?)\s*```$/, '$1'))); }
@@ -342,7 +368,8 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
     }
     const now = new Date().toISOString();
     const notes = typeof candidate.notes === 'string' ? candidate.notes : '';
-    const sourceNotes = result.sources.length ? `\n\n${translate(config.language,'Sources consultées par le fournisseur :')}\n${result.sources.join('\n')}` : '';
+    const researchReuseLabels:Record<Locale,string>={fr:'Recherche réutilisée du',en:'Research reused from',zh:'复用研究日期',ja:'再利用した調査の日時',es:'Investigación reutilizada del',pt:'Pesquisa reutilizada de',de:'Wiederverwendete Recherche vom'};
+    const sourceNotes = result.sources.length ? `\n\n${translate(config.language,'Sources consultées par le fournisseur :')}${reusedResearch?` [${researchReuseLabels[config.language]} ${reusedResearch.researchedAt}]`:''}\n${result.sources.join('\n')}` : '';
     const rig = {
       ...candidate, id: traceRigId, kind: input.kind,
       blocks: candidate.blocks.map(block => ({ ...object(block), id: toneNative ? object(block).id : randomUUID() })),
@@ -374,6 +401,7 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
       selection:{blocks:finalRig.blocks,blockDecisions,resourceDecisions:candidate.resourceDecisions??[],...(inheritedSettings?.length?{inheritedSettings}:{})}};
     assertTraceSafe(trace,[config.key]);
     if(traceSink){archiveAttempted=true;await traceSink(trace);finalRig.generationTrace=generationTraceSummary(trace);}
+    if(completedResearch)researchCache.alias({...researchSubject,rig:finalRig},completedResearch);
     return finalRig;
   } catch(error) {
     if(traceSink&&!archiveAttempted){
@@ -412,7 +440,7 @@ export async function generateRigVariants(input:GenerationInput & {rig:Rig;targe
       const draft:Rig={...structuredClone(source),id:randomUUID(),revision:0,createdAt:now,updatedAt:now,generationTrace:undefined,
         adaptation:{sourceRigId:source.id,sourceName:source.name,sourceRevision:source.revision,target:input.target,adaptedAt:now,variant,preferred:false}};
       try {
-        const generated=await generateRig({...input,rig:draft,variant},resources,equipment,allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate);
+        const generated=await generateRig({...input,rig:draft,variant,refreshResearch:input.refreshResearch&&variant===variants[0]},resources,equipment,allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate);
         result.rigs.push(saveCandidate?saveCandidate(generated):generated);
       } catch(error) {
         result.unavailable.push({variant,error:error instanceof Error?error.message:'Variante indisponible.'});
