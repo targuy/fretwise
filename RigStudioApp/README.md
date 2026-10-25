@@ -1,5 +1,10 @@
 # RigStudio
 
+Version 0.4.26 : sélection NAM/IR par alias courts et choix structurés, résolution
+locale vers les identifiants exacts. Une référence IA invalide peut recevoir une
+seule correction ciblée, sans recréer la chaîne ni relancer la recherche web.
+Aucun rapprochement approximatif de capture. Voir [identités et protections NAM/IR](docs/AI_RESOURCE_IDENTITIES.md).
+
 Version 0.4.25 : catalogue complet placé dans un préfixe stable pour le cache IA,
 recherches identiques réutilisées pendant 30 minutes et coût estimé par action
 visible après génération et dans **Paramètres → Consommation IA**. Variantes,

@@ -15,8 +15,22 @@ import type { AIUsageAction } from '../src/ai-usage-domain.js';
 const SYNTHETIC_KEY = 'synthetic-adaptation-actions-only';
 const resourceIdentity = 'isolated-satisfaction-amp-cab';
 const resourceId = `studio:headrush:${createHash('sha256').update(resourceIdentity).digest('hex').slice(0, 32)}`;
-const providerState = { installed: false, requests: [] as { target: string; variant: string; rejected: boolean }[],
-  unexpectedRequests: 0, rejectRemaining: 0 };
+type SmokeBlock = ReturnType<typeof makeBlock>;
+const providerState = { installed: false, requests: [] as { target: string; variant: string; rejected: boolean; correction: boolean }[],
+  schemas: {} as Record<string, string>,
+  unexpectedRequests: 0, rejectRemaining: 0, pendingCorrection: undefined as {
+    target: string; variant: string; alias: string; blocks: SmokeBlock[];
+  } | undefined, correctedBlocks: undefined as SmokeBlock[] | undefined };
+
+function providerEnvelope(candidate: unknown): Response {
+  return new Response(JSON.stringify({ id: `resp_smoke_${providerState.requests.length}`, model: 'gpt-6-luna',
+    service_tier: 'default', status: 'completed',
+    usage: { input_tokens: 12000, input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 8000,
+      cache_write_tokens_details: { ttl_30m_tokens: 8000, ttl_12h_tokens: 0 } },
+      output_tokens: 2000, output_tokens_details: { reasoning_tokens: 1500 }, total_tokens: 14000 },
+    tool_usage: { web_search: { num_requests: 0 } }, output: [{ type: 'message',
+      content: [{ type: 'output_text', text: JSON.stringify(candidate) }] }] }));
+}
 
 /** Main calls this only for an unpackaged, isolated adaptation-actions smoke process. */
 export function configureAdaptationActionsProvider(settings: () => AppSettings): void {
@@ -33,6 +47,8 @@ export function configureAdaptationActionsProvider(settings: () => AppSettings):
     }
     const body = JSON.parse(String(options.body)) as {
       input: { content: string | { type: string; text?: string }[] }[];
+      text?: { format?: { type?: string; name?: string; strict?: boolean; schema?: unknown } };
+      tools?: unknown[]; prompt_cache_options?: unknown;
     };
     // The provider sees stable catalogue and dynamic request as separate messages.
     // Decode both independently; non-JSON developer instructions remain instructions.
@@ -42,18 +58,51 @@ export function configureAdaptationActionsProvider(settings: () => AppSettings):
       try { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? [value] : []; }
       catch { return []; }
     }));
-    const prompt = context as { target: string; variant: string; resources: { id: string }[] };
+    if (context.resourceCorrection) {
+      const pending = providerState.pendingCorrection;
+      assert.ok(pending, 'Only the deliberately invalid NAM reference may trigger a correction.');
+      assert.equal(body.text?.format?.name, 'rigstudio_resource_fixes');
+      assert.equal(body.text?.format?.strict, true);
+      assert.equal(body.tools, undefined, 'Resource correction must not perform another web search.');
+      assert.deepEqual(body.prompt_cache_options, { mode: 'explicit' }, 'Reference-only repair disables implicit cache writes.');
+      assert.ok(!JSON.stringify(body.input).includes('prompt_cache_breakpoint'), 'A reference patch creates no cache breakpoint.');
+      assert.ok(Buffer.byteLength(JSON.stringify(body)) < 50 * 1024, 'Reference-only repair must remain a small request.');
+      const repair = context.resourceCorrection as { previousTraceId: string; previousCandidate: { blocks: SmokeBlock[] }; issues: unknown[] };
+      assert.ok(repair.previousTraceId && repair.issues.length);
+      assert.deepEqual(repair.previousCandidate.blocks.map(block => ({ equipmentId: block.equipmentId, enabled: block.enabled })),
+        pending.blocks.map(block => ({ equipmentId: block.equipmentId, enabled: block.enabled })), 'Repair retains selected topology.');
+      assert.ok(JSON.stringify(body.text?.format?.schema).includes(pending.alias), 'Correction schema must enumerate the exact allowed reference.');
+      providerState.requests.push({ target: pending.target, variant: pending.variant, rejected: false, correction: true });
+      providerState.correctedBlocks = pending.blocks;
+      providerState.pendingCorrection = undefined;
+      return providerEnvelope({ resourceFixes: [{ path: 'blocks[1].resourceId', resourceId: pending.alias }] });
+    }
+    const prompt = context as { target: string; variant: string; resources: { id: string; name: string }[] };
     assert.ok(['headrush', 'valeton'].includes(prompt.target));
     assert.ok(['internal', 'nam'].includes(prompt.variant));
     const rejected = providerState.rejectRemaining > 0;
-    providerState.requests.push({ target: prompt.target, variant: prompt.variant, rejected });
+    providerState.requests.push({ target: prompt.target, variant: prompt.variant, rejected, correction: false });
     await new Promise(resolveDelay => setTimeout(resolveDelay, 250));
     if (rejected) {
       providerState.rejectRemaining--;
       return new Response(JSON.stringify({ error: { message: 'Deliberate isolated provider failure.' } }), { status: 503 });
     }
-    if (prompt.variant === 'internal') assert.deepEqual(prompt.resources, []);
-    else assert.ok(prompt.resources.some(resource => resource.id === resourceId), 'Declared fixture capture must pass real AI eligibility.');
+    let alias: string | undefined;
+    if (prompt.variant === 'internal') {
+      assert.deepEqual(prompt.resources, []);
+      providerState.schemas[prompt.target] = JSON.stringify(body.text?.format);
+    }
+    else {
+      const resource = prompt.resources.find(item => item.name === `QA capture actualisée ${prompt.target}`);
+      assert.ok(resource, 'Declared fixture capture must pass real AI eligibility.');
+      alias = resource.id;
+      assert.match(alias, /^NAM_\d+$/, 'Provider selects an exact short alias, not a persisted opaque resource ID.');
+      assert.notEqual(alias, resourceId);
+      assert.equal(body.text?.format?.name, 'rigstudio_resource_rig');
+      assert.equal(body.text?.format?.strict, true);
+      assert.ok(JSON.stringify(body.text?.format?.schema).includes(alias), 'Structured choices retain the admitted capture.');
+      assert.equal(JSON.stringify(body.text?.format), providerState.schemas[prompt.target], 'Both variants preserve the same response schema cache prefix.');
+    }
     const pack = await loadValetonReferences(resolve('resources/valeton-gp150/v1'));
     const catalogue = prompt.target === 'valeton' ? valetonGenerationEquipment(pack.template, pack.donors) : headrushEquipment();
     const selected = (id: string) => {
@@ -79,13 +128,18 @@ export function configureAdaptationActionsProvider(settings: () => AppSettings):
       blockDecisions: blocks.map((_block, blockIndex) => ({ blockIndex,
         reason: 'Ce bloc natif vérifie le parcours de création et la conservation de la chaîne fuzz / amplification.',
         alternatives: [], noAlternativeReason: 'Fixture de non-régression déterministe ; aucune comparaison sonore réalisée.' })) };
-    return new Response(JSON.stringify({ id: `resp_smoke_${providerState.requests.length}`, model: 'gpt-6-luna',
-      service_tier: 'default', status: 'completed',
-      usage: { input_tokens: 12000, input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 8000,
-        cache_write_tokens_details: { ttl_30m_tokens: 8000, ttl_12h_tokens: 0 } },
-        output_tokens: 2000, output_tokens_details: { reasoning_tokens: 1500 }, total_tokens: 14000 },
-      tool_usage: { web_search: { num_requests: 0 } }, output: [{ type: 'message',
-      content: [{ type: 'output_text', text: JSON.stringify(candidate) }] }] }));
+    if (alias) {
+      const needsCorrection = prompt.target === 'headrush';
+      if (needsCorrection) providerState.pendingCorrection = { target: prompt.target, variant: prompt.variant,
+        alias, blocks: structuredClone(blocks) };
+      const { kind: _kind, ...wireCandidate } = candidate;
+      return providerEnvelope({ ...wireCandidate, resourceDecisions: [], moduleResolutions: [], unavailableReason: null,
+        blocks: blocks.map(({ id: _id, ...block }) => ({ ...block,
+        settings: Object.entries(block.settings).map(([key, value]) => ({ key, value })),
+        resourceId: block.resourceId ? needsCorrection ? 'NAM_999999' : alias : null,
+      })) });
+    }
+    return providerEnvelope(candidate);
   }) as typeof fetch;
 }
 
@@ -163,14 +217,25 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
       assert.ok(action, 'Both variants must belong to one persisted user action.');
       assert.equal(costs.filter(entry => entry.kind === 'adaptation' && entry.target === target).length, 1);
       assert.equal(action.status, 'completed');
-      assert.equal(action.totals.attempts, 2);
-      assert.equal(action.totals.inputTokens, 24000);
-      assert.equal(action.totals.outputTokens, 4000);
-      assert.equal(action.totals.reasoningTokens, 3000, 'Reasoning is already part of output.');
-      assert.equal(action.totals.cacheWrite30mTokens, 16000);
+      const expectedAttempts = target === 'headrush' ? 3 : 2;
+      assert.equal(action.totals.attempts, expectedAttempts);
+      assert.equal(action.totals.inputTokens, expectedAttempts * 12000);
+      assert.equal(action.totals.outputTokens, expectedAttempts * 2000);
+      assert.equal(action.totals.reasoningTokens, expectedAttempts * 1500, 'Reasoning is already part of output.');
+      assert.equal(action.totals.cacheWrite30mTokens, expectedAttempts * 8000);
       assert.equal(action.totals.costStatus, 'estimated');
-      assert.ok(Math.abs(action.totals.knownEstimatedUsd - 0.00462) < 1e-10);
-      assert.deepEqual(action.attempts.map(attempt => attempt.variant).sort(), ['internal', 'nam']);
+      assert.ok(Math.abs(action.totals.knownEstimatedUsd - expectedAttempts * 0.00231) < 1e-10);
+      assert.deepEqual(action.attempts.map(attempt => attempt.variant).sort(), target === 'headrush' ? ['internal', 'nam', 'nam'] : ['internal', 'nam']);
+      assert.equal(action.totals.rejectedAttempts, target === 'headrush' ? 1 : 0, 'Rejected reference attempt is billed in its original action.');
+      const captured = families.find(rig => rig.adaptation!.variant === 'nam')!;
+      assert.equal(captured.blocks[1].resourceId, resourceId, 'Alias is resolved exactly before persistence and native compilation.');
+      if (target === 'headrush') {
+        assert.ok(providerState.correctedBlocks, 'Reference correction mock must have run.');
+        const musical = (block: SmokeBlock) => ({ equipmentId: block.equipmentId, enabled: block.enabled,
+          settings: block.settings, resourceId: block.resourceId });
+        assert.deepEqual(captured.blocks.map(musical), providerState.correctedBlocks.map(musical),
+          'Reference repair must preserve every selected model, setting, activation and capture.');
+      }
       await evaluate(`
         await wait(()=>document.querySelector('[data-ai-usage-latest]'),'latest action cost visible');
         const summary=document.querySelector('[data-ai-usage-latest]');
@@ -257,8 +322,9 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
     const costsAfterReload = await evaluate<AIUsageAction[]>("return window.rigStudio.call('aiUsage');");
     assert.deepEqual(costsAfterReload, costsBeforeReload, 'Reload lost action costs or changed unknown usage.');
     report.aiUsage = { actions: costsAfterReload.length, knownSuccessfulActions: 2,
-      variantsPerAction: 2, estimatedUsdPerSuccessfulAction: 0.00462, failedCostsRemainUnknown: true,
-      reloadPreserved: true, credentialsExposed: false };
+      variantsPerAction: 2, estimatedUsdValeton: 0.00462, estimatedUsdHeadRushWithCorrection: 0.00693,
+      referenceCorrectionIncluded: true, aliasesPersistAsCanonicalIds: true, selectedChainPreserved: true,
+      failedCostsRemainUnknown: true, reloadPreserved: true, credentialsExposed: false };
     await evaluate(`
       document.querySelector('nav button[data-view=settings]').click();await frames();
       await wait(()=>document.querySelector('[data-ai-usage]'),'AI cost history mounted');
@@ -267,7 +333,9 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
       if(!/inconnu|incompl|indisponible/i.test(history.textContent))throw new Error('Unknown cost not explained in visible history');
     `);
     await screenshot('ai-cost-history.png');
-    assert.equal(providerState.requests.length, 6); assert.equal(providerState.requests.filter(request => request.rejected).length, 2);
+    assert.equal(providerState.requests.length, 7); assert.equal(providerState.requests.filter(request => request.rejected).length, 2);
+    assert.equal(providerState.requests.filter(request => request.correction).length, 1);
+    assert.equal(providerState.pendingCorrection, undefined);
     assert.equal(providerState.unexpectedRequests, 0);
     report.reloadPreserved = true; report.success = true;
   } catch (error) {

@@ -203,9 +203,13 @@ test('native HeadRush and GP150 adaptations prioritize only confirmed locations 
       globalThis.fetch=(async(_url,options)=>{
         const request=JSON.parse(String(options?.body)),prompt=JSON.parse(request.input[0].content);
         assert.equal(prompt.target,target);assert.equal(prompt.resourcePolicy.installedOnly,true);
-        assert.deepEqual(prompt.resources.map((item:ToneResource)=>item.id),[amp.id,cab.id]);
+        assert.deepEqual(prompt.resources.map((item:ToneResource)=>({id:item.id,name:item.name})),
+          [{id:'NAM_001',name:amp.name},{id:'IR_001',name:cab.name}]);
+        assert.deepEqual(prompt.resourcePolicy.ampCandidateIds,['NAM_001']);
+        assert.deepEqual(prompt.resourcePolicy.cabCandidateIds,['IR_001']);
         assert.ok(prompt.excludedResources.some((item:{name:string;excludedReasons?:string[];exclusionRef?:number})=>item.name==='NOT INSTALLED'&&(item.excludedReasons??prompt.resourceDefinitions[item.exclusionRef!].excludedReasons).includes('installation-not-confirmed')));
-        return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(candidate))}]}]}));
+        const wire={...candidate,blocks:candidate.blocks.map((block,index)=>({...block,resourceId:index===0?'NAM_001':'IR_001'}))};
+        return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions(wire))}]}]}));
       }) as typeof fetch;
       const generated=await generateRig({description:'Adapter le son avec les captures disponibles',kind:'genre',target,rig:source},[amp,cab,absent],localDeviceEquipment(),[],undefined,target==='valeton'?pack.donors:[]);
       assert.deepEqual(generated.blocks.map(item=>item.resourceId),[amp.id,cab.id]);

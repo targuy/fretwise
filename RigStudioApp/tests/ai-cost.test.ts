@@ -11,6 +11,7 @@ import { withDecisions } from './ai-fixtures.js';
 
 interface Payload {
   model:string;instructions:string;max_output_tokens:number;tool_choice?:string;tools?:unknown[];
+  text?:{format:Record<string,unknown>};
   prompt_cache_options?:{mode:string;ttl:string};
   input:Array<{role:string;content:string|Array<{type:string;text:string;prompt_cache_breakpoint?:{mode:string}}>}>;
 }
@@ -112,6 +113,8 @@ test('two variants reuse one completed search with identical full catalogue pref
   if(providerAssertion)throw providerAssertion;
   assert.deepEqual(result.unavailable,[]);assert.equal(result.rigs.length,2);assert.equal(requests.length,2);
   assert.deepEqual(requests[0].instructions,requests[1].instructions);assert.deepEqual(requests[0].tools,requests[1].tools);
+  assert.equal(requests[0].text?.format.name,'rigstudio_resource_rig');
+  assert.deepEqual(requests[0].text,requests[1].text,'Schema and exact resource choices are part of the rendered cache prefix');
   assert.deepEqual(stable(requests[0]),stable(requests[1]));
   assert.match(result.rigs[1].notes,/Recherche réutilisée du/);
   assert.deepEqual(original.blocks,source().blocks.map((block,index)=>({...block,id:original.blocks[index].id})));

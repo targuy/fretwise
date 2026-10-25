@@ -1,5 +1,16 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-25: prevent malformed NAM/IR resource identities after the
+Interstate Love Song provider response transposed 83db/83bd in an installed
+JCM800 ID. Use request-local short aliases, constrained resource choices and
+exact local resolution for selected blocks, alternatives and resource decisions.
+Never fuzzy-match a name or identity. A single shared correction budget may fix
+only invalid resource reference fields, preserving all blocks, settings, order
+and valid captures; no new search or regeneration of successful variants.
+Revalidate installation, eligibility and bindings, count every provider attempt,
+and distinguish invalid provider references from absent files. Preserve complete
+catalogue coverage and existing canonical stored rigs. See docs/AI_RESOURCE_IDENTITIES.md.
+
 User request 2026-10-25: reduce AI cost without reducing the catalogue or rig
 quality. Preserve all eligible models, parameter contracts, musical evidence,
 validation, configured model and output budget. Separate stable catalogue context

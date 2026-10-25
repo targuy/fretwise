@@ -57,8 +57,11 @@ test('Back in Black produces editable internal and AMP+CAB NAM variants for both
           assert.deepEqual(context.resources,[]);assert.deepEqual(context.resourcePolicy.ampCandidateIds,[]);
           assert.ok(context.equipment.every((item:Equipment)=>!equipmentResourceKind(item)));
           assert.match(payload.instructions,/modèles internes|Modèles internes/);
-        }else assert.ok(context.resources.some((item:{id:string})=>item.id===capture.id));
-        return response({...source,name:variant==='internal'?'BIBINT':'BIBNAM',blocks:variant==='internal'?internal:[nam]});
+        }else {
+          assert.deepEqual(context.resources.map((item:{id:string;name:string})=>({id:item.id,name:item.name})),[{id:'NAM_001',name:capture.name}]);
+          assert.deepEqual(context.resourcePolicy.ampCandidateIds,['NAM_001']);
+        }
+        return response({...source,name:variant==='internal'?'BIBINT':'BIBNAM',blocks:variant==='internal'?internal:[{...nam,resourceId:'NAM_001'}]});
       }) as typeof fetch;
       const results=await generateRigVariants({description:source.description,kind:'song',rig:source,target},store.listResources(),catalogue,[],undefined,pack.donors,
         async rig=>{
@@ -72,6 +75,7 @@ test('Back in Black produces editable internal and AMP+CAB NAM variants for both
           }
         },rig=>store.saveRig(rig));
       assert.deepEqual(results.unavailable,[]);assert.deepEqual(results.rigs.map(rig=>rig.adaptation?.variant),['internal','nam']);
+      assert.equal(results.rigs[1].blocks[0].resourceId,capture.id,'Stored rig resolves alias back to exact capture identity');
       for(const rig of results.rigs){assert.notEqual(rig.id,source.id);assert.equal(rig.adaptation?.sourceRigId,source.id);assert.equal(rig.adaptation?.sourceRevision,source.revision);assert.equal(rig.revision,1);assert.ok(rig.generationTrace);}
       saved.push(...results.rigs);
       store.setPreferredRig(results.rigs[0].id);const family=store.setPreferredRig(results.rigs[1].id);

@@ -90,14 +90,20 @@ test('four explicit variants preserve design and compile distinct editable nativ
           assert.ok(prompt.equipment.every((model: Equipment) => !equipmentResourceKind(model)));
           assert.ok(!JSON.stringify(payload).includes(capture.id));
           assert.ok(!JSON.stringify(payload).includes('QA Marshall.nam'));
-        } else assert.ok(prompt.resources.some((item: { id: string }) => item.id === capture.id));
-        return response({ ...source, name: variant === 'nam' ? 'QANAM' : 'QAINT', blocks });
+        } else {
+          assert.deepEqual(prompt.resources.map((item: { id: string; name: string }) => ({ id: item.id, name: item.name })),
+            [{ id: 'NAM_001', name: capture.name }]);
+          assert.ok(!JSON.stringify(prompt.resources).includes(capture.id), 'Wire references use exact request aliases.');
+        }
+        return response({ ...source, name: variant === 'nam' ? 'QANAM' : 'QAINT',
+          blocks: blocks.map(block => block.resourceId ? { ...block, resourceId: 'NAM_001' } : block) });
       }) as typeof fetch;
       const result = await generateRig({ description, kind: 'song', target, variant, rig: draft }, resources, equipment, [], undefined, pack.donors);
       assert.equal(result.adaptation?.variant, variant);
       assert.equal(result.adaptation?.sourceRigId, source.id);
       assert.equal(result.adaptation?.sourceRevision, 7);
       assert.equal(result.id, draft.id); assert.notEqual(result.id, source.id);
+      if (variant === 'nam') assert.equal(result.blocks[0].resourceId, capture.id, 'Persisted resource identity stays canonical.');
       assertAdaptationVariant(result, variant, resources, equipment, target);
       if (target === 'headrush') {
         const binding = headrushBinding(result, resources) as { blocks: { params: Record<string, unknown>; files: Record<string, string> }[] };

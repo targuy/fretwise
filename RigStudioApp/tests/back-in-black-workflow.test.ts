@@ -80,10 +80,11 @@ test('same Back in Black design adapts to exact installed HeadRush JCM800 and GP
     globalThis.fetch=(async(_url,options)=>{
       const request=JSON.parse(String(options?.body)),prompt=JSON.parse(request.input[0].content);
       assert.equal(prompt.target,target);assert.equal(prompt.resourcePolicy.installedOnly,true);
-      assert.ok(prompt.resources.some((item:{id:string})=>item.id===jcm800.id));
-      assert.ok(!prompt.resources.some((item:{id:string})=>item.id===absent.id));
+      assert.deepEqual(prompt.resources.map((item:{id:string;name:string})=>({id:item.id,name:item.name})),[{id:'NAM_001',name:jcm800.name}]);
+      assert.deepEqual(prompt.resourcePolicy.ampCandidateIds,['NAM_001']);
+      assert.ok(prompt.excludedResources.some((item:{id:string;name:string})=>item.id==='NAM_002'&&item.name===absent.name));
       assert.equal(prompt.rig.description,reference.description);
-      return response({...reference,name:target==='valeton'?'BIBNAM8':'Back in Black NAM',blocks:[block]});
+      return response({...reference,name:target==='valeton'?'BIBNAM8':'Back in Black NAM',blocks:[{...block,resourceId:'NAM_001'}]});
     }) as typeof fetch;
     const adapted=await generateRig({description:'Adapter cette conception Back in Black avec les captures installées pertinentes.',kind:'song',target,rig:draft},
       [jcm800,absent],allEquipment,[],undefined,target==='valeton'?pack.donors:[]);

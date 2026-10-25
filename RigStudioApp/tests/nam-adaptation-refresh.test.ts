@@ -51,12 +51,14 @@ test('newly imported JCM800 and AC30 are proposed to both adaptation providers w
         try {
         const body=JSON.parse(String(options?.body)),context=JSON.parse(body.input[0].content);
         assert.equal(context.stage,'device-adaptation');assert.equal(context.variant,'nam');
-        assert.ok(context.resources.some((item:{id:string})=>item.id===resource.id));
-        assert.ok(context.resourcePolicy.ampCandidateIds.includes(resource.id));
+        const offered=context.resources.find((item:{name:string})=>item.name===resource.name);
+        assert.ok(offered,'The freshly imported exact named capture remains offered');
+        assert.match(offered.id,/^NAM_\d+$/);assert.notEqual(offered.id,resource.id);
+        assert.ok(context.resourcePolicy.ampCandidateIds.includes(offered.id));
         // GP-150 donor proves the NAM loader layout; hydration binds the resource's
         // confirmed slot even when the donor used another slot of that same loader.
         const model=catalogue.find(model=>model.id===namId)??catalogue.find(model=>model.id.startsWith('valeton:3:'));
-        const block={...makeBlock(model!),resourceId:resource.id};
+        const block={...makeBlock(model!),resourceId:offered.id};
         if(target==='headrush')block.settings={Doubling:false};
         return new Response(JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(withDecisions({
           name:slot===8?'BIBNAM':'AC30NAM',description:source.description,tags:[],notes:'Synthetic regression, no listening qualification.',blocks:[block],
