@@ -2,6 +2,7 @@
 import type { BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import type { ToneResource } from '../src/domain.js';
 
 export async function runResourceUiSmoke(window: BrowserWindow, outputDirectory: string): Promise<void> {
@@ -76,8 +77,13 @@ export async function runResourceUiSmoke(window: BrowserWindow, outputDirectory:
       return window.rigStudio.call('saveResource',{...${JSON.stringify(original)},revision:current.revision});
     `);
     const comparable = (value: ToneResource) => { const { revision: _revision, ...fields } = value; return fields; };
-    proof.originalRestored = JSON.stringify(comparable(original)) === JSON.stringify(comparable(restored));
-    if (!proof.originalRestored) throw new Error('La fiche isolée n’a pas retrouvé ses données initiales.');
+    // The IPC records every explicit role edit, including restoration of the original role.
+    // Preserve this audit marker; every other persisted field must match the original.
+    proof.roleConfirmationAuditPersisted = restored.metadata.roleUserConfirmed === true;
+    const expected = { ...original, metadata: { ...original.metadata, roleUserConfirmed: true } };
+    proof.originalFieldsRestoredWithRoleConfirmationAudit = proof.roleConfirmationAuditPersisted &&
+      isDeepStrictEqual(comparable(expected), comparable(restored));
+    if (!proof.originalFieldsRestoredWithRoleConfirmationAudit) throw new Error('Les données initiales et leur confirmation de rôle n’ont pas été conservées.');
     await evaluate(`
       await ready();const close=document.querySelector('[role=dialog] button[aria-label=Fermer]');if(close)close.click();
       const discard=[...document.querySelectorAll('[role=dialog] .modal-actions button')].find(button=>button.textContent==='Continuer');if(discard)discard.click();await frames();
