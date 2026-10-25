@@ -15,6 +15,10 @@ de l’adaptation. Le compteur suit les filtres de catalogue, catégorie et rech
 
 ## Démarrer et compiler
 
+Version 0.4.20 : catalogue générique enrichi (509 références, dont 225 effets) et
+palette HeadRush dédupliquée (139 entrées). Les anciens rigs restent lisibles.
+
+
 Version 0.4.19 : **PC · REAPER** charge TONE3000, ReaEQ, ReaDelay et ReaVerbate,
 avec chaîne éditable, paramètres, scènes PC/CC et bibliothèque de projets REAPER.
 Depuis un preset natif TONE3000 ouvert, **Jouer dans REAPER** reprend les réglages
