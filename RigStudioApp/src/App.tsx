@@ -152,6 +152,7 @@ export default function App() {
   const [editHistory, setEditHistory] = useState<EditHistory>({past:[],future:[]});
   const [exportHistoryKey, setExportHistoryKey] = useState(0);
   const [variantFailures, setVariantFailures] = useState<{sourceRigId:string; target:Target; unavailable:{variant:AdaptationVariant;error:string}[]} | null>(null);
+  const [refreshAdaptationResearch, setRefreshAdaptationResearch] = useState(false);
   const [idea, setIdea] = useState('');
   const [ideaKind, setIdeaKind] = useState<IdeaKind>('sound');
   const [designTarget, setDesignTarget] = useState<Target>('valeton');
@@ -368,6 +369,7 @@ export default function App() {
   }
   function loadRig(value: Rig, unsaved = false, automaticTitle = false) {
     automaticTitleRigId.current = automaticTitle ? value.id : null;
+    setRefreshAdaptationResearch(false);
     setRig(structuredClone(value)); setDirty(unsaved); setActiveBlock(value.blocks[0]?.id ?? null);
     setIdea(value.description); setIdeaKind(value.kind); setView('rigs');
     const inferred = value.adaptation?.target ?? inferDesignTarget(value); if (inferred !== 'reference') {
@@ -588,13 +590,15 @@ export default function App() {
   function adaptForDevice(destination: Target) {
     if (!ownedDevices.includes(destination)) { setError('Sélectionnez cet appareil dans Paramètres avant de créer une adaptation.'); return; }
     if (destination === 'tone3000' && !rig.toneNative) { setError('Associez d’abord un .t3kpreset source au rig.'); return; }
+    const refreshResearch = data?.settings.ai.webSearch === true && refreshAdaptationResearch;
+    setRefreshAdaptationResearch(false);
     invalidateHeadRushPreview();
     void run(`Adaptation d’une copie pour ${TARGET_LABELS[destination]}`, async () => {
       const saved = await persistCurrentRig();
       const original = saved.adaptation ? data?.rigs.find(value=>value.id===saved.adaptation!.sourceRigId) : saved;
       if(!original)throw new Error('Conception d’origine introuvable dans la bibliothèque.');
       const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${original.description || original.name}`;
-      const result=await withAIUsage(() => client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination));
+      const result=await withAIUsage(() => client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination,refreshResearch));
       // Generation can observe an inventory refresh made after the renderer was opened.
       // Resolve returned resource identities from that same persisted catalogue before rendering.
       const refreshed = await client.bootstrap();
@@ -817,6 +821,7 @@ export default function App() {
         </section>
         <section id="rig-adaptation" className="workflow-panel"><div className="section-heading"><div><span className="eyebrow">{t(locale, "UNE NOUVELLE VERSION, ORIGINAL CONSERVÉ")}</span><h2>{t(locale, "2. Adapter à votre équipement")}</h2></div><Icon name="device" size={24}/></div><p>{t(locale, "RigStudio enregistre la conception ouverte, puis crée une copie avec les modèles et réglages compatibles. Cette adaptation reste liée à son original dans la bibliothèque.")}</p>
           <div className="adaptation-actions"><label className="field">{t(locale, "Équipement cible")}<select value={designTarget} disabled={!ownedDevices.length} onChange={event => selectChainTarget(event.target.value as Target)}>{ownedDevices.map(id => <option key={id} value={id}>{t(locale, TARGET_LABELS[id])}</option>)}</select></label><button className="primary" disabled={!!busy || !ownedDevices.includes(designTarget) || !data.ai.configured || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => adaptForDevice(designTarget)}><Icon name="spark"/>{t(locale, designTarget==='tone3000'?'Créer la version TONE3000':'Créer les deux variantes')}</button></div>
+          {data.settings.ai.webSearch && <label className="checkbox-line"><input type="checkbox" data-action="refresh-adaptation-research" checked={refreshAdaptationResearch} disabled={!!busy} onChange={event=>setRefreshAdaptationResearch(event.target.checked)}/><span>{t(locale,'Actualiser les sources musicales (coût supplémentaire)')}</span></label>}
           <AdaptationComparison locale={locale} target={designTarget} rigs={familyVariants} current={rig} equipment={equipment} resources={data.resources} unavailable={variantFailures?.sourceRigId===sourceRigId&&variantFailures.target===designTarget?variantFailures.unavailable:[]} busy={!!busy} onPreferred={preferVariant} onSelect={value=>guard(()=>{loadRig(value);requestAnimationFrame(()=>document.getElementById('rig-workbench')?.scrollIntoView({behavior:'smooth',block:'start'}));})}/>
           {!ownedDevices.length && <p className="info-panel">{t(locale, 'Sélectionnez vos appareils dans Paramètres pour créer une adaptation.')}</p>}
           {!rig.blocks.length && <p className="small-text muted">{t(locale, "Commencez par concevoir un son ou ajoutez des équipements à votre rig.")}</p>}

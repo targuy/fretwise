@@ -6,6 +6,7 @@ import type { AdaptationVariant, DesignTarget, Equipment, GenerationTraceSummary
 import { contentHash, type ContextManifest, type generationContextSnapshots } from './ai-context.js';
 import { resourceEligibleForAI, resourceUsableForBlock, equipmentStage, equipmentResourceKind, resourceRole } from '../src/resource-policy.js';
 import { assertHeadRushModelSelections } from './headrush.js';
+import type { ResearchReceipt } from './research-cache.js';
 
 export interface GenerationAlternative { equipmentId:string; resourceId?:string; settings?:Record<string,Setting>; reason:string }
 export interface GenerationBlockDecision { blockIndex:number; reason:string; alternatives:GenerationAlternative[]; noAlternativeReason?:string }
@@ -14,6 +15,8 @@ export interface GenerationTrace {
   variant?:AdaptationVariant;
   status:'accepted'|'rejected'; rigId:string; rigSha256:string; errors?:string[];
   validation?:{schema:boolean;native:boolean};
+  /** Original dated research survives targeted corrections without another provider call. */
+  researchEvidence?:ResearchReceipt;
   request:{instructions:string;prompt:string;payload:Record<string,unknown>};
   response:{raw:string;sources:string[];httpStatus?:number;redacted?:boolean;sha256?:string}; manifest:ContextManifest;
   snapshots:ReturnType<typeof generationContextSnapshots>;
@@ -22,8 +25,9 @@ export interface GenerationTrace {
 export type GenerationTraceSink=(trace:GenerationTrace)=>Promise<void>;
 const MAX_TRACE_BYTES=16*1024*1024;
 // Provider response is limited to 2 MiB. JSON escaping can expand each byte to
-// six bytes; selection repeats only the bounded validated subset of that answer.
-const TRACE_RESPONSE_RESERVE=12*1024*1024+512*1024;
+// six bytes; selection repeats only the bounded validated subset of that answer,
+// plus a dated research receipt bounded separately to 512 KiB.
+const TRACE_RESPONSE_RESERVE=12*1024*1024+1024*1024;
 export function assertTraceBudget(input:Pick<GenerationTrace,'request'|'snapshots'|'manifest'>):void {
   if(Buffer.byteLength(JSON.stringify(input))+TRACE_RESPONSE_RESERVE>MAX_TRACE_BYTES)
     throw new Error('Contexte de traçabilité IA trop volumineux. Aucune requête envoyée ; réduisez les descriptions de la bibliothèque.');

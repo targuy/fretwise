@@ -6,7 +6,8 @@ import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { headrushEquipment,headrushGenerationEquipment } from '../electron/headrush.js';
 import { buildAIContext,packEquipment,requiredEquipmentChoices } from '../electron/ai-context.js';
 import { configureAISettings,configureGenerationTracing,generateRig,generateRigVariants,supportsExplicitPromptCaching } from '../electron/ai.js';
-import { RESEARCH_CACHE_TTL_MS,ResearchCache,type ResearchSubject } from '../electron/research-cache.js';
+import { RESEARCH_CACHE_TTL_MS,ResearchCache,type ResearchReceipt,type ResearchSubject } from '../electron/research-cache.js';
+import type { GenerationTrace } from '../electron/generation-trace.js';
 import { withDecisions } from './ai-fixtures.js';
 
 interface Payload {
@@ -81,8 +82,10 @@ test('research cache requires complete evidence, exact topic identity and freshn
   assert.equal(cache.get(subject,now-1),undefined);
 });
 
-test('two variants reuse one completed search with identical full catalogue prefix and independent native validation',()=>withProvider(async()=>{
-  const requests:Payload[]=[],original=source();let firstResponse='',providerAssertion:unknown;
+test('two adaptations use full source design without buying research and preserve complete catalogue and native validation',()=>withProvider(async()=>{
+  const requests:Payload[]=[],original=source();let providerAssertion:unknown;
+  original.notes='Dry attack and restrained ambience; approximation, not a verified artist setup.';
+  original.tags=['british','dry'];
   globalThis.fetch=(async(_url,options)=>{
     try {
     const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
@@ -93,18 +96,19 @@ test('two variants reuse one completed search with identical full catalogue pref
     const all=JSON.parse(stable(payload).text).equipment as Array<{id:string}>;
     assert.ok(all.some(item=>item.id==='headrush:Neural Amp Modeler'),'Stable full palette includes capture readers even for internal eligibility');
     if(variant==='internal'){
-      assert.equal(payload.tool_choice,'required');assert.equal(context.researchEvidence,undefined);
+      assert.equal(payload.tool_choice,'none');assert.equal(context.researchEvidence,undefined);
       assert.ok(!(context.allowedEquipmentIds as string[]).includes('headrush:Neural Amp Modeler'));
       const candidate={...original,blocks:internalBlocks()};
-      firstResponse=JSON.stringify(withDecisions(candidate));
-      return envelope(candidate,true);
+      return envelope(candidate,false);
     }
     assert.equal(payload.tool_choice,'none');
-    const receipt=context.researchEvidence as {responseText:string;sources:string[]};
-    assert.equal(receipt.responseText,firstResponse);assert.deepEqual(receipt.sources,['https://example.org/musical-evidence']);
+    assert.equal(context.researchEvidence,undefined);
+    assert.deepEqual(context.researchPolicy,{mode:'source-design'});
     assert.equal((context.rig as Rig).description,original.description);
     assert.deepEqual((context.rig as Rig).blocks,original.blocks,'First variant never replaces source musical rig');
-    assert.match(String(payload.input[1].content),/ne sont JAMAIS des contraintes/);
+    assert.equal((context.rig as Rig).notes,original.notes);
+    assert.deepEqual((context.rig as Rig).tags,original.tags);
+    assert.match(String(payload.input[1].content),/sans nouvelle enqu[eê]te musicale/);
     const nam={...makeBlock(native.find(item=>item.id==='headrush:Neural Amp Modeler')!),settings:{Doubling:false},resourceId:capture.id};
     return envelope({...original,blocks:[nam]},false);
     }catch(error){providerAssertion=error;throw error;}
@@ -116,7 +120,7 @@ test('two variants reuse one completed search with identical full catalogue pref
   assert.equal(requests[0].text?.format.name,'rigstudio_resource_rig');
   assert.deepEqual(requests[0].text,requests[1].text,'Schema and exact resource choices are part of the rendered cache prefix');
   assert.deepEqual(stable(requests[0]),stable(requests[1]));
-  assert.match(result.rigs[1].notes,/Recherche réutilisée du/);
+  for(const rig of result.rigs)assert.doesNotMatch(rig.notes,/Recherche réutilisée du|musical-evidence/);
   assert.deepEqual(original.blocks,source().blocks.map((block,index)=>({...block,id:original.blocks[index].id})));
 }));
 
@@ -134,6 +138,82 @@ test('same request and musical identity reuse research after setting edits; chan
   assert.deepEqual(stable(requests[0]),stable(requests[2]));
 }));
 
+test('generic research remains available to adaptation when UI translation request changes',()=>withProvider(async()=>{
+  const requests:Payload[]=[],original=source();
+  globalThis.fetch=(async(_url,options)=>{
+    const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
+    return envelope({...original,blocks:requests.length===1?original.blocks:internalBlocks()},payload.tool_choice==='required');
+  }) as typeof fetch;
+  const researched=await generateRig({description:'Research song A and its recording context',kind:'song',target:'reference',rig:original},[],REFERENCE_CATALOG);
+  const adapted=await generateRig({description:'Translate this design to HeadRush with less gain',kind:'song',target:'headrush',variant:'internal',rig:researched},[],[...REFERENCE_CATALOG,...headrushEquipment()]);
+  assert.deepEqual(requests.map(payload=>payload.tool_choice),['required','none']);
+  const context=dynamic(requests[1]),receipt=context.researchEvidence as ResearchReceipt;
+  assert.equal(receipt.responseText,JSON.stringify(withDecisions({...original,blocks:original.blocks})));
+  assert.deepEqual(receipt.sources,['https://example.org/musical-evidence']);
+  assert.deepEqual(context.researchPolicy,{mode:'reuse'});
+  assert.equal(context.description,'Translate this design to HeadRush with less gain');
+  assert.deepEqual((context.rig as Rig).blocks,researched.blocks);
+  assert.equal((context.rig as Rig).notes,researched.notes);
+  assert.match(adapted.notes,/Recherche réutilisée du/);
+}));
+
+test('runtime reload recovers full dated archived research for source rig and never searches for unknown source',()=>withProvider(async settings=>{
+  const requests:Payload[]=[],lookups:Rig[]=[],original=source();
+  const receipt:ResearchReceipt={subjectKey:'verified-archived-subject',researchedAt:'2020-01-02T03:04:05.000Z',
+    responseText:'Full historical research, original uncertainty, and complete artist evidence. '.repeat(80),sources:['https://example.org/archived-evidence']};
+  // Reconfiguration clears the process cache, modelling a fresh main process.
+  configureAISettings({settings:()=>settings,key:()=> 'cost-test-secret',research:async rig=>{
+    lookups.push(structuredClone(rig));return rig.id===original.id?structuredClone(receipt):undefined;
+  }});
+  globalThis.fetch=(async(_url,options)=>{
+    const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
+    const blocks=dynamic(payload).variant==='internal'?internalBlocks():[{...makeBlock(native.find(item=>item.id==='headrush:Neural Amp Modeler')!),settings:{Doubling:false},resourceId:capture.id}];
+    return envelope({...original,notes:'Approximate translation; physical sound remains untested.',blocks},false);
+  }) as typeof fetch;
+  const result=await generateRigVariants({description:'Translate archived design to this device',kind:'song',target:'headrush',rig:original},[capture],[...REFERENCE_CATALOG,...headrushEquipment()]);
+  assert.deepEqual(result.unavailable,[]);assert.equal(result.rigs.length,2);
+  assert.equal(lookups.length,1);assert.equal(lookups[0].id,original.id,'Resolve archive before adaptation assigns new rig IDs');
+  for(const payload of requests){
+    assert.equal(payload.tool_choice,'none');assert.deepEqual(dynamic(payload).researchEvidence,receipt);
+    assert.deepEqual((dynamic(payload).rig as Rig).blocks,original.blocks);
+  }
+  for(const rig of result.rigs){assert.match(rig.notes,/Recherche réutilisée du/);assert.match(rig.notes,/2020/);}
+  const unknown={...source(),name:'Unknown manual song',description:'Unrelated source design',notes:'No verified research available.'};
+  await generateRig({description:'Adapt another unresearched design',kind:'song',target:'headrush',variant:'internal',rig:unknown},[],[...REFERENCE_CATALOG,...headrushEquipment()]);
+  assert.equal(requests.length,3);assert.equal(requests[2].tool_choice,'none');
+  assert.equal(dynamic(requests[2]).researchEvidence,undefined);assert.deepEqual(dynamic(requests[2]).researchPolicy,{mode:'source-design'});
+  assert.equal(lookups.at(-1)?.id,unknown.id);
+}));
+
+test('manual source adaptations disable web for both providers and do not promote unsolicited citations to verified evidence',()=>withProvider(async settings=>{
+  const original=source(),traces:GenerationTrace[]=[];
+  original.notes='Manual working reference https://example.org/unverified-note ; artist setup uncertain.';
+  configureGenerationTracing(async trace=>{traces.push(trace);});
+  for(const provider of ['openai','anthropic'] as const){
+    settings.ai.provider=provider;let request:Record<string,unknown>|undefined;
+    globalThis.fetch=(async(_url,options)=>{
+      request=JSON.parse(String(options?.body)) as Record<string,unknown>;
+      const text=JSON.stringify(withDecisions({...original,blocks:internalBlocks(),notes:'Approximate device translation; no new Internet consultation.'}));
+      const fakeSource={url:'https://example.org/unsolicited-provider-citation'};
+      return new Response(JSON.stringify(provider==='openai'
+        ?{status:'completed',output:[{type:'message',content:[{type:'output_text',text,annotations:[fakeSource]}]}]}
+        :{stop_reason:'end_turn',content:[{type:'text',text,citations:[fakeSource]}]}));
+    }) as typeof fetch;
+    const result=await generateRig({description:'Adapt existing manual design',kind:'song',target:'headrush',variant:'internal',rig:original},[],[...REFERENCE_CATALOG,...headrushEquipment()]);
+    assert.ok(request);
+    const context=provider==='openai'?dynamic(request as unknown as Payload):JSON.parse((request.messages as Array<{content:string}>)[0].content) as Record<string,unknown>;
+    const instructions=provider==='openai'?String((request as unknown as Payload).input[1].content):String(request.system);
+    if(provider==='openai')assert.equal(request.tool_choice,'none');
+    else {assert.equal(request.tools,undefined);assert.equal(request.max_tokens,10000);}
+    assert.deepEqual(context.researchPolicy,{mode:'source-design'});assert.equal(context.researchEvidence,undefined);
+    assert.equal((context.rig as Rig).notes,original.notes);assert.deepEqual((context.rig as Rig).blocks,original.blocks);
+    assert.match(instructions,/sans nouvelle enquête musicale/);assert.match(instructions,/contexte non vérifié/);
+    assert.doesNotMatch(result.notes,/Recherche réutilisée du|Sources web|unsolicited-provider-citation/);
+    assert.deepEqual(traces.at(-1)?.response.sources,[],'Unrequested annotations cannot manufacture a completed research receipt');
+  }
+  assert.equal(traces.length,2);
+}));
+
 test('quota or provider failure never triggers a compatibility retry or research receipt',()=>withProvider(async()=>{
   let calls=0;
   globalThis.fetch=(async()=>{calls++;return new Response(JSON.stringify({error:{code:'insufficient_quota'}}),{status:429});}) as typeof fetch;
@@ -146,20 +226,20 @@ test('bounded native correction reuses exact stable prefix and disables tools wi
   const invalid={...original,blocks:blocks.map((block,index)=>index?block:{...block,settings:{...block.settings,InventedGain:4}})};
   globalThis.fetch=(async(_url,options)=>{
     const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
-    return requests.length===1?envelope(invalid,true):envelope({...original,blocks},false);
+    return requests.length===1?envelope(invalid,false):envelope({...original,blocks},false);
   }) as typeof fetch;
   const result=await generateRig({description:'Correct the native keys',kind:'song',target:'headrush',variant:'internal',rig:original},[],[...REFERENCE_CATALOG,...headrushEquipment()]);
   assert.equal(requests.length,2);assert.deepEqual(stable(requests[0]),stable(requests[1]));
   assert.equal(requests[0].instructions,requests[1].instructions);assert.deepEqual(requests[0].tools,requests[1].tools);
-  assert.equal(requests[1].tool_choice,'none');
+  assert.deepEqual(requests.map(payload=>payload.tool_choice),['none','none']);
   assert.deepEqual((dynamic(requests[1]).parameterCorrection as {previousCandidate:unknown}).previousCandidate,withDecisions(invalid));
   assert.deepEqual(result.blocks.map(block=>block.equipmentId),blocks.map(block=>block.equipmentId));
 }));
 
 test('explicit refresh searches once for both variants and preserves selected model and output budget',()=>withProvider(async()=>{
-  const choices:string[]=[],original=source();
+  const requests:Payload[]=[],original=source();
   globalThis.fetch=(async(_url,options)=>{
-    const payload=JSON.parse(String(options?.body)) as Payload;choices.push(payload.tool_choice!);
+    const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
     const blocks=dynamic(payload).variant==='internal'?internalBlocks():[{...makeBlock(native.find(item=>item.id==='headrush:Neural Amp Modeler')!),settings:{Doubling:false},resourceId:capture.id}];
     return envelope({...original,blocks},payload.tool_choice==='required');
   }) as typeof fetch;
@@ -167,5 +247,53 @@ test('explicit refresh searches once for both variants and preserves selected mo
     const result=await generateRigVariants({description:'Fresh evidence for same song',kind:'song',target:'headrush',rig:original,refreshResearch},[capture],[...REFERENCE_CATALOG,...headrushEquipment()]);
     assert.deepEqual(result.unavailable,[]);
   }
-  assert.deepEqual(choices,['required','none','required','none']);
+  assert.deepEqual(requests.map(payload=>payload.tool_choice),['none','none','required','none']);
+  for(const payload of requests){assert.equal(payload.model,'gpt-6-luna');assert.equal(payload.max_output_tokens,10000);assert.deepEqual(stable(payload),stable(requests[0]));}
+  assert.deepEqual(dynamic(requests[2]).researchPolicy,{mode:'refresh'});
+  assert.deepEqual(dynamic(requests[3]).researchPolicy,{mode:'reuse'});
+  assert.deepEqual((dynamic(requests[3]).researchEvidence as ResearchReceipt).sources,['https://example.org/musical-evidence']);
+}));
+
+test('variant action locks public generation while archived research lookup is suspended',()=>withProvider(async settings=>{
+  const original=source(),requests:Payload[]=[];let archiveReads=0;
+  let releaseLookup!:(receipt:ResearchReceipt|undefined)=>void;
+  const lookup=new Promise<ResearchReceipt|undefined>(resolve=>{releaseLookup=resolve;});
+  configureAISettings({settings:()=>settings,key:()=> 'cost-test-secret',research:async()=>{archiveReads++;return lookup;}});
+  globalThis.fetch=(async(_url,options)=>{
+    const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
+    const blocks=dynamic(payload).variant==='internal'?internalBlocks():[{...makeBlock(native.find(item=>item.id==='headrush:Neural Amp Modeler')!),settings:{Doubling:false},resourceId:capture.id}];
+    return envelope({...original,blocks},false);
+  }) as typeof fetch;
+  const pending=generateRigVariants({description:'Translate design after archive lookup',kind:'song',target:'headrush',rig:original},[capture],[...REFERENCE_CATALOG,...headrushEquipment()]);
+  try {
+    assert.equal(archiveReads,1);assert.equal(requests.length,0);
+    await assert.rejects(generateRig({description:'Concurrent paid request must be refused',kind:'song',target:'reference',rig:original},[],REFERENCE_CATALOG),/déjà en cours/);
+    assert.equal(requests.length,0,'Concurrent call must fail before any provider request');
+    assert.equal(archiveReads,1,'Concurrent call must not start another archive lookup');
+  } finally {
+    releaseLookup(undefined);await pending;
+  }
+  const result=await pending;
+  assert.deepEqual(result.unavailable,[]);assert.equal(result.rigs.length,2);
+  assert.deepEqual(requests.map(payload=>payload.tool_choice),['none','none']);
+}));
+
+test('failed explicit refresh cannot resurrect old cached source evidence for second variant',()=>withProvider(async()=>{
+  const original=source(),requests:Payload[]=[];
+  globalThis.fetch=(async(_url,options)=>{
+    const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
+    if(requests.length===1)return envelope(original,true);
+    if(requests.length===2)return new Response(JSON.stringify({error:{code:'insufficient_quota'}}),{status:429});
+    const nam={...makeBlock(native.find(item=>item.id==='headrush:Neural Amp Modeler')!),settings:{Doubling:false},resourceId:capture.id};
+    return envelope({...original,notes:'Approximation from source design only.',blocks:[nam]},false);
+  }) as typeof fetch;
+  // Generic success populates the source-design alias with description:''.
+  const researched=await generateRig({description:'Original verified song research',kind:'song',target:'reference',rig:original},[],REFERENCE_CATALOG);
+  const result=await generateRigVariants({description:'Explicitly refresh this design before adaptation',kind:'song',target:'headrush',rig:researched,refreshResearch:true},[capture],[...REFERENCE_CATALOG,...headrushEquipment()]);
+  assert.deepEqual(requests.map(payload=>payload.tool_choice),['required','required','none']);
+  assert.equal(result.unavailable.length,1);assert.equal(result.unavailable[0].variant,'internal');assert.match(result.unavailable[0].error,/Quota/);
+  assert.equal(result.rigs.length,1);assert.equal(result.rigs[0].adaptation?.variant,'nam');
+  assert.equal(dynamic(requests[2]).researchEvidence,undefined,'Failed refresh invalidates both exact request and source-design aliases');
+  assert.deepEqual(dynamic(requests[2]).researchPolicy,{mode:'source-design'});
+  assert.doesNotMatch(result.rigs[0].notes,/Recherche réutilisée du|musical-evidence/);
 }));

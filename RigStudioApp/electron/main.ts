@@ -5,7 +5,8 @@ import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } 
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validateRig, validateResource, object } from './store.js';
-import { generateRig, generateRigVariants, aiStatus, configureAISettings, type GenerationInput } from './ai.js';
+import { generateRig, generateRigVariants, aiStatus, configureAISettings, parseProviderResponse, type GenerationInput } from './ai.js';
+import { recoverResearchEvidence } from './research-provenance.js';
 import { configureGenerationTracing } from './ai.js';
 import { GenerationTraceVault } from './generation-trace.js';
 import { AIUsageLedger } from './ai-usage.js';
@@ -546,7 +547,8 @@ async function start(): Promise<void> {
     available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
     encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(Buffer.from(value)),
   });
-  configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider)});
+  configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider),
+    research:rig=>recoverResearchEvidence(rig,id=>generationTraces.read(id),parseProviderResponse)});
   if(adaptationActionsSmoke)configureAdaptationActionsProvider(()=>appSettings.get());
   generationTraces=new GenerationTraceVault(join(directory,'generation-traces'));
   aiUsage=new AIUsageLedger(join(directory,'ai-usage'));

@@ -333,6 +333,13 @@ machine. Source-based AI generation is compiled and validated before returning a
 TONE3000 exportDevice format transfer remains a PDF, never an importable plugin preset.
 importLegacyResources() -> {count:number}|null, native inventory dialog and atomic migration.
 generate accepts target?:'reference'|'headrush'|'valeton'|'tone3000'; source data is supplied only by main.
+Device adaptation performs no web search by default. Optional refreshResearch:true
+permits research for the first variant's request when global web search is enabled;
+the second variant reuses its receipt. Main may recover dated evidence from the
+unchanged source rig's immutable generation trace, including after restart. Renderer
+requests cannot supply research receipts. Missing evidence falls back to unverified
+source-design context without a network call. Original source, catalogue and native
+validation are preserved. See docs/AI_RESEARCH_REUSE.md.
 
 Domain JSON uses camelCase. Rig {id:string, name:string, description:string, kind:'sound'|'genre'|'song', tags:string[], notes:string, blocks:Block[], createdAt:string, updatedAt:string, revision:number}.
 Block {id:string, equipmentId:string, name:string, enabled:boolean, settings:Record<string,number|string|boolean>, resourceId?:string}.

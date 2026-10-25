@@ -68,11 +68,11 @@ test('observed NAM identity typo receives one targeted patch; complete rig, alte
     try{
       const payload=JSON.parse(String(options?.body)) as Payload;requests.push(payload);
       if(requests.length===1){
-        assert.equal(payload.text?.format.name,'rigstudio_resource_rig');assert.equal(payload.tool_choice,'required');
+        assert.equal(payload.text?.format.name,'rigstudio_resource_rig');assert.equal(payload.tool_choice,'none');
         const sent=context(payload),sentResources=sent.resources as Array<{id:string;description:string}>;
         assert.ok(sentResources.some(resource=>resource.id===correctAlias));
         assert.equal(sentResources[0].description,resources[0].description);
-        return response(broken,1,true);
+        return response(broken,1,false);
       }
       assert.equal(payload.tools,undefined);assert.equal(payload.tool_choice,undefined);assert.deepEqual(payload.prompt_cache_options,{mode:'explicit'});
       assert.ok(payload.input.every(item=>typeof item.content==='string'),'One-off repair has no cache breakpoint or write');
@@ -94,8 +94,8 @@ test('observed NAM identity typo receives one targeted patch; complete rig, alte
   assert.deepEqual(traces[1].selection.resourceDecisions,original.resourceDecisions);
   assert.equal(traces[1].selection.blockDecisions[0].alternatives[0].resourceId,resources[1].id);
   const [action]=await ledger.list();assert.equal(action.attempts.length,2);assert.equal(action.totals.rejectedAttempts,1);
-  assert.equal(action.totals.inputTokens,11000);assert.equal(action.totals.outputTokens,230);assert.equal(action.totals.searchCalls,1);
-  assert.equal(action.totals.knownEstimatedUsd,.011325);assert.equal(action.totals.costStatus,'estimated');
+  assert.equal(action.totals.inputTokens,11000);assert.equal(action.totals.outputTokens,230);assert.equal(action.totals.searchCalls,0);
+  assert.equal(action.totals.knownEstimatedUsd,.001325);assert.equal(action.totals.costStatus,'estimated');
 }));
 
 test('alternative and considered resource typos are repaired by exact paths without silently dropping comparisons',()=>fixture(async({traces,ledger})=>{

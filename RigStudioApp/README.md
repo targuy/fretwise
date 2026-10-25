@@ -1,5 +1,11 @@
 # RigStudio
 
+Version 0.4.27 : adaptation sans recherche web automatique. La conception et ses
+preuves musicales archivées sont réutilisées, y compris après redémarrage.
+Une option permet d’actualiser volontairement les sources avec un coût supplémentaire.
+Catalogue complet, modèle configuré et validations conservés. Voir
+[réutilisation des recherches](docs/AI_RESEARCH_REUSE.md).
+
 Version 0.4.26 : sélection NAM/IR par alias courts et choix structurés, résolution
 locale vers les identifiants exacts. Une référence IA invalide peut recevoir une
 seule correction ciblée, sans recréer la chaîne ni relancer la recherche web.

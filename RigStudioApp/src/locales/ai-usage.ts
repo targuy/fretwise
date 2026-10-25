@@ -1,5 +1,6 @@
 /** French source followed by English, Chinese, Japanese, Spanish, Portuguese and German. */
 export const AI_USAGE_ROWS: [string, string, string, string, string, string, string][] = [
+  ['Actualiser les sources musicales (coût supplémentaire)', 'Refresh musical sources (additional cost)', '更新音乐参考资料（额外费用）', '音楽の参考資料を更新（追加費用）', 'Actualizar las fuentes musicales (coste adicional)', 'Atualizar as fontes musicais (custo adicional)', 'Musikalische Quellen aktualisieren (zusätzliche Kosten)'],
   ['Consommation IA', 'AI usage', 'AI 用量', 'AI使用量', 'Consumo de IA', 'Consumo de IA', 'KI-Verbrauch'],
   ['Dernière action IA', 'Last AI action', '上次 AI 操作', '前回のAI操作', 'Última acción de IA', 'Última ação de IA', 'Letzte KI-Aktion'],
   ['Voir les coûts', 'View costs', '查看费用', '費用を表示', 'Ver costes', 'Ver custos', 'Kosten ansehen'],
