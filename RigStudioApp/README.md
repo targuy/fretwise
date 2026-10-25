@@ -17,6 +17,8 @@ Version 0.4.22 : références musicales avec fabricants et modèles réels, pré
 
 Version 0.4.23 : toutes les illustrations de référence partagent une famille graphique à couleurs plates, contours foncés et surfaces simplifiées. Les 267 PNG ont été redessinés et l’accordeur SVG harmonisé. Voir [style et contrôle visuel complet](docs/REFERENCE_ICON_STYLE.md).
 
+Version 0.4.24 : icônes des 195 modèles Valeton affichés remplacées par les PNG transparents d’origine, sans retouche du matériel. Les rectangles bleu marine provenant des captures Suite disparaissent. Voir [sources et contrôles alpha](docs/VALETON_ART_TRANSPARENCY.md).
+
 ## Démarrer et compiler
 
 Version 0.4.21 : catalogue HeadRush à plat par modèles réels — 101 amplis et

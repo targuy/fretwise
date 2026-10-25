@@ -479,12 +479,18 @@ export async function runWorkbenchUiSmoke(window: BrowserWindow, _outputDirector
       const detailed=images.filter(image=>image.dataset.valetonArt);
       if(!detailed.length)throw new Error('No detailed Valeton models displayed');
       for(const image of images){
+        const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+        const context=canvas.getContext('2d');context.drawImage(image,0,0);
+        const corners=[[0,0],[canvas.width-1,0],[0,canvas.height-1],[canvas.width-1,canvas.height-1]];
+        if(corners.some(([x,y])=>context.getImageData(x,y,1,1).data[3]!==0))throw new Error('Opaque Valeton exterior: '+image.dataset.valetonId);
+      }
+      for(const image of images){
         const expected=fixture.mapping[image.dataset.valetonId]?.key||null;
         if((image.dataset.valetonArt||null)!==expected)throw new Error('Catalogue Valeton model artwork mismatch '+image.dataset.valetonId);
         if(image.dataset.valetonModule==='NAM'&&image.dataset.valetonArt)throw new Error('NAM capture falsely illustrated as an internal amplifier');
       }
       document.querySelector('.catalog-tools').scrollIntoView({block:'start'});await frames();
-      return {modules,loadedCatalogueImages:images.length,detailedModelImages:detailed.length,exactModelMappingVerified:true,namFallbackVerified:true,bypassRestored:true,comparisonVerified:true,exportSummaryVerified:true};
+      return {modules,loadedCatalogueImages:images.length,detailedModelImages:detailed.length,transparentBackgroundsVerified:true,transparentImages:images.length,exactModelMappingVerified:true,namFallbackVerified:true,bypassRestored:true,comparisonVerified:true,exportSummaryVerified:true};
     `, { mapping: valetonArtCatalog.entries });
     await screenshot('valeton-pictogram-catalogue.png');
     report.headrushPictograms = await evaluate(`

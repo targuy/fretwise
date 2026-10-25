@@ -1,5 +1,12 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-25: native Valeton model icons must have a transparent
+exterior instead of the navy screenshot background. Use the original matching
+Suite PNGs without repainting or changing native identity. Preserve transparent
+module fallbacks and unrelated reference/HeadRush artwork. Record exact native
+source hashes and retain previous screenshot provenance. Guard against screenshot
+regeneration reintroducing opaque backgrounds. See docs/VALETON_ART_TRANSPARENCY.md.
+
 User request 2026-10-25: all musical-reference illustrations must share the same
 flat-color family: recognizable silhouettes, consistent dark outlines, simple
 controls and no photographic cloth/metal/wood texture or realistic shading.

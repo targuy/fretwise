@@ -24,6 +24,13 @@ const sheets = [
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('force-device-scale-factor','1');
 app.whenReady().then(async () => {
+  const existing = path.join(output, 'manifest.json');
+  if (fs.existsSync(existing)) {
+    const manifest = JSON.parse(fs.readFileSync(existing, 'utf8'));
+    if (Object.values(manifest.assets).some(item => item.sourceKind === 'valeton-suite-native-png')) {
+      throw Error('Transparent native originals are already installed. Use import-valeton-native-art.cjs; screenshot extraction would reintroduce opaque backgrounds.');
+    }
+  }
   fs.mkdirSync(sources,{recursive:true});fs.mkdirSync(output,{recursive:true});
   const assets = {}; let userIrSlot = 0;
   for (const [name,module,columns,firstX,firstY,rows,labels] of sheets) {
