@@ -105,6 +105,9 @@ function parameter(p: Param, model: Model): Parameter {
 export function headrushEquipment(): Equipment[] {
   return models.map(model => {
     const parameters=model.params.filter(exposed).map(p=>parameter(p,model));
+    const fileSelectors=model.params.filter(p=>p.file_type!==undefined&&p.start_path)
+      .map(p=>({key:p.name,label:model.labels[model.order.indexOf(p.name)]||p.name,
+        root:p.start_path!,fileType:p.file_type!}));
     // Identity first, then native display order; opaque parameters remain excluded.
     parameters.sort((a,b)=>Number(Boolean(b.required))-Number(Boolean(a.required)) ||
       (model.order.indexOf(a.key)<0 ? 999 : model.order.indexOf(a.key))-(model.order.indexOf(b.key)<0 ? 999 : model.order.indexOf(b.key)));
@@ -113,6 +116,7 @@ export function headrushEquipment(): Equipment[] {
     category: `HeadRush ${model.category}`, targets: ['headrush'],
     description: HEADRUSH_EFFECT_DESCRIPTIONS[model.module.replace(/ 2$/,'')] ?? HEADRUSH_FAMILY_DESCRIPTIONS[model.category] ?? 'Bloc natif HeadRush : fonction musicale non qualifiée.',
     parameters, modelDescriptions:headrushModelDescriptions(model.module,parameters),
+    ...(fileSelectors.length?{fileSelectors}:{}),
   }; });
 }
 

@@ -13,7 +13,10 @@ import { makeBlock, newRig, TARGET_LABELS } from './domain';
 import { adaptationDraft, inferDesignTarget, toneExportIssue, valetonExportIssue, withValetonSource, withToneSource, isValetonUsableEquipment, valetonUsableModels, valetonChainSummary, valetonPresetSlot } from './rig-workflow';
 import { headrushRigName, headrushPreviewName } from './headrush-name';
 import { headrushPreviewRows } from './headrush-preview';
-import { uniqueHeadRushEquipment } from './headrush-models';
+import { catalogueEntries, makeCatalogueBlock } from './headrush-catalogue';
+import type { CatalogueEntry } from './headrush-catalogue';
+import type { HeadRushFileListing } from './domain';
+import { HeadRushFiles } from './HeadRushFiles';
 import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
@@ -137,6 +140,7 @@ export default function App() {
   const [catalogScope, setCatalogScope] = useState('references');
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogReplaceId, setCatalogReplaceId] = useState<string | undefined>();
+  const [headrushFiles, setHeadrushFiles] = useState<{entry:CatalogueEntry;listing:HeadRushFileListing}|null>(null);
   const [showUnspecified, setShowUnspecified] = useState(false);
   const [editHistory, setEditHistory] = useState<EditHistory>({past:[],future:[]});
   const [exportHistoryKey, setExportHistoryKey] = useState(0);
@@ -169,6 +173,7 @@ export default function App() {
   const resourceDirty = !!resourceEdit && JSON.stringify(resourceEdit) !== JSON.stringify(data?.resources.find(item => item.id === resourceEdit.id));
   const connection = connectionDraft ?? data?.headrushConnection ?? { host: '', allowWrite: false, revision: 0 };
   const connectionDirty = !!connectionDraft && JSON.stringify(connectionDraft) !== JSON.stringify(data?.headrushConnection);
+  useEffect(()=>setHeadrushFiles(null),[data?.headrushConnection.host,data?.headrushConnection.revision]);
   const valetonChain = valetonChainSummary(rig, equipment);
   const valetonDonorModels = valetonUsableModels(equipment, data?.valetonDonors?.modelIds ?? []);
   const valetonReferenceReady = !!data?.valetonDonors?.autoSourceName && (data.valetonDonors.referenceCount ?? 0) > 0;
@@ -256,6 +261,7 @@ export default function App() {
     if(!result.rig.blocks.some(block=>block.id===activeBlock))setActiveBlock(result.rig.blocks[0]?.id??null);
   }
   function openCatalog(replaceId?:string) {
+    setHeadrushFiles(null);
     setCatalogReplaceId(replaceId);setCategory('Tous');setGearQuery('');
     setCatalogScope(rigTarget==='valeton'?'native':rigTarget==='reference'?'references':rigTarget);
     setCatalogOpen(true);
@@ -396,11 +402,20 @@ export default function App() {
       setDesignTarget(destination);
     });
   }
-  function addEquipment(item: Equipment) {
+  function browseEquipmentFiles(entry:CatalogueEntry) {
+    if(connectionDirty){setError('Enregistrez la connexion HeadRush avant de consulter les fichiers.');return;}
+    if(!entry.fileSelector)return;
+    void run('Lecture des fichiers HeadRush',
+      ()=>client.browseHeadRushFiles(entry.equipment.id,entry.fileSelector!.key),
+      listing=>setHeadrushFiles({entry,listing}));
+  }
+  function addEquipment(entry:CatalogueEntry,resource?:ToneResource) {
+    const item=entry.equipment;
     const issue=equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[]);
     if(issue){setError(issue);return;}
     if (item.id.startsWith('valeton:') && !isValetonUsableEquipment(item)) { setError('Cet emplacement GP-150 ne contient pas de modèle utilisable. Choisissez un effet ou un ampli qualifié.'); return; }
-    const block = makeBlock(item);
+    const block = makeCatalogueBlock(entry);
+    if(resource){block.resourceId=resource.id;block.name=resource.name;}
     const old=rig.blocks.find(value=>value.id===catalogReplaceId);
     if(old){block.id=old.id;block.enabled=old.enabled;}
     if(item.id.startsWith('valeton:')){
@@ -655,19 +670,35 @@ export default function App() {
     } else setResourceEdit(null);
   }
   const filteredRigs = (data?.rigs ?? []).filter(value => rigMatchesQuery(value, data?.resources ?? [], query));
-  const scopedEquipment = uniqueHeadRushEquipment(equipment).filter(item => (!item.id.startsWith('valeton:') || isValetonUsableEquipment(item)) && (catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : catalogScope === 'tone3000' ? item.id.startsWith('tone3000:') : !/^(valeton|headrush|tone3000):/.test(item.id))));
-  const filteredGear = scopedEquipment.filter(item => (category === 'Tous' || item.category === category) && `${item.name} ${item.manufacturer} ${item.description} ${item.category} ${translateMessage(locale, item.description)} ${t(locale, item.category)}`.toLocaleLowerCase(locale).includes(gearQuery.toLocaleLowerCase(locale)));
+  const scopedEntries = catalogueEntries(equipment).filter(({equipment:item}) => (!item.id.startsWith('valeton:') || isValetonUsableEquipment(item)) && (catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : catalogScope === 'tone3000' ? item.id.startsWith('tone3000:') : !/^(valeton|headrush|tone3000):/.test(item.id))));
+  const scopedEquipment = scopedEntries.map(entry=>entry.equipment);
+  const filteredGear = scopedEntries.filter(({equipment:item,label,collection}) => (category === 'Tous' || item.category === category) && `${label} ${collection??''} ${item.name} ${item.manufacturer} ${item.description} ${item.category} ${translateMessage(locale, item.description)} ${t(locale, item.category)}`.toLocaleLowerCase(locale).includes(gearQuery.toLocaleLowerCase(locale)));
 
   function GearBrowser({ modal = false }: { modal?: boolean }) {
     return <div className={modal ? 'catalog-browser' : 'page-content'}>
-      {!modal && <div className="page-heading"><div><span className="eyebrow">{t(locale, "LA PALETTE SONORE")}</span><h1>{t(locale, "Équipements de référence")}</h1><p>{t(locale, "Des circuits, des amplis et des textures pour construire votre son.")}</p></div><span className="count-tag">{filteredGear.length}{' '}{t(locale, "références")}</span></div>}
-      <div className="catalog-tools"><label className="search"><Icon name="search"/><input aria-label={t(locale, "Chercher un équipement")} placeholder={t(locale, "Rechercher une pédale, un ampli, une marque…")} value={gearQuery} onChange={event => setGearQuery(event.target.value)}/></label><select aria-label={t(locale, "Catalogue cible")} value={catalogScope} onChange={event => { setCatalogScope(event.target.value); setCategory('Tous'); }}><option value="references">{t(locale, "Références musicales")}</option><option value="native">{t(locale, "Modèles natifs GP-150")}</option><option value="headrush">{t(locale, "Modèles natifs HeadRush")}</option><option value="tone3000">{t(locale, "Contrôles natifs TONE3000")}</option><option value="all">{t(locale, "Tous les modèles")}</option></select><select aria-label={t(locale, "Catégorie")} value={category} onChange={event => setCategory(event.target.value)}>{['Tous', ...new Set(scopedEquipment.map(item => item.category))].map(item => <option key={item} value={item}>{t(locale, item)}</option>)}</select></div>
+      {!modal && <div className="page-heading"><div><span className="eyebrow">{t(locale, "LA PALETTE SONORE")}</span><h1>{t(locale, "Équipements de référence")}</h1><p>{t(locale, "Des circuits, des amplis et des textures pour construire votre son.")}</p></div>{!headrushFiles&&<span className="count-tag">{filteredGear.length}{' '}{t(locale, "références")}</span>}</div>}
+      <div className="catalog-tools">{!headrushFiles&&<label className="search"><Icon name="search"/><input aria-label={t(locale, "Chercher un équipement")} placeholder={t(locale, "Rechercher une pédale, un ampli, une marque…")} value={gearQuery} onChange={event => setGearQuery(event.target.value)}/></label>}<select aria-label={t(locale, "Catalogue cible")} value={catalogScope} onChange={event => { setCatalogScope(event.target.value); setCategory('Tous'); setHeadrushFiles(null); }}><option value="references">{t(locale, "Références musicales")}</option><option value="native">{t(locale, "Modèles natifs GP-150")}</option><option value="headrush">{t(locale, "Modèles natifs HeadRush")}</option><option value="tone3000">{t(locale, "Contrôles natifs TONE3000")}</option><option value="all">{t(locale, "Tous les modèles")}</option></select><select aria-label={t(locale, "Catégorie")} value={category} onChange={event => {setCategory(event.target.value);setHeadrushFiles(null);}}>{['Tous', ...new Set(scopedEquipment.map(item => item.category))].map(item => <option key={item} value={item}>{t(locale, item)}</option>)}</select></div>
       <p className="muted small-text">{t(locale, "Références générales : illustrations stylisées, sans équivalence matérielle implicite. HeadRush et Valeton : illustrations originales. Le modèle choisi figure sous chaque image.")}</p>
-      <div className="gear-grid">{filteredGear.map(item => <article className="gear-card" key={item.id}>
-        <div className="gear-visual" style={{ '--gear-color': gearColor(item) } as React.CSSProperties}><PedalArt equipment={item}/><span>{t(locale, item.category)}</span></div>
-        <div className="gear-info"><span className="eyebrow">{item.manufacturer}</span><h3>{item.name}</h3><p>{translateMessage(locale, item.description)}</p><button className="secondary" title={equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])?t(locale,equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])!):undefined} disabled={!!busy || toneFixedChain || (!item.id.startsWith('tone3000:') && !!equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[]))} onClick={() => item.id.startsWith('tone3000:') ? importTonePreset() : addEquipment(item)}><Icon name="plus" size={15}/>{item.id.startsWith('tone3000:') ? t(locale, "Importer un preset pour éditer") : catalogReplaceId ? t(locale,'Remplacer le bloc') : t(locale, "Ajouter au rig")}</button>{equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])&&<small>{t(locale,equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[])!)}</small>}</div>
-      </article>)}</div>
-      {!filteredGear.length && <div className="empty-state"><Icon name="search" size={30}/><h3>{t(locale, "Aucune référence trouvée")}</h3><p>{t(locale, "Essayez une autre marque ou catégorie.")}</p></div>}
+      {headrushFiles ? <HeadRushFiles listing={headrushFiles.listing} equipment={headrushFiles.entry.equipment}
+        resources={data?.resources??[]} locale={locale} busy={!!busy}
+        insertIssue={equipmentInsertIssue(rig,headrushFiles.entry.equipment,catalogReplaceId,data?.resources??[])}
+        onBack={()=>setHeadrushFiles(null)} onAdd={resource=>{addEquipment(headrushFiles.entry,resource);setHeadrushFiles(null);}}/>
+      : <><div className="gear-grid">{filteredGear.map(entry => {
+        const item=entry.equipment,files=entry.kind==='files';
+        const issue=files?undefined:equipmentInsertIssue(rig,item,catalogReplaceId,data?.resources??[]);
+        return <article className="gear-card" key={entry.key} data-catalogue-model={entry.label}>
+          <div className="gear-visual" style={{ '--gear-color': gearColor(item) } as React.CSSProperties}><PedalArt equipment={item} settings={entry.settings}/><span>{t(locale,item.category)}</span></div>
+          <div className="gear-info"><span className="eyebrow">{entry.collection??item.manufacturer}</span><h3>{entry.label}</h3>
+            <p>{translateMessage(locale,item.description)}</p>
+            <button className="secondary" title={issue?t(locale,issue):undefined}
+              disabled={!!busy || (files?client.isDemo():toneFixedChain || (!item.id.startsWith('tone3000:')&&!!issue))}
+              onClick={()=>files?browseEquipmentFiles(entry):item.id.startsWith('tone3000:')?importTonePreset():addEquipment(entry)}>
+              <Icon name={files?'layers':'plus'} size={15}/>{files?t(locale,'Voir les fichiers'):item.id.startsWith('tone3000:')?t(locale,'Importer un preset pour éditer'):catalogReplaceId?t(locale,'Remplacer le bloc'):t(locale,'Ajouter au rig')}
+            </button>{files?<small>{t(locale,'Collection de fichiers')}</small>:issue&&<small>{t(locale,issue)}</small>}
+          </div>
+        </article>;
+      })}</div>
+      {!filteredGear.length && <div className="empty-state"><Icon name="search" size={30}/><h3>{t(locale, "Aucune référence trouvée")}</h3><p>{t(locale, "Essayez une autre marque ou catégorie.")}</p></div>}</>}
     </div>;
   }
 

@@ -3,7 +3,7 @@ const actions = new Set(['bootstrap','saveSettings','setLanguage','setAIKey','sa
   'reaperStatus','reaperLaunch','reaperCatalog','reaperCreate','reaperCreateFromToneRig','reaperCommand','reaperSave','reaperOpen','reaperShowBridge',
   'exportPdf','exportJson','importRig','exportDevice','probeDevices','openExternal',
   'previewHeadrush','applyHeadrush','importValetonDonors','attachValetonSource','importTonePreset','attachToneSource','importLegacyResources','importLocalResources','exportResourceFile',
-  'saveHeadrushConnection','acknowledgeHeadrush','generationReview','exportGenerationTrace',
+  'saveHeadrushConnection','acknowledgeHeadrush','generationReview','exportGenerationTrace','browseHeadRushFiles',
   'valetonBleScan','valetonBleInventory','valetonBleReadPreset','valetonBleTestRig','valetonBleSaveRig',
   'valetonBlePickResource','valetonBlePreviewResource','valetonBleUploadResource',
   'valeton.resource.delete.preview','valeton.resource.delete.apply']);

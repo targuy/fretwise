@@ -28,9 +28,16 @@ export interface Equipment {
   image?: string; imageSource?: string; parameters: Parameter[]; targets: string[];
   valetonModel?: { kind: string; usable: boolean };
   modelDescriptions?: Record<string, Record<string, ModelDescription>>;
+  /** Native file collections are navigable names, not embedded audio or physical models. */
+  fileSelectors?: { key: string; label: string; root: string; fileType: number }[];
   /** Catalogue provenance for generic references; never a native parameter conversion. */
   referenceSources?: { target: 'headrush' | 'valeton'; equipmentId: string; name: string;
     selector?: { key: string; value: string }; source: string }[];
+}
+export interface HeadRushFileListing {
+  equipmentId: string; selector: string; host: string; root: string; path: string;
+  parent?: string; observedAt: string;
+  entries: { name: string; path: string; kind: 'folder' | 'file' }[];
 }
 export interface Block {
   id: string; equipmentId: string; name: string; enabled: boolean;

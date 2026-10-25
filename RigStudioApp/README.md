@@ -15,6 +15,12 @@ de l’adaptation. Le compteur suit les filtres de catalogue, catégorie et rech
 
 ## Démarrer et compiler
 
+Version 0.4.21 : catalogue HeadRush à plat par modèles réels — 101 amplis et
+82 baffles intégrés. Les lecteurs IR/NAM/clones/réverbérations ouvrent une liste
+plate des fichiers observés sur le Core, sans lire l’audio ni changer le rig.
+Voir [profondeur du catalogue et preuves](docs/HEADRUSH-CATALOGUE.md).
+
+
 Version 0.4.20 : catalogue générique enrichi (509 références, dont 225 effets) et
 palette HeadRush dédupliquée (139 entrées). Les anciens rigs restent lisibles.
 

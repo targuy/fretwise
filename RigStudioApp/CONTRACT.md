@@ -18,6 +18,17 @@ generic illustrations, and count the actually displayed equipment after filters.
 Once shipped, generic IDs are persisted identities. Future changes to documented
 alias tables require retaining old IDs or an explicit compatibility migration.
 
+User correction 2026-10-25: native HeadRush Amp/ReValver Amp and Cab/ReValver Cab
+are collection headers, not individual equipment. The browser must show a flat
+card per exact Type/CabType choice, searchable and filterable by category, with
+the corresponding artwork and explicit selection retained on add/replace/save.
+Keep native equipment IDs and historic secondary slots compatible. No synthetic
+folders are added. File players expose a bounded read-only flattened listing of
+their actual native collections, with observed names/timestamps separated from
+audio contents and qualified resource bindings. Browsing never loads a model,
+reads audio, creates a resource, confirms a binding or changes the device rig.
+
+
 User brief 2026-10-23 is the product specification. Standalone Electron + React/TypeScript,
 SQLite via sql.js in main process. Portable domain/UI; mobile requires a Capacitor storage/native
 adapter later. No installed Python or FretWise service is required: the HeadRush core runs

@@ -43,6 +43,7 @@ import { runWorkbenchUiSmoke } from './workbench-ui-smoke.js';
 import { configureAdaptationActionsProvider,runAdaptationActionsUiSmoke } from './adaptation-actions-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig, hydrateToneOrderGroups } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
+import { browseHeadRushFilesFlat } from './headrush-file-browser.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
 import { translate, translateMessage } from '../src/i18n.js';
 import type { Rig, Equipment, Target } from '../src/domain.js';
@@ -179,6 +180,15 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   const input = payload === undefined ? {} : object(payload);
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
+    case 'browseHeadRushFiles': {
+      if(typeof input.equipmentId!=='string'||typeof input.selector!=='string'||
+        input.path!==undefined&&typeof input.path!=='string')throw new Error('Collection HeadRush invalide.');
+      if(workbenchSmoke) return {equipmentId:input.equipmentId,selector:input.selector,
+        host:'qa-offline.invalid',root:'Impulse Responses',path:'Impulse Responses',observedAt:new Date().toISOString(),
+        entries:[{name:'QA Cabinet.wav',path:'Impulse Responses/QA/QA Cabinet.wav',kind:'file'}]};
+      return browseHeadRushFilesFlat(headrushSettings.get().host,
+        {equipmentId:input.equipmentId,selector:input.selector,path:input.path as string|undefined},equipment);
+    }
     case 'reaperStatus': return reaper.status();
     case 'reaperLaunch': return reaper.launch();
     case 'reaperCatalog': return reaper.catalog();

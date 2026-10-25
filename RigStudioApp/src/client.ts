@@ -2,6 +2,7 @@ import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, B
 import { REFERENCE_CATALOG } from './catalog';
 import { applicationErrorMessage } from './rig-workflow';
 import type { RigExportRecord } from './export-history';
+import type { HeadRushFileListing } from './domain';
 import type { ValetonBleScanResult, ValetonBleInventorySyncResult, ValetonBleReadResult, ValetonBleTestResult, ValetonBleSaveResult, ValetonBleResourcePicked, ValetonBleResourcePreview, ValetonBleResourceUploadResult, ValetonBleResourceDeletePreview, ValetonBleResourceDeleteResult } from './domain';
 import type { ReaperPlugin, ReaperSnapshot, ReaperStatus, ReaperUserCommand } from './reaper-domain';
 
@@ -71,6 +72,8 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
 }
 
 export const client = {
+  browseHeadRushFiles: (equipmentId:string,selector:string,path?:string) =>
+    call<HeadRushFileListing>('browseHeadRushFiles',{equipmentId,selector,path}),
   reaperStatus: () => call<ReaperStatus>('reaperStatus'),
   reaperLaunch: () => call<ReaperStatus>('reaperLaunch'),
   reaperCatalog: () => call<ReaperPlugin[]>('reaperCatalog'),
