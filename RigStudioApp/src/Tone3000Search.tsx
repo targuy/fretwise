@@ -4,6 +4,7 @@ import type { Locale } from './domain';
 import type { Tone3000AccessReport } from './tone3000-domain';
 import { t, translateMessage } from './i18n';
 import { ResourceTargetTransfer } from './ResourceTargetTransfer';
+import { Tone3000ConnectionStatus } from './Tone3000ConnectionStatus';
 import './tone3000-search.css';
 
 type Gear = '' | 'amp' | 'amp-cab' | 'cab';
@@ -132,6 +133,7 @@ export function Tone3000Search({ locale, onResourcesChanged, onOpenSettings, onB
         {onOpenSettings && <button className="text-button" disabled={locked} onClick={onOpenSettings}>{t(locale, 'Ouvrir les paramètres TONE3000')}</button>}
       </div>
     </header>
+    <Tone3000ConnectionStatus locale={locale} refreshKey={`${busy}:${error}`}/>
     <form className="tone3000-search-controls" onSubmit={event => { event.preventDefault(); if (!busy) void search(); }}>
       <label className="field tone3000-query">{t(locale, 'Mots-clés du son recherché')}
         <input data-tone3000-query value={query} maxLength={200} disabled={locked}

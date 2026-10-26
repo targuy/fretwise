@@ -19,7 +19,8 @@ import { CredentialStore, SettingsStore } from './settings.js';
 import { importTone, inspectToneAccess } from './tone3000.js';
 import { Tone3000Auth } from './tone3000-auth.js';
 import { retainToneModel } from './tone3000-library.js';
-import { searchTone3000 } from './tone3000-search.js';
+import { searchWithToneSession } from './tone-session-search.js';
+import { toneSessionSmokeTransport } from './tone-session-ui-fixture.js';
 import { dispatchToneSearchFixture } from './tone3000-search-ui-fixture.js';
 import { Tone3000AssetVault } from './tone3000-assets.js';
 import { exportToneBundle } from './tone3000-bundle.js';
@@ -93,6 +94,7 @@ let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
 let credentials: CredentialStore;
 let tone3000Auth: Tone3000Auth;
+let tone3000Maintenance: ReturnType<typeof setInterval> | undefined;
 let tone3000Assets: Tone3000AssetVault;
 let headrushResourceUploader: HeadRushResourceUploader;
 let resourceTargetTransfers: ResourceTargetTransfers;
@@ -220,17 +222,27 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       if (isolatedSmoke) throw new Error('Vérification UI isolée : connexion matériel désactivée.');
       return resourceTargetTransfers.recover({ target: input.target, resourceId: input.resourceId });
     }
-    case 'tone3000Status': return tone3000Auth.status();
+    case 'tone3000Status': return tone3000Auth.ensureConnected();
+    case 'tone3000Verify': return tone3000Auth.ensureConnected({ force: true });
     case 'tone3000SaveClientId': return tone3000Auth.saveClientId(input.clientId);
-    case 'tone3000SetToken': return tone3000Auth.setToken(input.token);
+    case 'tone3000SetToken': {
+      tone3000Auth.setToken(input.token);
+      return tone3000Auth.ensureConnected({ force: true });
+    }
     case 'tone3000Disconnect': return tone3000Auth.clear();
     case 'tone3000Start': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
+      const current = await tone3000Auth.ensureConnected();
+      if (current.state === 'connected') throw new Error('Compte TONE3000 déjà connecté. Aucune nouvelle autorisation nécessaire.');
+      if (current.state === 'offline') throw new Error(current.error ?? 'Vérification TONE3000 indisponible. Votre session enregistrée est conservée.');
       return tone3000Auth.start(appSettings.get().language);
     }
     case 'tone3000Poll': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
-      return tone3000Auth.poll();
+      const result = await tone3000Auth.poll();
+      if (result.state !== 'connected') return result;
+      const status = await tone3000Auth.ensureConnected({ force: true });
+      return { state: status.state === 'connected' ? 'connected' : 'unverified', status };
     }
     case 'tone3000Cancel': return tone3000Auth.cancel();
     case 'tone3000OpenLogin': {
@@ -245,10 +257,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'tone3000Search': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
-      return searchTone3000({ query: input.query as string, format: input.format as 'nam' | 'ir', page: input.page as number | undefined,
+      return searchWithToneSession(tone3000Auth, { query: input.query as string, format: input.format as 'nam' | 'ir', page: input.page as number | undefined,
         gear: input.gear as 'amp' | 'amp-cab' | 'cab' | undefined,
-        sort: input.sort as 'best-match' | 'trending' | 'newest' | 'oldest' | 'downloads-all-time' | undefined },
-        { accessToken: () => tone3000Auth.accessToken() });
+        sort: input.sort as 'best-match' | 'trending' | 'newest' | 'oldest' | 'downloads-all-time' | undefined });
     }
     case 'tone3000Download': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
@@ -635,7 +646,7 @@ async function start(): Promise<void> {
   tone3000Auth = new Tone3000Auth(join(directory, 'tone3000-connection.json'), {
     available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
     encrypt: value => safeStorage.encryptString(value), decrypt: value => safeStorage.decryptString(Buffer.from(value)),
-  }, isolatedSmoke ? { fetch: async () => { throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.'); } } : {});
+  }, settingsSmoke ? { fetch: toneSessionSmokeTransport() } : isolatedSmoke ? { fetch: async () => { throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.'); } } : {});
   configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider),
     research:rig=>recoverResearchEvidence(rig,id=>generationTraces.read(id),parseProviderResponse)});
   if(adaptationActionsSmoke)configureAdaptationActionsProvider(()=>appSettings.get());
@@ -673,6 +684,12 @@ async function start(): Promise<void> {
   donors=mergeValetonLibraries(userDonors,valetonReferences.donors);
   store=new Store(join(directory,'library.sqlite'),equipment);
   await store.initialize();
+  if (!isolatedSmoke) {
+    const maintainSession = () => { void tone3000Auth.ensureConnected().catch(() => console.warn('Vérification TONE3000 indisponible. Votre session enregistrée est conservée.')); };
+    maintainSession();
+    tone3000Maintenance = setInterval(maintainSession, 60_000);
+    tone3000Maintenance.unref();
+  }
   headrushResourceUploader = new HeadRushResourceUploader({ vault: resourceFiles,
     connection: () => headrushSettings.get(), journalDirectory: join(directory, 'headrush-resource-imports'),
     accessToken: () => tone3000Auth.accessToken(),
@@ -769,5 +786,5 @@ else {
   app.on('second-instance',()=>{window?.show();window?.focus();});
   app.whenReady().then(start).catch(error=>{if(smoke)console.error(error);else dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
-  app.on('will-quit',()=>{headrushWorker?.close();store?.close();});
+  app.on('will-quit',()=>{if(tone3000Maintenance)clearInterval(tone3000Maintenance);headrushWorker?.close();store?.close();});
 }

@@ -6,7 +6,12 @@ import { LOCALES, translate } from '../src/i18n.js';
 import { runResourceTargetUiSmoke } from './resource-target-ui-smoke.js';
 
 export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:string):Promise<void> {
-  const evaluate=<T>(source:string):Promise<T>=>window.webContents.executeJavaScript(`(async()=>{
+  let evaluationIndex = 0;
+  const evaluate=async<T>(source:string):Promise<T>=>{
+    const index = ++evaluationIndex;
+    console.log(`Settings UI phase ${index}`);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { return await Promise.race([window.webContents.executeJavaScript(`(async()=>{
     const pause=()=>new Promise(resolve=>setTimeout(resolve,25));
     const wait=async(fn,label)=>{for(let n=0;n<240;n++){if(await fn())return;await pause();}throw new Error('Settings smoke: '+label);};
     const ready=()=>wait(()=>document.querySelector('.app-controls')&&!document.querySelector('.app-controls').disabled,'ready');
@@ -15,7 +20,10 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     const nav=async(view)=>{await ready();document.querySelector('nav button[data-view='+view+']').click();await frames();};
     const bootstrap=()=>window.rigStudio.call('bootstrap');
     ${source}
-  })()`);
+  })()`) as Promise<T>, new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`Settings UI phase ${index} exceeded 25 seconds`)), 25000);
+    })]); } finally { if (timer) clearTimeout(timer); }
+  };
   const evidence:Record<string,unknown>={isolated:true,hardwareWrites:0,paidRequests:0,languages:[]};
   // A system-generated draft title follows locale until explicitly named or saved.
   for(const locale of LOCALES) {
@@ -88,19 +96,34 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
   evidence.reloadRestored=true;
   await evaluate(`
     await ready();await nav('settings');
-    await wait(()=>document.querySelector('[data-tone3000-client-id]')&&!document.querySelector('[data-tone3000-client-id]').disabled,'TONE settings ready');
+    await wait(()=>document.querySelector('[data-tone3000-client-id]')&&!document.querySelector('[data-tone3000-client-id]').matches(':disabled'),'TONE settings ready');
     change(document.querySelector('[data-tone3000-client-id]'),'t3k_pub_rigstudio-ui-test');await frames();
     document.querySelector('[data-tone3000-save-client]').click();
     await wait(async()=>(await window.rigStudio.call('tone3000Status')).clientId==='t3k_pub_rigstudio-ui-test','TONE client saved');
-    await wait(()=>!document.querySelector('[data-tone3000-token]').disabled,'TONE key ready');
+    await wait(()=>!document.querySelector('[data-tone3000-token]').matches(':disabled'),'TONE key ready');
     document.querySelector('[data-tone3000-settings] details').open=true;
     change(document.querySelector('[data-tone3000-token]'),'oauth-ui-only-not-a-real-token');await frames();
     document.querySelector('[data-tone3000-save-token]').click();
     await wait(async()=>(await window.rigStudio.call('tone3000Status')).configured,'TONE token encrypted');
-    await wait(()=>!document.querySelector('[data-tone3000-token]').value&&!document.querySelector('[data-tone3000-token]').disabled,'TONE input cleared');
+    await wait(()=>!document.querySelector('[data-tone3000-token]').value&&!document.querySelector('[data-tone3000-token]').matches(':disabled'),'TONE input cleared');
     const status=await window.rigStudio.call('tone3000Status');
     if(JSON.stringify(status).includes('oauth-ui-only-not-a-real-token'))throw new Error('TONE credential disclosed');
+    await wait(()=>document.querySelector('[data-tone3000-state="connected"]'),'account actually verified');
+    if(status.state!=='connected'||status.account?.username!=='rigstudio-ui-test'||!status.verifiedAt)throw new Error('Stored token mistaken for verified connection');
+    if(document.querySelector('[data-tone3000-connect]')||!document.querySelector('[data-tone3000-verify]'))throw new Error('Verified account invited to authorize again');
+    if(document.querySelector('[data-tone3000-client-id]'))throw new Error('Stored application key requested again');
+    change(document.querySelector('[data-tone3000-token]'),'t3k_pub_invalid_as_user_token');await frames();
+    document.querySelector('[data-tone3000-save-token]').click();
+    await wait(()=>document.querySelector('[data-tone3000-settings] [role=alert]'),'public key rejected as OAuth');
+    if((await window.rigStudio.call('tone3000Status')).state!=='connected')throw new Error('Mistyped key destroyed a healthy session');
+    await wait(()=>!document.querySelector('[data-tone3000-verify]').matches(':disabled'),'verification available');
+    document.querySelector('[data-tone3000-verify]').click();
+    await frames();
+    await wait(()=>document.querySelector('[data-tone3000-state="connected"]')&&!document.querySelector('[data-tone3000-verify]').matches(':disabled'),'connected without another login');
+    if(document.querySelector('[data-tone3000-grant]'))throw new Error('Verification started a new browser authorization');
+    await wait(()=>!document.querySelector('[data-tone3000-disconnect]').matches(':disabled'),'disconnect ready');
     document.querySelector('[data-tone3000-disconnect]').click();
+    await frames();
     await wait(async()=>!(await window.rigStudio.call('tone3000Status')).configured,'TONE disconnected');
     document.querySelector('[data-tone3000-settings] details').open=false;
     for(const action of ['tone3000Start','tone3000Poll','tone3000OpenLogin','tone3000Inspect','tone3000Download','tone3000Search']) {
@@ -110,17 +133,20 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     document.querySelector('[data-tone3000-settings]').scrollIntoView({block:'start'});await frames();
   `);
   evidence.tone3000CredentialsEncrypted=true;evidence.tone3000DisconnectVerified=true;evidence.tone3000NetworkBlocked=true;
+  evidence.tone3000ApiVerified=true;evidence.tone3000NoRepeatedLogin=true;evidence.tone3000PublicKeyRejectedWithoutDisconnect=true;
   await writeFile(join(outputDirectory,'settings-tone3000.png'),(await window.webContents.capturePage()).toPNG());
   await evaluate(`
     document.querySelector('.topbar .language-trigger').click();await frames();
     document.querySelector('.topbar [data-language=fr]').click();
     await wait(()=>document.documentElement.lang==='fr','French NAM3000 preview');await ready();
+    await window.rigStudio.call('tone3000SetToken',{token:'oauth-ui-only-not-a-real-token'});
     await nav('resources');
     const open=document.querySelector('[data-open-nam3000]');
     if(!open)throw new Error('NAM3000 catalogue button absent from resources');
     open.click();await frames();
     await wait(()=>document.querySelector('nav button[data-view=nam3000]')?.classList.contains('active'),'NAM3000 dedicated view');
     await wait(()=>document.querySelector('[data-tone3000-query]'),'TONE search mounted');
+    await wait(()=>document.querySelector('[data-tone3000-catalogue-state="connected"]'),'verified connection visible in NAM3000');
     const before=(await bootstrap()).resources.length;
     change(document.querySelector('[data-tone3000-query]'),'QA fixture tone');await frames();
     document.querySelector('[data-tone3000-search-submit]').click();

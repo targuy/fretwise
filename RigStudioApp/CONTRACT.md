@@ -1,5 +1,18 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-26: repair ambiguous TONE3000 authentication and reuse the
+saved account without repeatedly requesting login or the public key. A stored
+credential is not a connected account: only a bounded successful GET /user can
+qualify the connected state. Refresh OAuth before expiry and after one rejected
+access token, share concurrent refresh/verification, and maintain the session in
+main while the app runs. Network/429/5xx failures preserve credentials and show
+offline status. Revoked refresh grants require explicit reauthorization, never
+an automatic browser login. A newly exchanged device token must also pass /user
+before reporting connected. Catalogue and Settings share the same public states.
+Keep keys in advanced settings, require deliberate replacement, reject public
+keys/emails as user tokens without damaging a healthy session, and preserve the
+existing encrypted credential format. See docs/TONE3000_SESSION.md.
+
 User request 2026-10-26: complete NAM destination transfers after a native Wi-Fi
 HeadRush download was observed. NAM3000 and retained NAM resource sheets expose
 an explicit preview and one-shot transfer. HeadRush resolves the original public

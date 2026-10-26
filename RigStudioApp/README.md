@@ -1,5 +1,12 @@
 # RigStudio
 
+Version 0.4.32 : connexion TONE3000 vérifiée et renouvelée automatiquement au
+démarrage, pendant l’utilisation et en arrière-plan. NAM3000 et Paramètres
+affichent le compte réellement vérifié par l’API. Une session enregistrée ne
+redemande ni login ni clé ; une panne réseau conserve la session. La clé publique
+reste dans les paramètres avancés et ne peut plus remplacer un jeton OAuth par
+erreur. Voir [connexion et renouvellement](docs/TONE3000_SESSION.md).
+
 Version 0.4.31 : **Installer ce NAM** depuis NAM3000 ou une fiche NAM locale.
 L’envoi Wi-Fi HeadRush importe dans `Neural Amp Modeler/Tone 3000`, vérifie
 l’inventaire et renseigne automatiquement le chemin utilisé par le rig.
