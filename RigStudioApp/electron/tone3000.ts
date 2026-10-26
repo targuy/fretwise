@@ -82,12 +82,28 @@ export function parseToneApi(value: unknown, input: string): ToneResource {
   const tone = envelope.tone ? object(envelope.tone) : envelope;
   if (String(tone.id) !== canonical.id) throw new Error('Identité du tone API incohérente.');
   const creator = tone.user && typeof tone.user === 'object' ? tone.user as Record<string, unknown> : tone.creator && typeof tone.creator === 'object' ? tone.creator as Record<string, unknown> : {};
-  const format = String(tone.format ?? '').toLowerCase();
+  const format = String(tone.format ?? tone.platform ?? '').toLowerCase();
+  const names = (value: unknown): string[] => {
+    if (!Array.isArray(value)) return [];
+    return [...new Set(value.slice(0, 40).flatMap(entry => {
+      const candidate = typeof entry === 'string' ? entry : entry && typeof entry === 'object' && !Array.isArray(entry) ? (entry as Record<string, unknown>).name : undefined;
+      return typeof candidate === 'string' && candidate.trim().length <= 150 && !/[\x00-\x1f\x7f]/.test(candidate) && candidate.trim() ? [candidate.trim()] : [];
+    }))];
+  };
+  const publicFacts: Record<string, unknown> = { tags: names(tone.tags), makes: names(tone.makes) };
+  for (const [source, field] of [['downloads_count', 'downloadsCount'], ['favorites_count', 'favoritesCount'], ['models_count', 'modelsCount']] as const) {
+    const count = tone[source]; if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) publicFacts[field] = count;
+  }
+  for (const [source, field] of [['created_at', 'createdAt'], ['published_at', 'publishedAt']] as const) {
+    const date = tone[source];
+    if (typeof date === 'string' && date.length <= 40 && /^\d{4}-\d\d-\d\dT[0-9:.+Z-]+$/.test(date) && Number.isFinite(Date.parse(date))) publicFacts[field] = date;
+  }
+  const image = safeImage(tone.image_url) ?? safeImage(tone.image) ?? (Array.isArray(tone.images) ? tone.images.map(safeImage).find(Boolean) : undefined);
   return validateResource({
     id: `tone3000:${canonical.id}`, url: canonical.url, name: short(tone.name ?? tone.title, 300), description: short(tone.description, 20000) ?? '',
     kind: format === 'nam' || format === 'ir' ? format : 'unknown', creator: short(creator.username) ?? short(creator.name) ?? short(tone.creator),
-    license: short(tone.license), image: safeImage(tone.image_url) ?? safeImage(tone.image),
-    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType: short(tone.gear_type ?? tone.gear) ?? 'unknown', attribution: 'Powered by TONE3000', installationVerified: false },
+    license: short(tone.license), image,
+    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType: short(tone.gear_type ?? tone.gear) ?? 'unknown', publicFacts, attribution: 'Powered by TONE3000', installationVerified: false },
     retrievedAt: new Date().toISOString(), bindings: [], revision: 0,
   });
 }

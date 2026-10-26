@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { downloadToneModel, importTone, inspectToneAccess, publicToneModels } from '../electron/tone3000.js';
+import { downloadToneModel, importTone, inspectToneAccess, parseToneApi, publicToneModels } from '../electron/tone3000.js';
 
 const input = 'https://www.tone3000.com/tones/soldano-slo100-90311';
 const publicUrl = 'https://api.tone3000.com/storage/v1/object/public/models/test-model.nam';
@@ -16,6 +16,28 @@ function html(models: unknown[] = [model], overrides: Record<string, unknown> = 
 }
 const page = (body = html()) => new Response(body, { headers: { 'content-type': 'text/html' } });
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+
+test('API metadata preserves official image-array shape and bounded public facts without model URLs', () => {
+  const image = 'https://api.tone3000.com/storage/v1/object/public/images/amp.jpg';
+  const result = parseToneApi({ ...tone, format: undefined, platform: 'nam', gear: 'amp-cab', images: ['https://evil.test/image.png', image],
+    tags: [{ id: 1, name: 'high-gain' }, 'clean', { name: 'clean' }, { model_url: publicUrl }],
+    makes: [{ name: 'Marshall JCM800' }], downloads_count: 611, favorites_count: 42, models_count: 3,
+    created_at: '2026-10-26T10:00:00Z', published_at: '2026-10-26T10:30:00+00:00', models: [model],
+  }, input);
+  assert.equal(result.image, image); assert.equal(result.kind, 'nam'); assert.equal(result.metadata.gearType, 'amp-cab');
+  assert.deepEqual(result.metadata.publicFacts, { tags: ['high-gain', 'clean'], makes: ['Marshall JCM800'], downloadsCount: 611, favoritesCount: 42,
+    modelsCount: 3, createdAt: '2026-10-26T10:00:00Z', publishedAt: '2026-10-26T10:30:00+00:00' });
+  assert.equal(JSON.stringify(result.metadata).includes(publicUrl), false);
+});
+
+test('API public facts reject unsafe counts, malformed dates and unknown metadata structures', () => {
+  const result = parseToneApi({ ...tone, tags: ['bad\nlabel', { name: 'x'.repeat(151) }, { title: 'not a name' }], makes: { name: 'not an array' },
+    downloads_count: -1, favorites_count: Infinity, models_count: 1.5, created_at: 'invalid', published_at: '2026-10-26T99:99:00Z',
+  }, input);
+  assert.deepEqual(result.metadata.publicFacts, { tags: [], makes: [] });
+  const many = parseToneApi({ ...tone, tags: Array.from({ length: 50 }, (_, i) => `tag${i}`) }, input);
+  assert.equal((many.metadata.publicFacts as { tags: string[] }).tags.length, 40);
+});
 
 test('public hydration binds only exact public tone and allowlisted model files, without executing scripts', () => {
   assert.equal(publicToneModels(html(), input)[0].id, '123');
