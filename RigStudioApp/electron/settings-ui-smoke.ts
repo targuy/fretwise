@@ -102,7 +102,7 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     document.querySelector('[data-tone3000-disconnect]').click();
     await wait(async()=>!(await window.rigStudio.call('tone3000Status')).configured,'TONE disconnected');
     document.querySelector('[data-tone3000-settings] details').open=false;
-    for(const action of ['tone3000Start','tone3000Poll','tone3000OpenLogin','tone3000Inspect','tone3000Download']) {
+    for(const action of ['tone3000Start','tone3000Poll','tone3000OpenLogin','tone3000Inspect','tone3000Download','tone3000Search']) {
       let rejected=false;try{await window.rigStudio.call(action,{url:'https://www.tone3000.com/tones/42',modelId:'17'});}catch{rejected=true;}
       if(!rejected)throw new Error('TONE smoke network guard absent: '+action);
     }
@@ -110,5 +110,25 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
   `);
   evidence.tone3000CredentialsEncrypted=true;evidence.tone3000DisconnectVerified=true;evidence.tone3000NetworkBlocked=true;
   await writeFile(join(outputDirectory,'settings-tone3000.png'),(await window.webContents.capturePage()).toPNG());
+  await evaluate(`
+    await nav('resources');
+    await wait(()=>document.querySelector('[data-tone3000-query]'),'TONE search mounted');
+    const before=(await bootstrap()).resources.length;
+    change(document.querySelector('[data-tone3000-query]'),'QA fixture tone');await frames();
+    document.querySelector('[data-tone3000-search-submit]').click();
+    await wait(()=>document.querySelector('[data-tone3000-select="424242"]'),'TONE search fixture result');
+    if(document.querySelectorAll('[data-tone3000-select]').length!==1)throw new Error('Unexpected TONE fixture results');
+    document.querySelector('[data-tone3000-select="424242"]').click();
+    await wait(()=>document.querySelector('[data-tone3000-search-model] option[value="42424202"]'),'TONE fixture model');
+    change(document.querySelector('[data-tone3000-search-model]'),'42424202');await frames();
+    document.querySelector('[data-tone3000-search-download]').click();
+    await wait(async()=>{const data=await bootstrap();return data.resources.length===before+1&&data.resources.some(row=>row.metadata.toneModelId==='42424202');},'TONE fixture retained in library');
+    const saved=(await bootstrap()).resources.find(row=>row.metadata.toneModelId==='42424202');
+    if(!saved.localFile||!/^[a-f0-9]{64}$/.test(saved.localFile.sha256)||saved.creator!=='RigStudio QA'||saved.license!=='CC0-1.0'||saved.metadata.sourceToneUrl!=='https://www.tone3000.com/tones/424242')throw new Error('TONE fixture provenance lost');
+    if([...document.querySelectorAll('input[type=password]')].some(input=>input.value))throw new Error('Credential disclosed after TONE search');
+    document.querySelector('[data-tone3000-search]').scrollIntoView({block:'start'});await frames();
+  `);
+  evidence.tone3000SearchFixture=true;evidence.tone3000SearchDownloadCreatorLicense=true;
+  await writeFile(join(outputDirectory,'tone3000-search.png'),(await window.webContents.capturePage()).toPNG());
   await writeFile(join(outputDirectory,'settings-ui-smoke.json'),JSON.stringify(evidence,null,2));
 }

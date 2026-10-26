@@ -84,7 +84,7 @@ export function Tone3000Search({ locale, onResourcesChanged, onOpenSettings }: {
     </div></div>
     <form className="settings-ai-fields" onSubmit={event => { event.preventDefault(); if (!busy) void search(); }}>
       <label className="field">{t(locale, 'Mots-clés du son recherché')}
-        <input data-tone3000-query value={query} maxLength={300} disabled={locked}
+        <input data-tone3000-query value={query} maxLength={200} disabled={locked}
           onChange={event => { reset(); setQuery(event.target.value); }}/>
       </label>
       <label className="field">{t(locale, 'Format recherché')}
