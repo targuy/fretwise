@@ -21,6 +21,7 @@ import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
 import { Tone3000Search } from './Tone3000Search';
+import { ResourceTargetTransfer } from './ResourceTargetTransfer';
 import { AIUsageLatest, AIUsagePanel } from './AIUsagePanel';
 import type { AIUsageAction } from './ai-usage-domain';
 import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
@@ -256,6 +257,12 @@ export default function App() {
   }
   function resourcesChanged() {
     void client.bootstrap().then(value => setData(value)).catch(cause => setError(message(cause)));
+  }
+  async function resourceTransferred() {
+    const refreshed = await client.bootstrap();
+    setData(refreshed);
+    setResourceEdit(current => current ? structuredClone(refreshed.resources.find(row => row.id === current.id) ?? current) : current);
+    invalidateHeadRushPreview();
   }
   async function load() {
     setBusy('Ouverture de la bibliothèque'); setError('');
@@ -853,7 +860,7 @@ export default function App() {
       </div>}
       {view === 'library' && <LibraryManager locale={locale} rigs={data.rigs} resources={data.resources} busy={!!busy} onDelete={deleteLibraryItems} onOpen={value => guard(() => loadRig(value))}/>}
       {view === 'equipment' && GearBrowser({})}
-      {view === 'nam3000' && <div className="page-content"><Tone3000Search locale={locale} onResourcesChanged={resourcesChanged} onOpenSettings={() => setView('settings')} onBack={() => setView('resources')}/></div>}
+      {view === 'nam3000' && <div className="page-content"><Tone3000Search locale={locale} onResourcesChanged={resourcesChanged} onOpenSettings={() => setView('settings')} onBack={() => setView('resources')} onTransferBusyChange={working => setBusy(working ? 'Transfert du fichier NAM' : '')}/></div>}
       {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "VOTRE COLLECTION SONORE")}</span><h1>{t(locale, "Catalogue NAM & IR")}</h1><p>{t(locale, "Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.")}</p></div><div className="export-stage-actions"><button className="primary" onClick={importLocalResources}><Icon name="plus"/>{t(locale, "Importer des fichiers NAM / WAV")}</button>{ownedDevices.includes('valeton') && <button className="secondary" data-action="upload-valeton-resource" disabled={!!busy} onClick={openValetonResourceUpload}><Icon name="device"/>{t(locale, "Installer un fichier sur le GP-150")}</button>}{ownedDevices.includes('valeton') && <button className="secondary danger" data-action="delete-valeton-resource" disabled={!!busy} onClick={openValetonResourceDelete}><Icon name="trash"/>{t(locale, "Supprimer un fichier du GP-150")}</button>}</div></div>
         <button className="primary" data-open-nam3000 onClick={() => setView('nam3000')}>NAM3000</button>
         <form className="tone-import" onSubmit={event => { event.preventDefault(); void run('Lecture des métadonnées TONE3000', () => client.importTone(toneUrl), resource => { setData(previous => previous ? { ...previous, resources: [resource, ...previous.resources.filter(item => item.id !== resource.id)] } : previous); setResourceEdit(structuredClone(resource)); setToneUrl(''); }); }}><div className="spark-box"><Icon name="link"/></div><label className="field"><span>{t(locale, "Ajouter depuis TONE3000")}</span><input type="url" required value={toneUrl} onChange={event => setToneUrl(event.target.value)} placeholder={t(locale, "https://www.tone3000.com/tones/soldano-slo100-90311")}/></label><button className="primary" disabled={!!busy || !toneUrl.trim()} type="submit"><Icon name="plus"/>{t(locale, "Importer la fiche")}</button></form>
@@ -990,7 +997,14 @@ export default function App() {
       {resourceSourceUrl && <button className="text-button" onClick={() => void run('Ouverture', () => client.openExternal(resourceSourceUrl))}><Icon name="link" size={15}/>{t(locale, "Consulter la source TONE3000")}</button>}
       {resourceEdit.localFile && resourceEdit.metadata.localAssets !== undefined && <button className="secondary" onClick={() => void run('Copie du fichier local', () => client.exportToneResourceBundle(resourceEdit.id), result => setNotice(`${translateMessage(locale, result.message)}${result.path ? ` · ${result.path}` : ''}`))}>{t(locale, 'Exporter fichier, fiche et image')}</button>}
       <details className="metadata-details"><summary>{t(locale, "Métadonnées conservées")}</summary><pre>{JSON.stringify(resourceEdit.metadata, null, 2)}</pre></details>
-    </div><div><span className="eyebrow">{t(locale, "INSTALLATIONS CONFIRMÉES PAR VOUS")}</span><p className="small-text muted">{t(locale, "Chargez le fichier dans chaque appareil, puis vérifiez le slot ou le chemin exact et cochez sa confirmation. Aucune installation automatique.")}</p>{(['valeton', 'headrush', 'tone3000'] as Target[]).filter(id => resourceEdit.kind !== 'snaptone' || id === 'valeton').map(id => {
+    </div><div>{resourceEdit.localFile && resourceEdit.kind === 'nam' && <ResourceTargetTransfer
+      locale={locale} resourceId={resourceEdit.id} resourceName={resourceEdit.name} kind={resourceEdit.kind}
+      disabled={!!busy || resourceDirty}
+      preview={(destination, id, name) => client.resourceTargetPreview(destination, id, name)}
+      apply={(destination, previewId) => client.resourceTargetApply(destination, resourceEdit.id, previewId)}
+      recover={(destination, id) => client.resourceTargetRecover(destination, id)}
+      onTransferred={() => { void resourceTransferred().catch(cause => setError(message(cause))); }}
+      onBusyChange={working => setBusy(working ? 'Transfert du fichier NAM' : '')}/>}<span className="eyebrow">{t(locale, "INSTALLATIONS CONFIRMÉES PAR VOUS")}</span><p className="small-text muted">{t(locale, "Les transferts vérifiés renseignent leur emplacement automatiquement. Pour une copie manuelle, confirmez le slot ou le chemin après vérification sur la cible.")}</p>{(['valeton', 'headrush', 'tone3000'] as Target[]).filter(id => resourceEdit.kind !== 'snaptone' || id === 'valeton').map(id => {
       const binding = resourceEdit.bindings.find(value => value.target === id);
       const update = (patch: Partial<Binding>) => { const next: Binding = { target: id, confirmed: false, ...binding, ...patch }; setResourceEdit({ ...resourceEdit, bindings: [...resourceEdit.bindings.filter(value => value.target !== id), next] }); };
       return <section className="binding-editor" key={id} data-binding-target={id}><h3><Icon name="device" size={17}/>{t(locale, TARGET_LABELS[id])}<span className={binding?.confirmed ? 'confirmed-label' : 'needs-review'}>{binding?.confirmed ? t(locale, "Confirmée") : t(locale, "À vérifier")}</span></h3>

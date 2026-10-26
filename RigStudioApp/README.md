@@ -1,5 +1,14 @@
 # RigStudio
 
+Version 0.4.31 : **Installer ce NAM** depuis NAM3000 ou une fiche NAM locale.
+L’envoi Wi-Fi HeadRush importe dans `Neural Amp Modeler/Tone 3000`, vérifie
+l’inventaire et renseigne automatiquement le chemin utilisé par le rig.
+Le logiciel TONE3000 reçoit un nouveau preset autonome avec le NAM et sa fiche ;
+le modèle, les métadonnées JSON et l’image disponible sont conservés à côté.
+Les presets et rigs existants sont préservés. Réouvrir TONE3000 puis choisir
+le preset ajouté dans **Your Presets**. Voir [envoi HeadRush](docs/HEADRUSH_NAM_WIFI.md)
+et [installation TONE3000](docs/TONE3000_LOCAL_TRANSFER.md).
+
 Version 0.4.27 : adaptation sans recherche web automatique. La conception et ses
 preuves musicales archivées sont réutilisées, y compris après redémarrage.
 Une option permet d’actualiser volontairement les sources avec un coût supplémentaire.

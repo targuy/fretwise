@@ -3,6 +3,7 @@ import type { BrowserWindow } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LOCALES, translate } from '../src/i18n.js';
+import { runResourceTargetUiSmoke } from './resource-target-ui-smoke.js';
 
 export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:string):Promise<void> {
   const evaluate=<T>(source:string):Promise<T>=>window.webContents.executeJavaScript(`(async()=>{
@@ -141,5 +142,6 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
   `);
   evidence.tone3000SearchFixture=true;evidence.tone3000SearchDownloadCreatorLicense=true;evidence.tone3000SearchLocalMetadataVerified=true;evidence.tone3000SearchBundleExport=true;
   await writeFile(join(outputDirectory,'tone3000-search.png'),(await window.webContents.capturePage()).toPNG());
+  evidence.resourceTargetTransfers = await runResourceTargetUiSmoke(window, outputDirectory);
   await writeFile(join(outputDirectory,'settings-ui-smoke.json'),JSON.stringify(evidence,null,2));
 }

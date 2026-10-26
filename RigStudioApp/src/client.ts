@@ -7,6 +7,7 @@ import type { HeadRushFileListing } from './domain';
 import type { ValetonBleScanResult, ValetonBleInventorySyncResult, ValetonBleReadResult, ValetonBleTestResult, ValetonBleSaveResult, ValetonBleResourcePicked, ValetonBleResourcePreview, ValetonBleResourceUploadResult, ValetonBleResourceDeletePreview, ValetonBleResourceDeleteResult } from './domain';
 import type { ReaperPlugin, ReaperSnapshot, ReaperStatus, ReaperUserCommand } from './reaper-domain';
 import type { Tone3000AccessReport, Tone3000AuthStatus, Tone3000DeviceGrant, Tone3000SearchInput, Tone3000SearchReport } from './tone3000-domain';
+import type { ResourceTransferTarget, ResourceTargetPreview, ResourceTargetReceipt } from './resource-transfer-domain';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -75,6 +76,12 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
 }
 
 export const client = {
+  resourceTargetPreview: (target: ResourceTransferTarget, resourceId: string, name: string) =>
+    call<ResourceTargetPreview>('resourceTargetPreview', { target, resourceId, name }),
+  resourceTargetApply: (target: ResourceTransferTarget, resourceId: string, previewId: string) =>
+    call<ResourceTargetReceipt>('resourceTargetApply', { target, resourceId, previewId, confirm: true }),
+  resourceTargetRecover: (target: ResourceTransferTarget, resourceId: string) =>
+    call<ResourceTargetReceipt>('resourceTargetRecover', { target, resourceId }),
   tone3000Status: () => call<Tone3000AuthStatus>('tone3000Status'),
   tone3000Search: (input: Tone3000SearchInput) => call<Tone3000SearchReport>('tone3000Search', input),
   tone3000SaveClientId: (clientId: string) => call<Tone3000AuthStatus>('tone3000SaveClientId', { clientId }),

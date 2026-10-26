@@ -1,5 +1,25 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-26: complete NAM destination transfers after a native Wi-Fi
+HeadRush download was observed. NAM3000 and retained NAM resource sheets expose
+an explicit preview and one-shot transfer. HeadRush resolves the original public
+TONE3000 model, verifies its bytes against the local vault, downloads through the
+qualified native method, then confirms the exact Tone 3000 index path. Persist
+that path as the HeadRush binding used by LoadedClone. Never touch an existing rig
+during resource transfer, overwrite a capture, send account credentials to the
+pedal, or replay an ambiguous download. Preserve a durable pending marker until
+index recovery and catalogue persistence complete. App shutdown and concurrent
+hardware writes remain guarded across persistence. Local arbitrary-file LAN
+upload remains unavailable until independently qualified.
+
+The TONE3000 software receives a new self-contained mono .t3kpreset through its
+documented user Presets directory. Embed the exact validated A2 model, retain the
+source information in toneJson, and preserve model/JSON/original image copies
+under RigStudio Imports. Existing presets and current plugin chains are untouched.
+Bindings store only the preset basename; full paths and installation evidence stay
+in metadata. Installed and reread files do not prove selected native plugin state
+or audio listening. See docs/HEADRUSH_NAM_WIFI.md and docs/TONE3000_LOCAL_TRANSFER.md.
+
 User request 2026-10-26: manage TONE3000 account access in Settings. Keep the
 publishable client identifier in local application configuration and OAuth tokens
 in OS-encrypted storage, never in renderer state or source control. Device OAuth

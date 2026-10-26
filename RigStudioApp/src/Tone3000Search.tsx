@@ -3,6 +3,7 @@ import { client } from './client';
 import type { Locale } from './domain';
 import type { Tone3000AccessReport } from './tone3000-domain';
 import { t, translateMessage } from './i18n';
+import { ResourceTargetTransfer } from './ResourceTargetTransfer';
 import './tone3000-search.css';
 
 type Gear = '' | 'amp' | 'amp-cab' | 'cab';
@@ -33,8 +34,9 @@ interface SearchResult {
 }
 
 /** Explicit keyword searches and model selection; credentials remain in account settings. */
-export function Tone3000Search({ locale, onResourcesChanged, onOpenSettings, onBack }: {
+export function Tone3000Search({ locale, onResourcesChanged, onOpenSettings, onBack, onTransferBusyChange }: {
   locale: Locale; onResourcesChanged: () => void; onOpenSettings?: () => void; onBack?: () => void;
+  onTransferBusyChange?: (busy: boolean) => void;
 }) {
   const [query, setQuery] = useState('');
   const [format, setFormat] = useState<'nam' | 'ir'>('nam');
@@ -49,6 +51,7 @@ export function Tone3000Search({ locale, onResourcesChanged, onOpenSettings, onB
   const [notice, setNotice] = useState('');
   const [assetWarning, setAssetWarning] = useState('');
   const [downloadedResourceId, setDownloadedResourceId] = useState<string>();
+  const [transferring, setTransferring] = useState(false);
   const operation = useRef(0);
   useEffect(() => () => { operation.current++; }, []);
 
@@ -118,7 +121,7 @@ export function Tone3000Search({ locale, onResourcesChanged, onOpenSettings, onB
     try { await client.openExternal(url.href); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Connexion TONE3000 indisponible.'); }
   }
-  const locked = busy === 'download';
+  const locked = busy === 'download' || transferring;
   return <section className="tone3000-catalogue" data-tone3000-search>
     <header className="tone3000-catalogue-heading">
       <div><span className="eyebrow">{t(locale, 'CATALOGUE TONE3000')}</span><h1>{t(locale, 'NAM3000')}</h1>
@@ -220,6 +223,13 @@ export function Tone3000Search({ locale, onResourcesChanged, onOpenSettings, onB
                 onClick={() => void download()}>{t(locale, 'Télécharger dans NAM & IR')}</button>
               {downloadedResourceId && <button className="secondary tone3000-download" data-tone3000-export-bundle disabled={!!busy}
                 onClick={() => void exportBundle()}>{t(locale, 'Exporter fichier, fiche et image')}</button>}
+              {downloadedResourceId && format === 'nam' && <ResourceTargetTransfer
+                key={downloadedResourceId} locale={locale} resourceId={downloadedResourceId}
+                resourceName={selectedTone.name} kind="nam" disabled={!!busy}
+                preview={(target, id, name) => client.resourceTargetPreview(target, id, name)}
+                apply={(target, previewId) => client.resourceTargetApply(target, downloadedResourceId, previewId)}
+                recover={(target, id) => client.resourceTargetRecover(target, id)}
+                onBusyChange={working => { setTransferring(working); onTransferBusyChange?.(working); }} onTransferred={() => onResourcesChanged()}/>}
               <p className="tone3000-retention-note">{t(locale, 'Fichier et métadonnées conservés localement. Image conservée lorsqu’elle est disponible.')}</p>
             </> : <p>{t(locale, 'Aucun modèle téléchargeable disponible pour ce tone.')}</p>}
           </>}

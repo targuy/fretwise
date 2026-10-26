@@ -23,6 +23,9 @@ import { searchTone3000 } from './tone3000-search.js';
 import { dispatchToneSearchFixture } from './tone3000-search-ui-fixture.js';
 import { Tone3000AssetVault } from './tone3000-assets.js';
 import { exportToneBundle } from './tone3000-bundle.js';
+import { HeadRushResourceUploader } from './headrush-resource-upload.js';
+import { Tone3000LocalTransfers } from './tone3000-local-transfer.js';
+import { ResourceTargetTransfers } from './resource-target-transfer.js';
 import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
   previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
   hydrateValetonRig, type ValetonDonor } from './devices.js';
@@ -91,6 +94,8 @@ let appSettings: SettingsStore;
 let credentials: CredentialStore;
 let tone3000Auth: Tone3000Auth;
 let tone3000Assets: Tone3000AssetVault;
+let headrushResourceUploader: HeadRushResourceUploader;
+let resourceTargetTransfers: ResourceTargetTransfers;
 let generationTraces: GenerationTraceVault;
 let aiUsage: AIUsageLedger;
 let exportHistory: ExportHistoryVault;
@@ -105,12 +110,12 @@ const safeName = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g,'_').slice(0,7
 const t=(source:string)=>translate(appSettings?.get().language??'fr',source);
 let bluetoothCloseNotice = false;
 function preventBluetoothTestShutdown(event: { preventDefault(): void }): void {
-  if (!valetonBluetooth?.isWriting()) return;
+  if (!valetonBluetooth?.isWriting() && !isHeadrushWriting() && !resourceTargetTransfers?.isWriting()) return;
   event.preventDefault();
   window?.show();
   if (bluetoothCloseNotice) return;
   bluetoothCloseNotice = true;
-  void dialog.showMessageBox(window, { type:'warning', title:t('Communication Bluetooth GP-150 en cours'),
+  void dialog.showMessageBox(window, { type:'warning', title: valetonBluetooth?.isWriting() ? t('Communication Bluetooth GP-150 en cours') : t('Transfert du fichier NAM'),
     message:t('Attendez la fin de l’enregistrement ou de la restauration avant de quitter RigStudio.'),
     buttons:[t('Rester dans RigStudio')],noLink:true }).finally(()=>{bluetoothCloseNotice=false;});
 }
@@ -197,7 +202,24 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     if (fixture.handled) return fixture.value;
   }
   const rig = () => validateRig(input.rig,equipment,store.listResources());
+  if (resourceTargetTransfers?.isBusy() && (['saveResource', 'deleteLibraryItems', 'importLocalResources', 'importLegacyResources',
+    'importTone', 'saveHeadrushConnection', 'acknowledgeHeadrush', 'previewHeadrush', 'applyHeadrush', 'tone3000Download'].includes(action) ||
+    action.startsWith('valetonBle') || action.startsWith('valeton.resource.'))) {
+    throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
+  }
   switch(action) {
+    case 'resourceTargetPreview': {
+      if (isolatedSmoke) throw new Error('Vérification UI isolée : connexion matériel désactivée.');
+      return resourceTargetTransfers.preview({ target: input.target, resourceId: input.resourceId, name: input.name });
+    }
+    case 'resourceTargetApply': {
+      if (isolatedSmoke) throw new Error('Vérification UI isolée : connexion matériel désactivée.');
+      return resourceTargetTransfers.apply({ target: input.target, resourceId: input.resourceId, previewId: input.previewId, confirm: input.confirm });
+    }
+    case 'resourceTargetRecover': {
+      if (isolatedSmoke) throw new Error('Vérification UI isolée : connexion matériel désactivée.');
+      return resourceTargetTransfers.recover({ target: input.target, resourceId: input.resourceId });
+    }
     case 'tone3000Status': return tone3000Auth.status();
     case 'tone3000SaveClientId': return tone3000Auth.saveClientId(input.clientId);
     case 'tone3000SetToken': return tone3000Auth.setToken(input.token);
@@ -284,6 +306,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       if(isHeadrushWriting()) throw new Error('Un envoi HeadRush est en cours. Attendre son résultat avant de modifier la connexion.');
       const saved=headrushSettings.save(payload);
       invalidateHeadrushPreviews();
+      resourceTargetTransfers.invalidate();
       return saved;
     }
     case 'acknowledgeHeadrush': {
@@ -650,6 +673,19 @@ async function start(): Promise<void> {
   donors=mergeValetonLibraries(userDonors,valetonReferences.donors);
   store=new Store(join(directory,'library.sqlite'),equipment);
   await store.initialize();
+  headrushResourceUploader = new HeadRushResourceUploader({ vault: resourceFiles,
+    connection: () => headrushSettings.get(), journalDirectory: join(directory, 'headrush-resource-imports'),
+    accessToken: () => tone3000Auth.accessToken(),
+    ...(isolatedSmoke ? { fetch: async () => { throw new Error('Vérification UI isolée : connexion matériel désactivée.'); } } : {}),
+  });
+  const toneLocalTransfers = new Tone3000LocalTransfers({ vault: resourceFiles, assets: tone3000Assets,
+    appDataDirectory: isolatedSmoke ? join(directory, 'local-software', 'TONE3000') : join(app.getPath('appData'), 'TONE3000') });
+  resourceTargetTransfers = new ResourceTargetTransfers({
+    resource: id => store.listResources().find(resource => resource.id === id),
+    save: resource => store.saveResource(resource), headrush: headrushResourceUploader, local: toneLocalTransfers,
+    hardwareBusy: () => isHeadrushWriting() || valetonBluetooth?.isWriting() === true,
+    invalidateRigPreviews: invalidateHeadrushPreviews,
+  });
   const bluetoothEvidenceDirectory=join(directory,'valeton-bluetooth');
   valetonBluetooth=new ValetonBluetooth({request:valetonBluetoothSmoke
     ?createValetonBluetoothSmokeRequest(bluetoothEvidenceDirectory,valetonReferences.template)
@@ -679,6 +715,9 @@ async function start(): Promise<void> {
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',event=>event.preventDefault());
   window.webContents.on('will-prevent-unload',event=>{
+    // Verification deliberately leaves an unsaved QA draft to prove transfer preservation.
+    // This isolated renderer owns no personal data and may close after writing its proof.
+    if (isolatedSmoke) { event.preventDefault(); return; }
     const choice=dialog.showMessageBoxSync(window,{type:'question',title:t('Modifications non enregistrées'),
       message:t('Quitter RigStudio sans enregistrer les modifications ?'),
       buttons:[t('Rester dans RigStudio'),t('Quitter sans enregistrer')],defaultId:0,cancelId:0,noLink:true});
@@ -694,7 +733,7 @@ async function start(): Promise<void> {
         let size=0;const chunks:Buffer[]=[];
         for await(const chunk of req){size+=chunk.length;if(size>600*1024)throw new Error('Requête trop volumineuse.');chunks.push(chunk);}
         const body=object(JSON.parse(Buffer.concat(chunks).toString()));
-        if(body.action==='setAIKey'||String(body.action).startsWith('tone3000'))throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
+        if(body.action==='setAIKey'||String(body.action).startsWith('tone3000')||String(body.action).startsWith('resourceTarget'))throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
         const data=await dispatch(String(body.action),body.payload);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(data??null));
       }catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:translateMessage(appSettings.get().language,error instanceof Error?error.message:'Échec.')}));}
