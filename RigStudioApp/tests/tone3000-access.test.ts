@@ -39,6 +39,19 @@ test('API public facts reject unsafe counts, malformed dates and unknown metadat
   assert.equal((many.metadata.publicFacts as { tags: string[] }).tags.length, 40);
 });
 
+test('official amp, cabinet and amp-cab gears set explicit acoustic roles without confirming installation', () => {
+  for (const [gear, role] of [['amp', 'amp'], ['cab', 'cab'], ['amp-cab', 'amp_cab']] as const) {
+    const result = parseToneApi({ ...tone, gear }, input);
+    assert.equal(result.role, role); assert.equal(result.metadata.roleSource, 'tone3000-gear');
+    assert.equal(result.metadata.installationVerified, false); assert.deepEqual(result.bindings, []);
+    assert.notEqual(result.metadata.roleUserConfirmed, true);
+  }
+  for (const gear of [undefined, 'unknown', 'pedal', 'space', 'experimental']) {
+    const result = parseToneApi({ ...tone, name: 'Marshall amplifier and cabinet', gear }, input);
+    assert.equal(result.role, 'unknown'); assert.equal(result.metadata.roleSource, undefined);
+  }
+});
+
 test('public hydration binds only exact public tone and allowlisted model files, without executing scripts', () => {
   assert.equal(publicToneModels(html(), input)[0].id, '123');
   for (const overrides of [{ id: 1 }, { is_public: false }, { is_deleted: true }]) assert.deepEqual(publicToneModels(html([model], overrides), input), []);
@@ -107,6 +120,42 @@ test('authenticated model download accepts observed filename route bound to exac
   const downloaded = await downloadToneModel(input, '123', options);
   assert.equal(downloaded.fileName, 'Clean _ lead.nam'); assert.equal(downloaded.modelId, '123');
   assert.equal(urls.filter(url => url === route).length, 1);
+});
+
+test('authenticated API permits one observed same-file public redirect without forwarding token', async () => {
+  const route = 'https://www.tone3000.com/api/v1/models/123/download/test-model.nam';
+  let initial = 0, followed = 0;
+  const result = await downloadToneModel(input, '123', { accessToken: async () => token, fetch: (async (target, init) => {
+    const url = String(target);
+    if (url.includes('/tones/90311?')) return json(tone);
+    if (url.includes('/api/v1/models?')) return json({ data: [{ ...model, model_url: route }], total_pages: 1 });
+    if (url === route) {
+      initial++; assert.equal(init?.redirect, 'manual'); assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${token}`);
+      return new Response(null, { status: 302, headers: { location: publicUrl } });
+    }
+    assert.equal(url, publicUrl); followed++; assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('authorization'), null);
+    return json({ architecture: 'SlimmableContainer' });
+  }) as typeof fetch });
+  assert.equal(initial, 1); assert.equal(followed, 1); assert.equal(result.modelId, '123');
+});
+
+test('API handoff refuses foreign hosts, private storage, renamed files, query URLs and further redirects', async () => {
+  const route = 'https://www.tone3000.com/api/v1/models/123/download/test-model.nam';
+  for (const [location, status] of [['https://evil.test/test-model.nam', 200],
+    [publicUrl.replace('/public/', '/private/'), 200], [publicUrl.replace('test-model', 'different'), 200],
+    [publicUrl + '?token=not-allowed', 200], [publicUrl, 302], [route, 200]] as const) {
+    let followed = 0;
+    await assert.rejects(downloadToneModel(input, '123', { accessToken: async () => token, fetch: (async (target, init) => {
+      const url = String(target);
+      if (url.includes('/tones/90311?')) return json(tone);
+      if (url.includes('/api/v1/models?')) return json({ data: [{ ...model, model_url: route }], total_pages: 1 });
+      if (url === route) return new Response(null, { status: 302, headers: { location } });
+      followed++; assert.equal(url, publicUrl); assert.equal(new Headers(init?.headers).get('authorization'), null);
+      return new Response(null, { status, headers: { location: publicUrl } });
+    }) as typeof fetch }));
+    assert.equal(followed, location === publicUrl ? 1 : 0);
+  }
 });
 
 test('authenticated download paths reject mismatched IDs, arbitrary basenames and query credentials', async () => {

@@ -99,11 +99,13 @@ export function parseToneApi(value: unknown, input: string): ToneResource {
     if (typeof date === 'string' && date.length <= 40 && /^\d{4}-\d\d-\d\dT[0-9:.+Z-]+$/.test(date) && Number.isFinite(Date.parse(date))) publicFacts[field] = date;
   }
   const image = safeImage(tone.image_url) ?? safeImage(tone.image) ?? (Array.isArray(tone.images) ? tone.images.map(safeImage).find(Boolean) : undefined);
+  const gearType = short(tone.gear_type ?? tone.gear) ?? 'unknown';
+  const role = gearType === 'amp' ? 'amp' : gearType === 'cab' ? 'cab' : gearType === 'amp-cab' ? 'amp_cab' : 'unknown';
   return validateResource({
     id: `tone3000:${canonical.id}`, url: canonical.url, name: short(tone.name ?? tone.title, 300), description: short(tone.description, 20000) ?? '',
     kind: format === 'nam' || format === 'ir' ? format : 'unknown', creator: short(creator.username) ?? short(creator.name) ?? short(tone.creator),
-    license: short(tone.license), image,
-    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType: short(tone.gear_type ?? tone.gear) ?? 'unknown', publicFacts, attribution: 'Powered by TONE3000', installationVerified: false },
+    license: short(tone.license), image, role,
+    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType, ...(role !== 'unknown' ? { roleSource: 'tone3000-gear' } : {}), publicFacts, attribution: 'Powered by TONE3000', installationVerified: false },
     retrievedAt: new Date().toISOString(), bindings: [], revision: 0,
   });
 }
@@ -290,8 +292,18 @@ async function downloadSelectedModel(input: string, modelId: string, options: To
   if (!chosen) throw new Error('Fichier TONE3000 indisponible. Connectez votre compte ou ouvrez la page du tone.');
   const url = modelUrl(chosen.url, access.result.mode === 'public-html');
   if (!url) throw new Error('Adresse du fichier TONE3000 refusée.');
-  const response = await (options.fetch ?? fetch)(url.href, { redirect: 'error', signal: AbortSignal.timeout(30000),
-    headers: access.token ? { Authorization: `Bearer ${access.token}` } : {} });
+  const request = options.fetch ?? fetch;
+  const authenticatedFile = Boolean(access.token && url.hostname === 'www.tone3000.com');
+  const apiBasename = /^\/api\/v1\/models\/[1-9][0-9]{0,15}\/download\/([a-zA-Z0-9_-]+\.(?:nam|wav))$/.exec(url.pathname)?.[1];
+  let response = await request(url.href, { redirect: authenticatedFile && apiBasename ? 'manual' : 'error', signal: AbortSignal.timeout(30000),
+    headers: authenticatedFile ? { Authorization: `Bearer ${access.token}` } : {} });
+  if (response.status === 302 && authenticatedFile && apiBasename) {
+    const target = modelUrl(response.headers.get('location'), true);
+    await response.body?.cancel();
+    if (!target || target.pathname.split('/').pop() !== apiBasename) throw new Error('Adresse du fichier TONE3000 refusée.');
+    // The authenticated API hands off to the same public file. No credential follows it.
+    response = await request(target.href, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: {} });
+  }
   if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error('Téléchargement TONE3000 indisponible.'); }
   const max = 64 * 1024 * 1024;
   if (Number(response.headers.get('content-length')) > max) { await response.body.cancel(); throw new Error('Fichier TONE3000 supérieur à 64 Mio.'); }
