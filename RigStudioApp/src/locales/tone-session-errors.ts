@@ -1,0 +1,4 @@
+/** Additional session errors; existing authentication/search errors remain in tone-auth. */
+export const TONE_SESSION_ERROR_ROWS: readonly (readonly string[])[] = [
+  ['Jeton utilisateur TONE3000 invalide. Saisissez un jeton OAuth, pas une clé d’application ni une adresse e-mail.', 'Invalid TONE3000 user token. Enter an OAuth token, not an application key or email address.', 'TONE3000 用户令牌无效。请输入 OAuth 令牌，而非应用密钥或电子邮箱。', 'TONE3000 ユーザートークンが無効です。アプリキーやメールアドレスではなく、OAuth トークンを入力してください。', 'Token de usuario TONE3000 no válido. Introduce un token OAuth, no una clave de aplicación ni un correo electrónico.', 'Token de utilizador TONE3000 inválido. Introduza um token OAuth, não uma chave da aplicação nem um endereço de e-mail.', 'Ungültiges TONE3000-Benutzer-Token. OAuth-Token statt Anwendungsschlüssel oder E-Mail-Adresse eingeben.'],
+];

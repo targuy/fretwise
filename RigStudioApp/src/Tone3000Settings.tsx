@@ -71,6 +71,9 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
         const result = await client.tone3000Poll();
         if (!active) return;
         setStatus(result.status);
+        if (result.state === 'unverified') {
+          setGrant(undefined); setError(result.status.error || 'Connexion TONE3000 indisponible. Session conservée ; réessayez.'); return;
+        }
         if (result.state === 'connected') {
           setGrant(undefined); setAccess(undefined); setNotice('Compte TONE3000 connecté.'); return;
         }
