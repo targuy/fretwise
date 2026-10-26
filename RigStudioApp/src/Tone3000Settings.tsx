@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { client } from './client';
 import type { Locale } from './domain';
 import type { Tone3000AccessReport, Tone3000AuthStatus, Tone3000DeviceGrant } from './tone3000-domain';
 import { t, translateMessage } from './i18n';
+import { tone3000SessionPresentation } from './tone3000-session-workflow';
 
 /** Account settings expose status and a temporary user code, never stored credentials. */
 export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
@@ -18,15 +19,41 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
   const [url, setUrl] = useState('');
   const [access, setAccess] = useState<Tone3000AccessReport>();
   const [selectedModel, setSelectedModel] = useState('');
-  const dirty = !!token || clientId !== (status?.clientId ?? '');
+  const [advanced, setAdvanced] = useState(false);
+  const [editingClient, setEditingClient] = useState(false);
+  const [confirmReplacement, setConfirmReplacement] = useState(false);
+  const showClientEditor = editingClient || !status?.clientId;
+  const dirty = !!token || showClientEditor && !!clientId.trim() && clientId.trim() !== status?.clientId;
+  const replacementNeedsConfirmation = !!status?.configured && !!status.clientId && clientId.trim() !== status.clientId;
+  const presentation = tone3000SessionPresentation(status);
+  const generation = useRef(0);
+  const controls = useRef({ busy, grant: !!grant, dirty });
+  controls.current = { busy, grant: !!grant, dirty };
 
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => {
     let active = true;
-    void client.tone3000Status().then(value => {
-      if (active) { setStatus(value); setClientId(value.clientId); setGrant(value.pending); }
-    }).catch(() => { if (active) setError('Connexion TONE3000 indisponible.'); });
-    return () => { active = false; };
+    let reading = false;
+    async function refresh() {
+      if (!active || reading || controls.current.busy || controls.current.grant || controls.current.dirty) return;
+      reading = true;
+      const current = ++generation.current;
+      setStatus(previous => previous ? { ...previous, state: 'checking' } : previous);
+      try {
+        const value = await client.tone3000Status();
+        if (active && current === generation.current) { setStatus(value); setGrant(value.pending); }
+      } catch {
+        if (active && current === generation.current) setStatus(previous => ({
+          clientId: '', configured: false, encryptionAvailable: false, ...previous,
+          state: 'offline', error: 'Connexion TONE3000 indisponible. Session conservée ; réessayez.',
+        }));
+      } finally { reading = false; }
+    }
+    const focus = () => { void refresh(); };
+    void refresh();
+    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') void refresh(); }, 60000);
+    window.addEventListener('focus', focus);
+    return () => { active = false; generation.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); };
   }, []);
 
   useEffect(() => {
@@ -60,51 +87,55 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
   }, [grant]);
 
   async function action(task: () => Promise<void>) {
+    generation.current++; controls.current.busy = true;
     setBusy(true); setError(''); setNotice('');
     try { await task(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Connexion TONE3000 indisponible.'); }
-    finally { setBusy(false); }
+    finally { controls.current.busy = false; setBusy(false); }
   }
   async function connect() {
+    const checked = await client.tone3000Verify();
+    setStatus(checked);
+    if (checked.state === 'connected') { setNotice('Compte TONE3000 déjà connecté. Aucune nouvelle autorisation nécessaire.'); return; }
+    if (!['disconnected', 'reauth-required'].includes(checked.state)) throw new Error(checked.error || 'Connexion TONE3000 indisponible. Session conservée ; réessayez.');
     const next = await client.tone3000Start();
     setGrant(next);
     await client.tone3000OpenLogin();
   }
-  const expired = status?.expiresAt !== undefined && status.expiresAt <= Date.now();
   return <section className="settings-section" data-tone3000-settings>
     <div className="settings-section-heading"><span className="settings-number">05</span><div>
       <h2>{t(locale, 'Compte TONE3000')}</h2>
-      <p>{t(locale, 'Connectez votre compte pour accéder aux modèles et télécharger leurs fichiers.')}</p>
+      <p>{t(locale, status?.canRefresh ? 'Votre compte reste connecté. La session est vérifiée et renouvelée automatiquement.' : 'La connexion est vérifiée automatiquement. Une nouvelle autorisation est demandée uniquement si nécessaire.')}</p>
     </div></div>
-    <p className={status?.configured ? 'credential-ready' : 'needs-review'} data-tone3000-status>
-      {t(locale, !status ? 'Chargement…' : status.configured ? expired ? 'Session TONE3000 à renouveler' : 'Authentification TONE3000 configurée' : 'Compte TONE3000 non connecté')}
+    <p className={presentation.connected ? 'credential-ready' : 'needs-review'} data-tone3000-status data-tone3000-state={status?.state ?? 'checking'}>
+      {t(locale, presentation.label)}
     </p>
+    {(status?.account?.displayName || status?.account?.username) && <p data-tone3000-account>
+      {t(locale, 'Compte : {p0}', { p0: status.account.displayName || status.account.username! })}
+      {status.account.displayName && status.account.username && <small>{' · @'}{status.account.username}</small>}
+    </p>}
+    {status?.verifiedAt && <p className="small-text muted" data-tone3000-verified>
+      {t(locale, 'Dernière vérification : {p0}', { p0: new Date(status.verifiedAt).toLocaleString(locale) })}
+    </p>}
+    {status?.error && <p className="info-panel" role="status">{translateMessage(locale, status.error)}</p>}
     <p className="small-text muted">{t(locale, 'Sans connexion, certaines pages publiques fournissent métadonnées et fichiers publics. Le téléchargement API nécessite une authentification.')}</p>
     <fieldset disabled={busy || !status} className="settings-controls">
-      <label className="field">{t(locale, 'Identifiant public de l’application TONE3000')}
-        <input data-tone3000-client-id value={clientId} onChange={event => setClientId(event.target.value)}
-          autoComplete="off" spellCheck={false} maxLength={512}/>
-      </label>
       <div className="credential-actions">
-        <button className="secondary" data-tone3000-save-client disabled={!clientId.trim() || clientId === status?.clientId || !!grant}
+        {presentation.canConnect && <button className="primary" data-tone3000-connect disabled={!status?.clientId || dirty || !status.encryptionAvailable || !!grant}
+          onClick={() => void action(connect)}>{t(locale, status?.state === 'reauth-required' ? 'Reconnecter TONE3000' : 'Connecter TONE3000')}</button>}
+        {presentation.canVerify && <button className="secondary" data-tone3000-verify disabled={dirty || !!grant}
           onClick={() => void action(async () => {
-            const next = await client.tone3000SaveClientId(clientId.trim());
-            setStatus(next); setClientId(next.clientId); setAccess(undefined); setNotice('Identifiant TONE3000 enregistré.');
-          })}>{t(locale, 'Enregistrer l’identifiant')}</button>
-        <button className="text-button" onClick={() => void action(() => client.openExternal('https://www.tone3000.com/api'))}>
-          {t(locale, 'Configurer l’accès TONE3000')}
-        </button>
-      </div>
-      {!status?.encryptionAvailable && <p className="info-panel">{t(locale, 'Chiffrement système indisponible. Connexion locale désactivée.')}</p>}
-      <div className="credential-actions">
-        <button className="primary" data-tone3000-connect disabled={!status?.clientId || dirty || !status.encryptionAvailable || !!grant}
-          onClick={() => void action(connect)}>{t(locale, 'Connecter TONE3000')}</button>
+            const checked = await client.tone3000Verify(); setStatus(checked);
+            if (checked.state === 'connected') setNotice('Connexion TONE3000 vérifiée.');
+          })}>{t(locale, 'Actualiser la connexion')}</button>}
         <button data-tone3000-disconnect className="text-button danger" disabled={!status?.configured && !grant}
           onClick={() => void action(async () => {
             setStatus(await client.tone3000Disconnect()); setGrant(undefined); setToken(''); setAccess(undefined);
             setNotice('Compte TONE3000 déconnecté.');
           })}>{t(locale, 'Déconnecter TONE3000')}</button>
       </div>
+      {!status?.encryptionAvailable && <p className="info-panel">{t(locale, 'Chiffrement système indisponible. Connexion locale désactivée.')}</p>}
+      {presentation.canConnect && !status?.clientId && <p className="small-text muted">{t(locale, 'L’accès à l’application doit être configuré une seule fois dans les paramètres avancés.')}</p>}
       {grant && <div className="info-panel" data-tone3000-grant>
         <p>{t(locale, 'Saisissez ce code sur TONE3000, puis autorisez la connexion :')}</p>
         <strong>{grant.userCode}</strong>
@@ -116,7 +147,35 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
           })}>{t(locale, 'Annuler la connexion')}</button>
         </div>
       </div>}
-      <details><summary>{t(locale, 'Utiliser un jeton OAuth existant')}</summary>
+      <details data-tone3000-advanced open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
+        <summary>{t(locale, 'Paramètres avancés TONE3000')}</summary>
+        <p className="small-text muted">{t(locale, 'L’identifiant public identifie RigStudio auprès de TONE3000. Ce n’est ni votre adresse e-mail, ni votre connexion utilisateur.')}</p>
+        {!!status?.clientId && <p className="small-text" data-tone3000-client-stored>{t(locale, 'Identifiant d’application déjà enregistré.')}</p>}
+        {!showClientEditor && <button className="text-button" data-tone3000-edit-client disabled={!!grant}
+          onClick={() => { setEditingClient(true); setConfirmReplacement(false); }}>{t(locale, 'Remplacer l’identifiant d’application')}</button>}
+        {showClientEditor && <div>
+          <label className="field">{t(locale, 'Identifiant public de l’application TONE3000')}
+            <input data-tone3000-client-id value={clientId} onChange={event => { setClientId(event.target.value); setConfirmReplacement(false); }}
+              autoComplete="off" spellCheck={false} maxLength={255}/>
+          </label>
+          {replacementNeedsConfirmation && <label className="checkbox-line">
+            <input data-tone3000-confirm-client type="checkbox" checked={confirmReplacement} onChange={event => setConfirmReplacement(event.target.checked)}/>
+            <span>{t(locale, 'Je confirme le remplacement de l’identifiant et la déconnexion du compte TONE3000.')}</span>
+          </label>}
+          <div className="credential-actions">
+            <button className="secondary" data-tone3000-save-client disabled={!clientId.trim() || clientId.trim() === status?.clientId || !!grant || replacementNeedsConfirmation && !confirmReplacement}
+              onClick={() => void action(async () => {
+                const next = await client.tone3000SaveClientId(clientId.trim());
+                setStatus(next); setClientId(''); setEditingClient(false); setConfirmReplacement(false);
+                setAccess(undefined); setNotice('Identifiant TONE3000 enregistré.');
+              })}>{t(locale, 'Enregistrer l’identifiant')}</button>
+            {editingClient && <button className="text-button" onClick={() => { setEditingClient(false); setClientId(''); setConfirmReplacement(false); }}>
+              {t(locale, 'Annuler les modifications')}
+            </button>}
+          </div>
+        </div>}
+        <button className="text-button" onClick={() => void action(() => client.openExternal('https://www.tone3000.com/api'))}>{t(locale, 'Configurer l’accès TONE3000')}</button>
+        <h3>{t(locale, 'Utiliser un jeton OAuth existant')}</h3>
         <p className="small-text muted">{t(locale, 'Jeton utilisateur uniquement. Les clés secrètes serveur ne sont pas acceptées.')}</p>
         <label className="field">{t(locale, 'Nouveau jeton OAuth')}
           <input data-tone3000-token type="password" value={token} autoComplete="new-password" spellCheck={false}
@@ -125,9 +184,10 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
         <button data-tone3000-save-token className="secondary" disabled={!token.trim() || !status?.encryptionAvailable || !!grant}
           onClick={() => void action(async () => {
             const value = token.trim(); setToken('');
-            setStatus(await client.tone3000SetToken(value)); setAccess(undefined); setNotice('Jeton TONE3000 enregistré et chiffré.');
+            setStatus(await client.tone3000SetToken(value)); setAccess(undefined);
+            const checked = await client.tone3000Verify(); setStatus(checked);
+            setNotice(checked.state === 'connected' ? 'Compte TONE3000 connecté.' : 'Jeton TONE3000 enregistré et chiffré.');
           })}>{t(locale, 'Enregistrer le jeton')}</button>
-      </details>
       <label className="field">{t(locale, 'URL du tone à vérifier')}
         <input data-tone3000-url type="url" value={url} onChange={event => { setUrl(event.target.value); setAccess(undefined); setSelectedModel(''); }}
           placeholder="https://www.tone3000.com/tones/soldano-slo100-90311" spellCheck={false} maxLength={1000}/>
@@ -159,6 +219,7 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
             })}>{t(locale, 'Télécharger dans NAM & IR')}</button>
         </>}
       </div>}
+      </details>
     </fieldset>
     {(error || notice || busy) && <div className={`modal-result ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>
       {busy ? t(locale, 'Chargement…') : translateMessage(locale, error || notice)}

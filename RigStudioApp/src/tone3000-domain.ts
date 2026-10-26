@@ -1,10 +1,15 @@
 /** Safe renderer-facing connection and access facts; never contains credentials. */
 export interface Tone3000AuthStatus {
+  state: 'disconnected' | 'checking' | 'connected' | 'offline' | 'reauth-required' | 'storage-error';
   clientId: string;
   configured: boolean;
   encryptionAvailable: boolean;
   expiresAt?: number;
   pending?: Tone3000DeviceGrant;
+  verifiedAt?: number;
+  account?: { username?: string; displayName?: string };
+  canRefresh?: boolean;
+  error?: string;
 }
 export interface Tone3000DeviceGrant {
   userCode: string;
