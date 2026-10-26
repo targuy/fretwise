@@ -56,7 +56,8 @@ export async function runResourceTargetUiSmoke(
     window.__resourceTransferSmoke.tone3000Path=await preview();await doubleApply();
     const saved=await resource();
     const binding=saved.bindings.filter(row=>row.target==='tone3000'&&row.confirmed);
-    if(binding.length!==1||binding[0].fileName!==window.__resourceTransferSmoke.tone3000Path)throw new Error('TONE3000 verified path not bound');
+    const expectedName=window.__resourceTransferSmoke.tone3000Path.split(String.fromCharCode(92)).join('/').split('/').at(-1);
+    if(binding.length!==1||binding[0].fileName!==expectedName)throw new Error('TONE3000 verified preset filename not bound');
     if(saved.metadata.qaTransferApplyCount?.tone3000!==1)throw new Error('Double click replayed TONE3000 transfer');
     if(control('receipt').querySelector('code').textContent!==window.__resourceTransferSmoke.tone3000Path)throw new Error('TONE3000 receipt path changed');
     panel().scrollIntoView({block:'center'});await frames();
