@@ -46,6 +46,8 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
       await wait(async()=>document.documentElement.lang==='${locale}'&&(await bootstrap()).settings.language==='${locale}','language persisted');
       await ready();await frames();
       if(document.querySelector('.settings-page h1').textContent!==${JSON.stringify(translate(locale,'Paramètres'))})throw new Error('Settings heading not localized');
+      if(!document.querySelector('[data-tone3000-settings]')||document.querySelector('[data-tone3000-settings] h2').textContent!==${JSON.stringify(translate(locale,'Compte TONE3000'))})throw new Error('TONE3000 settings absent or not localized');
+      if(document.querySelector('[data-tone3000-token]')?.type!=='password')throw new Error('TONE3000 token field not protected');
       if(document.querySelector('[data-setting=openaiModel]').value!=='qa-unsaved-model')throw new Error('Unsaved AI draft lost');
       if([...document.querySelectorAll('input[type=password]')].some(input=>input.value))throw new Error('Credential disclosed in form');
       for(const view of ['devices','resources','equipment','rigs','settings']) {

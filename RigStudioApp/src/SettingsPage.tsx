@@ -6,6 +6,7 @@ import type { AICredentialStatus, AIKeyProvider, AppSettings, Locale, Target } f
 import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { rebaseSettingsDraft } from './settings-workflow';
+import { Tone3000Settings } from './Tone3000Settings';
 
 interface Props {
   locale: Locale; settings: AppSettings; credentials: AICredentialStatus;
@@ -13,17 +14,19 @@ interface Props {
   onLanguage: (locale: Locale) => void; onCredentials: (status: AICredentialStatus) => void;
   onDirty: (dirty: boolean) => void; connection: ReactNode;
   usage?: ReactNode;
+  onResourcesChanged?: () => void;
 }
-export function SettingsPage({ locale, settings, credentials, onSave, onLanguage, onCredentials, onDirty, connection, usage }: Props) {
+export function SettingsPage({ locale, settings, credentials, onSave, onLanguage, onCredentials, onDirty, connection, usage, onResourcesChanged }: Props) {
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
   const previous = useRef(settings);
   const [keys, setKeys] = useState<Record<AIKeyProvider, string>>({ openai: '', anthropic: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [toneDirty, setToneDirty] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
   useEffect(() => { const base = previous.current; setDraft(value => rebaseSettingsDraft(value, base, settings)); previous.current = settings; }, [settings]);
-  useEffect(() => { onDirty(dirty || !!keys.openai || !!keys.anthropic); }, [dirty, keys, onDirty]);
+  useEffect(() => { onDirty(dirty || !!keys.openai || !!keys.anthropic || toneDirty); }, [dirty, keys, toneDirty, onDirty]);
   const patchAI = (patch: Partial<AppSettings['ai']>) => setDraft({ ...draft, ai: { ...draft.ai, ...patch } });
   async function save() {
     setBusy(true); setError(''); setNotice('');
@@ -59,6 +62,7 @@ export function SettingsPage({ locale, settings, credentials, onSave, onLanguage
       </section>
       {(error || notice || busy) && <div className={`modal-result ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{busy ? t(locale, 'Enregistrement…') : translateMessage(locale, error || notice)}</div>}
     </fieldset>
+    <Tone3000Settings locale={locale} onDirty={setToneDirty} onResourcesChanged={onResourcesChanged}/>
     {usage}
     {connection}
   </div>;
