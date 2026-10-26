@@ -1,18 +1,23 @@
 /** Main-process TONE3000 OAuth credentials. Public state never contains tokens. */
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readPrivateJson, type SecureStorage } from './settings.js';
 
 const API = 'https://www.tone3000.com/api/v1';
 const FAILURE = 'Connexion TONE3000 impossible. Réessayez depuis les paramètres.';
 const STORAGE_FAILURE = 'Connexion TONE3000 locale illisible. Reconnectez votre compte.';
 const ENCRYPTION_FAILURE = 'Chiffrement système indisponible. Connexion TONE3000 non enregistrée.';
+const OFFLINE = 'Connexion TONE3000 indisponible. Session conservée ; réessayez.';
+const REAUTH = 'Session TONE3000 expirée ou refusée. Reconnectez votre compte.';
+const VERIFICATION_TTL = 60000;
 interface Credentials { accessToken: string; refreshToken?: string; expiresAt?: number }
 interface Document { schema: 1; clientId: string; encrypted?: string }
 interface Pending { code: string; userCode: string; verificationUri: string; expiresAt: number; interval: number; nextPoll: number }
 export interface Tone3000AuthStatus {
   clientId: string; configured: boolean; encryptionAvailable: boolean; expiresAt?: number;
+  state: 'disconnected' | 'checking' | 'connected' | 'offline' | 'reauth-required' | 'storage-error';
+  verifiedAt?: number; account?: { username?: string; displayName?: string }; canRefresh?: boolean; error?: string;
   pending?: { userCode: string; verificationUri: string; expiresAt: number; interval: number };
 }
 export interface Tone3000DeviceGrant { userCode: string; verificationUri: string; expiresAt: number; interval: number }
@@ -24,8 +29,8 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 function token(value: unknown): string {
-  if (typeof value !== 'string' || !/^[\x21-\x7e]{16,8192}$/.test(value.trim()) || value.trim().startsWith('t3k_cs_')) {
-    throw new Error('Jeton utilisateur TONE3000 invalide. Une clé secrète serveur ne peut pas être utilisée ici.');
+  if (typeof value !== 'string' || !/^[\x21-\x7e]{16,8192}$/.test(value.trim()) || /^t3k_(?:cs|pub|pk)_/.test(value.trim()) || value.includes('@')) {
+    throw new Error('Jeton utilisateur TONE3000 invalide. Saisissez un jeton OAuth, pas une clé d’application ni une adresse e-mail.');
   }
   return value.trim();
 }
@@ -53,6 +58,9 @@ export class Tone3000Auth {
   private generation = 0;
   private polling = false;
   private refreshing?: Promise<string | undefined>;
+  private verifying?: Promise<Tone3000AuthStatus>;
+  private connectionState: Tone3000AuthStatus['state'] = 'checking';
+  private verified?: { at: number; fingerprint: string; account: NonNullable<Tone3000AuthStatus['account']> };
   private readonly fetcher: typeof fetch;
   private readonly now: () => number;
 
@@ -99,30 +107,50 @@ export class Tone3000Auth {
   }
 
   status(): Tone3000AuthStatus {
-    const document = this.document(); let credentials: Credentials | undefined;
-    try { credentials = this.credentials(document); } catch { /* Public status discloses no encrypted record or decrypt diagnostics. */ }
+    let document: Document | undefined, credentials: Credentials | undefined;
+    try { document = this.document(); credentials = this.credentials(document); }
+    catch {
+      return { clientId: document?.clientId ?? '', configured: false, encryptionAvailable: this.secure.available(), state: 'storage-error', canRefresh: false, error: STORAGE_FAILURE };
+    }
     if (this.pending && this.pending.expiresAt <= this.now()) this.pending = undefined;
+    const verified = credentials && this.verified?.fingerprint === this.fingerprint(credentials.accessToken) ? this.verified : undefined;
+    let state: Tone3000AuthStatus['state'];
+    if (!credentials) state = this.connectionState === 'reauth-required' ? 'reauth-required' : 'disconnected';
+    else if (this.verifying) state = 'checking';
+    else if (this.connectionState === 'offline' || this.connectionState === 'reauth-required') state = this.connectionState;
+    else if (credentials.expiresAt !== undefined && credentials.expiresAt <= this.now() && !credentials.refreshToken) state = 'reauth-required';
+    else state = verified && verified.at + VERIFICATION_TTL > this.now() && (credentials.expiresAt === undefined || credentials.expiresAt > this.now()) ? 'connected' : 'checking';
     return { clientId: document.clientId, configured: Boolean(credentials), encryptionAvailable: this.secure.available(),
+      state, canRefresh: Boolean(credentials?.refreshToken && document.clientId),
+      ...(verified ? { verifiedAt: verified.at, account: { ...verified.account } } : {}),
+      ...(state === 'offline' ? { error: OFFLINE } : state === 'reauth-required' ? { error: REAUTH } : {}),
       ...(credentials?.expiresAt !== undefined ? { expiresAt: credentials.expiresAt } : {}),
       ...(this.pending ? { pending: this.grant(this.pending) } : {}) };
   }
 
+  private fingerprint(value: string): string { return createHash('sha256').update(value).digest('hex'); }
+  private resetVerification(state: Tone3000AuthStatus['state'] = 'checking'): void { this.verified = undefined; this.connectionState = state; }
+
   saveClientId(value: unknown): Tone3000AuthStatus {
     const clientId = identifier(value), current = this.document();
-    if (clientId !== current.clientId) { this.cancel(); this.publish({ schema: 1, clientId }); }
+    if (clientId !== current.clientId) { this.cancel(); this.publish({ schema: 1, clientId }); this.resetVerification('disconnected'); }
     return this.status();
   }
 
   setToken(value: unknown): Tone3000AuthStatus {
-    const accessToken = token(value); this.cancel(); this.retain({ accessToken }); return this.status();
+    const accessToken = token(value);
+    let existing: Credentials | undefined;
+    try { existing = this.credentials(); } catch { /* An explicit valid replacement can recover unreadable credentials. */ }
+    if (existing?.accessToken === accessToken) return this.status();
+    this.cancel(); this.retain({ accessToken }); this.resetVerification(); return this.status();
   }
 
   clear(): Tone3000AuthStatus {
-    this.cancel(); this.publish({ schema: 1, clientId: this.document().clientId }); return this.status();
+    this.cancel(); this.publish({ schema: 1, clientId: this.document().clientId }); this.resetVerification('disconnected'); return this.status();
   }
 
   cancel(): Tone3000AuthStatus {
-    this.generation++; this.pending = undefined; return this.status();
+    this.generation++; this.pending = undefined; this.verifying = undefined; this.refreshing = undefined; return this.status();
   }
 
   private grant(value: Pending): Tone3000DeviceGrant {
@@ -180,7 +208,7 @@ export class Tone3000Auth {
       const response = await this.post('/oauth/token', { client_id: this.document().clientId, grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: pending.code });
       if (generation !== this.generation || this.pending !== pending) throw new Error('Connexion TONE3000 annulée.');
       if (pending.expiresAt <= this.now()) { this.pending = undefined; throw new Error('Connexion TONE3000 expirée. Recommencez.'); }
-      if (response.status === 200) { this.retain(this.fromResponse(response.body)); this.pending = undefined; return { state: 'connected', status: this.status() }; }
+      if (response.status === 200) { this.retain(this.fromResponse(response.body)); this.pending = undefined; this.resetVerification(); return { state: 'connected', status: this.status() }; }
       if (response.status === 400 && ['authorization_pending', 'slow_down'].includes(String(response.body.error))) {
         if (response.body.error === 'slow_down') pending.interval = Math.min(120, pending.interval + 5);
         pending.nextPoll = this.now() + pending.interval * 1000;
@@ -190,22 +218,85 @@ export class Tone3000Auth {
     } finally { this.polling = false; }
   }
 
-  async accessToken(): Promise<string | undefined> {
-    const current = this.credentials(); if (!current) return undefined;
-    if (current.expiresAt === undefined || current.expiresAt > this.now() + 60000) return current.accessToken;
-    if (!current.refreshToken || !this.document().clientId) return undefined;
+  async accessToken(options: { forceRefresh?: boolean } = {}): Promise<string | undefined> {
+    let current: Credentials | undefined;
+    try { current = this.credentials(); } catch { this.connectionState = 'storage-error'; return undefined; }
+    if (!current) return undefined;
+    if (!options.forceRefresh && (current.expiresAt === undefined || current.expiresAt > this.now() + 60000)) return current.accessToken;
+    if (!current.refreshToken || !this.document().clientId) {
+      if (!options.forceRefresh && (current.expiresAt === undefined || current.expiresAt > this.now())) return current.accessToken;
+      this.connectionState = 'reauth-required'; return undefined;
+    }
     if (this.refreshing) return this.refreshing;
     const generation = this.generation;
     const operation = (async () => {
-      const response = await this.post('/oauth/token', { client_id: this.document().clientId, grant_type: 'refresh_token', refresh_token: current.refreshToken! });
-      if (generation !== this.generation) return undefined;
-      if (response.status !== 200) {
-        if (response.status === 400 && response.body.error === 'invalid_grant') this.clear();
+      try {
+        const response = await this.post('/oauth/token', { client_id: this.document().clientId, grant_type: 'refresh_token', refresh_token: current.refreshToken! });
+        if (generation !== this.generation) return undefined;
+        if (response.status !== 200) {
+          if (response.status === 400 && response.body.error === 'invalid_grant') { this.clear(); this.connectionState = 'reauth-required'; }
+          else this.connectionState = [400, 401, 403].includes(response.status) ? 'reauth-required' : 'offline';
+          return undefined;
+        }
+        const refreshed = this.fromResponse(response.body, current); this.retain(refreshed); this.resetVerification(); return refreshed.accessToken;
+      } catch {
+        if (generation === this.generation) this.connectionState = 'offline';
         return undefined;
       }
-      const refreshed = this.fromResponse(response.body, current); this.retain(refreshed); return refreshed.accessToken;
     })();
     this.refreshing = operation;
     try { return await operation; } finally { if (this.refreshing === operation) this.refreshing = undefined; }
+  }
+
+  private async user(accessToken: string): Promise<{ status: number; account?: NonNullable<Tone3000AuthStatus['account']> }> {
+    try {
+      const response = await this.fetcher(`${API}/user`, { redirect: 'error', signal: AbortSignal.timeout(15000), headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` } });
+      if (response.status !== 200) { await response.body?.cancel(); return { status: response.status }; }
+      if (!response.body || Number(response.headers.get('content-length')) > 65536) { await response.body?.cancel(); throw new Error(); }
+      const reader = response.body.getReader(), chunks: Uint8Array[] = []; let length = 0;
+      try {
+        while (true) { const part = await reader.read(); if (part.done) break; length += part.value.length; if (length > 65536) throw new Error(); chunks.push(part.value); }
+      } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+      const raw = Buffer.concat(chunks).toString('utf8'); if (raw.includes(accessToken)) throw new Error();
+      const body = object(JSON.parse(raw)), row = body.user && typeof body.user === 'object' ? object(body.user) : body;
+      if (!(typeof row.id === 'string' && row.id.length > 0 && row.id.length <= 256 && !/[\x00-\x1f]/.test(row.id)) && !(typeof row.id === 'number' && Number.isSafeInteger(row.id) && row.id >= 0)) throw new Error();
+      const safeName = (value: unknown): string | undefined => typeof value === 'string' && value.trim() && value.length <= 120 && !/[\x00-\x1f]/.test(value) && !/(?:Bearer\s|t3k_(?:cs|pub|pk)_)/i.test(value) ? value.trim() : undefined;
+      const username = safeName(row.username), displayName = safeName(row.display_name ?? row.displayName);
+      return { status: 200, account: { ...(username ? { username } : {}), ...(displayName ? { displayName } : {}) } };
+    } catch { throw new Error(OFFLINE); }
+  }
+
+  /** Verify the real account, refreshing persisted OAuth credentials without another login. */
+  async ensureConnected(options: { force?: boolean } = {}): Promise<Tone3000AuthStatus> {
+    if (this.verifying) return this.verifying;
+    const previous = this.status();
+    if (!options.force && previous.state === 'connected') return previous;
+    if (previous.state === 'storage-error' || !previous.configured) return previous;
+    const generation = this.generation;
+    const operation = (async () => {
+      try {
+        let accessToken = await this.accessToken();
+        if (generation !== this.generation || !accessToken) return;
+        let user = await this.user(accessToken);
+        if (generation !== this.generation) return;
+        if (user.status === 401) {
+          accessToken = await this.accessToken({ forceRefresh: true });
+          if (generation !== this.generation || !accessToken) return;
+          user = await this.user(accessToken);
+          if (generation !== this.generation) return;
+        }
+        if (user.status === 200 && user.account !== undefined && this.credentials()?.accessToken === accessToken) {
+          this.verified = { at: this.now(), fingerprint: this.fingerprint(accessToken), account: user.account }; this.connectionState = 'connected';
+        } else this.connectionState = [401, 403].includes(user.status) ? 'reauth-required' : 'offline';
+      } catch { if (generation === this.generation) this.connectionState = this.status().state === 'storage-error' ? 'storage-error' : 'offline'; }
+    })();
+    const shared = operation.then(() => {
+      if (this.verifying === shared) this.verifying = undefined;
+      return this.status();
+    }, () => {
+      if (this.verifying === shared) this.verifying = undefined;
+      return this.status();
+    });
+    this.verifying = shared; return shared;
   }
 }
