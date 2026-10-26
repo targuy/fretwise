@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { downloadToneModel, importTone, inspectToneAccess, publicToneModels } from '../electron/tone3000.js';
+
+const input = 'https://www.tone3000.com/tones/soldano-slo100-90311';
+const publicUrl = 'https://api.tone3000.com/storage/v1/object/public/models/test-model.nam';
+const token = 'test-user-token-not-a-real-credential';
+const model = { id: 123, name: 'Clean / lead', model_url: publicUrl, architecture_version: '2' };
+const tone = { id: 90311, name: 'Soldano', format: 'nam', license: 'T3K' };
+function html(models: unknown[] = [model], overrides: Record<string, unknown> = {}): string {
+  const publicTone = { id: 90311, is_public: true, platform: 'nam', models, ...overrides };
+  const stream = `1:${JSON.stringify(['$', 'component', null, { tone: publicTone }])}\n`;
+  // Split between stream records exactly as the server may split its chunks.
+  const split = Math.floor(stream.length / 2);
+  return `<meta property="og:url" content="${input}"><meta property="og:title" content="Soldano NAM Profiles by @creator"><script>self.__next_f.push([1,${JSON.stringify(stream.slice(0, split))}])</script><script>self.__next_f.push([1,${JSON.stringify(stream.slice(split))}])</script>`;
+}
+const page = (body = html()) => new Response(body, { headers: { 'content-type': 'text/html' } });
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+
+test('public hydration binds only exact public tone and allowlisted model files, without executing scripts', () => {
+  assert.equal(publicToneModels(html(), input)[0].id, '123');
+  for (const overrides of [{ id: 1 }, { is_public: false }, { is_deleted: true }]) assert.deepEqual(publicToneModels(html([model], overrides), input), []);
+  for (const url of ['https://evil.test/file.nam', 'https://api.tone3000.com.evil.test/storage/v1/object/public/models/a.nam', 'https://api.tone3000.com/storage/v1/object/private/models/a.nam', 'http://api.tone3000.com/storage/v1/object/public/models/a.nam', publicUrl + '?token=untrusted']) {
+    assert.deepEqual(publicToneModels(html([{ ...model, model_url: url }]), input), []);
+  }
+});
+
+test('public hydration resolves bounded Flight model references without interpreting code', () => {
+  const stream = `1:${JSON.stringify({ id: 90311, is_public: true, platform: 'nam', models: '$2' })}\n2:["$3"]\n3:${JSON.stringify(model)}\n`;
+  const source = `<script>self.__next_f.push([1,${JSON.stringify(stream)}])</script>`;
+  assert.equal(publicToneModels(source, input)[0].id, '123');
+  assert.deepEqual(publicToneModels(source.replace('models\\\":\\\"$2', 'models\\\":\\\"$1'), input), []);
+});
+
+test('public hydration reads adjacent compact records and ignores malformed references', () => {
+  const stream = `1:${JSON.stringify({ id: 90311, is_public: true, platform: 'nam', models: '$2' })}2:["$3"]3:${JSON.stringify(model)}`;
+  const source = `<script>self.__next_f.push([1,${JSON.stringify(stream)}])</script>`;
+  assert.equal(publicToneModels(source, input)[0].id, '123');
+});
+
+test('disconnected explicit provider never reads legacy credential or sends an authorization header', async () => {
+  const calls: string[] = [];
+  const result = await inspectToneAccess(input, { accessToken: async () => undefined, fetch: (async (url, options) => {
+    calls.push(String(url)); assert.equal(new Headers(options?.headers).get('authorization'), null); return page();
+  }) as typeof fetch });
+  assert.deepEqual(calls, [input]);
+  assert.equal(result.download, 'public-html'); assert.equal(result.authenticated, false);
+  assert.equal(result.models[0].url, publicUrl);
+});
+
+test('public metadata remains usable when hydration changes and no file is inferred', async () => {
+  const result = await inspectToneAccess(input, { accessToken: async () => undefined, fetch: (async () => page(html([]))) as typeof fetch });
+  assert.equal(result.resource.name, 'Soldano'); assert.equal(result.download, 'authentication-required');
+  assert.deepEqual(result.models, []);
+});
+
+test('authenticated NAM listing explicitly requests A2, traverses bounded pagination and hides model URLs', async () => {
+  const calls: URL[] = [];
+  const result = await inspectToneAccess(input, { accessToken: async () => token, fetch: (async (target, options) => {
+    const url = new URL(String(target)); calls.push(url);
+    assert.equal(new Headers(options?.headers).get('authorization'), `Bearer ${token}`);
+    if (url.pathname.includes('/tones/')) return json(tone);
+    assert.equal(url.searchParams.get('architecture'), '2');
+    const id = Number(url.searchParams.get('page'));
+    return json({ data: [{ ...model, id }], total_pages: 2 });
+  }) as typeof fetch });
+  assert.equal(calls.length, 3); assert.equal(result.mode, 'api');
+  assert.deepEqual(result.models.map(item => item.id), ['1', '2']);
+  assert.equal(result.models[0].url, undefined);
+});
+
+test('API denial falls back to public HTML without forwarding rejected credentials', async () => {
+  const result = await inspectToneAccess(input, { accessToken: async () => token, fetch: (async (target, options) => {
+    if (String(target).includes('/api/v1/')) return new Response('', { status: 401 });
+    assert.equal(new Headers(options?.headers).get('authorization'), null); return page();
+  }) as typeof fetch });
+  assert.equal(result.apiStatus, 401); assert.equal(result.mode, 'public-html');
+});
+
+test('API metadata survives denied model listing when public HTML is unavailable', async () => {
+  const result = await inspectToneAccess(input, { accessToken: async () => token, fetch: (async target => {
+    if (String(target).includes('/tones/90311?')) return json(tone);
+    return new Response('', { status: 403 });
+  }) as typeof fetch });
+  assert.equal(result.resource.name, 'Soldano'); assert.equal(result.mode, 'api');
+  assert.equal(result.apiStatus, 403); assert.deepEqual(result.models, []);
+  assert.equal(result.download, 'authentication-required');
+});
+
+test('token reflection cannot persist credential in imported metadata', async () => {
+  const result = await importTone(input, { accessToken: async () => token, fetch: (async (target) => {
+    if (String(target).includes('/api/v1/')) return json({ ...tone, description: token });
+    return page();
+  }) as typeof fetch });
+  assert.equal(JSON.stringify(result).includes(token), false);
+});
+
+test('public download re-resolves selected ID, never sends rejected token and preserves provenance', async () => {
+  let files = 0;
+  const result = await downloadToneModel(input, '123', { accessToken: async () => token, fetch: (async (target, options) => {
+    if (String(target).includes('/api/v1/')) return new Response('', { status: 401 });
+    if (String(target) === input) return page();
+    files++; assert.equal(String(target), publicUrl); assert.equal(new Headers(options?.headers).get('authorization'), null);
+    assert.equal(options?.redirect, 'error'); return json({ architecture: 'WaveNet', weights: [0] });
+  }) as typeof fetch });
+  assert.equal(files, 1); assert.equal(result.fileName, 'Clean _ lead.nam');
+  assert.equal(result.resource.id, 'tone3000:90311'); assert.equal(result.modelId, '123');
+});
+
+test('missing IDs, redirects, oversize headers and invalid NAM stop download', async () => {
+  for (const response of [new Response('', { status: 302, headers: { location: 'https://evil.test/secret' } }), new Response('{}', { headers: { 'content-length': String(65 * 1024 * 1024) } }), new Response('[]')]) {
+    await assert.rejects(downloadToneModel(input, '123', { accessToken: async () => undefined, fetch: (async target => String(target) === input ? page() : response) as typeof fetch }));
+  }
+  let calls = 0;
+  await assert.rejects(downloadToneModel(input, '999', { accessToken: async () => undefined, fetch: (async () => { calls++; return page(); }) as typeof fetch }));
+  assert.equal(calls, 1);
+});
+
+test('IR listing does not add NAM architecture filter', async () => {
+  const result = await inspectToneAccess(input, { accessToken: async () => token, fetch: (async target => {
+    const url = new URL(String(target));
+    if (url.pathname.includes('/tones/')) return json({ ...tone, format: 'ir' });
+    assert.equal(url.searchParams.has('architecture'), false);
+    return json({ data: [{ ...model, model_url: publicUrl.replace('.nam', '.wav'), architecture_version: null }], total_pages: 1 });
+  }) as typeof fetch });
+  assert.equal(result.models[0].format, 'wav');
+});
+
+test('network download diagnostics never expose transport secrets', async () => {
+  await assert.rejects(downloadToneModel(input, '123', { accessToken: async () => undefined, fetch: (async target => {
+    if (String(target) === input) return page();
+    throw new Error('private-transport-diagnostic');
+  }) as typeof fetch }), error => error instanceof Error && error.message === 'Téléchargement TONE3000 impossible ou délai dépassé.');
+});

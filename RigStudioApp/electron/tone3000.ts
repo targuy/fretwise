@@ -1,4 +1,4 @@
-/** Import exactly one user-supplied Tone bookmark. No catalogue crawling or audio downloads. */
+/** User-initiated TONE3000 access: authenticated API or bounded public-page observations. */
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import type { ToneResource } from '../src/domain.js';
@@ -76,7 +76,7 @@ export function parseToneHtml(html: string, input: string): ToneResource {
   });
 }
 
-function parseToneApi(value: unknown, input: string): ToneResource {
+export function parseToneApi(value: unknown, input: string): ToneResource {
   const canonical = canonicalToneUrl(input);
   const envelope = object(value);
   const tone = envelope.tone ? object(envelope.tone) : envelope;
@@ -84,40 +84,219 @@ function parseToneApi(value: unknown, input: string): ToneResource {
   const creator = tone.user && typeof tone.user === 'object' ? tone.user as Record<string, unknown> : tone.creator && typeof tone.creator === 'object' ? tone.creator as Record<string, unknown> : {};
   const format = String(tone.format ?? '').toLowerCase();
   return validateResource({
-    id: `tone3000:${canonical.id}`, url: canonical.url, name: short(tone.name, 300), description: short(tone.description, 20000) ?? '',
+    id: `tone3000:${canonical.id}`, url: canonical.url, name: short(tone.name ?? tone.title, 300), description: short(tone.description, 20000) ?? '',
     kind: format === 'nam' || format === 'ir' ? format : 'unknown', creator: short(creator.username) ?? short(creator.name) ?? short(tone.creator),
     license: short(tone.license), image: safeImage(tone.image_url) ?? safeImage(tone.image),
-    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType: short(tone.gear_type) ?? 'unknown', attribution: 'Powered by TONE3000', installationVerified: false },
+    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType: short(tone.gear_type ?? tone.gear) ?? 'unknown', attribution: 'Powered by TONE3000', installationVerified: false },
     retrievedAt: new Date().toISOString(), bindings: [], revision: 0,
   });
 }
 
-async function page(canonical: { url: string; id: string }): Promise<ToneResource> {
-  const response = await fetch(canonical.url, { redirect: 'manual', signal: AbortSignal.timeout(30000), headers: { accept: 'text/html' } });
+export interface ToneAccessOptions {
+  /** Explicit provider overrides legacy plaintext credentials, including when disconnected. */
+  accessToken?: () => Promise<string | undefined>;
+  fetch?: typeof fetch;
+}
+export interface ToneModelAccess {
+  id: string; name: string; format: 'nam' | 'wav'; architectureVersion?: string;
+  /** Public URLs only; authenticated model URLs never cross IPC. */
+  url?: string;
+}
+export interface ToneAccessResult {
+  resource: ToneResource; mode: 'api' | 'public-html'; authenticated: boolean;
+  models: ToneModelAccess[]; download: 'authenticated-api' | 'public-html' | 'authentication-required';
+  apiStatus?: number;
+}
+interface LocatedModel { model: ToneModelAccess; url: string }
+
+async function page(canonical: { url: string; id: string }, request: typeof fetch): Promise<{ resource: ToneResource; html: string }> {
+  const response = await request(canonical.url, { redirect: 'manual', signal: AbortSignal.timeout(30000), headers: { accept: 'text/html' } });
   if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) { await response.body?.cancel(); throw new Error('Page TONE3000 indisponible ou redirection refusée.'); }
   const html = await readBoundedResponse(response, 3 * 1024 * 1024);
-  return parseToneHtml(html, canonical.url);
+  return { resource: parseToneHtml(html, canonical.url), html };
 }
 
-export async function importTone(input: string): Promise<ToneResource> {
-  const canonical = canonicalToneUrl(input);
+async function accessToken(options: ToneAccessOptions): Promise<string | undefined> {
   let token: string | undefined;
   try {
+    if (options.accessToken) token = await options.accessToken();
+    else {
     const settings = readPrivateJson(process.env.FRETWISE_TONE3000_TOKEN_FILE || join(homedir(), '.fretwise', 'tone3000_token.json'));
     if (typeof settings.access_token === 'string' && /^[\x21-\x7e]{16,8192}$/.test(settings.access_token) && (settings.expires_at === undefined || (typeof settings.expires_at === 'number' && settings.expires_at > Date.now() / 1000 + 60))) token = settings.access_token;
+    }
   } catch { /* A missing/unreadable optional credential uses the public page; never copy or refresh secrets. */ }
+  return typeof token === 'string' && /^[\x21-\x7e]{16,8192}$/.test(token) && !token.startsWith('t3k_cs_') ? token : undefined;
+}
+
+function modelUrl(value: unknown, publicOnly: boolean): URL | undefined {
+  if (typeof value !== 'string' || value.length > 4096 || /[\\\s]/.test(value)) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return undefined;
+    if (url.hostname === 'api.tone3000.com' && /^\/storage\/v1\/object\/public\/models\/[a-zA-Z0-9_-]+\.(nam|wav)$/.test(url.pathname) && !url.search) return url;
+    if (!publicOnly && url.hostname === 'www.tone3000.com' && /^\/api\/v1\/models\/[a-zA-Z0-9_-]+\/(?:download|file)$/.test(url.pathname)) return url;
+  } catch { /* Untrusted URLs never receive credentials or file requests. */ }
+  return undefined;
+}
+
+function locateModels(value: unknown, kind: ToneResource['kind'], publicOnly: boolean): LocatedModel[] {
+  if (!Array.isArray(value) || value.length > 900) return [];
+  const result: LocatedModel[] = [], seen = new Set<string>();
+  for (const row of value) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+    const entry = row as Record<string, unknown>, id = String(entry.id ?? '');
+    const url = modelUrl(entry.model_url, publicOnly);
+    if (!/^[1-9][0-9]{0,15}$/.test(id) || !url || seen.has(id)) continue;
+    const format = url.pathname.endsWith('.wav') ? 'wav' : url.pathname.endsWith('.nam') ? 'nam' : kind === 'ir' ? 'wav' : kind === 'nam' ? 'nam' : undefined;
+    if (!format || kind === 'nam' && format !== 'nam' || kind === 'ir' && format !== 'wav') continue;
+    const architectureVersion = short(String(entry.architecture_version ?? ''), 30);
+    seen.add(id);
+    result.push({ model: { id, name: short(entry.name, 300) ?? id, format,
+      ...(architectureVersion ? { architectureVersion } : {}), ...(publicOnly ? { url: url.href } : {}) }, url: url.href });
+  }
+  return result;
+}
+
+/** Read JSON data only from Next's public hydration stream; no script evaluation or endpoint guessing. */
+export function publicToneModels(html: string, input: string): ToneModelAccess[] {
+  const canonical = canonicalToneUrl(input), parts: string[] = [];
+  for (const match of html.matchAll(/self\.__next_f\.push\(\[1,("(?:\\.|[^"\\])*")\]\)/g)) {
+    try { parts.push(JSON.parse(match[1]) as string); } catch { /* Optional hydration record ignored. */ }
+  }
+  const records = new Map<string, unknown>(), stream = parts.join(''); let scanned = 0;
+  const starts = /(?:^|\n|[\]}])([a-f0-9]+):(?=[\[{])/g;
+  for (let match = starts.exec(stream); match && records.size < 10000; match = starts.exec(stream)) {
+    const begin = starts.lastIndex; let depth = 0, quoted = false, escaped = false;
+    for (let end = begin; end < stream.length; end++) {
+      if (++scanned > stream.length * 4) return [];
+      const char = stream[end];
+      if (quoted) { if (escaped) escaped = false; else if (char === '\\') escaped = true; else if (char === '"') quoted = false; }
+      else if (char === '"') quoted = true;
+      else if (char === '[' || char === '{') depth++;
+      else if (char === ']' || char === '}') {
+        depth--;
+        if (depth === 0) {
+          try { records.set(match[1], JSON.parse(stream.slice(begin, end + 1))); } catch { /* Non-JSON Flight records are not data. */ }
+          starts.lastIndex = end; break;
+        }
+      }
+    }
+  }
+  const dereference = (initial: unknown): unknown => {
+    let value = initial;
+    for (let step = 0; step < 8 && typeof value === 'string'; step++) {
+      const reference = /^\$([a-f0-9]+)$/.exec(value); if (!reference) break;
+      value = records.get(reference[1]);
+    }
+    return value;
+  };
+  let visited = 0;
+  for (const record of records.values()) {
+    try {
+      const stack: Array<{ value: unknown; depth: number }> = [{ value: record, depth: 0 }];
+      while (stack.length && ++visited < 200000) {
+        const { value, depth } = stack.pop()!;
+        if (!value || typeof value !== 'object' || depth > 80) continue;
+        const row = value as Record<string, unknown>;
+        if (!Array.isArray(value) && String(row.id) === canonical.id && row.is_public === true && row.is_deleted !== true) {
+          const models = dereference(row.models);
+          if (Array.isArray(models)) return locateModels(models.map(dereference), row.platform === 'nam' ? 'nam' : row.platform === 'ir' ? 'ir' : 'unknown', true).map(item => item.model);
+        }
+        for (const child of Object.values(value)) if (child && typeof child === 'object') stack.push({ value: child, depth: depth + 1 });
+      }
+    } catch { /* Framework changes fall back to metadata; never infer an absent model. */ }
+  }
+  return [];
+}
+
+async function inspect(input: string, options: ToneAccessOptions): Promise<{ result: ToneAccessResult; located: LocatedModel[]; token?: string }> {
+  const canonical = canonicalToneUrl(input), request = options.fetch ?? fetch, token = await accessToken(options);
+  let apiStatus: number | undefined;
+  let apiResource: ToneResource | undefined;
   if (token) {
     try {
-      const response = await fetch(`https://www.tone3000.com/api/v1/tones/${canonical.id}`, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: { accept: 'application/json', Authorization: `Bearer ${token}` } });
+      const response = await request(`https://www.tone3000.com/api/v1/tones/${canonical.id}?architecture=2`, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: { accept: 'application/json', Authorization: `Bearer ${token}` } });
+      apiStatus = response.status;
       if (response.ok) {
         const raw = await readBoundedResponse(response, 512 * 1024);
         const payload: unknown = JSON.parse(raw);
         if (raw.includes(token) || JSON.stringify(payload).includes(token)) throw new Error('credential reflection');
-        return parseToneApi(payload, canonical.url);
+        const resource = parseToneApi(payload, canonical.url), located: LocatedModel[] = [];
+        apiResource = resource;
+        const seen = new Set<string>();
+        for (let pageNumber = 1; pageNumber <= 10; pageNumber++) {
+          const url = new URL('https://www.tone3000.com/api/v1/models');
+          url.searchParams.set('tone_id', canonical.id); url.searchParams.set('page', String(pageNumber)); url.searchParams.set('page_size', '100');
+          if (resource.kind === 'nam') url.searchParams.set('architecture', '2');
+          const listed = await request(url.href, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: { accept: 'application/json', Authorization: `Bearer ${token}` } });
+          if (!listed.ok) { apiStatus = listed.status; await listed.body?.cancel(); throw new Error('model listing unavailable'); }
+          const modelRaw = await readBoundedResponse(listed, 1024 * 1024);
+          if (modelRaw.includes(token)) throw new Error('credential reflection');
+          const envelope = object(JSON.parse(modelRaw)), models = locateModels(envelope.data, resource.kind, false);
+          for (const model of models) if (!seen.has(model.model.id)) { seen.add(model.model.id); located.push(model); }
+          if (located.length > 900) throw new Error('model budget exceeded');
+          const totalPages = Number(envelope.total_pages ?? 1);
+          if (!Number.isSafeInteger(totalPages) || totalPages < 1 || totalPages > 10) throw new Error('pagination invalid');
+          if (pageNumber >= totalPages) return { result: { resource, mode: 'api', authenticated: true, models: located.map(item => item.model), download: 'authenticated-api', apiStatus }, located, token };
+        }
       }
-      await response.body?.cancel();
+      else await response.body?.cancel();
     } catch { /* Public metadata retrieval remains possible when the optional API token has expired. */ }
   }
-  try { return await page(canonical); }
-  catch { throw new Error('Import TONE3000 impossible : vérifier l’URL et la connexion. Aucun fichier audio téléchargé.'); }
+  try {
+    const { resource, html } = await page(canonical, request), models = publicToneModels(html, canonical.url);
+    if (token && (html.includes(token) || JSON.stringify(resource).includes(token))) throw new Error('credential reflection');
+    return { result: { resource, mode: 'public-html', authenticated: false, models,
+      download: models.length ? 'public-html' : 'authentication-required', ...(apiStatus ? { apiStatus } : {}) },
+      located: models.map(model => ({ model, url: model.url! })) };
+  }
+  catch {
+    if (apiResource) return { result: { resource: apiResource, mode: 'api', authenticated: true, models: [], download: 'authentication-required', apiStatus }, located: [] };
+    throw new Error('Import TONE3000 impossible : vérifier l’URL et la connexion. Aucun fichier audio téléchargé.');
+  }
+}
+
+export async function inspectToneAccess(input: string, options: ToneAccessOptions = {}): Promise<ToneAccessResult> {
+  return (await inspect(input, options)).result;
+}
+
+export async function importTone(input: string, options: ToneAccessOptions = {}): Promise<ToneResource> {
+  return (await inspect(input, options)).result.resource;
+}
+
+/** Re-resolve a model ID server-side; never accept renderer-controlled download URLs. */
+async function downloadSelectedModel(input: string, modelId: string, options: ToneAccessOptions): Promise<{ bytes: Uint8Array; fileName: string; resource: ToneResource; modelId: string }> {
+  if (typeof modelId !== 'string' || !/^[1-9][0-9]{0,15}$/.test(modelId)) throw new Error('Modèle TONE3000 invalide.');
+  const access = await inspect(input, options), chosen = access.located.find(item => item.model.id === modelId);
+  if (!chosen) throw new Error('Fichier TONE3000 indisponible. Connectez votre compte ou ouvrez la page du tone.');
+  const url = modelUrl(chosen.url, access.result.mode === 'public-html');
+  if (!url) throw new Error('Adresse du fichier TONE3000 refusée.');
+  const response = await (options.fetch ?? fetch)(url.href, { redirect: 'error', signal: AbortSignal.timeout(30000),
+    headers: access.token ? { Authorization: `Bearer ${access.token}` } : {} });
+  if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error('Téléchargement TONE3000 indisponible.'); }
+  const max = 64 * 1024 * 1024;
+  if (Number(response.headers.get('content-length')) > max) { await response.body.cancel(); throw new Error('Fichier TONE3000 supérieur à 64 Mio.'); }
+  const reader = response.body.getReader(), chunks: Uint8Array[] = []; let length = 0;
+  try {
+    while (true) {
+      const part = await reader.read(); if (part.done) break;
+      length += part.value.length; if (length > max) throw new Error('Fichier TONE3000 supérieur à 64 Mio.'); chunks.push(part.value);
+    }
+  } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+  const bytes = Buffer.concat(chunks);
+  if (!bytes.length || access.token && bytes.includes(Buffer.from(access.token))) throw new Error('Fichier TONE3000 invalide.');
+  if (chosen.model.format === 'nam') {
+    try { object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''))); }
+    catch { throw new Error('Fichier NAM TONE3000 invalide.'); }
+  } else if (bytes.length < 12 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') throw new Error('Fichier WAV TONE3000 invalide.');
+  const name = chosen.model.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').slice(0, 150) || modelId;
+  return { bytes, fileName: `${name}.${chosen.model.format}`, resource: access.result.resource, modelId };
+}
+
+export async function downloadToneModel(input: string, modelId: string, options: ToneAccessOptions = {}): Promise<{ bytes: Uint8Array; fileName: string; resource: ToneResource; modelId: string }> {
+  const safeErrors = new Set(['Modèle TONE3000 invalide.', 'Fichier TONE3000 indisponible. Connectez votre compte ou ouvrez la page du tone.',
+    'Adresse du fichier TONE3000 refusée.', 'Téléchargement TONE3000 indisponible.', 'Fichier TONE3000 supérieur à 64 Mio.',
+    'Fichier TONE3000 invalide.', 'Fichier NAM TONE3000 invalide.', 'Fichier WAV TONE3000 invalide.']);
+  try { return await downloadSelectedModel(input, modelId, options); }
+  catch (error) { throw new Error(error instanceof Error && safeErrors.has(error.message) ? error.message : 'Téléchargement TONE3000 impossible ou délai dépassé.'); }
 }
