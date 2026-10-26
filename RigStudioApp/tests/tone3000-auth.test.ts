@@ -60,6 +60,22 @@ test('device authorization enforces polling interval, slows down, stores tokens 
   assert.equal(calls[1].body.get('device_code'), grant().device_code);
 });
 
+test('device authorization omits locale and other redirect-only parameters rejected by the real endpoint', async t => {
+  let requestCount = 0;
+  const { auth } = fixture(t, async (_url, init) => {
+    requestCount++;
+    const body = new URLSearchParams(String(init?.body));
+    const forbidden = ['locale', 'ui_locales', 'prompt', 'redirect_uri', 'code_challenge', 'code_challenge_method'];
+    if (forbidden.some(key => body.has(key))) return json({ error: 'invalid_request' }, 400);
+    assert.deepEqual([...body.keys()].sort(), ['client_id', 'scope']);
+    assert.equal(body.get('client_id'), clientId); assert.equal(body.get('scope'), 'read');
+    return json(grant());
+  });
+  auth.saveClientId(clientId);
+  assert.equal((await auth.start('zh')).userCode, grant().user_code);
+  assert.equal(requestCount, 1);
+});
+
 test('disconnect while authorization response is in flight cannot reconnect or store stale credentials', async t => {
   let finish!: (response: Response) => void; let count = 0;
   const fetcher: typeof fetch = async () => ++count === 1 ? json(grant()) : new Promise(resolve => { finish = resolve; });

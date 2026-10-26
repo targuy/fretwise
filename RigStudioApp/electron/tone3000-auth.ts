@@ -140,11 +140,12 @@ export class Tone3000Auth {
     } catch { throw new Error(FAILURE); }
   }
 
-  async start(locale = 'fr'): Promise<Tone3000DeviceGrant> {
+  async start(_locale = 'fr'): Promise<Tone3000DeviceGrant> {
     if (!this.secure.available()) throw new Error(ENCRYPTION_FAILURE);
     const clientId = this.document().clientId; if (!clientId) throw new Error('Renseignez l’identifiant public TONE3000 dans les paramètres.');
     this.cancel(); const generation = this.generation;
-    const response = await this.post('/oauth/device_authorization', { client_id: clientId, scope: 'read', locale: locale === 'zh' ? 'zh-CN' : locale });
+    // Device Authorization is prompt-less: locale belongs to the redirect-based OAuth flow.
+    const response = await this.post('/oauth/device_authorization', { client_id: clientId, scope: 'read' });
     if (generation !== this.generation) throw new Error('Connexion TONE3000 annulée.');
     try {
       const row = response.body;
