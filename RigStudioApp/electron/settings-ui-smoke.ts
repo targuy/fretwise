@@ -132,10 +132,14 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     await wait(async()=>{const data=await bootstrap();return data.resources.length===before+1&&data.resources.some(row=>row.metadata.toneModelId==='42424202');},'TONE fixture retained in library');
     const saved=(await bootstrap()).resources.find(row=>row.metadata.toneModelId==='42424202');
     if(!saved.localFile||!/^[a-f0-9]{64}$/.test(saved.localFile.sha256)||saved.creator!=='RigStudio QA'||saved.license!=='CC0-1.0'||saved.metadata.sourceToneUrl!=='https://www.tone3000.com/tones/424242')throw new Error('TONE fixture provenance lost');
+    if(!/^[a-f0-9]{64}$/.test(saved.metadata.localAssets?.metadataSha256)||saved.metadata.localAssets.imageStatus!=='absent')throw new Error('TONE fixture local metadata not retained honestly');
+    await wait(()=>document.querySelector('[data-tone3000-export-bundle]')&&!document.querySelector('[data-tone3000-export-bundle]').disabled,'TONE fixture export button ready');
+    document.querySelector('[data-tone3000-export-bundle]').click();
+    await wait(()=>[...document.querySelectorAll('[data-tone3000-search] [role=status]')].some(element=>element.textContent.includes('Fichier et fiche exportés. Aucune image locale disponible.')),'TONE fixture bundle exported');
     if([...document.querySelectorAll('input[type=password]')].some(input=>input.value))throw new Error('Credential disclosed after TONE search');
     document.querySelector('[data-tone3000-search]').scrollIntoView({block:'start'});await frames();
   `);
-  evidence.tone3000SearchFixture=true;evidence.tone3000SearchDownloadCreatorLicense=true;
+  evidence.tone3000SearchFixture=true;evidence.tone3000SearchDownloadCreatorLicense=true;evidence.tone3000SearchLocalMetadataVerified=true;evidence.tone3000SearchBundleExport=true;
   await writeFile(join(outputDirectory,'tone3000-search.png'),(await window.webContents.capturePage()).toPNG());
   await writeFile(join(outputDirectory,'settings-ui-smoke.json'),JSON.stringify(evidence,null,2));
 }

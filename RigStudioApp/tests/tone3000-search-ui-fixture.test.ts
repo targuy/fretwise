@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ToneResource } from '../src/domain.js';
@@ -21,16 +21,28 @@ test('development search fixture retains validated bytes and attribution only in
   const downloaded = await dispatchToneSearchFixture('tone3000Download', {
     url: 'https://www.tone3000.com/tones/424242', modelId: '42424202',
   }, runtime);
-  assert.deepEqual(downloaded, { handled: true, value: { count: 1 } });
   const saved = resources[0];
+  assert.deepEqual(downloaded, { handled: true, value: { count: 1, resourceId: saved.id } });
   assert.equal(saved.creator, 'RigStudio QA'); assert.equal(saved.license, 'CC0-1.0');
   assert.equal(saved.metadata.sourceToneUrl, 'https://www.tone3000.com/tones/424242');
   assert.equal(saved.metadata.toneModelId, '42424202');
   assert.equal(saved.metadata.installationVerified, false);
   assert.equal(saved.aiEnabled, false);
   assert.ok(saved.localFile);
+  const localAssets = saved.metadata.localAssets as { metadataSha256: string; imageStatus: string };
+  assert.match(localAssets.metadataSha256, /^[a-f0-9]{64}$/);
+  assert.equal(localAssets.imageStatus, 'absent');
   const bytes = await vault.read(saved.localFile);
   assert.equal(JSON.parse(bytes.toString('utf8')).metadata.fixture, true);
+  const exported = await dispatchToneSearchFixture('exportToneResourceBundle', { id: saved.id }, runtime);
+  assert.equal(exported.handled, true);
+  const result = exported.value as { path: string; message: string };
+  assert.equal(result.message, 'Fichier et fiche exportés. Aucune image locale disponible.');
+  assert.deepEqual((await readdir(result.path)).sort(), [saved.localFile.fileName, 'metadata.json'].sort());
+  assert.deepEqual(await readFile(join(result.path, saved.localFile.fileName)), bytes);
+  const metadata = JSON.parse(await readFile(join(result.path, 'metadata.json'), 'utf8'));
+  assert.equal(metadata.creator, 'RigStudio QA'); assert.equal(metadata.license, 'CC0-1.0');
+  assert.deepEqual(await dispatchToneSearchFixture('exportToneResourceBundle', { id: 'local:unrelated' }, runtime), { handled: false });
 });
 
 test('development search fixture refuses a personal directory before touching its vault', async () => {
