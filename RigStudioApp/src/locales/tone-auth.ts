@@ -1,5 +1,6 @@
 /** Account settings in fr, en, zh, ja, es, pt and de order. */
 export const TONE_AUTH_ROWS: readonly (readonly string[])[] = [
+  ['Chargement…', 'Loading…', '正在加载…', '読み込み中…', 'Cargando…', 'A carregar…', 'Wird geladen…'],
   ['Compte TONE3000', 'TONE3000 account', 'TONE3000 账户', 'TONE3000 アカウント', 'Cuenta TONE3000', 'Conta TONE3000', 'TONE3000-Konto'],
   ['Connectez votre compte pour accéder aux modèles et télécharger leurs fichiers.', 'Connect your account to access models and download their files.', '连接账户以访问模型并下载文件。', 'アカウントを接続してモデルにアクセスし、ファイルをダウンロードします。', 'Conecta tu cuenta para acceder a los modelos y descargar sus archivos.', 'Ligue a sua conta para aceder aos modelos e transferir os ficheiros.', 'Konto verbinden, um auf Modelle zuzugreifen und Dateien herunterzuladen.'],
   ['Authentification TONE3000 configurée', 'TONE3000 authentication configured', 'TONE3000 身份验证已配置', 'TONE3000 認証設定済み', 'Autenticación TONE3000 configurada', 'Autenticação TONE3000 configurada', 'TONE3000-Authentifizierung eingerichtet'],
@@ -28,6 +29,7 @@ export const TONE_AUTH_ROWS: readonly (readonly string[])[] = [
   ['Vérifier l’accès', 'Check access', '检查访问权限', 'アクセスを確認', 'Verificar acceso', 'Verificar acesso', 'Zugriff prüfen'],
   ['Source : API TONE3000 authentifiée', 'Source: authenticated TONE3000 API', '来源：已验证的 TONE3000 API', '取得元：認証済み TONE3000 API', 'Fuente: API TONE3000 autenticada', 'Origem: API TONE3000 autenticada', 'Quelle: authentifizierte TONE3000-API'],
   ['Source : page HTML publique', 'Source: public HTML page', '来源：公开 HTML 页面', '取得元：公開 HTML ページ', 'Fuente: página HTML pública', 'Origem: página HTML pública', 'Quelle: öffentliche HTML-Seite'],
+  ['Réponse API : HTTP {p0}', 'API response: HTTP {p0}', 'API 响应：HTTP {p0}', 'API 応答：HTTP {p0}', 'Respuesta API: HTTP {p0}', 'Resposta da API: HTTP {p0}', 'API-Antwort: HTTP {p0}'],
   ['Modèles accessibles : {p0}', 'Accessible models: {p0}', '可访问模型：{p0}', 'アクセス可能なモデル：{p0}', 'Modelos accesibles: {p0}', 'Modelos acessíveis: {p0}', 'Zugängliche Modelle: {p0}'],
   ['Téléchargement disponible par API authentifiée.', 'Download available through authenticated API.', '可通过已验证的 API 下载。', '認証済み API からダウンロードできます。', 'Descarga disponible mediante API autenticada.', 'Transferência disponível pela API autenticada.', 'Download über authentifizierte API verfügbar.'],
   ['Téléchargement disponible par lien public de cette page.', 'Download available through a public link on this page.', '可通过此页面的公开链接下载。', 'このページの公開リンクからダウンロードできます。', 'Descarga disponible mediante enlace público de esta página.', 'Transferência disponível por uma ligação pública desta página.', 'Download über einen öffentlichen Link dieser Seite verfügbar.'],

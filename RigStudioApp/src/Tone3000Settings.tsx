@@ -138,6 +138,9 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
       {access && <div className="info-panel" data-tone3000-access>
         <strong>{access.resource.name}</strong>
         <p>{t(locale, access.mode === 'api' ? 'Source : API TONE3000 authentifiée' : 'Source : page HTML publique')}</p>
+        {access.mode === 'public-html' && access.apiStatus !== undefined && <p>
+          {t(locale, 'Réponse API : HTTP {p0}', { p0: access.apiStatus })}
+        </p>}
         <p>{t(locale, 'Modèles accessibles : {p0}', { p0: access.models.length })}</p>
         <p>{t(locale, access.download === 'authenticated-api' ? 'Téléchargement disponible par API authentifiée.' : access.download === 'public-html' ? 'Téléchargement disponible par lien public de cette page.' : 'Authentification requise pour télécharger les fichiers.')}</p>
         {access.limitation && <p className="small-text muted">{translateMessage(locale, access.limitation)}</p>}
