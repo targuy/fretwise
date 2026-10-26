@@ -150,7 +150,8 @@ function modelUrl(value: unknown, publicOnly: boolean): URL | undefined {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return undefined;
     if (url.hostname === 'api.tone3000.com' && /^\/storage\/v1\/object\/public\/models\/[a-zA-Z0-9_-]+\.(nam|wav)$/.test(url.pathname) && !url.search) return url;
-    if (!publicOnly && url.hostname === 'www.tone3000.com' && /^\/api\/v1\/models\/[a-zA-Z0-9_-]+\/(?:download|file)$/.test(url.pathname)) return url;
+    if (!publicOnly && url.hostname === 'www.tone3000.com' && !url.search &&
+      /^\/api\/v1\/models\/[1-9][0-9]{0,15}\/(?:download(?:\/[a-zA-Z0-9_-]+\.(?:nam|wav))?|file)$/.test(url.pathname)) return url;
   } catch { /* Untrusted URLs never receive credentials or file requests. */ }
   return undefined;
 }
@@ -163,6 +164,8 @@ function locateModels(value: unknown, kind: ToneResource['kind'], publicOnly: bo
     const entry = row as Record<string, unknown>, id = String(entry.id ?? '');
     const url = modelUrl(entry.model_url, publicOnly);
     if (!/^[1-9][0-9]{0,15}$/.test(id) || !url || seen.has(id)) continue;
+    const routedId = /^\/api\/v1\/models\/([1-9][0-9]{0,15})\//.exec(url.pathname)?.[1];
+    if (routedId !== undefined && routedId !== id) continue;
     const format = url.pathname.endsWith('.wav') ? 'wav' : url.pathname.endsWith('.nam') ? 'nam' : kind === 'ir' ? 'wav' : kind === 'nam' ? 'nam' : undefined;
     if (!format || kind === 'nam' && format !== 'nam' || kind === 'ir' && format !== 'wav') continue;
     const architectureVersion = short(String(entry.architecture_version ?? ''), 30);

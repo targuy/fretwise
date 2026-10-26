@@ -91,6 +91,38 @@ test('authenticated NAM listing explicitly requests A2, traverses bounded pagina
   assert.equal(result.models[0].url, undefined);
 });
 
+test('authenticated model download accepts observed filename route bound to exact model ID', async () => {
+  const route = 'https://www.tone3000.com/api/v1/models/123/download/xm25r2p1qqq.nam';
+  const urls: string[] = [];
+  const options = { accessToken: async () => token, fetch: (async (target, init) => {
+    const url = String(target); urls.push(url);
+    assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${token}`);
+    if (url.includes('/tones/90311?')) return json(tone);
+    if (url.includes('/api/v1/models?')) return json({ data: [{ ...model, model_url: route }], total_pages: 1 });
+    assert.equal(url, route); return json({ architecture: 'SlimmableContainer', version: '0.7.0' });
+  }) as typeof fetch };
+  const access = await inspectToneAccess(input, options);
+  assert.equal(access.models.length, 1); assert.equal(access.models[0].id, '123');
+  assert.equal(access.models[0].url, undefined);
+  const downloaded = await downloadToneModel(input, '123', options);
+  assert.equal(downloaded.fileName, 'Clean _ lead.nam'); assert.equal(downloaded.modelId, '123');
+  assert.equal(urls.filter(url => url === route).length, 1);
+});
+
+test('authenticated download paths reject mismatched IDs, arbitrary basenames and query credentials', async () => {
+  for (const route of ['https://www.tone3000.com/api/v1/models/999/download/model.nam',
+    'https://www.tone3000.com/api/v1/models/123/download/../model.nam',
+    'https://www.tone3000.com/api/v1/models/123/download/dir/model.nam',
+    'https://www.tone3000.com/api/v1/models/123/download/model.exe',
+    'https://www.tone3000.com/api/v1/models/123/download/model.nam?token=not-allowed']) {
+    const access = await inspectToneAccess(input, { accessToken: async () => token, fetch: (async target => {
+      if (String(target).includes('/tones/90311?')) return json(tone);
+      return json({ data: [{ ...model, model_url: route }], total_pages: 1 });
+    }) as typeof fetch });
+    assert.deepEqual(access.models, []);
+  }
+});
+
 test('API denial falls back to public HTML without forwarding rejected credentials', async () => {
   const result = await inspectToneAccess(input, { accessToken: async () => token, fetch: (async (target, options) => {
     if (String(target).includes('/api/v1/')) return new Response('', { status: 401 });
