@@ -85,5 +85,30 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     if(document.querySelector('[data-setting=provider]').value!=='manual')throw new Error('Provider not restored');
   `);
   evidence.reloadRestored=true;
+  await evaluate(`
+    await ready();await nav('settings');
+    await wait(()=>document.querySelector('[data-tone3000-client-id]')&&!document.querySelector('[data-tone3000-client-id]').disabled,'TONE settings ready');
+    change(document.querySelector('[data-tone3000-client-id]'),'t3k_pub_rigstudio-ui-test');await frames();
+    document.querySelector('[data-tone3000-save-client]').click();
+    await wait(async()=>(await window.rigStudio.call('tone3000Status')).clientId==='t3k_pub_rigstudio-ui-test','TONE client saved');
+    await wait(()=>!document.querySelector('[data-tone3000-token]').disabled,'TONE key ready');
+    document.querySelector('[data-tone3000-settings] details').open=true;
+    change(document.querySelector('[data-tone3000-token]'),'oauth-ui-only-not-a-real-token');await frames();
+    document.querySelector('[data-tone3000-save-token]').click();
+    await wait(async()=>(await window.rigStudio.call('tone3000Status')).configured,'TONE token encrypted');
+    await wait(()=>!document.querySelector('[data-tone3000-token]').value&&!document.querySelector('[data-tone3000-token]').disabled,'TONE input cleared');
+    const status=await window.rigStudio.call('tone3000Status');
+    if(JSON.stringify(status).includes('oauth-ui-only-not-a-real-token'))throw new Error('TONE credential disclosed');
+    document.querySelector('[data-tone3000-disconnect]').click();
+    await wait(async()=>!(await window.rigStudio.call('tone3000Status')).configured,'TONE disconnected');
+    document.querySelector('[data-tone3000-settings] details').open=false;
+    for(const action of ['tone3000Start','tone3000Poll','tone3000OpenLogin','tone3000Inspect','tone3000Download']) {
+      let rejected=false;try{await window.rigStudio.call(action,{url:'https://www.tone3000.com/tones/42',modelId:'17'});}catch{rejected=true;}
+      if(!rejected)throw new Error('TONE smoke network guard absent: '+action);
+    }
+    document.querySelector('[data-tone3000-settings]').scrollIntoView({block:'start'});await frames();
+  `);
+  evidence.tone3000CredentialsEncrypted=true;evidence.tone3000DisconnectVerified=true;evidence.tone3000NetworkBlocked=true;
+  await writeFile(join(outputDirectory,'settings-tone3000.png'),(await window.webContents.capturePage()).toPNG());
   await writeFile(join(outputDirectory,'settings-ui-smoke.json'),JSON.stringify(evidence,null,2));
 }

@@ -651,6 +651,23 @@ et 200 presets sources ont été préparés. À la demande de l'utilisateur, la 
 versionne et livre les 200 références GP-150 et leur inventaire NAM/IR historique ;
 les rigs de travail, autres ressources personnelles et clés restent hors du dépôt.
 
+### Compte et fichiers TONE3000
+
+Dans **Paramètres → Compte TONE3000**, enregistrer l'identifiant public de
+l'application, puis choisir **Connecter TONE3000**. Saisir le code affiché sur
+la page officielle et autoriser le compte. Les jetons utilisateur sont chiffrés
+par le système ; la déconnexion empêche toute reprise automatique d'un ancien
+fichier de jetons. Un jeton OAuth existant peut également être saisi dans le
+champ protégé, sans accepter de clé secrète serveur.
+
+Coller l'URL d'un tone et choisir **Vérifier l'accès** pour voir la source API
+authentifiée ou HTML publique et les modèles disponibles. Sélectionner un modèle,
+puis **Télécharger dans NAM & IR**. Certains fichiers sont accessibles sans
+connexion par un lien public présent dans leur page ; ce parcours dépend du
+HTML et ne garantit pas la disponibilité de tous les tones. Une fiche seule ne
+prouve jamais qu'un fichier est téléchargé ou compatible avec un appareil.
+Voir [preuves et limites](docs/TONE3000_ACCESS.md).
+
 Le packaging utilise la distribution Electron installée par `npm ci` : cela évite une
 seconde extraction temporaire susceptible d'échouer au renommage sous Windows.
 Construire chaque cible sur son OS avec la distribution Electron correspondante.

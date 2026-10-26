@@ -16,7 +16,9 @@ import { reviewGeneration } from './generation-review.js';
 import { enrichResources } from './resource-enrichment.js';
 import { migrateResourceEvidence } from './resource-migration.js';
 import { CredentialStore, SettingsStore } from './settings.js';
-import { importTone } from './tone3000.js';
+import { importTone, inspectToneAccess } from './tone3000.js';
+import { Tone3000Auth } from './tone3000-auth.js';
+import { retainToneModel } from './tone3000-library.js';
 import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
   previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
   hydrateValetonRig, type ValetonDonor } from './devices.js';
@@ -83,6 +85,7 @@ let toneSources: ToneSourceVault;
 let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
 let credentials: CredentialStore;
+let tone3000Auth: Tone3000Auth;
 let generationTraces: GenerationTraceVault;
 let aiUsage: AIUsageLedger;
 let exportHistory: ExportHistoryVault;
@@ -183,6 +186,35 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
   const input = payload === undefined ? {} : object(payload);
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
+    case 'tone3000Status': return tone3000Auth.status();
+    case 'tone3000SaveClientId': return tone3000Auth.saveClientId(input.clientId);
+    case 'tone3000SetToken': return tone3000Auth.setToken(input.token);
+    case 'tone3000Disconnect': return tone3000Auth.clear();
+    case 'tone3000Start': {
+      if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
+      return tone3000Auth.start(appSettings.get().language);
+    }
+    case 'tone3000Poll': {
+      if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
+      return tone3000Auth.poll();
+    }
+    case 'tone3000Cancel': return tone3000Auth.cancel();
+    case 'tone3000OpenLogin': {
+      if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
+      const pending = tone3000Auth.status().pending;
+      if (!pending) throw new Error('Connexion TONE3000 expirée. Recommencez.');
+      await shell.openExternal(pending.verificationUri); return null;
+    }
+    case 'tone3000Inspect': {
+      if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
+      return inspectToneAccess(String(input.url), { accessToken: () => tone3000Auth.accessToken() });
+    }
+    case 'tone3000Download': {
+      if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
+      const resources = await retainToneModel(String(input.url), String(input.modelId), resourceFiles,
+        store.listResources(), app.getPath('temp'), { accessToken: () => tone3000Auth.accessToken() });
+      return { count: store.saveResources(resources).length };
+    }
     case 'browseHeadRushFiles': {
       if(typeof input.equipmentId!=='string'||typeof input.selector!=='string'||
         input.path!==undefined&&typeof input.path!=='string')throw new Error('Collection HeadRush invalide.');
@@ -283,7 +315,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return {count:store.saveResources(enrichResources(imported).resources).length};
     }
     case 'importTone': {
-      const tone = await importTone(String(input.url));
+      const tone = await importTone(String(input.url), { accessToken: () => tone3000Auth.accessToken() });
       const existing = store.listResources().find(item=>item.id===tone.id);
       return store.saveResource(enrichResources([mergeToneRefresh(tone,existing)]).resources[0]);
     }
@@ -547,6 +579,10 @@ async function start(): Promise<void> {
     available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
     encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(Buffer.from(value)),
   });
+  tone3000Auth = new Tone3000Auth(join(directory, 'tone3000-connection.json'), {
+    available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+    encrypt: value => safeStorage.encryptString(value), decrypt: value => safeStorage.decryptString(Buffer.from(value)),
+  }, isolatedSmoke ? { fetch: async () => { throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.'); } } : {});
   configureAISettings({settings:()=>appSettings.get(),key:provider=>credentials.key(provider),
     research:rig=>recoverResearchEvidence(rig,id=>generationTraces.read(id),parseProviderResponse)});
   if(adaptationActionsSmoke)configureAdaptationActionsProvider(()=>appSettings.get());
@@ -627,7 +663,7 @@ async function start(): Promise<void> {
         let size=0;const chunks:Buffer[]=[];
         for await(const chunk of req){size+=chunk.length;if(size>600*1024)throw new Error('Requête trop volumineuse.');chunks.push(chunk);}
         const body=object(JSON.parse(Buffer.concat(chunks).toString()));
-        if(body.action==='setAIKey')throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
+        if(body.action==='setAIKey'||String(body.action).startsWith('tone3000'))throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
         const data=await dispatch(String(body.action),body.payload);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(data??null));
       }catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:translateMessage(appSettings.get().language,error instanceof Error?error.message:'Échec.')}));}

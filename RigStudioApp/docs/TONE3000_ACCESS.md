@@ -38,6 +38,16 @@ pages state a T3K licence; downloading is separate from permission to redistribu
 Authenticated access is tested through controlled responses. No real OAuth
 session or valid user token was available for live authenticated qualification.
 
+The user's publishable client identifier was stored only in the application's
+local connection file, outside Git. The real Device Authorization endpoint
+accepted that identifier and issued a user code. Its live validation rejects
+`locale`, so the implemented request sends only `client_id` and `scope=read`.
+No user sign-in or authenticated file download was completed by this check.
+
+The isolated Electron settings smoke exercises public identifier save, a fake
+OAuth token encrypted with OS storage, clearing the password field, disconnect,
+and guards rejecting network/browser actions. It never opens the personal library.
+
 ## Application contract
 
 `inspectToneAccess(url, options)` returns resource metadata, access source, safe

@@ -1,5 +1,17 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-26: manage TONE3000 account access in Settings. Keep the
+publishable client identifier in local application configuration and OAuth tokens
+in OS-encrypted storage, never in renderer state or source control. Device OAuth
+uses only client_id and scope (the live endpoint rejects locale). Support explicit
+disconnect without silently recovering legacy credentials. URL inspection separates
+authenticated API data from public HTML metadata and explicit public storage links.
+Never execute page scripts or guess private endpoints. Model downloads re-resolve
+the selected identity in main, validate bounded NAM/WAV bytes, retain SHA-256 copies
+and creator/licence provenance, and preserve existing user classifications and
+device declarations. Public availability does not establish device compatibility.
+See docs/TONE3000_ACCESS.md for live anonymous NAM/IR evidence and limitations.
+
 User request 2026-10-25: merge Mes appareils and PC · REAPER into Matériel & Logiciel,
 using four compact destination panels and the existing charcoal/olive/gold UI.
 Preserve installed 0.4.27 behavior, including TONE3000-to-REAPER creation. Mes rigs

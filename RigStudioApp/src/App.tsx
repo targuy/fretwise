@@ -165,6 +165,7 @@ export default function App() {
   const [chainSelections, setChainSelections] = useState<Record<string, string>>({});
   const [toneUrl, setToneUrl] = useState('');
   const [resourceEdit, setResourceEdit] = useState<ToneResource | null>(null);
+  const resourceSourceUrl = resourceEdit?.url || (typeof resourceEdit?.metadata.sourceToneUrl === 'string' ? resourceEdit.metadata.sourceToneUrl : '');
   const [generationReview, setGenerationReview] = useState<GenerationReview | null>(null);
   const [resourceFilters, setResourceFilters] = useState<ResourceFilters>({ ...EMPTY_RESOURCE_FILTERS });
   const [blockResourceQuery, setBlockResourceQuery] = useState('');
@@ -250,6 +251,9 @@ export default function App() {
   }
   function credentialsChanged(credentials: AICredentialStatus) {
     setData(value => value ? { ...value, aiCredentials: credentials } : value);
+    void client.bootstrap().then(value => setData(value)).catch(cause => setError(message(cause)));
+  }
+  function resourcesChanged() {
     void client.bootstrap().then(value => setData(value)).catch(cause => setError(message(cause)));
   }
   async function load() {
@@ -910,7 +914,7 @@ export default function App() {
         </div>}
         <div hidden={!((view === 'devices' && hardwarePanel === 'reaper') || (view === 'rigs' && rigWorkspace === 'reaper'))} className="hardware-reaper-panel"><ReaperWorkspace locale={locale} active={(view === 'devices' && hardwarePanel === 'reaper') || (view === 'rigs' && rigWorkspace === 'reaper')} toneRigs={data.rigs} pendingSourceRig={pendingSourceRig} onSourceConsumed={() => setPendingSourceRig(null)} onImportTonePreset={importTonePresetForReaper} mode={view === 'devices' ? 'equipment' : 'rigs'} onOpenEquipment={() => openHardware('reaper', 'connection')} onOpenRigs={() => { setRigWorkspace('reaper'); setView('rigs'); }} onPendingChange={setReaperBusy}/></div>
       </div>
-      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} connection={<button className="secondary" onClick={() => openHardware('headrush', 'connection')}>{t(locale, 'Connexion directe au HeadRush Core')}<Icon name="arrow"/></button>} usage={<AIUsagePanel actions={aiUsage} locale={locale} error={aiUsageError} onRefresh={refreshAIUsage} disabled={!!busy || usageRefreshing}/>}/></div>
+      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} onResourcesChanged={resourcesChanged} connection={<button className="secondary" onClick={() => openHardware('headrush', 'connection')}>{t(locale, 'Connexion directe au HeadRush Core')}<Icon name="arrow"/></button>} usage={<AIUsagePanel actions={aiUsage} locale={locale} error={aiUsageError} onRefresh={refreshAIUsage} disabled={!!busy || usageRefreshing}/>}/></div>
     </main>
     {createRigOpen && <Modal title={t(locale, 'Créer un rig')} onClose={() => setCreateRigOpen(false)}><div className="modal-body rig-create-choices">
       <button className="export-choice" data-create-rig="reference" onClick={() => { setCreateRigOpen(false); guard(() => loadRig(localizedNewRig(locale), true, true)); }}><Icon name="music"/><span><strong>{t(locale, 'Conception et rig appareil')}</strong><small>{t(locale, 'Concevoir un son, puis adapter à votre équipement.')}</small></span><Icon name="arrow"/></button>
@@ -980,7 +984,7 @@ export default function App() {
       {resourceEdit.kind === 'snaptone' && <p className="info-panel">{t(locale, "SnapTone inventorié ; création de rigs avec ce format non disponible.")}</p>}<label className="field">{t(locale, "Description")}<textarea rows={4} value={resourceEdit.description} onChange={event => setResourceEdit({ ...resourceEdit, description: event.target.value })}/></label>
       <dl className="metadata-list">{resourceEdit.localFile && <><dt>{t(locale, "Fichier local")}</dt><dd>{resourceEdit.localFile.fileName}</dd><dt>{t(locale, "Taille")}</dt><dd>{(resourceEdit.localFile.byteLength / 1024 / 1024).toLocaleString(locale, { maximumFractionDigits: 2 })}{' '}{t(locale, "Mio")}</dd></>}<dt>{t(locale, "Créateur")}</dt><dd>{resourceEdit.creator || t(locale, "Non renseigné")}</dd><dt>{t(locale, "Licence")}</dt><dd>{resourceEdit.license || t(locale, "Non renseignée")}</dd><dt>{t(locale, "Ajoutée le")}</dt><dd>{new Date(resourceEdit.retrievedAt).toLocaleString(locale)}</dd></dl>
       {resourceEdit.localFile && <button className="secondary" onClick={() => exportResourceFile(resourceEdit)}><Icon name="download" size={15}/>{t(locale, "Récupérer une copie du fichier")}</button>}
-      {resourceEdit.url && <button className="text-button" onClick={() => void run('Ouverture', () => client.openExternal(resourceEdit.url))}><Icon name="link" size={15}/>{t(locale, "Consulter la source TONE3000")}</button>}
+      {resourceSourceUrl && <button className="text-button" onClick={() => void run('Ouverture', () => client.openExternal(resourceSourceUrl))}><Icon name="link" size={15}/>{t(locale, "Consulter la source TONE3000")}</button>}
       <details className="metadata-details"><summary>{t(locale, "Métadonnées conservées")}</summary><pre>{JSON.stringify(resourceEdit.metadata, null, 2)}</pre></details>
     </div><div><span className="eyebrow">{t(locale, "INSTALLATIONS CONFIRMÉES PAR VOUS")}</span><p className="small-text muted">{t(locale, "Chargez le fichier dans chaque appareil, puis vérifiez le slot ou le chemin exact et cochez sa confirmation. Aucune installation automatique.")}</p>{(['valeton', 'headrush', 'tone3000'] as Target[]).filter(id => resourceEdit.kind !== 'snaptone' || id === 'valeton').map(id => {
       const binding = resourceEdit.bindings.find(value => value.target === id);

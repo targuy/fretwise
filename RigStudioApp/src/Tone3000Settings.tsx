@@ -99,7 +99,7 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
       <div className="credential-actions">
         <button className="primary" data-tone3000-connect disabled={!status?.clientId || dirty || !status.encryptionAvailable || !!grant}
           onClick={() => void action(connect)}>{t(locale, 'Connecter TONE3000')}</button>
-        <button className="text-button danger" disabled={!status?.configured && !grant}
+        <button data-tone3000-disconnect className="text-button danger" disabled={!status?.configured && !grant}
           onClick={() => void action(async () => {
             setStatus(await client.tone3000Disconnect()); setGrant(undefined); setToken(''); setAccess(undefined);
             setNotice('Compte TONE3000 déconnecté.');
@@ -122,7 +122,7 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
           <input data-tone3000-token type="password" value={token} autoComplete="new-password" spellCheck={false}
             maxLength={8192} onChange={event => setToken(event.target.value)}/>
         </label>
-        <button className="secondary" disabled={!token.trim() || !status?.encryptionAvailable || !!grant}
+        <button data-tone3000-save-token className="secondary" disabled={!token.trim() || !status?.encryptionAvailable || !!grant}
           onClick={() => void action(async () => {
             const value = token.trim(); setToken('');
             setStatus(await client.tone3000SetToken(value)); setAccess(undefined); setNotice('Jeton TONE3000 enregistré et chiffré.');

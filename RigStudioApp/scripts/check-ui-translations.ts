@@ -6,7 +6,7 @@ export const NEUTRAL_UI_MESSAGES = new Set([
   '{p0}. {p1}','{p0}{p1}',' · {p0}','{p0} Hz','{p0} kHz',
   'CORE','GP-150','HeadRush','RigStudio','RIG STUDIO','RigStudio JSON','Studio','PLUGIN','Plugin TONE3000','TONE3000',
   'OpenAI','Anthropic','NAM','IR','NAM / IR','NAM & IR','IR / WAV','IN','OUT','Rig','rigs',
-  'devices','equipment','headrush','resources','tone3000','transfer','unknown','valeton',
+  'devices','equipment','headrush','resources','tone3000','transfer','unknown','valeton','authentication-required','public-html',
   'fr','en','zh','ja','es','pt','de',
   'https://www.tone3000.com/tones/soldano-slo100-90311',
   'Impulse Responses/…/Nom.wav','Impulse Responses/User/MonBaffle.wav','MonAmpli.nam','MonBaffle.wav',
