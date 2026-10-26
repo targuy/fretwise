@@ -15,6 +15,7 @@ import { canonicalToneUrl } from './tone3000.js';
 import { encodeTonePreset, parseTonePreset, getToneProperty, type ToneTree } from './tone-preset.js';
 import { decodeTonePresetRig } from './tone-native.js';
 import { writeNewTonePreset } from './tone-source-vault.js';
+import { validateResource } from './store.js';
 
 export interface Tone3000LocalPreview {
   previewId: string; expiresAt: string; presetName: string; presetPath: string; bundlePath: string;
@@ -188,14 +189,14 @@ export class Tone3000LocalTransfers {
       await safeDirectory(dirname(preview.presetPath)); await writeNewTonePreset(preview.presetPath, presetBytes);
       if (hash(await readFile(preview.presetPath)) !== hash(presetBytes)) throw new Error('Preset TONE3000 publié non conforme.');
       const installedAt = new Date(this.now()).toISOString();
-      const updated: ToneResource = { ...resource,
+      const updated = validateResource({ ...resource,
         bindings: [...resource.bindings.filter(binding => binding.target !== 'tone3000'), {
-          target: 'tone3000', fileName: preview.presetPath, confirmed: true,
+          target: 'tone3000', fileName: basename(preview.presetPath), confirmed: true,
           notes: 'Preset autonome publié et relu. Fermer/réouvrir le plugin puis choisir ce preset ; chargement audio non vérifié.',
         }], metadata: { ...resource.metadata, tone3000LocalInstallation: { presetId: plan.id,
           presetPath: preview.presetPath, presetName: preview.presetName, modelPath, bundlePath: preview.bundlePath,
           installedAt, sourceSha256: resource.localFile!.sha256, imageCopied: preview.imageCopied,
-          audioQualified: false, loadedVerified: false } } };
+          audioQualified: false, loadedVerified: false } } });
       return { resource: updated, presetPath: preview.presetPath, presetId: plan.id, presetName: preview.presetName,
         bundlePath: preview.bundlePath, modelPath, imageCopied: preview.imageCopied, requiresReopen: true,
         message: `Preset « ${preview.presetName} » ajouté à TONE3000 avec NAM/IR et informations. Fermez et rouvrez le plugin, puis choisissez-le dans Your Presets.` };

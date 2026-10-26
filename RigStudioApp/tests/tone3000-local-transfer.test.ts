@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { assertTone3000NamA2 } from '../electron/nam-a2.js';
@@ -11,6 +11,7 @@ import { Tone3000AssetVault } from '../electron/tone3000-assets.js';
 import { parseTonePreset, getToneProperty, toneEmbeddedDigests } from '../electron/tone-preset.js';
 import { decodeTonePresetRig } from '../electron/tone-native.js';
 import type { ToneResource } from '../src/domain.js';
+import { Store, validateResource } from '../electron/store.js';
 
 function a2(channels = 3): Record<string, unknown> {
   const kernels = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 15, 15, 6, 6, 6, 6, 6, 6, 6];
@@ -42,6 +43,8 @@ async function setup(context: { after: (fn: () => Promise<unknown>) => void }) {
 
 test('new single-model native preset embeds exact NAM and source information without touching existing presets', async context => {
   const state = await setup(context);
+  const store = new Store(join(state.directory, 'library.sqlite')); await store.initialize();
+  state.resource = store.saveResource(state.resource);
   const transfers = new Tone3000LocalTransfers(state), preview = await transfers.preview(state.resource);
   await assert.rejects(readFile(preview.presetPath), /ENOENT/);
   const result = await transfers.apply(state.resource, { previewId: preview.previewId, confirm: true });
@@ -57,7 +60,11 @@ test('new single-model native preset embeds exact NAM and source information wit
   assert.deepEqual(toneEmbeddedDigests(preset).map(v => v.sha256), [createHash('sha256').update(state.source).digest('hex')]);
   assert.deepEqual(await readFile(result.modelPath), state.source);
   assert.equal(decodeTonePresetRig(installed).blocks.length, 2);
-  assert.equal(result.resource.bindings.find(v => v.target === 'tone3000')?.fileName, result.presetPath);
+  assert.equal(validateResource(result.resource).bindings.find(v => v.target === 'tone3000')?.fileName, basename(result.presetPath));
+  state.resource = store.saveResource(result.resource);
+  const reopened = new Store(join(state.directory, 'library.sqlite')); await reopened.initialize();
+  assert.equal(reopened.listResources()[0].bindings.find(v => v.target === 'tone3000')?.fileName, basename(result.presetPath));
+  assert.equal((reopened.listResources()[0].metadata.tone3000LocalInstallation as Record<string, unknown>).presetPath, result.presetPath);
   assert.equal(result.resource.metadata.tone3000LocalInstallation &&
     (result.resource.metadata.tone3000LocalInstallation as Record<string, unknown>).loadedVerified, false);
   assert.equal(result.requiresReopen, true);

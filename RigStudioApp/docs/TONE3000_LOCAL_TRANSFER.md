@@ -71,6 +71,8 @@ this call's known temporary files may be cleaned up after a failed copy.
 
 The returned binding confirms that a preset file was published and reread. It
 does **not** claim that the running plugin selected it or that audio was heard.
+Its `fileName` contains only the preset basename, as required by the resource
+store; the full destination stays in `metadata.tone3000LocalInstallation.presetPath`.
 `loadedVerified` and `audioQualified` remain false. The UI explicitly asks the
 user to close/reopen the plugin window and choose the new preset.
 
