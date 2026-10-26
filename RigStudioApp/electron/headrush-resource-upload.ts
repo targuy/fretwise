@@ -6,6 +6,7 @@ import type { ToneResource } from '../src/domain.js';
 import type { ResourceFileVault } from './resource-files.js';
 import { canonicalToneUrl, downloadToneModel } from './tone3000.js';
 import { validateHeadrushHost, type HeadrushConnection } from './headrush-connection.js';
+import { assertTone3000NamA2 } from './nam-a2.js';
 
 const ROOT = 'Neural Amp Modeler/Tone 3000';
 const FIRMWARE = '5.2.0.2a405ee';
@@ -160,6 +161,7 @@ export class HeadRushResourceUploader {
     try { model = record(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(local).replace(/^\uFEFF/, ''))); }
     catch { throw new Error('NAM local invalide.'); }
     if (model.architecture !== 'SlimmableContainer') throw new Error('Cet envoi exige une capture NAM A2 SlimmableContainer.');
+    assertTone3000NamA2(local);
     let sourceUrl: string | undefined;
     const request: typeof fetch = async (input, init) => {
       const url = input instanceof Request ? input.url : String(input);

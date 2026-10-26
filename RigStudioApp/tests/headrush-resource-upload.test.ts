@@ -12,7 +12,18 @@ const input = 'https://www.tone3000.com/tones/amp-123';
 const publicUrl = 'https://api.tone3000.com/storage/v1/object/public/models/amp.nam';
 const modelId = '456';
 const token = 'fake-test-account-token-only';
-const NAM = Buffer.from(JSON.stringify({ architecture: 'SlimmableContainer', version: '0.6.0', sample_rate: 48000 }));
+function a2(channels: 3 | 8): Record<string, unknown> {
+  const kernels = [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 15, 15, 6, 6, 6, 6, 6, 6, 6];
+  return { architecture: 'WaveNet', version: '0.7.0', sample_rate: 48000,
+    config: { head: null, head_scale: 0.01, layers: [{ channels, bottleneck: channels,
+      input_size: 1, condition_size: 1, head: { out_channels: 1, kernel_size: 16, bias: true },
+      layer1x1: { active: true, groups: 1 }, kernel_sizes: kernels,
+      dilations: [1, 3, 7, 17, 41, 101, 239, 1, 3, 7, 17, 41, 101, 239, 1, 13, 1, 3, 7, 17, 41, 101, 239],
+      activation: kernels.map(() => ({ type: 'LeakyReLU', negative_slope: 0.01 })) }] },
+    weights: Array(179 * channels * channels + 86 * channels + 2).fill(0) };
+}
+const NAM = Buffer.from(JSON.stringify({ architecture: 'SlimmableContainer', version: '0.7.0', sample_rate: 48000,
+  config: { submodels: [{ max_value: 0.5, model: a2(3) }, { max_value: 1, model: a2(8) }] }, weights: [] }));
 const DOWNLOAD_META = { argumentsMeta: [{ type: 'integer' }, { type: 'string' }, { type: 'string' }], resultMeta: { type: 'string' } };
 const LS_META = { argumentsMeta: [{ type: 'string' }, { type: 'integer' }], resultMeta: { items: { type: 'string' }, type: 'array' } };
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
@@ -105,6 +116,24 @@ test('disabled writing, arbitrary local files and unsupported architecture fail 
   const imported = (await f.vault.importFiles([f.source], []))[0];
   await assert.rejects(f.uploader.preview({ ...imported, metadata: f.resource.metadata }), /A2 SlimmableContainer/);
   assert.equal(f.mutations().length, 0);
+});
+
+test('container label alone cannot qualify incomplete, malformed or unsupported A2 data', async t => {
+  const f = await fixture(t);
+  const documents: unknown[] = [
+    { architecture: 'SlimmableContainer', sample_rate: 48000 },
+    { architecture: 'SlimmableContainer', sample_rate: 44100, config: { submodels: [{ max_value: 1, model: a2(3) }] } },
+    { architecture: 'SlimmableContainer', sample_rate: 48000, config: { submodels: [{ max_value: 1, model: { ...a2(3), weights: [0] } }] } },
+  ];
+  const altered = a2(3);
+  (altered.config as { layers: { kernel_sizes: number[] }[] }).layers[0].kernel_sizes[0] = 3;
+  documents.push({ architecture: 'SlimmableContainer', sample_rate: 48000, config: { submodels: [{ max_value: 1, model: altered }] } });
+  for (const document of documents) {
+    await writeFile(f.source, JSON.stringify(document));
+    const imported = (await f.vault.importFiles([f.source], []))[0];
+    await assert.rejects(f.uploader.preview({ ...imported, metadata: f.resource.metadata }), /non qualifiée/);
+  }
+  assert.equal(f.calls.length, 0); assert.equal(f.mutations().length, 0);
 });
 
 test('remote model mismatch and untrusted model routes cannot be sent to HeadRush', async t => {
