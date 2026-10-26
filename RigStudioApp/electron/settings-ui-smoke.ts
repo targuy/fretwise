@@ -111,7 +111,14 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
   evidence.tone3000CredentialsEncrypted=true;evidence.tone3000DisconnectVerified=true;evidence.tone3000NetworkBlocked=true;
   await writeFile(join(outputDirectory,'settings-tone3000.png'),(await window.webContents.capturePage()).toPNG());
   await evaluate(`
+    document.querySelector('.topbar .language-trigger').click();await frames();
+    document.querySelector('.topbar [data-language=fr]').click();
+    await wait(()=>document.documentElement.lang==='fr','French NAM3000 preview');await ready();
     await nav('resources');
+    const open=document.querySelector('[data-open-nam3000]');
+    if(!open)throw new Error('NAM3000 catalogue button absent from resources');
+    open.click();await frames();
+    await wait(()=>document.querySelector('nav button[data-view=nam3000]')?.classList.contains('active'),'NAM3000 dedicated view');
     await wait(()=>document.querySelector('[data-tone3000-query]'),'TONE search mounted');
     const before=(await bootstrap()).resources.length;
     change(document.querySelector('[data-tone3000-query]'),'QA fixture tone');await frames();
