@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { searchTone3000, Tone3000SearchError } from '../electron/tone3000-search.js';
+import { searchTone3000, Tone3000SearchError, type Tone3000SearchInput } from '../electron/tone3000-search.js';
 
 const token = 'fake-access-token-only-for-unit-tests';
 const input = { query: 'Marshall JCM800', format: 'nam' as const };
@@ -34,6 +34,44 @@ test('IR search omits NAM architecture and preserves literal query characters', 
     return json({ ...payload(), page: 2 });
   }) as typeof fetch });
   assert.equal(result.format, 'ir'); assert.equal(result.page, 2);
+});
+
+test('all graphical sort and gear choices map to exact whitelisted API parameters', async () => {
+  const gears = ['amp', 'amp-cab', 'cab'] as const;
+  const sorts = ['best-match', 'trending', 'newest', 'oldest', 'downloads-all-time'] as const;
+  for (const gear of gears) for (const sort of sorts) {
+    const result = await searchTone3000({ ...input, gear, sort }, { accessToken: async () => token, fetch: (async target => {
+      const url = new URL(String(target));
+      assert.equal(url.searchParams.get('gears'), gear); assert.equal(url.searchParams.get('sort'), sort);
+      assert.equal(url.searchParams.get('architecture'), '2');
+      return json(payload([{ ...row, gear }]));
+    }) as typeof fetch });
+    assert.equal(result.results[0].gearType, gear);
+  }
+});
+
+test('unrecognized sort, injected gear, extra fields and wrong types fail before OAuth', async () => {
+  for (const value of [{ ...input, sort: 'downloads' }, { ...input, gear: 'amp-cab&format=ir' }, { ...input, sort: ['newest'] }, { ...input, gear: 1 }, { ...input, secret: 'unexpected' }]) {
+    await assert.rejects(searchTone3000(value as unknown as Tone3000SearchInput, { accessToken: async () => { throw Error('must not be called'); } }), code('invalid-input'));
+  }
+});
+
+test('graphical metadata preserves official image and amp-cab identity while bounding description', async () => {
+  const image = 'https://api.tone3000.com/storage/v1/object/public/images/marshall.jpg';
+  const result = await searchTone3000({ ...input, gear: 'amp-cab' }, { accessToken: async () => token, fetch: (async () => json(payload([{ ...row, gear: 'amp-cab', image_url: image, description: 'Amp + cab\n' + 'x'.repeat(1800) }]))) as typeof fetch });
+  assert.equal(result.results[0].image, image); assert.equal(result.results[0].gearType, 'amp-cab');
+  assert.equal(result.results[0].description?.length, 1500); assert.equal(result.results[0].description?.includes('\n'), false);
+});
+
+test('search image allowlist rejects remote hosts, credentials, query strings and unsafe schemes', async () => {
+  for (const image of ['http://api.tone3000.com/image.jpg', 'https://api.tone3000.com.evil.test/image.jpg', 'https://evil.test/image.jpg', 'https://user@api.tone3000.com/image.jpg', 'https://api.tone3000.com:8443/image.jpg', 'file:///C:/secret.png', 'data:image/png;base64,AAAA', 'https://api.tone3000.com/image.jpg?token=secret', 'https://api.tone3000.com/image.jpg#fragment']) {
+    const result = await searchTone3000(input, { accessToken: async () => token, fetch: (async () => json(payload([{ ...row, image_url: image }]))) as typeof fetch });
+    assert.equal(result.results[0].image, undefined);
+  }
+  for (const field of [{ image: 'https://www.tone3000.com/image.png' }, { images: ['https://evil.test/image.png', 'https://api.tone3000.com/storage/v1/object/public/images/a.png'] }]) {
+    const result = await searchTone3000(input, { accessToken: async () => token, fetch: (async () => json(payload([{ ...row, ...field }]))) as typeof fetch });
+    assert.ok(result.results[0].image?.startsWith('https://'));
+  }
 });
 
 test('missing explicit OAuth provider never attempts legacy credentials or anonymous API', async () => {
