@@ -660,7 +660,19 @@ par le système ; la déconnexion empêche toute reprise automatique d'un ancien
 fichier de jetons. Un jeton OAuth existant peut également être saisi dans le
 champ protégé, sans accepter de clé secrète serveur.
 
-Coller l'URL d'un tone et choisir **Vérifier l'accès** pour voir la source API
+Le bouton **NAM3000**, également accessible depuis **NAM & IR**, ouvre le catalogue
+graphique TONE3000. Saisir les mots-clés
+du son recherché (ou ceux proposés par une recherche IA), choisir **NAM A2** ou
+**IR / WAV**, puis lancer la recherche. Choisir un tone, sélectionner son modèle
+et télécharger le fichier dans la bibliothèque. Filtrer les captures ampli,
+ampli+baffle ou cabinet, puis trier par pertinence, popularité ou date. Les images
+originales et métadonnées sont conservées localement ; l'absence ou l'échec d'une
+image reste signalé. **Exporter fichier, fiche et image** crée un nouveau dossier
+avec le NAM/WAV, `metadata.json` et l'image lorsqu'elle est disponible.
+L'interface charge dix résultats
+par page, sur cinq pages au maximum, sans lancer de recherche IA supplémentaire.
+
+Dans les paramètres, coller l'URL d'un tone et choisir **Vérifier l'accès** pour voir la source API
 authentifiée ou HTML publique et les modèles disponibles. Sélectionner un modèle,
 puis **Télécharger dans NAM & IR**. Certains fichiers sont accessibles sans
 connexion par un lien public présent dans leur page ; ce parcours dépend du

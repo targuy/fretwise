@@ -12,6 +12,24 @@ and creator/licence provenance, and preserve existing user classifications and
 device declarations. Public availability does not establish device compatibility.
 See docs/TONE3000_ACCESS.md for live anonymous NAM/IR evidence and limitations.
 
+Follow-up 2026-10-26: replace mandatory URL entry with keyword search in NAM & IR.
+Use the official authenticated search endpoint, A2 for NAM and no NAM architecture
+filter for IR, ten results per explicit request and at most five requested pages.
+Queries may originate from musical/AI research but remain editable; no new paid
+AI call or automatic model selection occurs. Preserve distinct search, model
+inspection, download and target-compatibility evidence. An empty HTML search shell
+does not establish zero matches. The user's account returned HTTP 200 for all
+three tested keyword queries; source totals and examples are documented.
+
+Further request: NAM3000 opens a complete graphical TONE3000 catalogue, with
+original images, capture-type filtering (including single amp+cab NAM captures),
+sorting and explicit model selection. Downloads retain original model bytes,
+public metadata JSON and original raster image in separate hash-addressed vaults.
+Complete export creates a new folder without replacing existing files; absent
+or failed images remain explicit. A live authenticated amp+cab run and isolated
+IPC/UI export checks complement codec and safety tests. Never infer hardware
+installation or listening quality from catalogue type or successful download.
+
 User request 2026-10-25: merge Mes appareils and PC · REAPER into Matériel & Logiciel,
 using four compact destination panels and the existing charcoal/olive/gold UI.
 Preserve installed 0.4.27 behavior, including TONE3000-to-REAPER creation. Mes rigs

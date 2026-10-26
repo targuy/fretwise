@@ -21,3 +21,12 @@ export interface Tone3000AccessReport {
   apiStatus?: number;
   limitation?: string;
 }
+export interface Tone3000SearchInput {
+  query: string; format: 'nam' | 'ir'; page?: number;
+  gear?: 'amp' | 'amp-cab' | 'cab';
+  sort?: 'best-match' | 'trending' | 'newest' | 'oldest' | 'downloads-all-time';
+}
+export interface Tone3000SearchReport {
+  query: string; format: 'nam' | 'ir'; source: 'api'; total: number; page: number; totalPages: number;
+  results: { id: string; url: string; name: string; creator?: string; gearType?: string; modelsCount?: number; image?: string; description?: string }[];
+}

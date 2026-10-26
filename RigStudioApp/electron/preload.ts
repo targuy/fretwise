@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 const actions = new Set(['tone3000Status','tone3000SaveClientId','tone3000SetToken','tone3000Disconnect','tone3000Start','tone3000Poll','tone3000Cancel','tone3000OpenLogin','tone3000Inspect','tone3000Download','bootstrap','aiUsage','saveSettings','setLanguage','setAIKey','saveRig','deleteRig','deleteLibraryItems','importTone','saveResource','generate','generateVariants','setPreferredRig','exportHistory','resolveValetonSettings',
-  'reaperStatus','reaperLaunch','reaperCatalog','reaperCreate','reaperCreateFromToneRig','reaperCommand','reaperSave','reaperOpen','reaperShowBridge',
+  'exportToneResourceBundle','tone3000Search','reaperStatus','reaperLaunch','reaperCatalog','reaperCreate','reaperCreateFromToneRig','reaperCommand','reaperSave','reaperOpen','reaperShowBridge',
   'exportPdf','exportJson','importRig','exportDevice','probeDevices','openExternal',
   'previewHeadrush','applyHeadrush','importValetonDonors','attachValetonSource','importTonePreset','attachToneSource','importLegacyResources','importLocalResources','exportResourceFile',
   'saveHeadrushConnection','acknowledgeHeadrush','generationReview','exportGenerationTrace','browseHeadRushFiles',

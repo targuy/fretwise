@@ -6,7 +6,7 @@ import type { RigExportRecord } from './export-history';
 import type { HeadRushFileListing } from './domain';
 import type { ValetonBleScanResult, ValetonBleInventorySyncResult, ValetonBleReadResult, ValetonBleTestResult, ValetonBleSaveResult, ValetonBleResourcePicked, ValetonBleResourcePreview, ValetonBleResourceUploadResult, ValetonBleResourceDeletePreview, ValetonBleResourceDeleteResult } from './domain';
 import type { ReaperPlugin, ReaperSnapshot, ReaperStatus, ReaperUserCommand } from './reaper-domain';
-import type { Tone3000AccessReport, Tone3000AuthStatus, Tone3000DeviceGrant } from './tone3000-domain';
+import type { Tone3000AccessReport, Tone3000AuthStatus, Tone3000DeviceGrant, Tone3000SearchInput, Tone3000SearchReport } from './tone3000-domain';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -76,6 +76,7 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
 
 export const client = {
   tone3000Status: () => call<Tone3000AuthStatus>('tone3000Status'),
+  tone3000Search: (input: Tone3000SearchInput) => call<Tone3000SearchReport>('tone3000Search', input),
   tone3000SaveClientId: (clientId: string) => call<Tone3000AuthStatus>('tone3000SaveClientId', { clientId }),
   tone3000SetToken: (token: string) => call<Tone3000AuthStatus>('tone3000SetToken', { token }),
   tone3000Disconnect: () => call<Tone3000AuthStatus>('tone3000Disconnect'),
@@ -84,7 +85,8 @@ export const client = {
   tone3000Cancel: () => call<Tone3000AuthStatus>('tone3000Cancel'),
   tone3000OpenLogin: () => call<void>('tone3000OpenLogin'),
   tone3000Inspect: (url: string) => call<Tone3000AccessReport>('tone3000Inspect', { url }),
-  tone3000Download: (url: string, modelId: string | number) => call<{ count: number }>('tone3000Download', { url, modelId }),
+  tone3000Download: (url: string, modelId: string | number) => call<{ count: number; resourceId?: string; assetWarning?: string }>('tone3000Download', { url, modelId }),
+  exportToneResourceBundle: (id: string) => call<{ path?: string; message: string }>('exportToneResourceBundle', { id }),
   browseHeadRushFiles: (equipmentId:string,selector:string,path?:string) =>
     call<HeadRushFileListing>('browseHeadRushFiles',{equipmentId,selector,path}),
   reaperStatus: () => call<ReaperStatus>('reaperStatus'),

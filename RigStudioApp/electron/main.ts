@@ -19,6 +19,10 @@ import { CredentialStore, SettingsStore } from './settings.js';
 import { importTone, inspectToneAccess } from './tone3000.js';
 import { Tone3000Auth } from './tone3000-auth.js';
 import { retainToneModel } from './tone3000-library.js';
+import { searchTone3000 } from './tone3000-search.js';
+import { dispatchToneSearchFixture } from './tone3000-search-ui-fixture.js';
+import { Tone3000AssetVault } from './tone3000-assets.js';
+import { exportToneBundle } from './tone3000-bundle.js';
 import { probeDevices, exportDevice, importValetonPrst, decodeValetonPrst, localDeviceEquipment,
   previewHeadrush, applyHeadrush, importValetonDonors, valetonDonorEquipmentIds,
   hydrateValetonRig, type ValetonDonor } from './devices.js';
@@ -86,6 +90,7 @@ let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
 let credentials: CredentialStore;
 let tone3000Auth: Tone3000Auth;
+let tone3000Assets: Tone3000AssetVault;
 let generationTraces: GenerationTraceVault;
 let aiUsage: AIUsageLedger;
 let exportHistory: ExportHistoryVault;
@@ -184,6 +189,13 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     if (result.handled) return result.value;
   }
   const input = payload === undefined ? {} : object(payload);
+  if (settingsSmoke) {
+    const fixture = await dispatchToneSearchFixture(action, input, {
+      vault: resourceFiles, resources: () => store.listResources(),
+      saveResources: rows => store.saveResources(rows), temporaryRoot: app.getPath('userData'),
+    });
+    if (fixture.handled) return fixture.value;
+  }
   const rig = () => validateRig(input.rig,equipment,store.listResources());
   switch(action) {
     case 'tone3000Status': return tone3000Auth.status();
@@ -209,11 +221,29 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
       return inspectToneAccess(String(input.url), { accessToken: () => tone3000Auth.accessToken() });
     }
+    case 'tone3000Search': {
+      if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
+      return searchTone3000({ query: input.query as string, format: input.format as 'nam' | 'ir', page: input.page as number | undefined,
+        gear: input.gear as 'amp' | 'amp-cab' | 'cab' | undefined,
+        sort: input.sort as 'best-match' | 'trending' | 'newest' | 'oldest' | 'downloads-all-time' | undefined },
+        { accessToken: () => tone3000Auth.accessToken() });
+    }
     case 'tone3000Download': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
       const resources = await retainToneModel(String(input.url), String(input.modelId), resourceFiles,
-        store.listResources(), app.getPath('temp'), { accessToken: () => tone3000Auth.accessToken() });
-      return { count: store.saveResources(resources).length };
+        store.listResources(), app.getPath('temp'), { accessToken: () => tone3000Auth.accessToken() }, undefined, tone3000Assets);
+      const saved = store.saveResources(resources);
+      return { count: saved.length, resourceId: saved[0]?.id,
+        ...(typeof saved[0]?.metadata.assetWarning === 'string' && saved[0].metadata.assetWarning ? { assetWarning: saved[0].metadata.assetWarning } : {}) };
+    }
+    case 'exportToneResourceBundle': {
+      const resource = store.listResources().find(row => row.id === input.id);
+      if (!resource?.localFile) throw new Error('Fiche TONE3000 locale absente. Téléchargez à nouveau le modèle.');
+      const chosen = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'], title: t('Exporter fichier, fiche et image') });
+      if (chosen.canceled || !chosen.filePaths[0]) return { message: 'Export annulé.' };
+      await assertOutsideValetonReferences(chosen.filePaths[0], [app.getPath('userData'), dirname(valetonReferences.directory)]);
+      const exported = await exportToneBundle(resource, resourceFiles, tone3000Assets, chosen.filePaths[0]);
+      return { path: exported.path, message: exported.imageExported ? 'Fichier, fiche et image exportés.' : 'Fichier et fiche exportés. Aucune image locale disponible.' };
     }
     case 'browseHeadRushFiles': {
       if(typeof input.equipmentId!=='string'||typeof input.selector!=='string'||
@@ -603,6 +633,7 @@ async function start(): Promise<void> {
   }
   toneSources=new ToneSourceVault(join(directory,'tone3000-sources'));
   resourceFiles=new ResourceFileVault(join(directory,'resource-files'));
+  tone3000Assets=new Tone3000AssetVault(join(directory,'tone3000-assets'));
   headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),isolatedSmoke?'qa-offline.invalid':legacyHeadrushHost);
   if(headrushSettings.get().revision===0) headrushSettings.save(headrushSettings.get());
   const nativeRoot=app.isPackaged?join(process.resourcesPath,'native'):resolve(base,'../native-dist/headrush-worker');
