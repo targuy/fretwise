@@ -29,6 +29,11 @@ function token(value: unknown): string {
   }
   return value.trim();
 }
+function refreshToken(value: unknown): string {
+  // Refresh tokens are opaque: the provider does not promise a minimum length.
+  if (typeof value !== 'string' || !/^[\x21-\x7e]{1,8192}$/.test(value) || value.startsWith('t3k_cs_')) throw new Error(FAILURE);
+  return value;
+}
 function identifier(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{3,255}$/.test(value.trim()) || value.trim().startsWith('t3k_cs_')) {
     throw new Error('Identifiant public TONE3000 invalide.');
@@ -81,7 +86,7 @@ export class Tone3000Auth {
     try {
       const row = object(JSON.parse(this.secure.decrypt(Buffer.from(document.encrypted, 'base64'))));
       if (Object.keys(row).some(key => !['accessToken', 'refreshToken', 'expiresAt'].includes(key)) || row.expiresAt !== undefined && (typeof row.expiresAt !== 'number' || !Number.isFinite(row.expiresAt) || row.expiresAt < 0)) throw new Error();
-      return { accessToken: token(row.accessToken), ...(row.refreshToken !== undefined ? { refreshToken: token(row.refreshToken) } : {}), ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt as number } : {}) };
+      return { accessToken: token(row.accessToken), ...(row.refreshToken !== undefined ? { refreshToken: refreshToken(row.refreshToken) } : {}), ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt as number } : {}) };
     } catch { throw new Error(STORAGE_FAILURE); }
   }
 
@@ -162,7 +167,7 @@ export class Tone3000Auth {
 
   private fromResponse(row: Record<string, unknown>, previous?: Credentials): Credentials {
     if (typeof row.expires_in !== 'number' || !Number.isFinite(row.expires_in) || row.expires_in <= 0 || row.expires_in > 31536000 || row.token_type !== undefined && String(row.token_type).toLowerCase() !== 'bearer') throw new Error(FAILURE);
-    try { return { accessToken: token(row.access_token), refreshToken: row.refresh_token === undefined ? previous?.refreshToken : token(row.refresh_token), expiresAt: this.now() + row.expires_in * 1000 }; }
+    try { return { accessToken: token(row.access_token), refreshToken: row.refresh_token == null ? previous?.refreshToken : refreshToken(row.refresh_token), expiresAt: this.now() + row.expires_in * 1000 }; }
     catch { throw new Error(FAILURE); }
   }
 

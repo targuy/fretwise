@@ -139,3 +139,34 @@ test('refresh invalid_grant drops unusable tokens while a disconnect blocks late
   const late = auth.accessToken(); auth.clear(); finish(json(credentials()));
   assert.equal(await late, undefined); assert.equal(auth.status().configured, false);
 });
+
+test('opaque twelve-character refresh tokens survive encrypted storage and are used without alteration', async t => {
+  const shortRefresh = 'aB3dE6gH9jK2';
+  let count = 0;
+  const { auth, advance, path, now } = fixture(t, async (_url, init) => {
+    count++;
+    if (count === 1) return json(grant());
+    if (count === 2) return json({ ...credentials(), refresh_token: shortRefresh });
+    assert.equal(new URLSearchParams(String(init?.body)).get('refresh_token'), shortRefresh);
+    return json({ access_token: access, token_type: 'bearer', expires_in: 120 });
+  });
+  auth.saveClientId(clientId); await auth.start(); advance(5000);
+  assert.equal((await auth.poll()).state, 'connected');
+  assert.equal(new Tone3000Auth(path, secure, { now }).status().configured, true);
+  assert.ok(!readFileSync(path, 'utf8').includes(shortRefresh));
+  advance(61000); assert.equal(await auth.accessToken(), access); assert.equal(count, 3);
+});
+
+test('null refresh token means absent while invalid opaque refresh tokens remain rejected', async t => {
+  let count = 0;
+  const { auth, advance } = fixture(t, async () => ++count === 1 ? json(grant()) : json({ ...credentials(), refresh_token: null }));
+  auth.saveClientId(clientId); await auth.start(); advance(5000);
+  assert.equal((await auth.poll()).state, 'connected'); assert.equal(await auth.accessToken(), access);
+  advance(61000); assert.equal(await auth.accessToken(), undefined); assert.equal(count, 2);
+  for (const invalid of ['', 'line\nbreak', 't3k_cs_server_secret_12345678']) {
+    let requests = 0;
+    const candidate = fixture(t, async () => ++requests === 1 ? json(grant()) : json({ ...credentials(), refresh_token: invalid }));
+    candidate.auth.saveClientId(clientId); await candidate.auth.start(); candidate.advance(5000);
+    await assert.rejects(candidate.auth.poll(), /Connexion TONE3000 impossible/); assert.equal(candidate.auth.status().configured, false);
+  }
+});
