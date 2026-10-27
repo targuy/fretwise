@@ -10,9 +10,12 @@ import { validateRig } from '../electron/store.js';
 
 const sha = 'a'.repeat(64), fingerprint = 'b'.repeat(64);
 const equipment = [...headrushEquipment(), ...tonePresetEquipment(), ...REFERENCE_CATALOG];
-function evidence(values: NamCalibration['values'] = { inputLevelDbu: 12 }, source: 'nam-metadata' | 'tone3000-description' = 'nam-metadata'): NamCalibration {
+function evidence(values: NamCalibration['values'] = { inputLevelDbu: 12 }, source: NamCalibration['evidence'][number]['source'] = 'nam-metadata'): NamCalibration {
+  const metadataKey: Record<NamCalibrationField, string> = { inputLevelDbu: 'input_level_dbu', outputLevelDbu: 'output_level_dbu',
+    loudnessDb: 'loudness', inputGainDb: 'input_gain_db', outputGainDb: 'output_gain_db' };
   return { schema: 1, sha256: sha, fingerprint, status: 'documented', values,
-    evidence: Object.entries(values).map(([field, value]) => ({ source, reference: `sha256:${sha}`, path: 'metadata',
+    evidence: Object.entries(values).map(([field, value]) => ({ source, reference: `sha256:${sha}`,
+      ...(source === 'nam-metadata' ? { path: `$.metadata.${metadataKey[field as NamCalibrationField]}` } : source === 'nam-description' ? { path: '$.metadata.description' } : {}),
       field: field as NamCalibrationField, value: value!, unit: field.endsWith('Dbu') ? 'dBu' : 'dB', scope: 'file' })), warnings: [] };
 }
 function resource(cal: NamCalibration | undefined = evidence(), local = true): ToneResource {
@@ -59,6 +62,28 @@ test('local absent calibration, unconfirmed inventory, wrong hash and package ad
   const unconfirmed = resource(undefined, false); delete unconfirmed.metadata.namCalibration; unconfirmed.bindings[0].confirmed = false;
   for (const r of [resource(noLevels), resource(badHash), resource(packageAdvice), unconfirmed]) {
     assert.equal(applyNamRigCalibration(rig(), [r], equipment).changed, false);
+  }
+});
+
+test('root-unknown metadata cannot borrow matching child evidence or forged field paths', () => {
+  for (const path of ['$.config.submodels[0].model.metadata.input_level_dbu', '$.metadata.output_level_dbu', 'metadata', undefined]) {
+    const cal = evidence(); cal.status = 'incomplete'; cal.evidence[0].path = path;
+    // The scalar is intentionally forged: no root evidence exists despite the matching child value.
+    const candidate = rig(), result = applyNamRigCalibration(candidate, [resource(cal)], equipment);
+    assert.equal(result.changed, false); assert.deepEqual(result.rig, candidate);
+  }
+});
+
+test('only exact root metadata and root description paths authorize NAM author trims', () => {
+  for (const source of ['nam-metadata', 'nam-description'] as const) {
+    const root = evidence({ inputGainDb: -6 }, source), candidate = rig(block('nam-player'));
+    assert.equal(applyNamRigCalibration(candidate, [resource(root)], equipment).rig.blocks[0].settings.inputGain, -6);
+    for (const path of [source === 'nam-metadata' ? '$.config.submodels[0].model.metadata.input_gain_db' : '$.config.submodels[0].model.metadata.description',
+      source === 'nam-metadata' ? '$.metadata.output_gain_db' : '$.metadata.notes', undefined]) {
+      const child = structuredClone(root); child.evidence[0].path = path;
+      const result = applyNamRigCalibration(candidate, [resource(child)], equipment);
+      assert.equal(result.changed, false); assert.deepEqual(result.rig, candidate);
+    }
   }
 });
 

@@ -27,8 +27,14 @@ function calibration(resource: ToneResource): NamCalibration | undefined {
 function declared(cal: NamCalibration, field: NamCalibrationField, source: 'binary' | 'trim'): number | undefined {
   const value = cal.values[field]; if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   const unit = field.endsWith('Dbu') ? 'dBu' : 'dB';
+  const metadataKey: Record<NamCalibrationField, string> = { inputLevelDbu: 'input_level_dbu', outputLevelDbu: 'output_level_dbu',
+    loudnessDb: 'loudness', inputGainDb: 'input_gain_db', outputGainDb: 'output_gain_db' };
+  // NAM Core reads levels from the returned root DSP; child metadata does not inherit upward.
+  const effectiveSource = (entry: NamCalibration['evidence'][number]): boolean =>
+    entry.source === 'nam-metadata' ? entry.path === `$.metadata.${metadataKey[field]}`
+      : source === 'trim' && (entry.source === 'nam-description' ? entry.path === '$.metadata.description' : entry.source === 'tone3000-description');
   const evidence = cal.evidence.find(entry => entry && entry.scope === 'file' && entry.field === field && entry.value === value && entry.unit === unit &&
-    typeof entry.reference === 'string' && !!entry.reference.trim() && (source === 'binary' ? entry.source === 'nam-metadata' : ['nam-metadata', 'tone3000-description', 'nam-description'].includes(entry.source)));
+    typeof entry.reference === 'string' && !!entry.reference.trim() && effectiveSource(entry));
   return evidence ? value : undefined;
 }
 function parameter(model: Equipment, key: string): Parameter | undefined { return model.parameters.find(item => item.key === key); }
