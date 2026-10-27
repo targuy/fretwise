@@ -46,21 +46,41 @@ test('missing and null levels remain unknown; numeric strings, nonfinite and exc
   assert.equal(nonfinite.status, 'incomplete'); assert.deepEqual(nonfinite.values, {});
 });
 
-test('A2 submodels must agree on values and expose every source path', () => {
+test('A2 submodel declarations remain context and never supply missing root metadata', () => {
   const equal = inspectNamCalibration(container([model({ input_level_dbu: 18 }), model({ input_level_dbu: 18 })]));
-  assert.equal(equal.status, 'documented'); assert.equal(equal.values.inputLevelDbu, 18); assert.equal(equal.evidence.length, 2);
+  assert.equal(equal.status, 'incomplete'); assert.equal(equal.values.inputLevelDbu, undefined); assert.equal(equal.evidence.length, 2);
   assert.equal(equal.evidence[1].path, '$.config.submodels[1].model.metadata.input_level_dbu');
   const conflict = inspectNamCalibration(container([model({ input_level_dbu: 18 }), model({ input_level_dbu: 20 })]));
-  assert.equal(conflict.status, 'conflict'); assert.equal(conflict.values.inputLevelDbu, undefined); assert.equal(conflict.evidence.length, 2);
+  assert.equal(conflict.status, 'incomplete'); assert.equal(conflict.values.inputLevelDbu, undefined); assert.equal(conflict.evidence.length, 2);
   const partial = inspectNamCalibration(container([model({ input_level_dbu: 18 }), model()]));
   assert.equal(partial.status, 'incomplete'); assert.equal(partial.values.inputLevelDbu, undefined);
 });
 
-test('root declarations cover missing submodel metadata but cannot silently override contradictory metadata', () => {
+test('effective root metadata remains authoritative when variant declarations differ or are invalid', () => {
   const global = inspectNamCalibration(container([model(), model()], { input_level_dbu: 18 }));
   assert.equal(global.status, 'documented'); assert.equal(global.values.inputLevelDbu, 18);
-  const conflict = inspectNamCalibration(container([model({ input_level_dbu: 20 }), model()], { input_level_dbu: 18 }));
-  assert.equal(conflict.status, 'conflict'); assert.equal(conflict.values.inputLevelDbu, undefined);
+  const different = inspectNamCalibration(container([model({ input_level_dbu: 20 }), model()], { input_level_dbu: 18 }));
+  assert.equal(different.status, 'documented'); assert.equal(different.values.inputLevelDbu, 18); assert.equal(different.evidence.length, 2);
+  const invalid = inspectNamCalibration(container([model({ input_level_dbu: 'unusable' })], { input_level_dbu: 18 }));
+  assert.equal(invalid.status, 'documented'); assert.equal(invalid.values.inputLevelDbu, 18);
+});
+
+test('A2 JTM45 and Neve root loudness stay documented despite normal Full and Lite variant differences', () => {
+  const jtm = inspectNamCalibration(container([model({ loudness: -18.230968 }), model({ loudness: -17.879728 })],
+    { input_level_dbu: 15, output_level_dbu: 14, loudness: -17.879728 }));
+  assert.equal(jtm.status, 'documented'); assert.deepEqual(jtm.values, { inputLevelDbu: 15, outputLevelDbu: 14, loudnessDb: -17.879728 });
+  assert.equal(jtm.evidence.filter(item => item.field === 'loudnessDb').length, 3);
+  const neve = inspectNamCalibration(container([model({ loudness: -15.302807 }), model({ loudness: -14.887267 })], { loudness: -14.887267 }));
+  assert.equal(neve.status, 'documented'); assert.deepEqual(neve.values, { loudnessDb: -14.887267 });
+});
+
+test('root descriptions and author declarations participate in conflicts while child descriptions remain context', () => {
+  const root = inspectNamCalibration(container([model({ description: 'Input gain: -6 dB' })], { description: 'Input gain: -3 dB' }));
+  assert.equal(root.status, 'documented'); assert.equal(root.values.inputGainDb, -3); assert.equal(root.evidence.length, 2);
+  const childOnly = inspectNamCalibration(container([model({ description: 'Input gain: -6 dB' })]));
+  assert.equal(childOnly.status, 'incomplete'); assert.equal(childOnly.values.inputGainDb, undefined);
+  const author = inspectNamCalibration(container([model({ input_level_dbu: 20 })], { input_level_dbu: 18 }), { description: 'Input calibration: 19 dBu', url });
+  assert.equal(author.status, 'conflict'); assert.equal(author.values.inputLevelDbu, undefined);
 });
 
 test('invalid files and bounded submodel traversal cannot produce automatic calibration', () => {

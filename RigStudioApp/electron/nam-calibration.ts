@@ -14,8 +14,8 @@ const sha = (value: string | Uint8Array): string => createHash('sha256').update(
 const unit = (field: NamCalibrationField): 'dBu' | 'dB' => field.endsWith('Dbu') ? 'dBu' : 'dB';
 const validValue = (value: unknown, field: NamCalibrationField): value is number => typeof value === 'number' && Number.isFinite(value) && value >= (field === 'loudnessDb' ? -200 : -120) && value <= (field === 'loudnessDb' ? 100 : 120);
 interface Candidate { evidence: NamCalibrationEvidence; node?: string }
-interface Extraction { candidates: Candidate[]; warnings: string[]; blocked: Set<NamCalibrationField>; incomplete: boolean; leaves: string[] }
-const fresh = (): Extraction => ({ candidates: [], warnings: [], blocked: new Set(), incomplete: false, leaves: [] });
+interface Extraction { candidates: Candidate[]; warnings: string[]; blocked: Set<NamCalibrationField>; incomplete: boolean; variantFields: Set<NamCalibrationField> }
+const fresh = (): Extraction => ({ candidates: [], warnings: [], blocked: new Set(), incomplete: false, variantFields: new Set() });
 function warn(state: Extraction, warning: string): void { if (!state.warnings.includes(warning) && state.warnings.length < 64) state.warnings.push(warning); }
 function add(state: Extraction, candidate: Candidate): void {
   if (state.candidates.length >= MAX_EVIDENCE) {
@@ -26,13 +26,19 @@ function add(state: Extraction, candidate: Candidate): void {
 function finish(state: Extraction, digest?: string): NamCalibration {
   const values: NamCalibration['values'] = {}; let conflict = false;
   for (const field of FIELDS) {
-    const candidates = state.candidates.filter(item => item.evidence.field === field), unique = [...new Set(candidates.map(item => item.evidence.value))];
+    // NAM Core get_dsp.cpp applies root metadata to the returned container DSP:
+    // https://github.com/sdatkinson/NeuralAmpModelerCore/blob/main/NAM/get_dsp.cpp#L232
+    // https://github.com/sdatkinson/NeuralAmpModelerCore/blob/main/NAM/container.cpp#L99
+    // Child metadata
+    // describes variants; even agreement between children does not create a root level.
+    const all = state.candidates.filter(item => item.evidence.field === field);
+    const candidates = all.filter(item => item.node === '$' || item.evidence.scope === 'package');
+    const unique = [...new Set(candidates.map(item => item.evidence.value))];
     if (unique.length > 1) { conflict = true; warn(state, `Déclarations contradictoires pour ${field} : aucune valeur automatique retenue.`); continue; }
-    if (unique.length !== 1 || state.blocked.has(field)) continue;
-    const global = candidates.some(item => item.node === '$' || item.evidence.scope === 'package');
-    if (!global && state.leaves.length && !state.leaves.every(path => candidates.some(item => item.node === path))) {
-      state.incomplete = true; warn(state, `Niveau ${field} absent de certains sous-modèles : aucune valeur globale retenue.`); continue;
+    if (!unique.length && (all.length || state.variantFields.has(field))) {
+      state.incomplete = true; warn(state, `Métadonnée racine ${field} absente : les niveaux des sous-modèles ne sont pas hérités.`);
     }
+    if (unique.length !== 1 || state.blocked.has(field)) continue;
     values[field] = unique[0];
   }
   const base = { schema: 1 as const, ...(digest ? { sha256: digest } : {}),
@@ -119,14 +125,18 @@ export function inspectNamCalibration(bytes: Uint8Array, author?: { description:
   const state = fresh(), digest = sha(bytes), reference = `sha256:${digest}`; let visited = 0;
   const visit = (value: unknown, path: string, depth: number): void => {
     if (++visited > 32 || depth > 4) { state.incomplete = true; FIELDS.forEach(field => state.blocked.add(field)); warn(state, 'Sous-modèles NAM trop nombreux ou trop imbriqués : vérification manuelle requise.'); return; }
-    const model = object(value), metadata = object(model.metadata);
+    const model = object(value), metadata = object(model.metadata), nodeState = path === '$' ? state : fresh();
     for (const [key, field] of KEYS) {
       const value = metadata[key]; if (value == null) continue;
-      if (!validValue(value, field)) { state.incomplete = true; state.blocked.add(field); warn(state, `Valeur ${path}.metadata.${key} invalide : vérification manuelle requise.`); continue; }
-      add(state, { node: path, evidence: { source: 'nam-metadata', reference, path: `${path}.metadata.${key}`, field, value: value === 0 ? 0 : value, unit: unit(field), scope: 'file' } });
+      if (!validValue(value, field)) { nodeState.incomplete = true; nodeState.blocked.add(field); warn(nodeState, `Valeur ${path}.metadata.${key} invalide : vérification manuelle requise.`); continue; }
+      add(nodeState, { node: path, evidence: { source: 'nam-metadata', reference, path: `${path}.metadata.${key}`, field, value: value === 0 ? 0 : value, unit: unit(field), scope: 'file' } });
     }
-    description(state, metadata.description, { source: 'nam-description', reference, path: `${path}.metadata.description`, scope: 'file' }, path);
-    if (model.architecture !== 'SlimmableContainer') { state.leaves.push(path); return; }
+    description(nodeState, metadata.description, { source: 'nam-description', reference, path: `${path}.metadata.description`, scope: 'file' }, path);
+    if (nodeState !== state) {
+      nodeState.candidates.forEach(candidate => add(state, candidate)); nodeState.blocked.forEach(field => state.variantFields.add(field));
+      nodeState.warnings.forEach(value => warn(state, value));
+    }
+    if (model.architecture !== 'SlimmableContainer') return;
     const models = object(model.config).submodels;
     if (!Array.isArray(models) || !models.length || models.length > 8) { state.incomplete = true; FIELDS.forEach(field => state.blocked.add(field)); warn(state, 'Liste des sous-modèles NAM invalide : vérification manuelle requise.'); return; }
     models.forEach((entry, index) => {
