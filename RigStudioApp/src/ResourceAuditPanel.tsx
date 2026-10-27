@@ -59,7 +59,7 @@ export function ResourceAuditPanel({ locale, report, busy = false, onAudit, onOp
     <h2>{t(locale, 'Bibliothèque locale NAM et IR')}</h2>
     <p>{t(locale, 'Conservez vos originaux et retrouvez les copies disponibles sur vos appareils et logiciels.')}</p>
     <p className="small-text">{t(locale, 'Dossier de la bibliothèque')} : <code style={{ overflowWrap: 'anywhere' }}>{result?.libraryDirectory || t(locale, 'Documents / RigStudio / Bibliotheque')}</code></p>
-    <div className="button-row">
+    <div className="button-row" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
       <button className="secondary" disabled={disabled} onClick={() => void run(onOpenLibrary)}>{t(locale, 'Ouvrir le dossier')}</button>
       {onAddFolder && <button className="secondary" disabled={disabled} onClick={() => void run(onAddFolder)}>{t(locale, 'Ajouter un dossier source')}</button>}
       <button disabled={disabled} onClick={() => void run(async () => { setResult(await onAudit()); setPage(0); })}>
@@ -78,7 +78,7 @@ export function ResourceAuditPanel({ locale, report, busy = false, onAudit, onOp
         <th>{t(locale, 'Source')}</th><th>{t(locale, 'État de la vérification')}</th><th>{t(locale, 'Fichiers')}</th><th>{t(locale, 'Dernier relevé')}</th>
       </tr></thead><tbody>{result.targets.map(target => <tr key={target.target}>
         <td>{t(locale, TARGET_NAMES[target.target])}</td>
-        <td><strong>{t(locale, target.state === 'complete' ? 'Vérification complète' : target.state === 'partial' ? 'Vérification partielle' : 'Source inaccessible')}</strong>
+        <td style={{ whiteSpace: 'normal', minWidth: 240 }}><strong>{t(locale, target.state === 'complete' ? 'Vérification complète' : target.state === 'partial' ? 'Vérification partielle' : 'Source inaccessible')}</strong>
           <p className="small-text">{translateMessage(locale, target.message)}</p>
           {target.target === 'valeton' && !target.binaryRecovery && <p className="small-text">{t(locale, 'GP-150 : noms et slots lisibles ; récupération du contenu binaire indisponible.')}</p>}
         </td><td>{target.files.toLocaleString(locale)}</td><td>{date(target.observedAt)}</td>
@@ -87,26 +87,26 @@ export function ResourceAuditPanel({ locale, report, busy = false, onAudit, onOp
       {result.warnings.length > 0 && <details className="info-panel"><summary>{t(locale, 'Points à vérifier')} · {result.warnings.length}</summary>
         <ul>{result.warnings.map((warning, index) => <li key={index}>{translateMessage(locale, warning)}</li>)}</ul>
       </details>}
-      <div className="form-grid">
-        <label>{t(locale, 'Rechercher un fichier')}<input value={filters.query} onChange={event => change({ query: event.target.value })} placeholder={t(locale, 'Nom, chemin ou empreinte')} /></label>
-        <label>{t(locale, 'Type de fichier')}<select value={filters.kind} onChange={event => change({ kind: event.target.value as ResourceAuditFilters['kind'] })}>
+      <div className="form-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16, marginTop: 20 }}>
+        <label className="field">{t(locale, 'Rechercher un fichier')}<input value={filters.query} onChange={event => change({ query: event.target.value })} placeholder={t(locale, 'Nom, chemin ou empreinte')} /></label>
+        <label className="field">{t(locale, 'Type de fichier')}<select value={filters.kind} onChange={event => change({ kind: event.target.value as ResourceAuditFilters['kind'] })}>
           <option value="all">{t(locale, 'Tous les types')}</option><option value="nam">NAM</option><option value="ir">IR</option>
         </select></label>
-        <label>{t(locale, 'Copie locale')}<select value={filters.local} onChange={event => change({ local: event.target.value as ResourceAuditFilters['local'] })}>
+        <label className="field">{t(locale, 'Copie locale')}<select value={filters.local} onChange={event => change({ local: event.target.value as ResourceAuditFilters['local'] })}>
           <option value="all">{t(locale, 'Tous les états')}</option><option value="present">{t(locale, 'Copie locale disponible')}</option>
           <option value="missing">{t(locale, 'Copie locale absente')}</option><option value="unverified">{t(locale, 'Copie locale non vérifiée')}</option>
         </select></label>
-        <label>{t(locale, 'Source')}<select value={filters.source} onChange={event => change({ source: event.target.value as ResourceAuditFilters['source'] })}>
+        <label className="field">{t(locale, 'Source')}<select value={filters.source} onChange={event => change({ source: event.target.value as ResourceAuditFilters['source'] })}>
           <option value="all">{t(locale, 'Toutes les sources')}</option>{TARGETS.map(target => <option key={target} value={target}>{t(locale, TARGET_NAMES[target])}</option>)}
         </select></label>
       </div>
-      <p>{t(locale, '{p0} fichiers affichés sur {p1}', { p0: filtered.length, p1: result.entries.length })}</p>
+      <p>{t(locale, '{p0} fichiers affichés sur {p1}', { p0: visible.entries.length, p1: filtered.length })}</p>
       <div className="ai-usage-table"><table><thead><tr><th>{t(locale, 'Fichier')}</th><th>{t(locale, 'Type de fichier')}</th><th>{t(locale, 'Copie locale')}</th><th>{t(locale, 'Emplacements et preuves')}</th></tr></thead>
         <tbody>{visible.entries.map(entry => <tr key={entry.id} data-audit-entry={entry.id}>
-          <td><strong>{entry.name}</strong>{entry.sha256 && <details><summary>{t(locale, 'Empreinte SHA-256')}</summary><code style={{ overflowWrap: 'anywhere' }}>{entry.sha256}</code></details>}</td>
+          <td style={{ minWidth: 200, maxWidth: 350, overflowWrap: 'anywhere' }}><strong>{entry.name}</strong>{entry.sha256 && <details><summary>{t(locale, 'Empreinte SHA-256')}</summary><code style={{ overflowWrap: 'anywhere' }}>{entry.sha256}</code></details>}</td>
           <td>{entry.kind.toUpperCase()}</td>
           <td>{t(locale, entry.local === 'present' ? 'Copie locale disponible' : entry.local === 'missing' ? 'Copie locale absente' : 'Copie locale non vérifiée')}</td>
-          <td><details><summary>{t(locale, '{p0} emplacements', { p0: entry.locations.length })}</summary>
+          <td style={{ whiteSpace: 'normal', minWidth: 240, maxWidth: 450 }}><details><summary>{t(locale, '{p0} emplacements', { p0: entry.locations.length })}</summary>
             {entry.locations.map((location, index) => <div className="info-panel" key={index}>
               <strong>{t(locale, TARGET_NAMES[location.target])}</strong> · {t(locale, location.presence === 'present' ? 'Présence observée' : location.presence === 'missing' ? 'Absence observée' : 'Présence inconnue · source inaccessible')}
               <p className="small-text" style={{ overflowWrap: 'anywhere' }}>{location.location}</p>
@@ -118,7 +118,7 @@ export function ResourceAuditPanel({ locale, report, busy = false, onAudit, onOp
           </details></td>
         </tr>)}</tbody></table></div>
       {!filtered.length && <p>{t(locale, 'Aucun fichier ne correspond aux filtres.')}</p>}
-      <div className="button-row" aria-label={t(locale, 'Pages des fichiers')}>
+      <div className="button-row" style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginTop: 16 }} aria-label={t(locale, 'Pages des fichiers')}>
         <button className="secondary" disabled={visible.page === 0} onClick={() => setPage(visible.page - 1)}>{t(locale, 'Page précédente')}</button>
         <span>{t(locale, 'Page {p0} sur {p1}', { p0: visible.page + 1, p1: visible.pages })}</span>
         <button className="secondary" disabled={visible.page + 1 >= visible.pages} onClick={() => setPage(visible.page + 1)}>{t(locale, 'Page suivante')}</button>
