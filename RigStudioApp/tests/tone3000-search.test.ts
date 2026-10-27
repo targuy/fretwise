@@ -9,6 +9,17 @@ const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 
 const payload = (data: unknown[] = [row]) => ({ data, total: 611, total_pages: 62, page: 1 });
 const code = (expected: string) => (error: unknown) => error instanceof Tone3000SearchError && error.code === expected && !error.message.includes(token);
 
+test('official repeated-hyphen slugs do not reject an entire keyword result page', async () => {
+  const official = { id: 93697, title: 'DIY Ge Fuzz Face ', url: 'https://www.tone3000.com/tones/diy-ge-fuzz-face--93697' };
+  const result = await searchTone3000({ query: 'fuzz', format: 'nam' }, {
+    accessToken: async () => token, fetch: (async () => json(payload([row, official]))) as typeof fetch,
+  });
+  assert.equal(result.results.length, 2);
+  assert.equal(result.results[1].name, 'DIY Ge Fuzz Face');
+  assert.equal(result.results[1].id, '93697');
+  assert.equal(result.results[1].url, official.url);
+});
+
 test('keyword search uses fixed authenticated API route, A2 and one bounded page', async () => {
   let calls = 0;
   const result = await searchTone3000({ ...input, query: ' Marshall   JCM800 ' }, { accessToken: async () => token, fetch: (async (target, options) => {

@@ -10,7 +10,9 @@ export function canonicalToneUrl(input: unknown): { url: string; id: string } {
   let url: URL;
   try { url = new URL(input); } catch { throw new Error('URL TONE3000 invalide.'); }
   if (url.protocol !== 'https:' || !['tone3000.com', 'www.tone3000.com'].includes(url.hostname) || url.port || url.username || url.password || url.search || url.hash) throw new Error('Utiliser une URL https://www.tone3000.com/tones/nom-identifiant.');
-  const match = /^\/tones\/((?:[a-z0-9]+(?:-[a-z0-9]+)*-)?([1-9][0-9]{0,11}))\/?$/.exec(url.pathname);
+  // Official slugs can preserve repeated hyphens (for example a trailing space
+  // in the title). The final numeric ID remains the authoritative identity.
+  const match = /^\/tones\/((?:[a-z0-9]+(?:-+[a-z0-9]+)*-+)?([1-9][0-9]{0,11}))\/?$/.exec(url.pathname);
   if (!match) throw new Error('URL de tone attendue, avec identifiant numérique.');
   return { url: `https://www.tone3000.com/tones/${match[1]}`, id: match[2] };
 }

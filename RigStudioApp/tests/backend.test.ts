@@ -145,6 +145,9 @@ test('Native opaque template survives validation and refuses alteration without 
 
 test('Only canonical TONE3000 single-tone URLs accepted before network access', () => {
   assert.deepEqual(canonicalToneUrl('https://tone3000.com/tones/soldano-slo100-90311/'), { url: resource().url, id: '90311' });
+  for (const slug of ['diy-ge-fuzz-face--93697', 'fuzz--face---93697']) {
+    assert.deepEqual(canonicalToneUrl(`https://www.tone3000.com/tones/${slug}`), { url: `https://www.tone3000.com/tones/${slug}`, id: '93697' });
+  }
   for (const value of ['http://www.tone3000.com/tones/foo-1', 'https://tone3000.com.evil.test/tones/foo-1', 'https://user@tone3000.com/tones/foo-1', 'https://tone3000.com/tones/foo-1?url=http://localhost', 'https://tone3000.com:8443/tones/foo-1', 'https://tone3000.com/tones/%2e%2e/api', 'https://tone3000.com/tones/foo', 'https://127.0.0.1/tones/foo-1']) assert.throws(() => canonicalToneUrl(value));
 });
 

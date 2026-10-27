@@ -1,5 +1,11 @@
 # RigStudioApp implementation contract
 
+User report 2026-10-27: authenticated TONE3000 keyword search fails on official
+slugs with repeated hyphens. Accept those canonical paths while preserving the
+HTTPS/domain/credential/query/fragment checks and final numeric tone identity.
+One legitimate official slug must not reject an otherwise valid result page.
+Reuse the existing OAuth session; package, install and verify the corrected search.
+
 User request 2026-10-27: audit NAM/IR files across local musical folders, native
 software caches and connected equipment. Recover originals into one managed
 Documents/RigStudio/Bibliotheque copy per SHA-256, without deleting sources or
