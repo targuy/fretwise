@@ -197,5 +197,47 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     if(document.querySelector('#rig-name').value!==draftName)throw new Error('NAM correction discarded editor draft');
     return {reportVisible:true,sourceFactsVisible:true,draftPreserved:true,networkRequests:0,hardwareWrites:0};
   `);
+  evidence.resourceAudit = await evaluate(`
+    await nav('rigs');
+    const draftName=document.querySelector('#rig-name').value;
+    const dirty=!!document.querySelector('.save-indicator.dirty');
+    const before=await bootstrap();
+    const fixture=before.resources.find(row=>row.metadata.toneModelId==='42424202'&&row.creator==='RigStudio QA');
+    if(!fixture?.localFile)throw new Error('Retained audit fixture missing');
+    const fixtureHash=fixture.localFile.sha256;
+    await nav('resources');
+    const panel=document.querySelector('[data-testid="resource-audit-panel"]');
+    if(!panel)throw new Error('Resource audit panel absent from resources');
+    const button=[...panel.querySelectorAll('button')].find(item=>item.textContent===${JSON.stringify(translate('fr','Vérifier et compléter la bibliothèque'))});
+    if(!button||button.disabled)throw new Error('Resource audit action unavailable');
+    button.click();await frames();
+    await wait(()=>document.querySelector('[data-testid="resource-audit-panel"]')?.getAttribute('aria-busy')==='false'
+      &&document.querySelector('[data-testid="resource-audit-panel"] [role=status]'),'resource audit finished and report visible');
+    await ready();
+    const report=await window.rigStudio.call('resourceAuditStatus');
+    if(!report||report.scannedFiles<1||report.uniqueFiles<1)throw new Error('Resource audit report missing');
+    if(!report.libraryDirectory.replaceAll(String.fromCharCode(92),'/').endsWith('/local-library'))throw new Error('Resource audit escaped isolated library');
+    const exact=report.entries.find(row=>row.sha256===fixtureHash&&row.local==='present');
+    if(!exact||!exact.locations.some(location=>location.target==='disk'&&location.verification==='sha256'
+      &&location.presence==='present'&&location.sha256===fixtureHash&&location.location.startsWith(report.libraryDirectory)))throw new Error('Resource audit omitted canonical exact fixture');
+    if(!document.querySelector('[data-audit-entry="sha256:'+fixtureHash+'"]'))throw new Error('Canonical local fixture absent from audit table');
+    for(const target of ['headrush','valeton'])if(report.targets.find(item=>item.target===target)?.state!=='unreachable')throw new Error('Isolated audit claimed a live device inventory');
+    if(document.querySelector('[data-testid="resource-audit-panel"] [role=alert]'))throw new Error('Audit UI reported an error');
+    await nav('devices');
+    if(!document.querySelector('[data-testid="resource-audit-panel"] [role=status]'))throw new Error('Resource audit report absent from devices');
+    if(!document.querySelector('[data-audit-entry="sha256:'+fixtureHash+'"]'))throw new Error('Device page lost canonical fixture report');
+    const after=await bootstrap();
+    if(after.rigs.length!==before.rigs.length||JSON.stringify(after.rigs)!==JSON.stringify(before.rigs))throw new Error('Resource audit changed saved rigs');
+    await nav('rigs');
+    if(document.querySelector('#rig-name').value!==draftName)throw new Error('Resource audit discarded editor draft');
+    if(!!document.querySelector('.save-indicator.dirty')!==dirty)throw new Error('Resource audit changed draft save state');
+    return {reportVisible:true,resourcesPanel:true,devicesPanel:true,canonicalFixtureVisible:true,
+      localLibraryIsolated:true,exactSha256Verified:true,savedRigsUnchanged:true,draftPreserved:true,
+      deviceStatesUnknown:true,networkRequests:0,hardwareWrites:0,scannedFiles:report.scannedFiles,uniqueFiles:report.uniqueFiles};
+  `);
+  await evaluate(`
+    await nav('resources');document.querySelector('[data-testid="resource-audit-panel"]').scrollIntoView({block:'start'});await frames();
+  `);
+  await writeFile(join(outputDirectory,'resource-audit.png'),(await window.webContents.capturePage()).toPNG());
   await writeFile(join(outputDirectory,'settings-ui-smoke.json'),JSON.stringify(evidence,null,2));
 }
