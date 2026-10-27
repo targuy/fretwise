@@ -1,5 +1,13 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-27: show the current package version discreetly in the
+sidebar, without duplicating a hard-coded release number. Reuse the configured
+TONE3000 session automatically at startup, on window focus, on resume and before
+authenticated reads. UI status also recovers when the network returns. A public
+application identifier alone cannot authorize a user; disconnected/revoked
+accounts still require the provider's authorization. Never start a new browser
+login automatically. Package, install and launch the verified desktop update.
+
 User request 2026-10-26: repair ambiguous TONE3000 authentication and reuse the
 saved account without repeatedly requesting login or the public key. A stored
 credential is not a connected account: only a bounded successful GET /user can

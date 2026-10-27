@@ -33,7 +33,8 @@ export function Tone3000ConnectionStatus({ locale, refreshKey }: { locale: Local
     void refresh();
     const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') void refresh(); }, 60_000);
     window.addEventListener('focus', focus);
-    return () => { active = false; current.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); };
+    window.addEventListener('online', focus);
+    return () => { active = false; current.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('online', focus); };
   }, [refreshKey]);
   return <div className="tone3000-account-status" data-tone3000-catalogue-state={status?.state ?? 'checking'}>
     <div><strong className={presentation.connected ? 'credential-ready' : 'needs-review'}>{t(locale, presentation.label)}</strong>

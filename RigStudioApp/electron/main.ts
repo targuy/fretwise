@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage, shell } from 'electron';
 import { createServer } from 'node:http';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } from 'node:path';
@@ -253,7 +253,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     }
     case 'tone3000Inspect': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
-      return inspectToneAccess(String(input.url), { accessToken: () => tone3000Auth.accessToken() });
+      return inspectToneAccess(String(input.url), {
+        accessToken: () => tone3000Auth.accessToken(),
+        refreshAccessToken: () => tone3000Auth.accessToken({ forceRefresh: true }),
+      });
     }
     case 'tone3000Search': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
@@ -264,7 +267,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     case 'tone3000Download': {
       if (isolatedSmoke) throw new Error('Vérification isolée : accès réseau TONE3000 désactivé.');
       const resources = await retainToneModel(String(input.url), String(input.modelId), resourceFiles,
-        store.listResources(), app.getPath('temp'), { accessToken: () => tone3000Auth.accessToken() }, undefined, tone3000Assets);
+        store.listResources(), app.getPath('temp'), {
+          accessToken: () => tone3000Auth.accessToken(),
+          refreshAccessToken: () => tone3000Auth.accessToken({ forceRefresh: true }),
+        }, undefined, tone3000Assets);
       const saved = store.saveResources(resources);
       return { count: saved.length, resourceId: saved[0]?.id,
         ...(typeof saved[0]?.metadata.assetWarning === 'string' && saved[0].metadata.assetWarning ? { assetWarning: saved[0].metadata.assetWarning } : {}) };
@@ -379,7 +385,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       return {count:store.saveResources(enrichResources(imported).resources).length};
     }
     case 'importTone': {
-      const tone = await importTone(String(input.url), { accessToken: () => tone3000Auth.accessToken() });
+      const tone = await importTone(String(input.url), {
+        accessToken: () => tone3000Auth.accessToken(),
+        refreshAccessToken: () => tone3000Auth.accessToken({ forceRefresh: true }),
+      });
       const existing = store.listResources().find(item=>item.id===tone.id);
       return store.saveResource(enrichResources([mergeToneRefresh(tone,existing)]).resources[0]);
     }
@@ -689,6 +698,12 @@ async function start(): Promise<void> {
     maintainSession();
     tone3000Maintenance = setInterval(maintainSession, 60_000);
     tone3000Maintenance.unref();
+    app.on('browser-window-focus', maintainSession);
+    powerMonitor.on('resume', maintainSession);
+    app.once('will-quit', () => {
+      app.removeListener('browser-window-focus', maintainSession);
+      powerMonitor.removeListener('resume', maintainSession);
+    });
   }
   headrushResourceUploader = new HeadRushResourceUploader({ vault: resourceFiles,
     connection: () => headrushSettings.get(), journalDirectory: join(directory, 'headrush-resource-imports'),

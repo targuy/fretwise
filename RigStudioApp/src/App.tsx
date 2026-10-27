@@ -5,6 +5,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { client } from './client';
+import { version as appVersion } from '../package.json';
 import { LibraryManager } from './LibraryManager';
 import { ValetonBluetoothPanel } from './ValetonBluetoothPanel';
 import type { LibrarySelection } from './LibraryManager';
@@ -771,6 +772,7 @@ export default function App() {
       <label className="search compact"><Icon name="search" size={15}/><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t(locale, "Retrouver un rig…")} aria-label={t(locale, "Chercher dans mes rigs")}/></label>
       <div className="rig-list">{filteredRigs.map(value => <button className={`rig-list-item ${value.id === rig.id ? 'selected' : ''}`} key={value.id} onClick={() => guard(() => loadRig(value))}><span className="mini-wave"><Icon name={value.adaptation ? 'device' : 'music'} size={15}/></span><span><strong>{value.name}</strong><small>{value.adaptation ? t(locale, "{p0} · depuis {p1}", { p0: t(locale, TARGET_LABELS[value.adaptation.target]), p1: value.adaptation.sourceName }) : inferDesignTarget(value) === 'reference' ? t(locale, "Conception générique") : t(locale, "Preset importé")} · {value.blocks.length}{' '}{t(locale, "blocs")}</small></span></button>)}{!filteredRigs.length && <p className="sidebar-empty">{query ? t(locale, "Aucun rig trouvé.") : t(locale, "Vos créations apparaîtront ici.")}</p>}</div>
       <div className="sidebar-bottom"><span className="status-dot"/><div><strong>{client.isDemo() ? t(locale, "Démonstration navigateur") : t(locale, "Bibliothèque locale")}</strong><small>{client.isDemo() ? t(locale, "Stockage navigateur uniquement") : t(locale, "Rigs et ressources sur cet ordinateur")}</small></div></div>
+      <small className="app-version" data-app-version={appVersion}>RigStudio · v{appVersion}</small>
     </aside>
     <main className="main">
       <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Matériel & Logiciel'), settings: t(locale, 'Paramètres'), nam3000: 'NAM3000' })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>

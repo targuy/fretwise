@@ -23,6 +23,12 @@ easy to confuse. Version 0.4.32 separates these facts and checks the actual API.
 
 The main process verifies on startup, before catalogue search, when Settings or
 NAM3000 is opened/focused, and once per minute while the application is running.
+Since 0.4.33, main also checks immediately on window focus and system resume.
+Settings and NAM3000 refresh their visible state on the browser's online event.
+Authenticated tone details, model listings and file reads also recover one 401
+with a shared single refresh/retry budget per operation. Public pages and storage
+files never trigger refresh or receive account credentials. Local persistence is
+not replayed during this recovery.
 Access tokens approaching expiry are renewed from the encrypted refresh token.
 Concurrent checks and refreshes share a request. An explicit 401 can trigger one
 refresh and one read-only search retry. 403 and 429 do not cause repeated logins.
@@ -40,7 +46,7 @@ Neither access nor refresh tokens enter renderer state, logs or Git.
 Automated tests exercise expired-token renewal after restart, concurrent refresh,
 verification cache and 401 recovery, revoked grants, offline preservation, stale
 responses after disconnect, credential-type mistakes, and unchanged search input.
-The complete suite passes 590 tests with two intentional skips.
+The complete suite passes 598 tests with two intentional skips (0.4.33).
 
 An isolated Electron test checks all seven locales, verified account display,
 absence of a repeated Connect button/public-key editor, rejection of a pasted

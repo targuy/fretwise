@@ -1,5 +1,10 @@
 # RigStudio
 
+Version 0.4.33 : version affichée discrètement en bas de la barre latérale.
+La session TONE3000 enregistrée est réutilisée automatiquement au démarrage,
+au retour de veille, au retour dans la fenêtre et avant les accès nécessaires.
+Les écrans de connexion se réactualisent aussi au rétablissement du réseau.
+
 Version 0.4.32 : connexion TONE3000 vérifiée et renouvelée automatiquement au
 démarrage, pendant l’utilisation et en arrière-plan. NAM3000 et Paramètres
 affichent le compte réellement vérifié par l’API. Une session enregistrée ne

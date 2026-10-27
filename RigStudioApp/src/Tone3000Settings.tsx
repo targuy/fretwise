@@ -53,7 +53,8 @@ export function Tone3000Settings({ locale, onDirty, onResourcesChanged }: {
     void refresh();
     const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') void refresh(); }, 60000);
     window.addEventListener('focus', focus);
-    return () => { active = false; generation.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); };
+    window.addEventListener('online', focus);
+    return () => { active = false; generation.current++; window.clearInterval(timer); window.removeEventListener('focus', focus); window.removeEventListener('online', focus); };
   }, []);
 
   useEffect(() => {

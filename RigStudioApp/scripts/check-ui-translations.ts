@@ -4,7 +4,7 @@ import { MESSAGES, LOCALES } from '../src/i18n.js';
 /** Technical identifiers and illustrative paths are intentionally language-neutral. */
 export const NEUTRAL_UI_MESSAGES = new Set([
   '{p0}. {p1}','{p0}{p1}',' · {p0}','{p0} Hz','{p0} kHz',
-  'CORE','GP-150','HeadRush','RigStudio','RIG STUDIO','RigStudio JSON','Studio','PLUGIN','Plugin TONE3000','TONE3000','NAM3000',
+  'CORE','GP-150','HeadRush','RigStudio','RigStudio · v','RIG STUDIO','RigStudio JSON','Studio','PLUGIN','Plugin TONE3000','TONE3000','NAM3000',
   'OpenAI','Anthropic','NAM','IR','NAM / IR','NAM & IR','IR / WAV','IN','OUT','Rig','rigs',
   'devices','equipment','headrush','resources','tone3000','transfer','unknown','valeton','authentication-required','public-html','download','inspect','search','nam','amp-cab','nam3000','preview','apply','recover',
   'fr','en','zh','ja','es','pt','de',

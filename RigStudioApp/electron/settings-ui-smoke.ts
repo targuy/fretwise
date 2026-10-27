@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LOCALES, translate } from '../src/i18n.js';
 import { runResourceTargetUiSmoke } from './resource-target-ui-smoke.js';
+import { version as appVersion } from '../package.json';
 
 export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:string):Promise<void> {
   let evaluationIndex = 0;
@@ -25,6 +26,14 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
     })]); } finally { if (timer) clearTimeout(timer); }
   };
   const evidence:Record<string,unknown>={isolated:true,hardwareWrites:0,paidRequests:0,languages:[]};
+  await evaluate(`
+    await ready();
+    const version=document.querySelector('[data-app-version]');
+    if(version?.getAttribute('data-app-version')!==${JSON.stringify(appVersion)} ||
+      version.textContent!==${JSON.stringify(`RigStudio · v${appVersion}`)})throw new Error('App version missing or stale');
+    if(Number.parseFloat(getComputedStyle(version).fontSize)>11)throw new Error('App version should be discreet');
+  `);
+  evidence.appVersion=appVersion;
   // A system-generated draft title follows locale until explicitly named or saved.
   for(const locale of LOCALES) {
     await evaluate(`
