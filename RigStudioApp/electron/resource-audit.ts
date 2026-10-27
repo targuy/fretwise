@@ -122,8 +122,9 @@ export class ResourceLibraryAudit {
           if (!initiallyPresent.has(digest)) report.importedFiles++;
         } else report.duplicateFiles++;
         addLocation(row, location);
+        report.uniqueFiles = local.size;
         if (existed && previous && previous.name !== candidate.fileName) row.warnings = [];
-      } catch { report.warnings.push('Un fichier candidat a été refusé : format, taille ou intégrité à vérifier.'); }
+      } catch { report.warnings.push(`${candidate.location.slice(0, 1200)} : fichier NAM/IR refusé (format ou intégrité).`); }
     };
     // Verify every managed pointer before scanning other sources. Missing bytes remain missing.
     for (const resource of original.filter(row => row.localFile && (row.kind === 'nam' || row.kind === 'ir'))) {
@@ -157,10 +158,13 @@ export class ResourceLibraryAudit {
             const expected = resource.localFile?.sha256;
             if (recovered && expected === digest && result.exactSelection) {
               const next = working.get(resource.id)!;
-              next.metadata = { ...next.metadata, resourceAudit: { checkedAt: now, local: 'present', sha256: digest } };
+              next.metadata = { ...next.metadata, resourceAudit: { ...object(next.metadata.resourceAudit),
+                checkedAt: now, local: 'present', sha256: digest, recoveryMessage: result.message } };
             } else if (recovered) {
               const next = working.get(resource.id)!;
-              next.metadata = { ...next.metadata, resourceAudit: { checkedAt: now, local: 'unverified', candidateResourceId: recovered.resourceId, candidateSha256: digest } };
+              next.metadata = { ...next.metadata, resourceAudit: { ...object(next.metadata.resourceAudit),
+                checkedAt: now, local: 'unverified', candidateResourceId: recovered.resourceId,
+                candidateSha256: digest, recoveryMessage: result.message } };
             }
           }
         } catch { report.warnings.push('Récupération TONE3000 indisponible ; copie manquante conservée comme telle.'); }
@@ -248,6 +252,10 @@ export class ResourceLibraryAudit {
     const disk = report.targets.find(target => target.target === 'disk'); if (disk) disk.files = local.size;
     if (changed.length) (this.options.store.saveResourceAudit ?? this.options.store.saveResources).call(this.options.store, changed);
     report.uniqueFiles = local.size; report.entries.unshift(...local.values());
+    for (const target of report.targets.filter(value => value.target === 'tone3000' || value.target === 'reaper')) {
+      target.files = report.entries.filter(entry => entry.locations.some(location =>
+        location.target === target.target && location.presence === 'present')).length;
+    }
     for (const entry of report.entries) {
       const message = entry.resourceId ? object(working.get(entry.resourceId)?.metadata.resourceAudit).recoveryMessage : undefined;
       if (typeof message === 'string' && message) entry.warnings.push(message);

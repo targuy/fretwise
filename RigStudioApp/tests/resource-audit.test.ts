@@ -7,14 +7,14 @@ import { join } from 'node:path';
 import { Store } from '../electron/store.js';
 import { ResourceFileVault } from '../electron/resource-files.js';
 import { ResourceLibraryAudit } from '../electron/resource-audit.js';
-import type { ToneResource } from '../src/domain.js';
+import type { Equipment, ToneResource } from '../src/domain.js';
 import type { ResourceAuditCandidate } from '../electron/resource-audit-input.js';
 
 const bytes = Buffer.from(JSON.stringify({ architecture: 'test', metadata: { gear_type: 'amp' }, weights: [0.1] }));
 const sha = createHash('sha256').update(bytes).digest('hex');
 const candidate = (name = 'One.nam'): ResourceAuditCandidate => ({ target: 'disk', location: `source/${name}`, fileName: name, format: 'nam', bytes });
-async function fixture(t: test.TestContext) {
-  const dir = await mkdtemp(join(tmpdir(), 'resource-audit-test-')), store = new Store(join(dir, 'library.sqlite'), []);
+async function fixture(t: test.TestContext, equipment: Equipment[] = []) {
+  const dir = await mkdtemp(join(tmpdir(), 'resource-audit-test-')), store = new Store(join(dir, 'library.sqlite'), equipment);
   await store.initialize(); const vault = new ResourceFileVault(join(dir, 'files'));
   t.after(async () => { store.close(); assert.ok(dir.startsWith(join(tmpdir(), 'resource-audit-test-'))); await rm(dir, { recursive: true, force: true }); });
   return { dir, store, vault };
@@ -28,7 +28,8 @@ function missing(): ToneResource {
 test('actual Store retains one SHA-addressed file and one canonical row for renamed duplicate inputs', async t => {
   const f = await fixture(t); let backups = 0;
   const audit = new ResourceLibraryAudit({ ...f, backup: async () => { backups++; }, scan: async accept => {
-    await accept(candidate()); await accept(candidate('Renamed.nam')); return { scanned: 2, warnings: [] };
+    await accept(candidate()); assert.equal(audit.status()?.uniqueFiles, 1, 'Progress is updated before scan completes');
+    await accept(candidate('Renamed.nam')); return { scanned: 2, warnings: [] };
   } });
   const report = await audit.run();
   assert.equal(report.uniqueFiles, 1); assert.equal(report.importedFiles, 1); assert.equal(report.duplicateFiles, 1);
@@ -81,8 +82,35 @@ test('changed TONE3000 bytes are retained as a variant without replacing the mis
   const audit = new ResourceLibraryAudit({ ...f, backup: async () => undefined, scan: async () => ({ scanned: 0, warnings: [] }),
     recover: async () => ({ exactSelection: false, message: 'New variant', candidate: { ...candidate('New.nam'), bytes: fresh } }) });
   const report = await audit.run();
-  assert.equal(f.store.listResources().find(row => row.id === old.id)!.localFile!.sha256, sha);
+  const saved = f.store.listResources().find(row => row.id === old.id)!;
+  assert.equal(saved.localFile!.sha256, sha);
+  assert.equal((saved.metadata.resourceAudit as { recoveryMessage: string }).recoveryMessage, 'New variant');
   assert.equal(report.uniqueFiles, 1); assert.ok(report.entries.some(row => row.sha256 === sha && row.local === 'unverified'));
+  assert.ok(report.entries.find(row => row.sha256 === sha)!.warnings.includes('New variant'));
+});
+
+test('exact recovery retains its message and source locations while saved rig documents remain unchanged', async t => {
+  const equipment: Equipment[] = [{ id: 'nam-player', name: 'NAM', manufacturer: 'Test', category: 'Amplificateur',
+    targets: ['headrush'], description: 'Test NAM player', parameters: [] }];
+  const f = await fixture(t, equipment), old = missing();
+  old.metadata = { ...old.metadata, sourceToneUrl: 'https://www.tone3000.com/tones/42', manualFact: 'Keep' };
+  f.store.saveResource(old);
+  const now = new Date().toISOString();
+  f.store.saveRig({ id: 'preserved-rig', name: 'Saved rig', description: 'Keep', kind: 'sound', tags: [], notes: 'Original',
+    createdAt: now, updatedAt: now, revision: 0,
+    blocks: [{ id: 'nam-block', equipmentId: 'nam-player', name: 'NAM', enabled: true, settings: {}, resourceId: old.id }] });
+  const before = JSON.stringify(f.store.listRigs());
+  const audit = new ResourceLibraryAudit({ ...f, backup: async () => undefined,
+    scan: async () => ({ scanned: 0, warnings: [] }),
+    recover: async () => ({ exactSelection: true, message: 'Exact source restored', candidate: candidate('Restored.nam') }) });
+  const report = await audit.run(), saved = f.store.listResources().find(row => row.id === old.id)!;
+  const status = saved.metadata.resourceAudit as { recoveryMessage: string; locations: unknown[]; local: string };
+  assert.equal(status.recoveryMessage, 'Exact source restored'); assert.equal(status.local, 'present');
+  assert.equal(status.locations.length, 1); assert.equal(saved.metadata.manualFact, 'Keep');
+  assert.ok(report.entries[0].warnings.includes('Exact source restored'));
+  assert.equal(report.targets.find(target => target.target === 'tone3000')!.files, 0,
+    'An API recovery does not establish plugin installation');
+  assert.equal(JSON.stringify(f.store.listRigs()), before);
 });
 
 test('audit resource transaction supports more than the interactive 2000-item limit atomically', async t => {
@@ -117,4 +145,35 @@ test('missing software preset clears its claim but offline check preserves it', 
   const report = await new ResourceLibraryAudit({ ...base, checkSoftware: async () => ({ location: '/preset', presence: 'missing' }) }).run();
   assert.equal(f.store.listResources()[0].bindings[0].confirmed, false);
   assert.ok(report.entries.some(row => row.locations.some(location => location.target === 'tone3000' && location.presence === 'missing')));
+});
+
+test('software counts include final present preset observations and exclude missing or unreachable ones', async t => {
+  const f = await fixture(t);
+  const resources: ToneResource[] = ['Present', 'Missing', 'Offline'].map((name, index) => ({
+    id: `tone3000:${index + 1}`, url: `https://www.tone3000.com/tones/${index + 1}`, name,
+    description: '', kind: 'nam', metadata: {}, retrievedAt: new Date().toISOString(),
+    bindings: [{ target: 'tone3000', confirmed: true, fileName: `${name}.t3kpreset` }], revision: 0,
+  }));
+  f.store.saveResources(resources);
+  const report = await new ResourceLibraryAudit({ ...f, backup: async () => undefined,
+    scan: async accept => { await accept({ ...candidate(), target: 'reaper' }); return { scanned: 1, warnings: [] }; },
+    checkSoftware: async resource => ({ location: `presets/${resource.name}.t3kpreset`,
+      presence: resource.name === 'Present' ? 'present' : resource.name === 'Missing' ? 'missing' : 'unreachable' }),
+  }).run();
+  assert.equal(report.targets.find(target => target.target === 'tone3000')!.files, 1);
+  assert.equal(report.targets.find(target => target.target === 'reaper')!.files, 1);
+});
+
+test('a rejected WAV retains a source-specific diagnostic without accepting incomplete final padding', async t => {
+  const f = await fixture(t), wave = Buffer.alloc(47);
+  wave.write('RIFF'); wave.writeUInt32LE(39, 4); wave.write('WAVEfmt ', 8); wave.writeUInt32LE(16, 16);
+  wave.writeUInt16LE(1, 20); wave.writeUInt16LE(1, 22); wave.writeUInt32LE(48000, 24); wave.writeUInt32LE(144000, 28);
+  wave.writeUInt16LE(3, 32); wave.writeUInt16LE(24, 34); wave.write('data', 36); wave.writeUInt32LE(3, 40);
+  const location = 'sources/Cab24.wav';
+  const report = await new ResourceLibraryAudit({ ...f, backup: async () => undefined, scan: async accept => {
+    await accept({ target: 'disk', location, fileName: 'Cab24.wav', format: 'wav', bytes: wave });
+    return { scanned: 1, warnings: [] };
+  } }).run();
+  assert.equal(report.uniqueFiles, 0); assert.equal(f.store.listResources().length, 0);
+  assert.ok(report.warnings.includes(`${location} : fichier NAM/IR refusé (format ou intégrité).`));
 });
