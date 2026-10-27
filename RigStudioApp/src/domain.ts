@@ -47,6 +47,12 @@ export interface Block {
   genericArtKey?: string;
   /** Source routing segment; native TONE export independently verifies this boundary. */
   toneOrderGroup?: string;
+  /** Auditable NAM adjustments; later user edits are never silently reapplied. */
+  namCalibration?: NamRigCalibrationApplication;
+}
+export interface NamRigCalibrationApplication {
+  schema: 1; fingerprint: string; resourceId: string; sha256?: string; sourcePath?: string;
+  settingsBefore: Record<string, Setting>; applied: Record<string, Setting>;
 }
 export interface Rig {
   id: string; name: string; description: string; kind: IdeaKind; tags: string[];

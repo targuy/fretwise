@@ -8,6 +8,7 @@ import type { AdaptationVariant, Block, Equipment, Rig, ToneResource, ValetonBle
 import { TONE_PRESET_MAX_BYTES } from '../src/domain.js';
 import { equipmentResourceKind } from '../src/resource-policy.js';
 import { isGenericArtKey } from '../src/generic-art.js';
+import { headRushNativeCalibrationFingerprint, isHeadRushNamCalibrationPath } from '../src/nam-rig-calibration.js';
 import { planValetonInventorySync, validateValetonInventory } from './valeton-inventory.js';
 
 const MAX_DOCUMENT = 512 * 1024;
@@ -57,6 +58,34 @@ function revision(value: unknown): number {
 function adaptationVariant(value:unknown):AdaptationVariant {
   if(value!=='internal'&&value!=='nam'&&value!=='source')throw new Error('Variante d’adaptation invalide.');
   return value;
+}
+
+/** Calibration records preserve the exact edited controls, including later manual overrides. */
+function namCalibrationApplication(value: unknown, model: Equipment): NonNullable<Block['namCalibration']> {
+  const row = object(value, 'Trace de calibration NAM');
+  if (equipmentResourceKind(model) !== 'nam' || row.schema !== 1 || Object.keys(row).some(key => !['schema', 'fingerprint', 'resourceId', 'sha256', 'sourcePath', 'settingsBefore', 'applied'].includes(key))) throw new Error('Trace de calibration NAM invalide.');
+  const resourceId = identity(row.resourceId, 'Ressource de calibration NAM');
+  const fingerprint = text(row.fingerprint, 'Empreinte de calibration NAM', 768);
+  const sha256 = row.sha256 === undefined ? undefined : text(row.sha256, 'Empreinte du fichier NAM', 64);
+  const sourcePath = row.sourcePath === undefined ? undefined : text(row.sourcePath, 'Chemin NAM HeadRush', 500);
+  if (/^[a-f0-9]{64}$/.test(fingerprint)) {
+    if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256) || sourcePath !== undefined) throw new Error('Trace de calibration NAM invalide.');
+  } else if (sha256 !== undefined || !isHeadRushNamCalibrationPath(sourcePath) || fingerprint !== headRushNativeCalibrationFingerprint(resourceId, sourcePath)) throw new Error('Trace de calibration NAM invalide.');
+  const before = object(row.settingsBefore, 'Réglages avant calibration NAM'), applied = object(row.applied, 'Réglages de calibration NAM');
+  const keys = Object.keys(applied);
+  if (keys.length < 1 || keys.length > 3 || Object.keys(before).length !== keys.length || keys.some(key => !Object.hasOwn(before, key) || !['CalibrateInput', 'Input', 'Output', 'inputGain', 'outputGain'].includes(key))) throw new Error('Trace de calibration NAM invalide.');
+  if (sourcePath !== undefined && (model.id !== 'headrush:Neural Amp Modeler' || keys.length !== 1 || keys[0] !== 'CalibrateInput')) throw new Error('Trace de calibration NAM invalide.');
+  const settingsBefore: Block['settings'] = {}, settingsApplied: Block['settings'] = {};
+  for (const key of keys) {
+    const control = model.parameters.find(parameter => parameter.key === key);
+    if (!control || before[key] === applied[key]) throw new Error('Trace de calibration NAM invalide.');
+    for (const entry of [before[key], applied[key]]) {
+      if (typeof entry !== typeof control.default || typeof entry === 'number' && (!Number.isFinite(entry) || control.min !== undefined && entry < control.min || control.max !== undefined && entry > control.max)) throw new Error('Trace de calibration NAM invalide.');
+    }
+    if (key === 'CalibrateInput' ? before[key] !== false || applied[key] !== true : before[key] !== 0 || typeof applied[key] !== 'number') throw new Error('Trace de calibration NAM invalide.');
+    settingsBefore[key] = before[key] as number | boolean; settingsApplied[key] = applied[key] as number | boolean;
+  }
+  return { schema: 1, resourceId, fingerprint, ...(sha256 ? { sha256 } : {}), ...(sourcePath ? { sourcePath } : {}), settingsBefore, applied: settingsApplied };
 }
 
 /** Validate both document shape and references to the active equipment/resource catalogues. */
@@ -112,6 +141,7 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
       if ((!isIR && !isNAM) || !['nam', 'ir'].includes(resource.kind) || (resource.kind === 'ir' && !isIR) || (resource.kind === 'nam' && !isNAM)) throw new Error('Ressource NAM/IR incompatible avec cet équipement.');
       result.resourceId = resourceId;
     }
+    if (block.namCalibration !== undefined) result.namCalibration = namCalibrationApplication(block.namCalibration, model);
     return result;
   });
   const result: Rig = {
