@@ -22,6 +22,14 @@ def preset(slot: int, name: bytes) -> bytes:
     return validate_prst(bytes(data))
 
 
+def live_volume(data: bytes) -> bytes:
+    """Fixture reproducing a valid runtime volume difference with modified=False."""
+    result = bytearray(data)
+    result[888:892] = bytes.fromhex("6b588542")
+    result[14:16] = _prst_crc(result).to_bytes(2, "big")
+    return validate_prst(bytes(result))
+
+
 class FakeSession:
     """Independent in-memory device with mutation and lost-reply injection."""
 
@@ -148,6 +156,23 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(report["verified"])
         self.assertTrue(report["restored"])
         self.assertEqual(self.session.presets[199], preset(199, b"ORIGINAL"))
+
+    async def test_temporary_test_still_requires_exact_live_buffer_and_restoration(self) -> None:
+        select = self.session.select_preset
+
+        async def live_selected(slot: int) -> bytes:
+            result = await select(slot)
+            self.session.edit_buffer = live_volume(result)
+            return result
+
+        self.session.select_preset = live_selected
+        report = await self.run_test()
+        self.assertFalse(report["verified"])
+        self.assertTrue(report["deviceRestored"])
+        self.assertFalse(report["selectionRestored"])
+        self.assertFalse(report["restored"])
+        self.assertTrue(report["recoveryRequired"])
+        self.assertEqual(len(self.session.uploads), 2)
 
     async def test_failed_restoration_keeps_marker_and_blocks_new_session_test(self) -> None:
         self.session.fail_restore = True
@@ -495,7 +520,7 @@ class SaveTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.active, 12)
         self.assertEqual(self.session.presets[199], preset(199, b"ORIGINAL"))
 
-    async def test_save_unsaved_selected_buffer_rolls_back(self) -> None:
+    async def test_save_reported_modified_selected_buffer_keeps_exact_saved_bytes(self) -> None:
         current = self.session.read_current_state
 
         async def modified_current() -> dict[str, object]:
@@ -506,9 +531,85 @@ class SaveTransactionTests(unittest.IsolatedAsyncioTestCase):
 
         self.session.read_current_state = modified_current
         report = await self.run_save()
+        self.assertTrue(report["saved"])
+        self.assertFalse(report["restored"])
+        self.assertEqual(self.session.active, 199)
+        self.assertTrue(report["selectedEditBufferMatchesStored"])
+
+    async def test_save_live_volume_difference_keeps_saved_candidate_and_full_evidence(self) -> None:
+        select = self.session.select_preset
+
+        async def live_selected(slot: int) -> bytes:
+            result = await select(slot)
+            self.session.edit_buffer = live_volume(result)
+            return result
+
+        self.session.select_preset = live_selected
+        report = await self.run_save()
+        self.assertTrue(report["saved"])
+        self.assertEqual(report["verificationLevel"], "stored-preset-and-selection")
+        self.assertFalse(report["selectedEditBufferMatchesStored"])
+        self.assertIn(888, report["selectedEditBufferDiffOffsets"])
+        self.assertEqual(Path(report["selectedEditBufferPath"]).read_bytes(), live_volume(self.candidate))
+        self.assertEqual(self.session.uploads, [(199, self.candidate)])
+        self.assertEqual(self.session.presets[199], self.candidate)
+        self.assertTrue(report["warnings"])
+        self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_rollback_distinguishes_saved_selection_and_exact_initial_live_buffer(self) -> None:
+        self.session.edit_buffer = live_volume(self.session.presets[12])
+        self.session.fail_candidate = True
+        select = self.session.select_preset
+
+        async def live_selected(slot: int) -> bytes:
+            result = await select(slot)
+            self.session.edit_buffer = live_volume(result)
+            return result
+
+        self.session.select_preset = live_selected
+        report = await self.run_save()
         self.assertFalse(report["saved"])
         self.assertTrue(report["restored"])
-        self.assertEqual(self.session.active, 12)
+        self.assertTrue(report["selectionRestored"])
+        self.assertFalse(report["restoredSelectionEditBufferMatchesStored"])
+        self.assertTrue(report["initialEditBufferRestored"])
+        self.assertEqual(Path(report["restoredSelectionEditBufferPath"]).read_bytes(),
+                         live_volume(preset(12, b"CURRENT")))
+        self.assertTrue(report["warnings"])
+        self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_rejects_stored_change_after_select_even_if_live_buffer_matches_candidate(self) -> None:
+        select = self.session.select_preset
+
+        async def changed_saved(slot: int) -> bytes:
+            result = await select(slot)
+            if slot == 199:
+                self.session.presets[slot] = preset(slot, b"WRONG")
+                self.session.edit_buffer = result
+            return result
+
+        self.session.select_preset = changed_saved
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(self.session.presets[199], preset(199, b"ORIGINAL"))
+        self.assertEqual(len(self.session.uploads), 2)
+
+    async def test_save_rejects_different_current_slot_after_exact_select_reply(self) -> None:
+        current = self.session.read_current_state
+
+        async def wrong_active_slot() -> dict[str, object]:
+            if self.session.selections and self.session.active == 199:
+                other = self.session.presets[12]
+                return {"slot": 12, "preset": other, "storedPreset": other, "modified": False}
+            return await current()
+
+        self.session.read_current_state = wrong_active_slot
+        report = await self.run_save()
+        self.assertFalse(report["saved"])
+        self.assertTrue(report["restored"])
+        self.assertEqual(self.session.presets[199], preset(199, b"ORIGINAL"))
+        self.assertEqual(len(self.session.uploads), 2)
 
     async def test_save_cancellation_after_upload_rolls_back_and_retains_backup(self) -> None:
         write = self.session.write_preset

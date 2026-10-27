@@ -212,16 +212,20 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
     </div>
     {error && <p className="error-panel" role="alert">{translateMessage(locale, error)}</p>}
     {saveResult && <section data-ble-save-result hidden={!showTransfer && !restorationUncertain} className={saveResult.ok ? 'info-panel' : 'error-panel'} role="status">
-      <h3>{saveResult.saved && saveResult.verified ? t(locale, 'Preset enregistré et vérifié') : saveResult.restored ? t(locale, 'Enregistrement échoué · preset d’origine restauré') : t(locale, 'Enregistrement non confirmé')}</h3>
+      <h3>{saveResult.saved && saveResult.verified ? t(locale, 'Preset enregistré · mémoire vérifiée') : saveResult.restored ? t(locale, 'Enregistrement échoué · preset d’origine restauré') : t(locale, 'Enregistrement non confirmé')}</h3>
       {saveResult.saved && saveResult.verified && <p>{t(locale, '« {p0} » reste enregistré et sélectionné dans le slot {p1}.', { p0: saveResult.name, p1: presetLocation(saveResult.slot) })}</p>}
+      {saveResult.selectedEditBufferMatchesStored === false && <p>{t(locale, 'Le preset enregistré correspond exactement au rig envoyé. Après chargement, les données du preset courant diffèrent de cette copie. Cet écart est conservé dans le rapport ; son effet sur le son n’a pas été vérifié.')}</p>}
       {saveResult.restored && <p>{t(locale, 'Le preset d’origine a été restauré et relu. Le nouveau rig n’est pas resté enregistré.')}</p>}
-      {saveResult.initialModified && <p>{t(locale, 'Les modifications précédentes sont conservées sur cet ordinateur. Elles n’ont pas été enregistrées sur le pédalier ni rechargées dans le preset courant.')}</p>}
+      {saveResult.restoredSelectionEditBufferMatchesStored === false && <p>{t(locale, 'La version enregistrée du preset d’origine est restaurée. Les données du preset courant diffèrent après chargement ; le rapport conserve cet écart.')}</p>}
+      {saveResult.initialModified && <p>{t(locale, 'Les modifications précédentes sont conservées sur cet ordinateur. Elles n’ont pas été enregistrées sur le pédalier.')}</p>}
       {saveResult.recoveryRequired && <p>{t(locale, 'La vérification ou la finalisation du compte rendu exige un contrôle. Les enregistrements et tests restent bloqués. Conservez les fichiers de récupération.')}</p>}
       {!saveResult.restored && !(saveResult.saved && saveResult.verified) && <p>{t(locale, 'Ne relancez pas l’envoi. Vérifiez le pédalier et conservez la sauvegarde ci-dessous pour restaurer le slot.')}</p>}
       <p>{translateMessage(locale, saveResult.message)}</p>
       {!!saveResult.warnings?.length && <ul>{saveResult.warnings.map((warning, index) => <li key={index}>{translateMessage(locale, warning)}</li>)}</ul>}
       <dl><dt>{t(locale, 'Sauvegarde du preset d’origine')}</dt><dd>{saveResult.backupPath || t(locale, 'Non disponible')}</dd>
         {saveResult.initialModified && saveResult.initialPath && <><dt>{t(locale, 'Copie des modifications précédentes')}</dt><dd>{saveResult.initialPath}</dd></>}
+        {saveResult.selectedEditBufferPath && <><dt>{t(locale, 'Copie du preset courant après chargement')}</dt><dd>{saveResult.selectedEditBufferPath}</dd></>}
+        {saveResult.restoredSelectionEditBufferPath && <><dt>{t(locale, 'Copie du preset courant après restauration')}</dt><dd>{saveResult.restoredSelectionEditBufferPath}</dd></>}
         {saveResult.reportPath && <><dt>{t(locale, 'Rapport de vérification')}</dt><dd>{saveResult.reportPath}</dd></>}
         {saveResult.pendingPath && <><dt>{t(locale, 'Dossier de récupération')}</dt><dd>{saveResult.pendingPath}</dd></>}
       </dl>

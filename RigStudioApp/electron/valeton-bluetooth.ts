@@ -241,15 +241,23 @@ export class ValetonBluetooth {
             (result.saved && (!result.verified || result.restored))) {
           throw new Error('Résultat de l’enregistrement Bluetooth incomplet. Vérifiez le GP-150 avant toute nouvelle tentative.');
         }
-        for (const key of ['deviceRestored', 'selectionRestored', 'recoveryRequired', 'initialModified', 'initialEditBufferRestored']) {
+        for (const key of ['deviceRestored', 'selectionRestored', 'recoveryRequired', 'initialModified', 'initialEditBufferRestored', 'selectedEditBufferMatchesStored', 'restoredSelectionEditBufferMatchesStored']) {
           if (result[key] !== undefined && typeof result[key] !== 'boolean') throw new Error('État de restauration Bluetooth GP-150 invalide.');
         }
         if (result.restored && (result.deviceRestored === false || result.selectionRestored === false)) {
           throw new Error('Restauration Bluetooth GP-150 incohérente.');
         }
+        if (result.verificationLevel !== undefined && result.verificationLevel !== 'stored-preset-and-selection') {
+          throw new Error('Résultat de l’enregistrement Bluetooth incomplet. Vérifiez le GP-150 avant toute nouvelle tentative.');
+        }
         const report: ValetonBleSaveResult = {
           ok: result.ok, saved: result.saved, verified: result.verified, restored: result.restored, slot, name,
           backupPath: this.evidencePath(result.backupPath),
+          ...(result.verificationLevel === 'stored-preset-and-selection' ? { verificationLevel: result.verificationLevel } : {}),
+          ...(typeof result.selectedEditBufferMatchesStored === 'boolean' ? { selectedEditBufferMatchesStored: result.selectedEditBufferMatchesStored } : {}),
+          ...(typeof result.restoredSelectionEditBufferMatchesStored === 'boolean' ? { restoredSelectionEditBufferMatchesStored: result.restoredSelectionEditBufferMatchesStored } : {}),
+          ...(result.selectedEditBufferPath === undefined ? {} : { selectedEditBufferPath: this.evidencePath(result.selectedEditBufferPath) }),
+          ...(result.restoredSelectionEditBufferPath === undefined ? {} : { restoredSelectionEditBufferPath: this.evidencePath(result.restoredSelectionEditBufferPath) }),
           ...(typeof result.initialModified === 'boolean' ? { initialModified: result.initialModified } : {}),
           ...(typeof result.initialEditBufferRestored === 'boolean' ? { initialEditBufferRestored: result.initialEditBufferRestored } : {}),
           ...(result.initialPath === undefined ? {} : { initialPath: this.evidencePath(result.initialPath) }),

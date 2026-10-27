@@ -137,9 +137,16 @@ nouveau rig remplacera les modifications en cours, conservées sur le PC. Change
 de slot ou de rig demande de confirmer la nouvelle opération. Le test temporaire
 et les écritures de ressources gardent leur exigence de preset courant sauvegardé.
 
-Une réussite exige les octets attendus dans la mémoire du slot et dans le buffer
-après sélection. Le nom, l'ordre des modules, leurs paramètres et les références
-NAM/IR sont donc vérifiés avec le PRST complet, pas seulement avec son titre.
+Une réussite exige les octets attendus dans la mémoire du slot, dans la réponse de
+sélection et dans la copie enregistrée du slot effectivement sélectionné. Depuis
+la version 0.4.39, cette vérification est distincte de l'égalité du buffer courant :
+la pédale peut renvoyer des paramètres courants différents après chargement, même
+avec son indicateur de modification à faux. RigStudio conserve ce buffer, son
+empreinte et les positions des différences dans le rapport, puis affiche cet
+écart sans prétendre avoir vérifié son effet sonore. `verificationLevel` vaut
+`stored-preset-and-selection` ; `selectedEditBufferMatchesStored` indique l'égalité
+du buffer courant. Le nom, l'ordre des modules, les paramètres et les références
+NAM/IR enregistrés sont vérifiés avec le PRST complet, pas seulement son titre.
 Le candidat est envoyé une seule fois et reste enregistré et sélectionné. La
 sauvegarde de l'ancien preset et le rapport sont conservés pour une récupération
 ultérieure ; le marqueur n'est retiré qu'après finalisation des preuves.
@@ -148,7 +155,10 @@ Si l'envoi, la relecture ou la sélection échoue, l'opération tente une unique
 restauration de l'ancien contenu du slot et de la version enregistrée du preset
 initialement sélectionné, avec relectures indépendantes. Les éventuelles modifications
 non enregistrées restent dans leur copie locale ; elles ne sont pas réinjectées
-dans le buffer ni présentées comme restaurées sur la pédale. Elle ne répète jamais l'envoi du candidat à la suite
+automatiquement. Leur retour dans le buffer n'est indiqué que si une relecture
+correspond exactement au buffer initial. Le rapport distingue
+également la version enregistrée restaurée d'un éventuel écart du buffer courant
+après sélection (`restoredSelectionEditBufferMatchesStored`). Elle ne répète jamais l'envoi du candidat à la suite
 d'une réponse perdue. Un résultat restauré est un échec d'enregistrement, même si
 la récupération a réussi ; l'interface ne doit pas annoncer le nouveau rig comme
 installé dans ce cas.

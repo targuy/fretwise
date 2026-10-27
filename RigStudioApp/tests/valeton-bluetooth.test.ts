@@ -255,6 +255,28 @@ test('GP150 save refuses recovery paths outside evidence and invalid edit state'
   }
 });
 
+test('GP150 save distinguishes exact stored memory from a differing live buffer', async () => {
+  const selectedEditBufferPath = join(directory, 'session', 'candidate-selected.prst');
+  const ble = service(async () => saveReport({ verificationLevel: 'stored-preset-and-selection',
+    selectedEditBufferMatchesStored: false, selectedEditBufferPath }));
+  const result = await ble.saveRig(address, 102, decodeValetonPrst(fixture()), 'WATCHRY', true);
+  assert.equal(result.saved, true);
+  assert.equal(result.verified, true);
+  assert.equal(result.verificationLevel, 'stored-preset-and-selection');
+  assert.equal(result.selectedEditBufferMatchesStored, false);
+  assert.equal(result.selectedEditBufferPath, selectedEditBufferPath);
+});
+
+test('GP150 save validates live-buffer receipt fields and contained paths', async () => {
+  for (const extra of [{ verificationLevel: 'identical-sound' }, { selectedEditBufferMatchesStored: 'false' },
+    { restoredSelectionEditBufferMatchesStored: 'true' },
+    { selectedEditBufferPath: resolve(directory, '../../foreign.prst') },
+    { restoredSelectionEditBufferPath: resolve(directory, '../../foreign.prst') }]) {
+    const ble = service(async () => saveReport(extra));
+    await assert.rejects(ble.saveRig(address, 102, decodeValetonPrst(fixture()), 'WATCHRY', true));
+  }
+});
+
 test('GP150 save failure with verified rollback permits retry, unsafe outcomes block both write modes', async () => {
   const rig = decodeValetonPrst(fixture());
   for (const failure of ['lost', 'rollback', 'malformed', 'slot', 'name', 'path', 'unrestored']) {

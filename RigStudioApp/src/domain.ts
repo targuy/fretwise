@@ -146,6 +146,9 @@ export interface ValetonBleSaveResult extends ValetonBleTestResult {
   saved: boolean; slot: number; name: string;
   initialModified?: boolean; initialEditBufferRestored?: boolean;
   initialPath?: string; initialStoredPath?: string;
+  verificationLevel?: 'stored-preset-and-selection';
+  selectedEditBufferMatchesStored?: boolean; selectedEditBufferPath?: string;
+  restoredSelectionEditBufferMatchesStored?: boolean; restoredSelectionEditBufferPath?: string;
 }
 export type ValetonResourceVerification = 'binary' | 'ack-name-slot' | 'none';
 export interface ValetonBleResourceSource {

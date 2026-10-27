@@ -284,12 +284,23 @@ currently edited preset on the pedal. Retain the exact edit buffer, its stored
 version and overwritten target locally before mutation, then recheck them. Never
 automatically persist the current edit buffer to a device slot. The existing save
 confirmation explains that loading the new rig replaces the current edits while
-their local recovery copy remains. Candidate readback stays strict. On failure,
+their local recovery copy remains. Stored candidate readback stays strict. On failure,
 restore and verify the target and the originally selected stored preset; distinguish
-this stored-state rollback from restoration of unsaved edits, which remain in the
-local backup only. Temporary tests and resource writes keep their saved-state
+this stored-state rollback from restoration of unsaved edits. The edits stay backed
+up locally; claim their return to the live buffer only after exact readback, without
+automatically reuploading them. Temporary tests and resource writes keep their saved-state
 requirement. Unknown or changing device state and unresolved transactions still
 refuse mutation.
+
+0.4.39, hardware qualification 2026-10-27: a permanent save verifies exact stored
+candidate bytes, exact selection response and the selected slot's stored bytes.
+The valid live edit buffer may differ after loading even when the device's modified
+flag is false. Preserve that buffer, hash and byte differences in the report; expose
+`verificationLevel: stored-preset-and-selection` and whether the live buffer matches
+stored memory. Do not equate a stored-preset verification with identical runtime
+parameters or sound. Permanent rollback uses the same stored-state distinction.
+Wrong slots, incomplete buffers, stored mismatches and selection-response mismatches
+remain failures. Temporary tests keep exact edit-buffer equality and restoration.
 
 0.4.13: user-requested library management provides searchable selection and confirmed
 batch removal of saved rigs and NAM/IR metadata. The main process validates the

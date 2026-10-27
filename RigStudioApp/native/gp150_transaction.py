@@ -25,7 +25,7 @@ class GP150PreflightError(ProtocolError):
 
 
 class SavedState(TypedDict):
-    """Checked current slot with identical stored and edit-buffer bytes."""
+    """Checked slot and its exact saved preset bytes."""
 
     slot: int
     preset: bytes
@@ -145,12 +145,28 @@ def _error(error: BaseException) -> str:
     return (type(error).__name__ + ": " + str(error))[:2000]
 
 
+def _live_evidence(current: CurrentSnapshot, expected: bytes, path: Path,
+                   prefix: str) -> dict[str, object]:
+    """Record runtime differences without treating them as saved-preset corruption."""
+    return {
+        prefix + "EditBufferMatchesStored": current["preset"] == expected,
+        prefix + "EditBufferPath": str(path),
+        prefix + "EditBufferSha256": _sha(current["preset"]),
+        prefix + "EditBufferDiffOffsets": [
+            index for index, (live, stored) in enumerate(zip(current["preset"], expected))
+            if live != stored
+        ],
+    }
+
+
 async def _restore(session: GP150Session, slot: int, original: bytes,
-                   initial: SavedState, run: Path) -> dict[str, object]:
-    """Upload original once, then independently verify slot and initial selection."""
+                   initial: SavedState, run: Path, *,
+                   allow_live_changes: bool = False) -> dict[str, object]:
+    """Restore stored bytes/selection once, separating live state for permanent saves."""
     errors: list[str] = []
     device_restored = False
     selection_restored = False
+    live_evidence: dict[str, object] = {}
     try:
         await session.write_preset(slot, original)
     except (Exception, asyncio.CancelledError) as error:
@@ -167,10 +183,18 @@ async def _restore(session: GP150Session, slot: int, original: bytes,
     try:
         # Also refresh the edit buffer when the target was the originally selected slot.
         selected = _preset(await session.select_preset(initial["slot"]), initial["slot"])
-        current = _state(await session.read_current_state())
+        current = _snapshot(await session.read_current_state())
+        _durable(run / "restored-selection-reply.prst", selected)
         _durable(run / "restored-selection.prst", current["preset"])
-        selection_restored = (selected == initial["preset"]
-                              and current == initial)
+        _durable(run / "restored-selection-stored.prst", current["storedPreset"])
+        selection_restored = (selected == initial["preset"] and current["slot"] == initial["slot"]
+                              and current["storedPreset"] == initial["preset"])
+        if allow_live_changes:
+            live_evidence = _live_evidence(current, initial["preset"],
+                                           run / "restored-selection.prst", "restoredSelection")
+        else:
+            selection_restored = (selection_restored and not current["modified"]
+                                  and current["preset"] == initial["preset"])
         if not selection_restored:
             errors.append("initial selected preset not restored exactly")
     except (Exception, asyncio.CancelledError) as error:
@@ -185,7 +209,8 @@ async def _restore(session: GP150Session, slot: int, original: bytes,
         device_restored = False
         errors.append("final stored read: " + _error(error))
     return {"deviceRestored": device_restored, "selectionRestored": selection_restored,
-            "restored": device_restored and selection_restored, "restoreErrors": errors}
+            "restored": device_restored and selection_restored, "restoreErrors": errors,
+            **live_evidence}
 
 
 async def _prepare(session: GP150Session, candidate: bytes, slot: int, address: str,
@@ -245,8 +270,8 @@ async def _prepare(session: GP150Session, candidate: bytes, slot: int, address: 
     return _Prepared(slot, candidate, original, initial, run, marker, intent)
 
 
-async def _upload_and_verify(session: GP150Session, prepared: _Prepared) -> None:
-    """Upload exactly once, requiring exact stored and selected edit-buffer evidence."""
+async def _upload_and_verify(session: GP150Session, prepared: _Prepared) -> dict[str, object]:
+    """Verify exact saved bytes and selection; preserve distinct live-buffer evidence."""
     slot, candidate, run = prepared.slot, prepared.candidate, prepared.run
     await session.write_preset(slot, candidate)
     readback = _preset(await session.read_preset(slot), slot)
@@ -254,10 +279,19 @@ async def _upload_and_verify(session: GP150Session, prepared: _Prepared) -> None
     if readback != candidate:
         raise ProtocolError("GP-150 candidate stored readback mismatch")
     selected = _preset(await session.select_preset(slot), slot)
-    current = _state(await session.read_current_state())
+    current = _snapshot(await session.read_current_state())
+    _durable(run / "candidate-selection-reply.prst", selected)
     _durable(run / "candidate-selected.prst", current["preset"])
-    if selected != candidate or current != {"slot": slot, "preset": candidate}:
+    _durable(run / "candidate-selected-stored.prst", current["storedPreset"])
+    if (selected != candidate or current["slot"] != slot
+            or current["storedPreset"] != candidate):
+        raise ProtocolError("GP-150 candidate selected slot or stored preset mismatch")
+    if prepared.intent["mode"] == "save":
+        return {"verificationLevel": "stored-preset-and-selection",
+                **_live_evidence(current, candidate, run / "candidate-selected.prst", "selected")}
+    if current["modified"] or current["preset"] != candidate:
         raise ProtocolError("GP-150 candidate selected edit-buffer mismatch")
+    return {}
 
 
 def _finalize(prepared: _Prepared, report: dict[str, object], safe: bool,
@@ -328,13 +362,14 @@ async def test_rig(session: GP150Session, candidate: bytes, slot: int, address: 
 
 async def save_rig(session: GP150Session, candidate: bytes, slot: int, address: str,
                    evidence_dir: Path, name: str) -> dict[str, object]:
-    """Permanently save/select one rig; roll back once unless exact verification succeeds.
+    """Save/select one rig; roll back once unless exact stored/selection checks succeed.
 
     The previous target, saved selection and unsaved edit buffer are backed up
     locally. Unsaved edits are never saved to the device; rollback selects the
     previously stored version and retains the edit backup for manual recovery.
-    A successful save
-    deliberately retains the candidate. Only an unsuccessful upload/read/select
+    A successful save deliberately retains the candidate. Runtime edit-buffer
+    differences are preserved and reported, never classified as inaudible.
+    Only an unsuccessful upload/read/select
     sequence invokes restoration, never a later report-publication failure.
     """
     try:
@@ -343,19 +378,20 @@ async def save_rig(session: GP150Session, candidate: bytes, slot: int, address: 
         raise GP150PreflightError(str(error)) from error
     prepared = await _prepare(session, candidate, slot, address, evidence_dir, "save")
     saved, save_error = False, None
+    verification: dict[str, object] = {}
     restoration: dict[str, object] = {"restored": False, "restoreErrors": []}
     try:
-        await _upload_and_verify(session, prepared)
+        verification = await _upload_and_verify(session, prepared)
         saved = True
     except (Exception, asyncio.CancelledError) as error:
         save_error = _error(error)
     finally:
         if not saved:
             restoration = await _restore(session, prepared.slot, prepared.original,
-                                         prepared.initial, prepared.run)
+                                         prepared.initial, prepared.run, allow_live_changes=True)
     restored = restoration["restored"] is True
     report: dict[str, object] = {
-        **prepared.intent, **restoration, "schema": "rigstudio.gp150.save.v1",
+        **prepared.intent, **restoration, **verification, "schema": "rigstudio.gp150.save.v1",
         "ok": saved, "saved": saved, "verified": saved, "restored": restored, "name": name,
         "error": save_error, "candidateUploads": 1, "restorationUploads": 0 if saved else 1,
         "message": "Rig GP-150 enregistré et relu. Le nouveau rig reste sélectionné sur le pédalier."
@@ -364,12 +400,25 @@ async def save_rig(session: GP150Session, candidate: bytes, slot: int, address: 
         if restored else
         "Enregistrement GP-150 non confirmé. Conservez la sauvegarde et vérifiez l’appareil avant toute nouvelle tentative.",
     }
+    warnings: list[str] = []
+    if (verification.get("selectedEditBufferMatchesStored") is False
+            or restoration.get("restoredSelectionEditBufferMatchesStored") is False):
+        warnings.append(
+            "Le buffer actif diffère du preset enregistré ; cette différence a été conservée "
+            "dans le rapport. "
+            "Le rendu sonore exact n’est pas confirmé."
+        )
     if prepared.intent["initialModified"]:
-        report["initialEditBufferRestored"] = False
-        report["warnings"] = [
+        report["initialEditBufferRestored"] = (
+            restored and restoration.get("restoredSelectionEditBufferSha256")
+            == prepared.intent["initialSha256"]
+        )
+        warnings.append(
             "Les modifications du preset précédent ont été conservées dans une copie locale, "
             "sans être enregistrées sur le pédalier : " + str(prepared.intent["initialPath"])
-        ]
+        )
+    if warnings:
+        report["warnings"] = warnings
     return _finalize(prepared, report, saved or restored,
         "Le rig est enregistré et relu, mais le rapport n’a pas pu être finalisé. Un nouvel envoi reste bloqué."
         if saved else
