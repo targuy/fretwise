@@ -9,7 +9,7 @@ export interface MessageEntry { source:string; occurrences:MessageOccurrence[] }
 const attributes=new Set(['title','placeholder','aria-label','alt']);
 const displayProperties=new Set(['title','text','confirmLabel','label','detail','message']);
 const displayCalls=new Set(['setNotice','setBusy','setError','run']);
-export const DEFAULT_UI_FILES=['src/App.tsx','src/AIUsagePanel.tsx','src/ValetonBluetoothPanel.tsx','src/ValetonResourceUploadPanel.tsx','src/ValetonResourceDeletePanel.tsx','src/ResourceTargetTransfer.tsx','src/LibraryManager.tsx','src/SettingsPage.tsx','src/Tone3000Settings.tsx','src/Tone3000ConnectionStatus.tsx','src/Tone3000Search.tsx','src/LanguageMenu.tsx','src/resource-workflow.ts','src/rig-workflow.ts','src/headrush-name.ts','src/domain.ts','src/catalog.ts','electron/main.ts','electron/tone-session-search.ts','electron/tone3000-auth.ts'];
+export const DEFAULT_UI_FILES=['src/App.tsx','src/AIUsagePanel.tsx','src/ValetonBluetoothPanel.tsx','src/ValetonResourceUploadPanel.tsx','src/ValetonResourceDeletePanel.tsx','src/ResourceTargetTransfer.tsx','src/LibraryManager.tsx','src/SettingsPage.tsx','src/Tone3000Settings.tsx','src/Tone3000ConnectionStatus.tsx','src/Tone3000Search.tsx','src/NamCalibrationPanel.tsx','src/LanguageMenu.tsx','src/resource-workflow.ts','src/rig-workflow.ts','src/headrush-name.ts','src/domain.ts','src/catalog.ts','electron/main.ts','electron/tone-session-search.ts','electron/tone3000-auth.ts'];
 
 export function messageText(node:ts.Node):string|undefined {
   if(ts.isStringLiteral(node)||ts.isNoSubstitutionTemplateLiteral(node))return node.text;
