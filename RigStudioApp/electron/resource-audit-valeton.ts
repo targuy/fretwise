@@ -39,6 +39,13 @@ export function auditValetonFiles(value: ValetonBleInventory): ResourceAuditRemo
   return files;
 }
 
+/** An occupied slot with an unreadable name never establishes absence from the native index. */
+export function isValetonAuditComplete(value: ValetonBleInventory): boolean {
+  const inventory = validateValetonInventory(value);
+  return !inventory.nams.some(row => row.slot >= 1 && row.slot <= 20 && row.invalidName)
+    && !inventory.irs.some(row => row.invalidName);
+}
+
 async function directory(path: string): Promise<void> {
   const info = await lstat(path);
   if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Dossier de journal non régulier.');

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { auditValetonFiles, recoverValetonUploadSources } from '../electron/resource-audit-valeton.js';
+import { auditValetonFiles, isValetonAuditComplete, recoverValetonUploadSources } from '../electron/resource-audit-valeton.js';
 import type { ResourceAuditCandidate } from '../electron/resource-audit-input.js';
 import type { ValetonBleInventory } from '../src/domain.js';
 
@@ -24,6 +24,23 @@ test('GP-150 audit validates complete tables and preserves duplicate names in se
   assert.throws(() => auditValetonFiles({ ...source, irs: source.irs.slice(1) }), /incomplet/);
   source.nams[1].invalidName = true;
   assert.equal(auditValetonFiles(source).some(file => file.location === 'NAM:1'), false);
+});
+
+test('unreadable occupied NAM/IR slots make an audit incomplete without inferring absence', () => {
+  const source = inventory(), before = structuredClone(source);
+  assert.equal(isValetonAuditComplete(source), true);
+  assert.deepEqual(source, before);
+  for (const [table, slot] of [['nams', 1], ['nams', 20], ['irs', 0], ['irs', 19]] as const) {
+    const unreadable = inventory(); unreadable[table][slot] = { slot, name: 'Unreadable', empty: false, invalidName: true };
+    assert.equal(isValetonAuditComplete(unreadable), false);
+  }
+  const blank = inventory(); blank.nams[1] = { slot: 1, name: ' ', empty: false };
+  assert.equal(isValetonAuditComplete(blank), false, 'Native validation marks occupied blank labels invalid');
+  const unrelated = inventory();
+  unrelated.nams[0].invalidName = true; unrelated.nams[21].invalidName = true;
+  unrelated.snaptones[1].invalidName = true;
+  assert.equal(isValetonAuditComplete(unrelated), true, 'Only the qualified NAM 1–20 and IR 0–19 namespaces count');
+  assert.throws(() => isValetonAuditComplete({ ...source, irs: source.irs.slice(1) }), /incomplet/);
 });
 
 const previewId = '12345678-1234-1234-1234-123456789abc';
