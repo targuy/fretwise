@@ -232,7 +232,9 @@ export async function scanResourceFiles(roots: ResourceScanRoot[], accept: Resou
           compressed: directory.readUInt32LE(cursor + 20), size: directory.readUInt32LE(cursor + 24), offset: directory.readUInt32LE(cursor + 42),
           symlink: (directory.readUInt32LE(cursor + 38) >>> 16 & 0xf000) === 0xa000 };
         cursor += 46 + nameLength + extraLength + commentLength;
-        if (!key.endsWith('/') && (extname(key).toLowerCase() === '.nam' || root.allowWav && extname(key).toLowerCase() === '.wav')) entries.push(entry);
+        // macOS resource forks are metadata, even when they inherit a model extension.
+        const appleMetadata = parts.includes('__MACOSX') || parts[parts.length - 1].startsWith('._');
+        if (!appleMetadata && !key.endsWith('/') && (extname(key).toLowerCase() === '.nam' || root.allowWav && extname(key).toLowerCase() === '.wav')) entries.push(entry);
       }
       if (cursor !== directory.length) throw new Error('Données ZIP inattendues dans l’annuaire.');
       for (const entry of entries) {
@@ -251,6 +253,10 @@ export async function scanResourceFiles(roots: ResourceScanRoot[], accept: Resou
         const bytes = entry.method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: Math.min(entry.size, MEMBER_LIMIT) });
         if (bytes.length !== entry.size || crc32(bytes) !== entry.crc) throw new Error('CRC ou taille ZIP différent de l’annuaire.');
         const format = extname(entry.name).toLowerCase() === '.nam' ? 'nam' : 'wav';
+        // A malformed model must not hide later valid members. Integrity/header,
+        // visitor and budget failures stay outside this narrow format-only catch.
+        try { modelFormat(bytes, format); }
+        catch { warn(`${path}!/${entry.name} : format de modèle invalide, membre ignoré.`); continue; }
         await emit({ target: root.target, location: `${path}!/${entry.name}`, fileName: modelName(basename(entry.name), 'zip-model', format), format, bytes, embedded: true,
           metadata: { source: 'zip-member', archivePath: path, archiveEntry: entry.name, archiveCrc32: entry.crc.toString(16).padStart(8, '0'),
             sourceSha256: hash(bytes), sourceByteLength: bytes.length } });

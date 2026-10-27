@@ -119,6 +119,26 @@ test('ZIP symlink and encrypted models are skipped while a valid ordinary member
   assert.deepEqual(results.map(value => value.fileName), ['good.nam']); assert.equal(report.warnings.length, 2);
 });
 
+test('ZIP AppleDouble forks are ignored and invalid model format does not hide a later valid model', async context => {
+  const path = await setup(context);
+  const appleDouble = Buffer.from([0, 5, 22, 7, 0, 2, 0, 0]);
+  await writeFile(join(path, 'mixed.zip'), zip([{ name: '__MACOSX/NAM FILES/._Amp.nam', bytes: appleDouble },
+    { name: 'NAM FILES/._Another.nam', bytes: appleDouble }, { name: 'bad.nam', bytes: Buffer.from('{broken') },
+    { name: 'NAM FILES/Good.nam', bytes: nam, method: 8 }]));
+  const results: ResourceAuditCandidate[] = [];
+  const report = await scanResourceFiles([{ path, target: 'disk' }], async value => { results.push(value); });
+  assert.deepEqual(results.map(value => value.fileName), ['Good.nam']); assert.deepEqual(results[0].bytes, nam);
+  assert.equal(report.warnings.length, 1); assert.match(report.warnings[0], /bad\.nam.*format de modèle invalide/);
+});
+
+test('ZIP CRC corruption still aborts the archive before any later valid member', async context => {
+  const path = await setup(context);
+  await writeFile(join(path, 'corrupt.zip'), zip([{ name: 'corrupt.nam', bytes: nam, badCrc: true }, { name: 'Good.nam', bytes: otherNam }]));
+  let count = 0;
+  const report = await scanResourceFiles([{ path, target: 'disk' }], async () => { count++; });
+  assert.equal(count, 0); assert.equal(report.warnings.length, 1); assert.match(report.warnings[0], /CRC/);
+});
+
 test('native presets expose active and inactive exact NAM/IR cache bytes with sanitized author information', async context => {
   const path = await setup(context);
   await writeFile(join(path, 'native.t3kpreset'), preset([block(), block({ type: 'ir', active: 3, caches: [cached(3, wav())], models: [{ id: 3, name: 'Cabinet' }] })]));
