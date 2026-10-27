@@ -117,6 +117,12 @@ Les anciennes associations absentes deviennent non confirmées, sans suppression
 des ressources. SnapTone possède son filtre et ses fiches, distincts des NAM/IR ;
 sa sélection automatique pour créer un rig reste non qualifiée.
 
+Version 0.4.38 : l'enregistrement GP-150 ne demande plus de sauvegarder le preset
+courant sur le pédalier. Les modifications courantes et le preset remplacé sont
+conservés sur le PC avant envoi. Le nouveau rig remplace l'édition courante ; aucune
+sauvegarde automatique de cette édition n'est faite sur la pédale. Le test temporaire
+avec restauration conserve son exigence de preset courant déjà sauvegardé.
+
 Version 0.4.15 : **Enregistrer sur le GP-150** conserve le rig et son nom sur le
 slot choisi. Une confirmation indique le preset remplacé, puis RigStudio sauvegarde
 l'original, envoie le rig et vérifie sa relecture. Le nouveau rig reste enregistré

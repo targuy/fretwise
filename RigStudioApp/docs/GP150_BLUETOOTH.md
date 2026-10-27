@@ -126,12 +126,16 @@ preuves pour débloquer artificiellement le connecteur.
 
 ## Enregistrement permanent
 
-L'action permanente utilise les mêmes conditions préalables : adaptation GP-150
-valide, nom et slot explicites, produit vérifié, preset courant sauvegardé, aucune
-transaction incertaine. Elle conserve une copie durable du slot qui sera remplacé
-et du preset initialement chargé, puis contrôle à nouveau leur état avant tout
-envoi. La confirmation porte sur le remplacement du slot affiché ; changer de
-slot ou de rig demande de confirmer la nouvelle opération.
+L'action permanente exige une adaptation GP-150 valide, un nom et un slot explicites,
+un produit vérifié et aucune transaction incertaine. Depuis la version 0.4.38,
+les modifications du preset courant ne doivent pas être enregistrées sur la pédale
+avant l'envoi. RigStudio conserve trois copies locales durables : le slot remplacé,
+le buffer courant avec ses modifications et sa version enregistrée. Il contrôle
+à nouveau leur état avant tout envoi, sans enregistrer automatiquement le buffer
+courant sur la pédale. La confirmation existante explique que le chargement du
+nouveau rig remplacera les modifications en cours, conservées sur le PC. Changer
+de slot ou de rig demande de confirmer la nouvelle opération. Le test temporaire
+et les écritures de ressources gardent leur exigence de preset courant sauvegardé.
 
 Une réussite exige les octets attendus dans la mémoire du slot et dans le buffer
 après sélection. Le nom, l'ordre des modules, leurs paramètres et les références
@@ -141,8 +145,10 @@ sauvegarde de l'ancien preset et le rapport sont conservés pour une récupérat
 ultérieure ; le marqueur n'est retiré qu'après finalisation des preuves.
 
 Si l'envoi, la relecture ou la sélection échoue, l'opération tente une unique
-restauration de l'ancien contenu du slot et de la sélection initiale, avec
-relectures indépendantes. Elle ne répète jamais l'envoi du candidat à la suite
+restauration de l'ancien contenu du slot et de la version enregistrée du preset
+initialement sélectionné, avec relectures indépendantes. Les éventuelles modifications
+non enregistrées restent dans leur copie locale ; elles ne sont pas réinjectées
+dans le buffer ni présentées comme restaurées sur la pédale. Elle ne répète jamais l'envoi du candidat à la suite
 d'une réponse perdue. Un résultat restauré est un échec d'enregistrement, même si
 la récupération a réussi ; l'interface ne doit pas annoncer le nouveau rig comme
 installé dans ce cas.

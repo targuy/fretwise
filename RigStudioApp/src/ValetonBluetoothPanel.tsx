@@ -115,7 +115,7 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
     if (!freshInventory || !validSlot || !selectedPreset || !validName || testIssue || locked || restorationUncertain) return;
     const selectedAddress = address, selectedSlot = selectedPreset.slot, submittedRig = structuredClone(rig), submittedName = saveName;
     confirm({ title: t(locale, 'Enregistrer « {p0} » dans le slot {p1} ?', { p0: submittedName, p1: presetLocation(selectedSlot) }),
-      text: t(locale, 'Appareil : {p0}. Slot : {p1}. Preset remplacé : {p2}. Nouveau preset : {p3}. Le preset existant sera sauvegardé sur cet ordinateur avant remplacement. Après envoi et relecture, le nouveau rig restera enregistré et sélectionné sur le GP-150. Enregistrez vos modifications actuelles sur le pédalier et gardez-le allumé et à portée.', {
+      text: t(locale, 'Appareil : {p0}. Slot : {p1}. Preset remplacé : {p2}. Nouveau preset : {p3}. Le preset remplacé et les modifications en cours seront conservés sur cet ordinateur. Ces modifications ne seront pas enregistrées sur le pédalier ; le chargement du nouveau rig les remplacera. Après vérification, le nouveau rig restera enregistré et sélectionné sur le GP-150. Gardez-le allumé et à portée.', {
         p0: currentInventory!.device.name, p1: presetLocation(selectedSlot), p2: selectedPreset.name || t(locale, 'Emplacement vide'), p3: submittedName,
       }),
       confirmLabel: t(locale, 'Sauvegarder l’ancien preset et enregistrer'),
@@ -215,11 +215,13 @@ export function ValetonBluetoothPanel({ locale, busy, rig, testIssue, initialInv
       <h3>{saveResult.saved && saveResult.verified ? t(locale, 'Preset enregistré et vérifié') : saveResult.restored ? t(locale, 'Enregistrement échoué · preset d’origine restauré') : t(locale, 'Enregistrement non confirmé')}</h3>
       {saveResult.saved && saveResult.verified && <p>{t(locale, '« {p0} » reste enregistré et sélectionné dans le slot {p1}.', { p0: saveResult.name, p1: presetLocation(saveResult.slot) })}</p>}
       {saveResult.restored && <p>{t(locale, 'Le preset d’origine a été restauré et relu. Le nouveau rig n’est pas resté enregistré.')}</p>}
+      {saveResult.initialModified && <p>{t(locale, 'Les modifications précédentes sont conservées sur cet ordinateur. Elles n’ont pas été enregistrées sur le pédalier ni rechargées dans le preset courant.')}</p>}
       {saveResult.recoveryRequired && <p>{t(locale, 'La vérification ou la finalisation du compte rendu exige un contrôle. Les enregistrements et tests restent bloqués. Conservez les fichiers de récupération.')}</p>}
       {!saveResult.restored && !(saveResult.saved && saveResult.verified) && <p>{t(locale, 'Ne relancez pas l’envoi. Vérifiez le pédalier et conservez la sauvegarde ci-dessous pour restaurer le slot.')}</p>}
       <p>{translateMessage(locale, saveResult.message)}</p>
       {!!saveResult.warnings?.length && <ul>{saveResult.warnings.map((warning, index) => <li key={index}>{translateMessage(locale, warning)}</li>)}</ul>}
       <dl><dt>{t(locale, 'Sauvegarde du preset d’origine')}</dt><dd>{saveResult.backupPath || t(locale, 'Non disponible')}</dd>
+        {saveResult.initialModified && saveResult.initialPath && <><dt>{t(locale, 'Copie des modifications précédentes')}</dt><dd>{saveResult.initialPath}</dd></>}
         {saveResult.reportPath && <><dt>{t(locale, 'Rapport de vérification')}</dt><dd>{saveResult.reportPath}</dd></>}
         {saveResult.pendingPath && <><dt>{t(locale, 'Dossier de récupération')}</dt><dd>{saveResult.pendingPath}</dd></>}
       </dl>

@@ -271,12 +271,25 @@ remote name constitutes a recoverable copy of an overwritten NAM/IR/SnapTone fil
 Its confirmation identifies the actual native name, target slot and replaced preset.
 Default name is the open rig's name, never RSTEST or a silently truncated value;
 the user may choose a native-compatible name (1–8 printable ASCII characters).
-Before writing, preserve the exact target and selected preset and reject unsaved or
-uncertain state. Success requires exact stored and selected readback; the named rig
+Before writing, preserve the exact target and selected preset and reject uncertain
+state. The original unsaved-state restriction is superseded for permanent saves by
+the 0.4.38 contract below. Success requires exact stored and selected readback; the named rig
 then remains saved and selected. Failure attempts one verified rollback of the old
 slot and initial selection. A lost result or incomplete receipt retains the shared
 persistent write gate and backup. UI distinguishes saved, rolled back and uncertain
 outcomes; neither the local rig nor source PRST is changed by a hardware save.
+
+0.4.38, user request 2026-10-27: permanent GP-150 save must not require saving the
+currently edited preset on the pedal. Retain the exact edit buffer, its stored
+version and overwritten target locally before mutation, then recheck them. Never
+automatically persist the current edit buffer to a device slot. The existing save
+confirmation explains that loading the new rig replaces the current edits while
+their local recovery copy remains. Candidate readback stays strict. On failure,
+restore and verify the target and the originally selected stored preset; distinguish
+this stored-state rollback from restoration of unsaved edits, which remain in the
+local backup only. Temporary tests and resource writes keep their saved-state
+requirement. Unknown or changing device state and unresolved transactions still
+refuse mutation.
 
 0.4.13: user-requested library management provides searchable selection and confirmed
 batch removal of saved rigs and NAM/IR metadata. The main process validates the

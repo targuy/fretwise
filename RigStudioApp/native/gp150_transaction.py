@@ -31,6 +31,13 @@ class SavedState(TypedDict):
     preset: bytes
 
 
+class CurrentSnapshot(SavedState):
+    """Validated edit buffer and independently read saved preset, without saving either."""
+
+    storedPreset: bytes
+    modified: bool
+
+
 @dataclass(frozen=True)
 class _Prepared:
     """Durable preflight context shared by temporary tests and permanent saves."""
@@ -82,17 +89,25 @@ def _json(value: dict[str, object]) -> bytes:
     return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def _state(value: dict[str, object]) -> SavedState:
-    if value.get("modified") is not False:
-        raise ProtocolError("Save the current GP-150 rig before writing: modified state is not false")
+def _snapshot(value: dict[str, object]) -> CurrentSnapshot:
+    if type(value.get("modified")) is not bool:
+        raise ProtocolError("Current GP-150 modified state is unknown")
     slot = _slot(value.get("slot"))
     edit, stored = value.get("preset"), value.get("storedPreset")
     if not isinstance(edit, bytes) or not isinstance(stored, bytes):
         raise ProtocolError("Current GP-150 state has no complete preset bytes")
     edit, stored = validate_prst(edit, True), validate_prst(stored, True)
-    if edit != stored or preset_slot(edit) != slot:
+    if preset_slot(edit) != slot or preset_slot(stored) != slot:
+        raise ProtocolError("Current GP-150 state contains a different preset slot")
+    return {"slot": slot, "preset": edit, "storedPreset": stored,
+            "modified": value["modified"] is True or edit != stored}
+
+
+def _state(value: dict[str, object]) -> SavedState:
+    snapshot = _snapshot(value)
+    if snapshot["modified"]:
         raise ProtocolError("Current GP-150 edit buffer differs from its saved preset")
-    return {"slot": slot, "preset": edit}
+    return {"slot": snapshot["slot"], "preset": snapshot["preset"]}
 
 
 def _preset(data: bytes, slot: int) -> bytes:
@@ -185,7 +200,13 @@ async def _prepare(session: GP150Session, candidate: bytes, slot: int, address: 
         evidence_dir.mkdir(parents=True, exist_ok=True)
         marker = _marker(evidence_dir)
         _assert_no_pending(evidence_dir)
-        initial = _state(await session.read_current_state())
+        snapshot = _snapshot(await session.read_current_state())
+        # A permanent save deliberately selects its new rig. Preserve an existing
+        # edit locally, never implicitly SAVE it to the pedal. Temporary tests
+        # still require an exactly restorable saved edit buffer.
+        if mode != "save" and snapshot["modified"]:
+            raise ProtocolError("Current GP-150 edit buffer differs from its saved preset")
+        initial: SavedState = {"slot": snapshot["slot"], "preset": snapshot["storedPreset"]}
         original = _preset(await session.read_preset(slot), slot)
         if initial["slot"] == slot and original != initial["preset"]:
             raise ProtocolError("Target GP-150 preset changed while reading current state")
@@ -195,19 +216,23 @@ async def _prepare(session: GP150Session, candidate: bytes, slot: int, address: 
                               + "-" + str(uuid.uuid4()))
         run.mkdir()
         backup_path, current_path = run / "original-slot.prst", run / "initial-current.prst"
+        stored_path = run / "initial-stored.prst"
         _durable(backup_path, original)
-        _durable(current_path, initial["preset"])
+        _durable(current_path, snapshot["preset"])
+        _durable(stored_path, snapshot["storedPreset"])
         _durable(run / "candidate.prst", candidate)
         # Recheck after local backup work: another application may have changed
         # the pedal during the first observations. No silent overwrite.
-        if (_state(await session.read_current_state()) != initial
+        if (_snapshot(await session.read_current_state()) != snapshot
                 or _preset(await session.read_preset(slot), slot) != original):
             raise ProtocolError("GP-150 state changed during backup; no preset was sent")
         intent: dict[str, object] = {
             "schema": "rigstudio.gp150.pending.v1", "mode": mode, "address": address, "slot": slot,
             "initialSlot": initial["slot"], "backupPath": str(backup_path),
             "initialPath": str(current_path), "candidatePath": str(run / "candidate.prst"),
-            "backupSha256": _sha(original), "initialSha256": _sha(initial["preset"]),
+            "initialStoredPath": str(stored_path), "initialModified": snapshot["modified"],
+            "backupSha256": _sha(original), "initialSha256": _sha(snapshot["preset"]),
+            "initialStoredSha256": _sha(snapshot["storedPreset"]),
             "candidateSha256": _sha(candidate), "reportPath": str(run / "report.json"),
         }
         _assert_no_pending(evidence_dir)
@@ -243,8 +268,10 @@ def _finalize(prepared: _Prepared, report: dict[str, object], safe: bool,
     except OSError as error:
         report.pop("reportPath", None)
         report.update({"ok": False, "recoveryRequired": True,
-                       "pendingPath": str(prepared.marker),
-                       "warnings": ["GP-150 report publication: " + _error(error)]})
+                       "pendingPath": str(prepared.marker)})
+        warnings = report.get("warnings")
+        report["warnings"] = [*(warnings if isinstance(warnings, list) else []),
+                              "GP-150 report publication: " + _error(error)]
     else:
         if safe:
             try:
@@ -253,8 +280,10 @@ def _finalize(prepared: _Prepared, report: dict[str, object], safe: bool,
                 # The hardware evidence remains immutable; persistent recovery
                 # blocks another transaction even after restarting RigStudio.
                 report.update({"ok": False, "recoveryRequired": True,
-                               "pendingPath": str(prepared.marker),
-                               "warnings": ["GP-150 recovery marker cleanup: " + _error(error)]})
+                               "pendingPath": str(prepared.marker)})
+                warnings = report.get("warnings")
+                report["warnings"] = [*(warnings if isinstance(warnings, list) else []),
+                                      "GP-150 recovery marker cleanup: " + _error(error)]
         else:
             report.update({"recoveryRequired": True, "pendingPath": str(prepared.marker)})
     if report.get("recoveryRequired") and safe:
@@ -301,7 +330,10 @@ async def save_rig(session: GP150Session, candidate: bytes, slot: int, address: 
                    evidence_dir: Path, name: str) -> dict[str, object]:
     """Permanently save/select one rig; roll back once unless exact verification succeeds.
 
-    The previous target and selection are durably backed up. A successful save
+    The previous target, saved selection and unsaved edit buffer are backed up
+    locally. Unsaved edits are never saved to the device; rollback selects the
+    previously stored version and retains the edit backup for manual recovery.
+    A successful save
     deliberately retains the candidate. Only an unsuccessful upload/read/select
     sequence invokes restoration, never a later report-publication failure.
     """
@@ -332,6 +364,12 @@ async def save_rig(session: GP150Session, candidate: bytes, slot: int, address: 
         if restored else
         "Enregistrement GP-150 non confirmé. Conservez la sauvegarde et vérifiez l’appareil avant toute nouvelle tentative.",
     }
+    if prepared.intent["initialModified"]:
+        report["initialEditBufferRestored"] = False
+        report["warnings"] = [
+            "Les modifications du preset précédent ont été conservées dans une copie locale, "
+            "sans être enregistrées sur le pédalier : " + str(prepared.intent["initialPath"])
+        ]
     return _finalize(prepared, report, saved or restored,
         "Le rig est enregistré et relu, mais le rapport n’a pas pu être finalisé. Un nouvel envoi reste bloqué."
         if saved else

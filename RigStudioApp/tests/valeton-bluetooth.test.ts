@@ -232,6 +232,29 @@ test('GP150 permanent save refuses ambiguous names, slots and missing confirmati
   for (const slot of [-1, 200, 0.5, '102']) assert.throws(() => ble.saveRig(address, slot, rig, 'WATCHRY', true), /slot GP-150/);
 });
 
+test('GP150 save preserves local edit recovery paths and distinguishes stored rollback', async () => {
+  const initialPath = join(directory, 'session', 'initial-current.prst');
+  const initialStoredPath = join(directory, 'session', 'initial-stored.prst');
+  const ble = service(async () => saveReport({ ok: false, saved: false, verified: false, restored: true,
+    initialModified: true, initialEditBufferRestored: false, initialPath, initialStoredPath }));
+  const result = await ble.saveRig(address, 102, decodeValetonPrst(fixture()), 'WATCHRY', true);
+  assert.equal(result.restored, true);
+  assert.equal(result.initialModified, true);
+  assert.equal(result.initialEditBufferRestored, false);
+  assert.equal(result.initialPath, initialPath);
+  assert.equal(result.initialStoredPath, initialStoredPath);
+});
+
+test('GP150 save refuses recovery paths outside evidence and invalid edit state', async () => {
+  for (const extra of [{ initialPath: resolve(directory, '../../foreign.prst') },
+    { initialStoredPath: resolve(directory, '../../foreign.prst') }, { initialModified: 'true' },
+    { initialEditBufferRestored: 'false' }]) {
+    const ble = service(async () => saveReport(extra));
+    await assert.rejects(ble.saveRig(address, 102, decodeValetonPrst(fixture()), 'WATCHRY', true));
+    assert.throws(() => ble.saveRig(address, 102, decodeValetonPrst(fixture()), 'WATCHRY', true), /incertain/);
+  }
+});
+
 test('GP150 save failure with verified rollback permits retry, unsafe outcomes block both write modes', async () => {
   const rig = decodeValetonPrst(fixture());
   for (const failure of ['lost', 'rollback', 'malformed', 'slot', 'name', 'path', 'unrestored']) {

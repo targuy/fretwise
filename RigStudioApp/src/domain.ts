@@ -144,6 +144,8 @@ export interface ValetonBleTestResult {
 /** A saved candidate remains in device memory; restored refers only to rollback after failure. */
 export interface ValetonBleSaveResult extends ValetonBleTestResult {
   saved: boolean; slot: number; name: string;
+  initialModified?: boolean; initialEditBufferRestored?: boolean;
+  initialPath?: string; initialStoredPath?: string;
 }
 export type ValetonResourceVerification = 'binary' | 'ack-name-slot' | 'none';
 export interface ValetonBleResourceSource {

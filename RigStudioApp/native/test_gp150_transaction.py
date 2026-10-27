@@ -31,6 +31,8 @@ class FakeSession:
         self.active = 12
         self.presets = {12: preset(12, b"CURRENT"), 199: preset(199, b"ORIGINAL")}
         self.modified: bool | None = False
+        self.edit_buffer: bytes | None = None
+        self.initial_edit_snapshot: bytes | None = None
         self.uploads: list[tuple[int, bytes]] = []
         self.selections: list[int] = []
         self.fail_candidate = False
@@ -45,7 +47,7 @@ class FakeSession:
     async def read_current_state(self) -> dict[str, object]:
         value = self.presets[self.active]
         return {"slot": self.active, "modified": self.modified,
-                "preset": value, "storedPreset": value}
+                "preset": self.edit_buffer or value, "storedPreset": value}
 
     async def read_preset(self, slot: int) -> bytes:
         self.reads += 1
@@ -61,7 +63,10 @@ class FakeSession:
         intent = json.loads(markers[0].read_text(encoding="utf-8"))
         assert Path(intent["backupPath"]).read_bytes() == preset(199, b"ORIGINAL")
         expected_current = preset(12, b"CURRENT") if intent["initialSlot"] == 12 else preset(199, b"ORIGINAL")
-        assert Path(intent["initialPath"]).read_bytes() == expected_current
+        assert Path(intent.get("initialStoredPath", intent["initialPath"])).read_bytes() == expected_current
+        if self.initial_edit_snapshot is None:
+            self.initial_edit_snapshot = self.edit_buffer or expected_current
+        assert Path(intent["initialPath"]).read_bytes() == self.initial_edit_snapshot
         self.uploads.append((slot, value))
         if len(self.uploads) == 2 and self.fail_restore:
             raise ProtocolError("restore disconnected")
@@ -79,6 +84,8 @@ class FakeSession:
         if slot == 12 and self.fail_initial_selection:
             raise ProtocolError("selection restore failed")
         self.active = slot
+        self.edit_buffer = None
+        self.modified = False
         return self.presets[slot]
 
 
@@ -335,13 +342,11 @@ class SaveTransactionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.selections, [])
         self.assertEqual(self.session.reads, 0)
 
-    async def test_save_unsaved_unknown_changed_or_unqualified_state_has_zero_effects(self) -> None:
-        for case in ("dirty", "unknown", "changed", "stale", "product"):
+    async def test_save_unknown_changed_or_unqualified_state_has_zero_effects(self) -> None:
+        for case in ("unknown", "changed", "stale", "product"):
             with self.subTest(case=case):
                 self.session = FakeSession(self.directory)
-                if case == "dirty":
-                    self.session.modified = True
-                elif case == "unknown":
+                if case == "unknown":
                     self.session.modified = None
                 elif case == "changed":
                     self.session.change_during_backup = True
@@ -354,6 +359,107 @@ class SaveTransactionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.session.uploads, [])
                 self.assertEqual(self.session.selections, [])
                 self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_dirty_current_keeps_local_edit_without_saving_it_to_pedal(self) -> None:
+        for active, modified in ((12, True), (199, True), (12, False)):
+            with self.subTest(active=active, modified=modified):
+                self.session = FakeSession(self.directory)
+                self.session.active = active
+                self.session.modified = modified
+                edited = preset(active, b"UNSAVED")
+                self.session.edit_buffer = edited
+                report = await self.run_save()
+                self.assertTrue(report["saved"])
+                self.assertTrue(report["initialModified"])
+                self.assertEqual(Path(report["initialPath"]).read_bytes(), edited)
+                self.assertEqual(Path(report["initialStoredPath"]).read_bytes(),
+                                 preset(active, b"CURRENT" if active == 12 else b"ORIGINAL"))
+                self.assertEqual(self.session.uploads, [(199, self.candidate)])
+                self.assertEqual(self.session.presets[12], preset(12, b"CURRENT"))
+                self.assertIsNone(self.session.edit_buffer)
+                self.assertTrue(report["warnings"])
+                self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_dirty_buffer_rolls_back_saved_version_not_unsaved_edit(self) -> None:
+        for active in (12, 199):
+            with self.subTest(active=active):
+                self.session = FakeSession(self.directory)
+                self.session.active = active
+                self.session.modified = True
+                edited = preset(active, b"UNSAVED")
+                self.session.edit_buffer = edited
+                self.session.fail_candidate = True
+                report = await self.run_save()
+                self.assertFalse(report["saved"])
+                self.assertTrue(report["restored"])
+                self.assertFalse(report["initialEditBufferRestored"])
+                self.assertEqual(self.session.active, active)
+                self.assertEqual(self.session.uploads,
+                                 [(199, self.candidate), (199, preset(199, b"ORIGINAL"))])
+                self.assertEqual(Path(report["initialPath"]).read_bytes(), edited)
+                self.assertTrue(report["warnings"])
+                self.assertEqual(list(self.directory.glob("pending-*")), [])
+
+    async def test_save_reported_modified_with_equal_bytes_does_not_require_device_save(self) -> None:
+        self.session.modified = True
+        report = await self.run_save()
+        self.assertTrue(report["saved"])
+        self.assertTrue(report["initialModified"])
+        self.assertEqual(self.session.uploads, [(199, self.candidate)])
+
+    async def test_dirty_warning_survives_report_publication_failure(self) -> None:
+        from gp150_transaction import _durable
+
+        self.session.edit_buffer = preset(12, b"UNSAVED")
+
+        def publish(path: Path, data: bytes) -> None:
+            if path.name == "report.json":
+                raise OSError("report disk full")
+            _durable(path, data)
+
+        with patch("gp150_transaction._durable", side_effect=publish):
+            report = await self.run_save()
+        self.assertTrue(report["saved"])
+        self.assertFalse(report["ok"])
+        self.assertEqual(len(report["warnings"]), 2)
+        self.assertIn(report["initialPath"], report["warnings"][0])
+        self.assertTrue(Path(report["initialPath"]).is_file())
+
+    async def test_dirty_buffer_change_during_backup_has_zero_effects(self) -> None:
+        self.session.modified = True
+        self.session.edit_buffer = preset(12, b"UNSAVED")
+        current = self.session.read_current_state
+        observations = 0
+
+        async def changed_current() -> dict[str, object]:
+            nonlocal observations
+            observations += 1
+            if observations == 2:
+                self.session.edit_buffer = preset(12, b"CHANGED")
+            return await current()
+
+        self.session.read_current_state = changed_current
+        with self.assertRaisesRegex(GP150PreflightError, "changed during backup"):
+            await self.run_save()
+        self.assertEqual(self.session.uploads, [])
+        self.assertEqual(self.session.selections, [])
+
+    async def test_dirty_backup_failure_has_zero_effects(self) -> None:
+        from gp150_transaction import _durable
+
+        self.session.modified = True
+        self.session.edit_buffer = preset(12, b"UNSAVED")
+
+        def publish(path: Path, data: bytes) -> None:
+            if path.name == "initial-current.prst":
+                raise OSError("edit backup disk full")
+            _durable(path, data)
+
+        with patch("gp150_transaction._durable", side_effect=publish):
+            with self.assertRaisesRegex(GP150PreflightError, "edit backup disk full"):
+                await self.run_save()
+        self.assertEqual(self.session.uploads, [])
+        self.assertEqual(self.session.selections, [])
 
     async def test_save_lost_candidate_ack_rolls_back_once_without_replaying_candidate(self) -> None:
         self.session.fail_candidate = True

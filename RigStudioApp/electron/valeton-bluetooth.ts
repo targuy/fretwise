@@ -241,7 +241,7 @@ export class ValetonBluetooth {
             (result.saved && (!result.verified || result.restored))) {
           throw new Error('Résultat de l’enregistrement Bluetooth incomplet. Vérifiez le GP-150 avant toute nouvelle tentative.');
         }
-        for (const key of ['deviceRestored', 'selectionRestored', 'recoveryRequired']) {
+        for (const key of ['deviceRestored', 'selectionRestored', 'recoveryRequired', 'initialModified', 'initialEditBufferRestored']) {
           if (result[key] !== undefined && typeof result[key] !== 'boolean') throw new Error('État de restauration Bluetooth GP-150 invalide.');
         }
         if (result.restored && (result.deviceRestored === false || result.selectionRestored === false)) {
@@ -250,6 +250,10 @@ export class ValetonBluetooth {
         const report: ValetonBleSaveResult = {
           ok: result.ok, saved: result.saved, verified: result.verified, restored: result.restored, slot, name,
           backupPath: this.evidencePath(result.backupPath),
+          ...(typeof result.initialModified === 'boolean' ? { initialModified: result.initialModified } : {}),
+          ...(typeof result.initialEditBufferRestored === 'boolean' ? { initialEditBufferRestored: result.initialEditBufferRestored } : {}),
+          ...(result.initialPath === undefined ? {} : { initialPath: this.evidencePath(result.initialPath) }),
+          ...(result.initialStoredPath === undefined ? {} : { initialStoredPath: this.evidencePath(result.initialStoredPath) }),
           ...(typeof result.deviceRestored === 'boolean' ? { deviceRestored: result.deviceRestored } : {}),
           ...(typeof result.selectionRestored === 'boolean' ? { selectionRestored: result.selectionRestored } : {}),
           ...(typeof result.recoveryRequired === 'boolean' ? { recoveryRequired: result.recoveryRequired } : {}),
