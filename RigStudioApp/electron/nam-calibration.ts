@@ -98,11 +98,11 @@ function description(state: Extraction, value: unknown, context: Pick<NamCalibra
 }
 
 /** Parse author text only when it is attached to an exact canonical TONE3000 tone URL. */
-function toneExtraction(text: string, url: string): Extraction {
+function toneExtraction(text: string, url: string, fileScoped = false): Extraction {
   const state = fresh(); let canonical: string;
   try { canonical = canonicalToneUrl(url).url; }
   catch { warn(state, 'Source TONE3000 non canonique : description ignorée.'); return state; }
-  description(state, text, { source: 'tone3000-description', reference: canonical, scope: 'package' });
+  description(state, text, { source: 'tone3000-description', reference: canonical, scope: fileScoped ? 'file' : 'package' }, fileScoped ? '$' : undefined);
   return state;
 }
 export function inspectToneCalibration(text: string, url: string): NamCalibration {
@@ -110,7 +110,7 @@ export function inspectToneCalibration(text: string, url: string): NamCalibratio
 }
 
 /** Read scalar declarations only; weights and network configuration never leave this function. */
-export function inspectNamCalibration(bytes: Uint8Array, author?: { description: string; url: string }): NamCalibration {
+export function inspectNamCalibration(bytes: Uint8Array, author?: { description: string; url: string; fileScoped?: boolean }): NamCalibration {
   if (bytes.byteLength < 2 || bytes.byteLength > MAX_BYTES) throw new Error('Calibration NAM : fichier limité à 64 Mio.');
   let parsed: unknown;
   try { parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, '')) as unknown; }
@@ -137,7 +137,7 @@ export function inspectNamCalibration(bytes: Uint8Array, author?: { description:
   };
   visit(parsed, '$', 0);
   if (author) {
-    const text = toneExtraction(author.description, author.url);
+    const text = toneExtraction(author.description, author.url, author.fileScoped === true);
     text.candidates.forEach(candidate => add(state, candidate)); text.warnings.forEach(value => warn(state, value));
     state.incomplete ||= text.incomplete; text.blocked.forEach(field => state.blocked.add(field));
   }
@@ -151,6 +151,17 @@ export function calibrateNamResource(resource: ToneResource, bytes: Uint8Array):
   const url = typeof record.url === 'string' ? record.url : resource.url || (typeof resource.metadata.sourceToneUrl === 'string' ? resource.metadata.sourceToneUrl : '');
   let text = typeof snapshot === 'string' ? snapshot : typeof record.description === 'string' ? record.description : undefined;
   if (text === undefined && ['tone3000-api-v1', 'tone3000-public-page'].includes(String(resource.metadata.source)) && resource.metadata.descriptionUserConfirmed !== true) text = resource.description;
-  const calibration = inspectNamCalibration(bytes, text !== undefined ? { description: text, url } : undefined);
+  let fileScoped = false;
+  const count = object(resource.metadata.publicFacts).modelsCount, selected = resource.metadata.toneModelId;
+  if (typeof record.description === 'string' && typeof record.url === 'string' &&
+      ['number', 'string'].includes(typeof count) && Number(count) === 1 && typeof selected === 'string' && /^[1-9][0-9]{0,15}$/.test(selected) &&
+      record.modelId === selected && record.sha256 === resource.localFile.sha256) {
+    try {
+      const source = canonicalToneUrl(record.url);
+      const known = resource.url || resource.metadata.sourceToneUrl;
+      fileScoped = !known || canonicalToneUrl(known).id === source.id;
+    } catch { /* A filename or unverified source association cannot promote package advice to file evidence. */ }
+  }
+  const calibration = inspectNamCalibration(bytes, text !== undefined ? { description: text, url, fileScoped } : undefined);
   return { ...resource, metadata: { ...resource.metadata, namCalibration: calibration } };
 }

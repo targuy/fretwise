@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspectNamCalibration, inspectToneCalibration, calibrateNamResource } from '../electron/nam-calibration.js';
 import { ResourceFileVault } from '../electron/resource-files.js';
-import type { ToneResource } from '../src/domain.js';
+import type { Equipment, Rig, ToneResource } from '../src/domain.js';
+import { applyNamRigCalibration } from '../src/nam-rig-calibration.js';
 
 const url = 'https://www.tone3000.com/tones/test-capture-42';
 const nam = (metadata: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) => Buffer.from(JSON.stringify({
@@ -162,6 +163,57 @@ test('legacy non-edited TONE3000 description is eligible, while edited or local 
   const local = resource(bytes, { description: 'Input gain: -3 dB' });
   assert.equal((calibrateNamResource(local, bytes).metadata.namCalibration as ReturnType<typeof inspectNamCalibration>).values.inputGainDb, undefined);
   assert.throws(() => calibrateNamResource({ ...local, localFile: { ...local.localFile!, sha256: '0'.repeat(64) } }, bytes), /empreinte/);
+});
+
+test('author text stays package scoped by default and explicit file scope remains tied to the exact NAM hash', () => {
+  const bytes = nam(), author = { description: 'Input gain: -3 dB', url };
+  const pack = inspectNamCalibration(bytes, author), single = inspectNamCalibration(bytes, { ...author, fileScoped: true });
+  assert.equal(pack.evidence[0].scope, 'package'); assert.equal(single.evidence[0].scope, 'file'); assert.equal(single.sha256, hash(bytes));
+  assert.notEqual(single.fingerprint, pack.fingerprint); assert.equal(single.evidence[0].reference, url);
+  assert.equal(inspectToneCalibration(author.description, author.url).evidence[0].scope, 'package');
+});
+
+test('only a canonical single-model snapshot with selected model identity is promoted to file evidence', () => {
+  const bytes = nam(), metadata = { source: 'local-file', sourceToneUrl: url, toneModelId: '123', publicFacts: { modelsCount: 1 },
+    tone3000Description: { description: 'Input gain: -3 dB', url, modelId: '123', sha256: hash(bytes) } };
+  const summary = (patch: Record<string, unknown>) => calibrateNamResource(resource(bytes, { metadata: { ...metadata, ...patch } }), bytes).metadata.namCalibration as ReturnType<typeof inspectNamCalibration>;
+  assert.equal(summary({}).evidence[0].scope, 'file'); assert.equal(summary({ publicFacts: { modelsCount: '1' } }).evidence[0].scope, 'file');
+  for (const patch of [{ publicFacts: { modelsCount: 2 } }, { publicFacts: {} }, { publicFacts: { modelsCount: true } },
+    { toneModelId: undefined }, { toneModelId: 123 }, { toneModelId: '' }, { toneModelId: '../123' },
+    { sourceToneUrl: 'https://www.tone3000.com/tones/other-99' },
+    { tone3000Description: { ...metadata.tone3000Description, modelId: undefined } },
+    { tone3000Description: { ...metadata.tone3000Description, modelId: '456' } },
+    { tone3000Description: { ...metadata.tone3000Description, sha256: undefined } },
+    { tone3000Description: { ...metadata.tone3000Description, sha256: 'f'.repeat(64) } },
+    { tone3000Description: 'Input gain: -3 dB' }]) {
+    assert.equal(summary(patch).evidence[0].scope, 'package');
+  }
+});
+
+test('an existing rig accepts exact single-model author trim once while pack advice and manual edits stay unchanged', () => {
+  const bytes = nam(), metadata = { source: 'local-file', sourceToneUrl: url, toneModelId: '123', publicFacts: { modelsCount: 1 },
+    tone3000Description: { description: 'Input gain: -3 dB. Output gain: -2 dB.', url, modelId: '123', sha256: hash(bytes) } };
+  const local = calibrateNamResource(resource(bytes, { metadata }), bytes);
+  const equipment: Equipment[] = [{ id: 'nam-player', name: 'NAM', manufacturer: 'Test', category: 'amp', description: '', targets: [], parameters: [
+    { key: 'inputGain', label: 'Input', min: -24, max: 24, step: 0.1, unit: 'dB', default: 0 },
+    { key: 'outputGain', label: 'Output', min: -24, max: 24, step: 0.1, unit: 'dB', default: 0 },
+    { key: 'normalize', label: 'Normalize', default: false },
+  ] }];
+  const rig: Rig = { id: 'existing', name: 'Saved rig', description: '', kind: 'sound', notes: '', tags: [], revision: 3,
+    createdAt: '2026-10-27T00:00:00Z', updatedAt: '2026-10-27T00:00:00Z', blocks: [{ id: 'nam', equipmentId: 'nam-player', name: 'Capture', enabled: true,
+      resourceId: local.id, settings: { inputGain: 0, outputGain: 0, normalize: false } }] };
+  const first = applyNamRigCalibration(rig, [local], equipment); assert.equal(first.changed, true);
+  assert.equal(first.rig.blocks[0].settings.inputGain, -3); assert.equal(first.rig.blocks[0].settings.outputGain, -2);
+  assert.equal(applyNamRigCalibration(first.rig, [local], equipment).changed, false);
+  first.rig.blocks[0].settings.inputGain = 4;
+  const edited = applyNamRigCalibration(first.rig, [local], equipment); assert.equal(edited.changed, false); assert.equal(edited.rows[0].status, 'manual-preserved');
+  const pack = calibrateNamResource(resource(bytes, { metadata: { ...metadata, publicFacts: { modelsCount: 2 } } }), bytes);
+  assert.equal(applyNamRigCalibration(rig, [pack], equipment).changed, false);
+  const refreshed = calibrateNamResource(resource(bytes, { metadata: { ...metadata,
+    tone3000Description: { description: 'Input gain: -6 dB', url } } }), bytes);
+  const page = refreshed.metadata.namCalibration as ReturnType<typeof inspectNamCalibration>;
+  assert.equal(page.sha256, hash(bytes)); assert.equal(page.evidence[0].scope, 'package');
+  assert.equal(applyNamRigCalibration(rig, [refreshed], equipment).changed, false);
 });
 
 test('resource-file import persists exact-file extraction and reimport preserves manual resource choices', async t => {
