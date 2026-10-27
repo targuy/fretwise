@@ -40,6 +40,8 @@ export function messagesFromSource(file:string,text:string):MessageEntry[] {
     if(ts.isConditionalExpression(node)){literals(node.whenTrue,kind);literals(node.whenFalse,kind);}
     if(ts.isBinaryExpression(node)){literals(node.left,kind);literals(node.right,kind);}
     if(ts.isParenthesizedExpression(node))literals(node.expression,kind);
+    if(ts.isSpreadElement(node))literals(node.expression,kind);
+    if(ts.isArrayLiteralExpression(node))for(const item of node.elements)literals(item,kind);
   }
   function visit(node:ts.Node):void {
     if(ts.isJsxText(node))add(node,'jsx');
@@ -53,7 +55,7 @@ export function messagesFromSource(file:string,text:string):MessageEntry[] {
       if(['t','translate','translateMessage'].includes(name)&&node.arguments[1])literals(node.arguments[1],'call');
       if(file==='electron/nam-calibration.ts'&&name==='warn'&&node.arguments[1])literals(node.arguments[1],'display');
       if(displayCalls.has(name)&&node.arguments[0])literals(node.arguments[0],'display');
-      if(file.startsWith('electron/resource-audit') && ts.isPropertyAccessExpression(node.expression)
+      if((file.startsWith('electron/resource-audit') || file==='electron/main.ts') && ts.isPropertyAccessExpression(node.expression)
         && node.expression.name.text==='push' && node.expression.expression.getText(source).endsWith('warnings')
         && node.arguments[0])literals(node.arguments[0],'display');
       if(file==='src/catalog.ts') {
@@ -63,11 +65,11 @@ export function messagesFromSource(file:string,text:string):MessageEntry[] {
     }
     if(ts.isNewExpression(node)&&node.expression.getText(source)==='Error'&&node.arguments?.[0])literals(node.arguments[0],'display');
     if(ts.isPropertyAssignment(node)&&displayProperties.has(node.name.getText(source).replace(/^['"]|['"]$/g,'')))literals(node.initializer,'display');
-    if(file.startsWith('electron/resource-audit') && ts.isPropertyAssignment(node)
+    if((file.startsWith('electron/resource-audit') || file==='electron/main.ts') && ts.isPropertyAssignment(node)
       && node.name.getText(source)==='warnings' && ts.isArrayLiteralExpression(node.initializer)) {
       for(const item of node.initializer.elements)literals(item,'display');
     }
-    if(file.startsWith('electron/resource-audit') && ts.isVariableDeclaration(node)
+    if((file.startsWith('electron/resource-audit') || file==='electron/main.ts') && ts.isVariableDeclaration(node)
       && node.name.getText(source)==='warnings' && node.initializer && ts.isArrayLiteralExpression(node.initializer)) {
       for(const item of node.initializer.elements)literals(item,'display');
     }
