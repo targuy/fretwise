@@ -151,7 +151,8 @@ export class ResourceLibraryAudit {
         try {
           const result = await this.options.recover(resource);
           const current = working.get(resource.id)!;
-          current.metadata = { ...current.metadata, resourceAudit: { ...object(current.metadata.resourceAudit), recoveryMessage: result.message } };
+          if (!result.candidate) current.metadata = { ...current.metadata,
+            resourceAudit: { ...object(current.metadata.resourceAudit), recoveryMessage: result.message } };
           if (result.candidate) {
             await retain(result.candidate);
             const digest = hash(result.candidate.bytes), recovered = local.get(digest);
@@ -165,6 +166,10 @@ export class ResourceLibraryAudit {
               next.metadata = { ...next.metadata, resourceAudit: { ...object(next.metadata.resourceAudit),
                 checkedAt: now, local: 'unverified', candidateResourceId: recovered.resourceId,
                 candidateSha256: digest, recoveryMessage: result.message } };
+            } else {
+              const next = working.get(resource.id)!;
+              next.metadata = { ...next.metadata, resourceAudit: { ...object(next.metadata.resourceAudit),
+                recoveryMessage: 'Un fichier candidat a été refusé : format, taille ou intégrité à vérifier.' } };
             }
           }
         } catch { report.warnings.push('Récupération TONE3000 indisponible ; copie manquante conservée comme telle.'); }

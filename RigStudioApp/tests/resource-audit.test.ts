@@ -177,3 +177,26 @@ test('a rejected WAV retains a source-specific diagnostic without accepting inco
   assert.equal(report.uniqueFiles, 0); assert.equal(f.store.listResources().length, 0);
   assert.ok(report.warnings.includes(`${location} : fichier NAM/IR refusé (format ou intégrité).`));
 });
+
+test('an API WAV rejected by the vault never retains or reports a successful recovery message', async t => {
+  const f = await fixture(t), previousSha = 'e'.repeat(64);
+  const original: ToneResource = { ...missing(), id: `local:${previousSha}`, kind: 'ir', role: 'cab',
+    localFile: { sha256: previousSha, byteLength: 64, fileName: 'Original.wav', format: 'wav' },
+    metadata: { sourceToneUrl: 'https://www.tone3000.com/tones/42' } };
+  f.store.saveResource(original);
+  // This RIFF/WAVE prefix passes the network downloader's format gate, but has no fmt/data chunks.
+  const invalidWave = Buffer.alloc(12); invalidWave.write('RIFF'); invalidWave.writeUInt32LE(4, 4); invalidWave.write('WAVE', 8);
+  const success = 'Fichier TONE3000 récupéré depuis le modèle identifié ; installation sur les appareils non modifiée.';
+  const report = await new ResourceLibraryAudit({ ...f, backup: async () => undefined,
+    scan: async () => ({ scanned: 0, warnings: [] }), recover: async () => ({ exactSelection: true,
+      message: success, candidate: { target: 'disk', location: 'https://www.tone3000.com/tones/42#model=3',
+        fileName: 'Downloaded.wav', format: 'wav', bytes: invalidWave } }),
+  }).run();
+  const saved = f.store.listResources().find(row => row.id === original.id)!;
+  const status = saved.metadata.resourceAudit as { local: string; recoveryMessage: string };
+  assert.equal(report.uniqueFiles, 0); assert.equal(report.importedFiles, 0); assert.equal(status.local, 'missing');
+  assert.equal(status.recoveryMessage, 'Un fichier candidat a été refusé : format, taille ou intégrité à vérifier.');
+  assert.ok(report.entries.some(row => row.warnings.includes(status.recoveryMessage)));
+  assert.ok(!JSON.stringify(report).includes(success));
+  assert.equal(saved.localFile!.sha256, previousSha);
+});
