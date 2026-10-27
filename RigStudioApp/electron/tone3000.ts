@@ -113,6 +113,8 @@ export function parseToneApi(value: unknown, input: string): ToneResource {
 export interface ToneAccessOptions {
   /** Explicit provider overrides legacy plaintext credentials, including when disconnected. */
   accessToken?: () => Promise<string | undefined>;
+  /** Renew saved OAuth credentials once after an authenticated API read returns 401. */
+  refreshAccessToken?: () => Promise<string | undefined>;
   fetch?: typeof fetch;
 }
 export interface ToneModelAccess {
@@ -144,6 +146,33 @@ async function accessToken(options: ToneAccessOptions): Promise<string | undefin
     }
   } catch { /* A missing/unreadable optional credential uses the public page; never copy or refresh secrets. */ }
   return typeof token === 'string' && /^[\x21-\x7e]{16,8192}$/.test(token) && !token.startsWith('t3k_cs_') ? token : undefined;
+}
+
+interface ReadSession { token?: string; tokens: Set<string>; refreshAttempted: boolean }
+async function readSession(options: ToneAccessOptions): Promise<ReadSession> {
+  const token = await accessToken(options);
+  return { token, tokens: new Set(token ? [token] : []), refreshAttempted: false };
+}
+function reflectsCredential(value: string | Uint8Array, session: ReadSession): boolean {
+  const content = typeof value === 'string' ? value : Buffer.from(value);
+  return [...session.tokens].some(token => typeof content === 'string' ? content.includes(token) : content.includes(Buffer.from(token)));
+}
+
+/** One shared 401 recovery budget covers detail, listing and file reads, never public requests. */
+async function authenticatedRead(target: string, session: ReadSession, options: ToneAccessOptions,
+  config: { redirect?: RequestRedirect; accept?: string } = {}): Promise<Response> {
+  const url = new URL(target);
+  if (!session.token || url.origin !== 'https://www.tone3000.com' || !url.pathname.startsWith('/api/v1/')) throw new Error('authenticated API read required');
+  const request = () => (options.fetch ?? fetch)(url.href, { redirect: config.redirect ?? 'error', signal: AbortSignal.timeout(30000),
+    headers: { ...(config.accept ? { accept: config.accept } : {}), Authorization: `Bearer ${session.token}` } });
+  let response = await request();
+  if (response.status === 401 && !session.refreshAttempted && options.refreshAccessToken) {
+    session.refreshAttempted = true;
+    await response.body?.cancel();
+    const renewed = await accessToken({ accessToken: options.refreshAccessToken });
+    if (renewed) { session.token = renewed; session.tokens.add(renewed); response = await request(); }
+  }
+  return response;
 }
 
 function modelUrl(value: unknown, publicOnly: boolean): URL | undefined {
@@ -230,18 +259,18 @@ export function publicToneModels(html: string, input: string): ToneModelAccess[]
   return [];
 }
 
-async function inspect(input: string, options: ToneAccessOptions): Promise<{ result: ToneAccessResult; located: LocatedModel[]; token?: string }> {
-  const canonical = canonicalToneUrl(input), request = options.fetch ?? fetch, token = await accessToken(options);
+async function inspect(input: string, options: ToneAccessOptions, session?: ReadSession): Promise<{ result: ToneAccessResult; located: LocatedModel[]; token?: string }> {
+  const canonical = canonicalToneUrl(input), request = options.fetch ?? fetch, reads = session ?? await readSession(options);
   let apiStatus: number | undefined;
   let apiResource: ToneResource | undefined;
-  if (token) {
+  if (reads.token) {
     try {
-      const response = await request(`https://www.tone3000.com/api/v1/tones/${canonical.id}?architecture=2`, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: { accept: 'application/json', Authorization: `Bearer ${token}` } });
+      const response = await authenticatedRead(`https://www.tone3000.com/api/v1/tones/${canonical.id}?architecture=2`, reads, options, { accept: 'application/json' });
       apiStatus = response.status;
       if (response.ok) {
         const raw = await readBoundedResponse(response, 512 * 1024);
         const payload: unknown = JSON.parse(raw);
-        if (raw.includes(token) || JSON.stringify(payload).includes(token)) throw new Error('credential reflection');
+        if (reflectsCredential(raw, reads) || reflectsCredential(JSON.stringify(payload), reads)) throw new Error('credential reflection');
         const resource = parseToneApi(payload, canonical.url), located: LocatedModel[] = [];
         apiResource = resource;
         const seen = new Set<string>();
@@ -249,16 +278,16 @@ async function inspect(input: string, options: ToneAccessOptions): Promise<{ res
           const url = new URL('https://www.tone3000.com/api/v1/models');
           url.searchParams.set('tone_id', canonical.id); url.searchParams.set('page', String(pageNumber)); url.searchParams.set('page_size', '100');
           if (resource.kind === 'nam') url.searchParams.set('architecture', '2');
-          const listed = await request(url.href, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: { accept: 'application/json', Authorization: `Bearer ${token}` } });
+          const listed = await authenticatedRead(url.href, reads, options, { accept: 'application/json' });
           if (!listed.ok) { apiStatus = listed.status; await listed.body?.cancel(); throw new Error('model listing unavailable'); }
           const modelRaw = await readBoundedResponse(listed, 1024 * 1024);
-          if (modelRaw.includes(token)) throw new Error('credential reflection');
+          if (reflectsCredential(modelRaw, reads)) throw new Error('credential reflection');
           const envelope = object(JSON.parse(modelRaw)), models = locateModels(envelope.data, resource.kind, false);
           for (const model of models) if (!seen.has(model.model.id)) { seen.add(model.model.id); located.push(model); }
           if (located.length > 900) throw new Error('model budget exceeded');
           const totalPages = Number(envelope.total_pages ?? 1);
           if (!Number.isSafeInteger(totalPages) || totalPages < 1 || totalPages > 10) throw new Error('pagination invalid');
-          if (pageNumber >= totalPages) return { result: { resource, mode: 'api', authenticated: true, models: located.map(item => item.model), download: 'authenticated-api', apiStatus }, located, token };
+          if (pageNumber >= totalPages) return { result: { resource, mode: 'api', authenticated: true, models: located.map(item => item.model), download: 'authenticated-api', apiStatus }, located, token: reads.token };
         }
       }
       else await response.body?.cancel();
@@ -266,7 +295,7 @@ async function inspect(input: string, options: ToneAccessOptions): Promise<{ res
   }
   try {
     const { resource, html } = await page(canonical, request), models = publicToneModels(html, canonical.url);
-    if (token && (html.includes(token) || JSON.stringify(resource).includes(token))) throw new Error('credential reflection');
+    if (reflectsCredential(html, reads) || reflectsCredential(JSON.stringify(resource), reads)) throw new Error('credential reflection');
     return { result: { resource, mode: 'public-html', authenticated: false, models,
       download: models.length ? 'public-html' : 'authentication-required', ...(apiStatus ? { apiStatus } : {}) },
       located: models.map(model => ({ model, url: model.url! })) };
@@ -288,15 +317,16 @@ export async function importTone(input: string, options: ToneAccessOptions = {})
 /** Re-resolve a model ID server-side; never accept renderer-controlled download URLs. */
 async function downloadSelectedModel(input: string, modelId: string, options: ToneAccessOptions): Promise<{ bytes: Uint8Array; fileName: string; resource: ToneResource; modelId: string }> {
   if (typeof modelId !== 'string' || !/^[1-9][0-9]{0,15}$/.test(modelId)) throw new Error('Modèle TONE3000 invalide.');
-  const access = await inspect(input, options), chosen = access.located.find(item => item.model.id === modelId);
+  const reads = await readSession(options), access = await inspect(input, options, reads), chosen = access.located.find(item => item.model.id === modelId);
   if (!chosen) throw new Error('Fichier TONE3000 indisponible. Connectez votre compte ou ouvrez la page du tone.');
   const url = modelUrl(chosen.url, access.result.mode === 'public-html');
   if (!url) throw new Error('Adresse du fichier TONE3000 refusée.');
   const request = options.fetch ?? fetch;
   const authenticatedFile = Boolean(access.token && url.hostname === 'www.tone3000.com');
   const apiBasename = /^\/api\/v1\/models\/[1-9][0-9]{0,15}\/download\/([a-zA-Z0-9_-]+\.(?:nam|wav))$/.exec(url.pathname)?.[1];
-  let response = await request(url.href, { redirect: authenticatedFile && apiBasename ? 'manual' : 'error', signal: AbortSignal.timeout(30000),
-    headers: authenticatedFile ? { Authorization: `Bearer ${access.token}` } : {} });
+  let response = authenticatedFile
+    ? await authenticatedRead(url.href, reads, options, { redirect: apiBasename ? 'manual' : 'error' })
+    : await request(url.href, { redirect: 'error', signal: AbortSignal.timeout(30000), headers: {} });
   if (response.status === 302 && authenticatedFile && apiBasename) {
     const target = modelUrl(response.headers.get('location'), true);
     await response.body?.cancel();
@@ -315,7 +345,7 @@ async function downloadSelectedModel(input: string, modelId: string, options: To
     }
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   const bytes = Buffer.concat(chunks);
-  if (!bytes.length || access.token && bytes.includes(Buffer.from(access.token))) throw new Error('Fichier TONE3000 invalide.');
+  if (!bytes.length || reflectsCredential(bytes, reads)) throw new Error('Fichier TONE3000 invalide.');
   if (chosen.model.format === 'nam') {
     try { object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\uFEFF/, ''))); }
     catch { throw new Error('Fichier NAM TONE3000 invalide.'); }

@@ -5,6 +5,7 @@ import { downloadToneModel, importTone, inspectToneAccess, parseToneApi, publicT
 const input = 'https://www.tone3000.com/tones/soldano-slo100-90311';
 const publicUrl = 'https://api.tone3000.com/storage/v1/object/public/models/test-model.nam';
 const token = 'test-user-token-not-a-real-credential';
+const renewedToken = 'renewed-user-token-not-a-real-credential';
 const model = { id: 123, name: 'Clean / lead', model_url: publicUrl, architecture_version: '2' };
 const tone = { id: 90311, name: 'Soldano', format: 'nam', license: 'T3K' };
 function html(models: unknown[] = [model], overrides: Record<string, unknown> = {}): string {
@@ -234,4 +235,119 @@ test('network download diagnostics never expose transport secrets', async () => 
     if (String(target) === input) return page();
     throw new Error('private-transport-diagnostic');
   }) as typeof fetch }), error => error instanceof Error && error.message === 'Téléchargement TONE3000 impossible ou délai dépassé.');
+});
+
+test('a detail API 401 renews the saved token once and uses it for the replay and following listing', async () => {
+  let refreshes = 0, details = 0, listings = 0;
+  const result = await inspectToneAccess(input, { accessToken: async () => token, refreshAccessToken: async () => { refreshes++; return renewedToken; },
+    fetch: (async (target, init) => {
+      const url = new URL(String(target)); assert.equal(url.origin, 'https://www.tone3000.com'); assert.equal(init?.redirect, 'error');
+      if (url.pathname.includes('/tones/')) {
+        details++; assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${details === 1 ? token : renewedToken}`);
+        return details === 1 ? new Response('', { status: 401 }) : json(tone);
+      }
+      listings++; assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${renewedToken}`);
+      return json({ data: [model], total_pages: 1 });
+    }) as typeof fetch });
+  assert.equal(result.mode, 'api'); assert.equal(result.apiStatus, 200); assert.equal(result.models.length, 1);
+  assert.equal(refreshes, 1); assert.equal(details, 2); assert.equal(listings, 1);
+});
+
+test('a listing API 401 renews once and replays the same A2 page before returning models', async () => {
+  let refreshes = 0; const listed: Array<{ url: string; header: string | null }> = [];
+  const result = await inspectToneAccess(input, { accessToken: async () => token, refreshAccessToken: async () => { refreshes++; return renewedToken; },
+    fetch: (async (target, init) => {
+      const url = String(target); if (url.includes('/tones/90311?')) return json(tone);
+      listed.push({ url, header: new Headers(init?.headers).get('Authorization') });
+      return listed.length === 1 ? new Response('', { status: 401 }) : json({ data: [model], total_pages: 1 });
+    }) as typeof fetch });
+  assert.equal(result.mode, 'api'); assert.equal(refreshes, 1); assert.equal(listed.length, 2);
+  assert.equal(listed[0].url, listed[1].url); assert.equal(new URL(listed[1].url).searchParams.get('architecture'), '2');
+  assert.equal(listed[0].header, `Bearer ${token}`); assert.equal(listed[1].header, `Bearer ${renewedToken}`);
+});
+
+test('an authenticated file 401 is replayed once with the renewed token and no detail or listing replay', async () => {
+  const route = 'https://www.tone3000.com/api/v1/models/123/download/test-model.nam';
+  let refreshes = 0, details = 0, listings = 0, files = 0;
+  const result = await downloadToneModel(input, '123', { accessToken: async () => token, refreshAccessToken: async () => { refreshes++; return renewedToken; },
+    fetch: (async (target, init) => {
+      const url = String(target);
+      if (url.includes('/tones/90311?')) { details++; return json(tone); }
+      if (url.includes('/api/v1/models?')) { listings++; return json({ data: [{ ...model, model_url: route }], total_pages: 1 }); }
+      assert.equal(url, route); files++; assert.equal(init?.redirect, 'manual');
+      assert.equal(new Headers(init?.headers).get('Authorization'), `Bearer ${files === 1 ? token : renewedToken}`);
+      return files === 1 ? new Response('', { status: 401 }) : json({ architecture: 'SlimmableContainer', weights: [0] });
+    }) as typeof fetch });
+  assert.equal(result.modelId, '123'); assert.equal(refreshes, 1); assert.equal(details, 1); assert.equal(listings, 1); assert.equal(files, 2);
+});
+
+test('API permission or quota denial never refreshes, and public HTML or CDN 401 never starts OAuth recovery', async () => {
+  for (const status of [403, 429]) {
+    let refreshes = 0;
+    const result = await inspectToneAccess(input, { accessToken: async () => token, refreshAccessToken: async () => { refreshes++; return renewedToken; },
+      fetch: (async target => String(target).includes('/api/v1/') ? new Response('', { status }) : page()) as typeof fetch });
+    assert.equal(result.mode, 'public-html'); assert.equal(result.apiStatus, status); assert.equal(refreshes, 0);
+  }
+  for (const denied of ['html', 'cdn']) {
+    let refreshes = 0;
+    await assert.rejects(downloadToneModel(input, '123', { accessToken: async () => undefined, refreshAccessToken: async () => { refreshes++; return renewedToken; },
+      fetch: (async (target, init) => {
+        assert.equal(new Headers(init?.headers).get('Authorization'), null);
+        return String(target) === input && denied === 'cdn' ? page() : new Response('', { status: 401 });
+      }) as typeof fetch }));
+    assert.equal(refreshes, 0);
+  }
+});
+
+test('a repeated detail 401 stops after one recovery and keeps the public fallback credential-free', async () => {
+  let refreshes = 0, details = 0, pages = 0;
+  const result = await inspectToneAccess(input, { accessToken: async () => token, refreshAccessToken: async () => { refreshes++; return renewedToken; },
+    fetch: (async (target, init) => {
+      if (String(target).includes('/api/v1/')) { details++; return new Response('', { status: 401 }); }
+      pages++; assert.equal(String(target), input); assert.equal(new Headers(init?.headers).get('Authorization'), null); return page();
+    }) as typeof fetch });
+  assert.equal(refreshes, 1); assert.equal(details, 2); assert.equal(pages, 1); assert.equal(result.mode, 'public-html'); assert.equal(result.apiStatus, 401);
+});
+
+test('detail and file reads share a single recovery budget rather than refreshing once per endpoint', async () => {
+  const route = 'https://www.tone3000.com/api/v1/models/123/download/test-model.nam';
+  let refreshes = 0, details = 0, files = 0;
+  await assert.rejects(downloadToneModel(input, '123', { accessToken: async () => token, refreshAccessToken: async () => { refreshes++; return renewedToken; },
+    fetch: (async target => {
+      const url = String(target);
+      if (url.includes('/tones/90311?')) return ++details === 1 ? new Response('', { status: 401 }) : json(tone);
+      if (url.includes('/api/v1/models?')) return json({ data: [{ ...model, model_url: route }], total_pages: 1 });
+      assert.equal(url, route); files++; return new Response('', { status: 401 });
+    }) as typeof fetch }), /Téléchargement TONE3000 indisponible/);
+  assert.equal(refreshes, 1); assert.equal(details, 2); assert.equal(files, 1);
+});
+
+test('failed renewal does not retry the API or expose callback diagnostics before public fallback', async () => {
+  for (const fail of [false, true]) {
+    let details = 0, refreshes = 0;
+    const result = await inspectToneAccess(input, { accessToken: async () => token, refreshAccessToken: async () => {
+      refreshes++; if (fail) throw new Error(`private refresh diagnostic ${token}`); return undefined;
+    }, fetch: (async target => String(target).includes('/api/v1/') ? (details++, new Response('', { status: 401 })) : page()) as typeof fetch });
+    assert.equal(result.mode, 'public-html'); assert.equal(details, 1); assert.equal(refreshes, 1);
+    assert.ok(!JSON.stringify(result).includes(token)); assert.ok(!JSON.stringify(result).includes('private refresh diagnostic'));
+  }
+});
+
+test('renewed credentials are protected against reflection in both API metadata and downloaded files', async () => {
+  let details = 0;
+  const imported = await importTone(input, { accessToken: async () => token, refreshAccessToken: async () => renewedToken,
+    fetch: (async target => {
+      if (String(target).includes('/api/v1/')) return ++details === 1 ? new Response('', { status: 401 }) : json({ ...tone, description: renewedToken });
+      return page();
+    }) as typeof fetch });
+  assert.ok(!JSON.stringify(imported).includes(renewedToken));
+  const route = 'https://www.tone3000.com/api/v1/models/123/download/test-model.nam'; let files = 0;
+  await assert.rejects(downloadToneModel(input, '123', { accessToken: async () => token, refreshAccessToken: async () => renewedToken,
+    fetch: (async target => {
+      const url = String(target);
+      if (url.includes('/tones/90311?')) return json(tone);
+      if (url.includes('/api/v1/models?')) return json({ data: [{ ...model, model_url: route }], total_pages: 1 });
+      files++; return files === 1 ? new Response('', { status: 401 }) : json({ architecture: 'WaveNet', reflected: renewedToken });
+    }) as typeof fetch }), /Fichier TONE3000 invalide/);
+  assert.equal(files, 2);
 });
