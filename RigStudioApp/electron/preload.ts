@@ -7,6 +7,8 @@ const actions = new Set(['tone3000Status','tone3000Verify','tone3000SaveClientId
   'valetonBleScan','valetonBleInventory','valetonBleReadPreset','valetonBleTestRig','valetonBleSaveRig',
   'valetonBlePickResource','valetonBlePreviewResource','valetonBleUploadResource',
   'valeton.resource.delete.preview','valeton.resource.delete.apply']);
+actions.add('namCalibrationStatus');
+actions.add('namCalibrationRefresh');
 contextBridge.exposeInMainWorld('rigStudio', {call: (action: string, payload?: unknown) => {
   if (!actions.has(action)) return Promise.reject(new Error('Action inconnue.'));
   return ipcRenderer.invoke('rigstudio', action, payload);

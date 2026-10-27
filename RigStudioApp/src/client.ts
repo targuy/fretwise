@@ -8,6 +8,7 @@ import type { ValetonBleScanResult, ValetonBleInventorySyncResult, ValetonBleRea
 import type { ReaperPlugin, ReaperSnapshot, ReaperStatus, ReaperUserCommand } from './reaper-domain';
 import type { Tone3000AccessReport, Tone3000AuthStatus, Tone3000DeviceGrant, Tone3000SearchInput, Tone3000SearchReport } from './tone3000-domain';
 import type { ResourceTransferTarget, ResourceTargetPreview, ResourceTargetReceipt } from './resource-transfer-domain';
+import type { NamCalibrationReport } from './nam-calibration-report';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -76,6 +77,8 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
 }
 
 export const client = {
+  namCalibrationStatus: () => call<NamCalibrationReport | null>('namCalibrationStatus'),
+  namCalibrationRefresh: (excludeRigIds: string[] = []) => call<NamCalibrationReport>('namCalibrationRefresh', { excludeRigIds }),
   resourceTargetPreview: (target: ResourceTransferTarget, resourceId: string, name: string) =>
     call<ResourceTargetPreview>('resourceTargetPreview', { target, resourceId, name }),
   resourceTargetApply: (target: ResourceTransferTarget, resourceId: string, previewId: string) =>

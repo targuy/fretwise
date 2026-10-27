@@ -15,8 +15,11 @@ import type { RigExportRecord } from '../src/export-history.js';
 import { reviewGeneration } from './generation-review.js';
 import { enrichResources } from './resource-enrichment.js';
 import { migrateResourceEvidence } from './resource-migration.js';
+import { NamCalibrationService, backupNamLibrary } from './nam-calibration-service.js';
+import { applyNamRigCalibration } from '../src/nam-rig-calibration.js';
+import { inspectEmbeddedNamCalibration } from './tone-nam-calibration.js';
 import { CredentialStore, SettingsStore } from './settings.js';
-import { importTone, inspectToneAccess } from './tone3000.js';
+import { importTone, inspectToneAccess, readToneAuthor } from './tone3000.js';
 import { Tone3000Auth } from './tone3000-auth.js';
 import { retainToneModel } from './tone3000-library.js';
 import { searchWithToneSession } from './tone-session-search.js';
@@ -94,6 +97,7 @@ let resourceFiles: ResourceFileVault;
 let appSettings: SettingsStore;
 let credentials: CredentialStore;
 let tone3000Auth: Tone3000Auth;
+let namCalibration: NamCalibrationService;
 let tone3000Maintenance: ReturnType<typeof setInterval> | undefined;
 let tone3000Assets: Tone3000AssetVault;
 let headrushResourceUploader: HeadRushResourceUploader;
@@ -210,6 +214,13 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
   }
   switch(action) {
+    case 'namCalibrationStatus': return namCalibration.status() ?? null;
+    case 'namCalibrationRefresh': {
+      if (resourceTargetTransfers?.isBusy() || isHeadrushWriting() || valetonBluetooth?.isWriting()) throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
+      const excluded = input.excludeRigIds;
+      if (excluded !== undefined && (!Array.isArray(excluded) || excluded.length > 1000 || excluded.some(id => typeof id !== 'string' || id.length > 160))) throw new Error('Sélection de rigs invalide.');
+      return namCalibration.run(!isolatedSmoke, { excludeRigIds: excluded as string[] | undefined });
+    }
     case 'resourceTargetPreview': {
       if (isolatedSmoke) throw new Error('Vérification UI isolée : connexion matériel désactivée.');
       return resourceTargetTransfers.preview({ target: input.target, resourceId: input.resourceId, name: input.name });
@@ -272,8 +283,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
           refreshAccessToken: () => tone3000Auth.accessToken({ forceRefresh: true }),
         }, undefined, tone3000Assets);
       const saved = store.saveResources(resources);
+      const maintenanceWarning = await maintainNamCalibrationAfterImport();
+      const assetWarning = [typeof saved[0]?.metadata.assetWarning === 'string' ? saved[0].metadata.assetWarning : '', maintenanceWarning].filter(Boolean).join(' ');
       return { count: saved.length, resourceId: saved[0]?.id,
-        ...(typeof saved[0]?.metadata.assetWarning === 'string' && saved[0].metadata.assetWarning ? { assetWarning: saved[0].metadata.assetWarning } : {}) };
+        ...(assetWarning ? { assetWarning } : {}) };
     }
     case 'exportToneResourceBundle': {
       const resource = store.listResources().find(row => row.id === input.id);
@@ -332,7 +345,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       invalidateHeadrushPreviews();
       return requestHeadrush('acknowledge',{confirm:true});
     }
-    case 'saveRig': return store.saveRig(payload);
+    case 'saveRig': {
+      const checked = validateRig(payload, equipment, store.listResources());
+      return store.saveRig(applyNamRigCalibration(checked, store.listResources(), equipment).rig);
+    }
     case 'setPreferredRig': return store.setPreferredRig(String(input.id));
     case 'generationReview': {
       const current=rig();
@@ -363,7 +379,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
         title:t('Importer'),buttonLabel:t('Importer'),filters:[{name:t('Fichiers NAM et réponses impulsionnelles WAV'),extensions:['nam','wav']}]});
       if(chosen.canceled||!chosen.filePaths.length)return null;
       const imported=await resourceFiles.importFiles(chosen.filePaths,store.listResources());
-      return {count:store.saveResources(enrichResources(imported).resources).length};
+      const saved = store.saveResources(enrichResources(imported).resources);
+      const maintenanceWarning = await maintainNamCalibrationAfterImport();
+      return {count:saved.length, ...(maintenanceWarning ? { maintenanceWarning } : {})};
     }
     case 'exportResourceFile': {
       const resource=store.listResources().find(item=>item.id===input.id);
@@ -420,7 +438,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       if(action==='generateVariants') {
         if(!candidate||!['headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Choisissez une conception et un appareil pour créer ses adaptations.');
         return aiUsage.runAction({kind:'adaptation',target:destination as Target},()=>
-          generateRigVariants({...input,rig:candidate,target:destination} as GenerationInput & {rig:Rig;target:Target},store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate,generated=>store.saveRig(generated)),
+          generateRigVariants({...input,rig:candidate,target:destination} as GenerationInput & {rig:Rig;target:Target},store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate,generated=>store.saveRig(applyNamRigCalibration(generated,store.listResources(),equipment).rig)),
           result=>!result.rigs.length?'failed':result.unavailable.length?'partial':'completed');
       }
       if(!['reference','headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Cible de génération inconnue.');
@@ -641,6 +659,12 @@ async function aiUsageSnapshot() {
   catch { return {aiUsage:[],aiUsageError:'Historique des coûts indisponible. Actualisez pour réessayer.'}; }
 }
 
+/** A retained download must not be advertised as failed when later library maintenance is unavailable. */
+async function maintainNamCalibrationAfterImport(): Promise<string | undefined> {
+  try { await namCalibration.run(false, { applyRigs: false }); return undefined; }
+  catch { return 'Fichier conservé ; correction NAM différée. Consultez le rapport des niveaux.'; }
+}
+
 async function start(): Promise<void> {
   equipment=[...REFERENCE_CATALOG,...await localDeviceEquipment(),...tonePresetEquipment()];
   const directory=app.getPath('userData');
@@ -734,6 +758,19 @@ async function start(): Promise<void> {
   referenceResourcesRestored=await restoreValetonReferences(join(directory,'reference-restores'),valetonReferences.manifestSha256,
     valetonReferences.inventory.filter(resource=>!deletedResources.has(resource.id)),()=>store.listResources(),resources=>store.saveResources(resources));
   await migrateResourceEvidence(store,join(directory,'library.sqlite'));
+  namCalibration = new NamCalibrationService({ store, equipment, read: file => resourceFiles.read(file),
+    minAuthorIntervalMs: 750,
+    backup: () => backupNamLibrary(join(directory, 'library.sqlite')),
+    embedded: async rig => rig.toneNative ? inspectEmbeddedNamCalibration(await toneSources.read(rig.toneNative)) : [],
+    ...(!isolatedSmoke ? { author: async (url: string) => {
+      const source = await readToneAuthor(url, { accessToken: () => tone3000Auth.accessToken(),
+        refreshAccessToken: () => tone3000Auth.accessToken({ forceRefresh: true }) });
+      const facts = object(source.metadata.publicFacts ?? {});
+      return { description: source.description, url: source.url,
+        ...(typeof facts.modelsCount === 'number' ? { modelsCount: facts.modelsCount } : {}) };
+    } } : {}),
+  });
+  await namCalibration.run().catch(() => console.warn('Correction NAM différée. Bibliothèque ouverte ; consultez le rapport des niveaux.'));
   ipcMain.handle('rigstudio',async(event,action:unknown,payload:unknown)=>{
     if(event.sender!==window.webContents || event.senderFrame!==window.webContents.mainFrame || typeof action!=='string') throw new Error('Origine IPC refusée.');
     try {return await dispatch(action,payload);}
@@ -765,7 +802,7 @@ async function start(): Promise<void> {
         let size=0;const chunks:Buffer[]=[];
         for await(const chunk of req){size+=chunk.length;if(size>600*1024)throw new Error('Requête trop volumineuse.');chunks.push(chunk);}
         const body=object(JSON.parse(Buffer.concat(chunks).toString()));
-        if(body.action==='setAIKey'||String(body.action).startsWith('tone3000')||String(body.action).startsWith('resourceTarget'))throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
+        if(body.action==='setAIKey'||String(body.action).startsWith('tone3000')||String(body.action).startsWith('namCalibration')||String(body.action).startsWith('resourceTarget'))throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
         const data=await dispatch(String(body.action),body.payload);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(data??null));
       }catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:translateMessage(appSettings.get().language,error instanceof Error?error.message:'Échec.')}));}

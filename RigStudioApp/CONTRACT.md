@@ -1,5 +1,17 @@
 ﻿# RigStudioApp implementation contract
 
+User request 2026-10-27: inspect exact NAM bytes and TONE3000 author descriptions
+for physical calibration and explicit gain instructions, then update existing
+library rigs and handle all future NAM imports. Preserve source provenance,
+manual settings, model bytes and captured knob settings. Prefer the native
+HeadRush calibration control to an invented dBu trim. Reject ambiguous units,
+conflicts, unlinked model variants, unknown host reference and unqualified
+GP-150 Gain/VOL conversions. Never compound correction or normalization. Keep
+verified rollback snapshots before automatic library changes; defer open editor
+drafts. HeadRush is also the owner's USB audio interface for PC without onboard
+effects; its USB reference cannot be guessed from output-line specifications.
+See docs/NAM_GAIN_CALIBRATION.md for qualification and limits.
+
 User request 2026-10-27: show the current package version discreetly in the
 sidebar, without duplicating a hard-coded release number. Reuse the configured
 TONE3000 session automatically at startup, on window focus, on resume and before

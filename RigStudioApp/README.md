@@ -1,5 +1,12 @@
 # RigStudio
 
+Version 0.4.34 : **Calibration et niveaux NAM** dans NAM & IR. Lecture des
+métadonnées exactes, des modèles actifs embarqués et des consignes TONE3000,
+avec provenance et conflits explicites. Correction native HeadRush et trims
+qualifiés sans cumul ni écrasement des choix manuels. Vérification automatique
+des nouveaux fichiers ; sauvegarde avant correction des rigs existants.
+Voir [calibration NAM et limites par appareil](docs/NAM_GAIN_CALIBRATION.md).
+
 Version 0.4.33 : version affichée discrètement en bas de la barre latérale.
 La session TONE3000 enregistrée est réutilisée automatiquement au démarrage,
 au retour de veille, au retour dans la fenêtre et avant les accès nécessaires.

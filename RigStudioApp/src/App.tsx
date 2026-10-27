@@ -22,6 +22,8 @@ import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { SettingsPage } from './SettingsPage';
 import { Tone3000Search } from './Tone3000Search';
+import { NamCalibrationPanel, NamCalibrationFacts } from './NamCalibrationPanel';
+import type { NamCalibrationReport } from './nam-calibration-report';
 import { ResourceTargetTransfer } from './ResourceTargetTransfer';
 import { AIUsageLatest, AIUsagePanel } from './AIUsagePanel';
 import type { AIUsageAction } from './ai-usage-domain';
@@ -168,6 +170,14 @@ export default function App() {
   const [chainSelections, setChainSelections] = useState<Record<string, string>>({});
   const [toneUrl, setToneUrl] = useState('');
   const [resourceEdit, setResourceEdit] = useState<ToneResource | null>(null);
+  const [namCalibrationReport, setNamCalibrationReport] = useState<NamCalibrationReport>();
+  useEffect(() => {
+    if (view !== 'resources' || client.isDemo()) return;
+    let active = true;
+    void client.namCalibrationStatus().then(value => { if (active) setNamCalibrationReport(value ?? undefined); })
+      .catch(cause => { if (active) setError(message(cause)); });
+    return () => { active = false; };
+  }, [view]);
   const resourceSourceUrl = resourceEdit?.url || (typeof resourceEdit?.metadata.sourceToneUrl === 'string' ? resourceEdit.metadata.sourceToneUrl : '');
   const [generationReview, setGenerationReview] = useState<GenerationReview | null>(null);
   const [resourceFilters, setResourceFilters] = useState<ResourceFilters>({ ...EMPTY_RESOURCE_FILTERS });
@@ -264,6 +274,19 @@ export default function App() {
     setData(refreshed);
     setResourceEdit(current => current ? structuredClone(refreshed.resources.find(row => row.id === current.id) ?? current) : current);
     invalidateHeadRushPreview();
+  }
+  async function refreshNamCalibration(): Promise<NamCalibrationReport> {
+    setBusy('Recherche des niveaux NAM');
+    try {
+      const report = await client.namCalibrationRefresh(dirty ? [rig.id] : []);
+      const refreshed = await client.bootstrap();
+      setData(refreshed); setNamCalibrationReport(report); invalidateHeadRushPreview();
+      if (!dirty) {
+        const updated = refreshed.rigs.find(value => value.id === rig.id);
+        if (updated) setRig(updated);
+      }
+      return report;
+    } finally { setBusy(''); }
   }
   async function load() {
     setBusy('Ouverture de la bibliothèque'); setError('');
@@ -865,6 +888,8 @@ export default function App() {
       {view === 'nam3000' && <div className="page-content"><Tone3000Search locale={locale} onResourcesChanged={resourcesChanged} onOpenSettings={() => setView('settings')} onBack={() => setView('resources')} onTransferBusyChange={working => setBusy(working ? 'Transfert du fichier NAM' : '')}/></div>}
       {view === 'resources' && <div className="page-content"><div className="page-heading"><div><span className="eyebrow">{t(locale, "VOTRE COLLECTION SONORE")}</span><h1>{t(locale, "Catalogue NAM & IR")}</h1><p>{t(locale, "Retrouvez vos fichiers, choisissez ceux que l’IA peut utiliser, puis indiquez où ils sont installés.")}</p></div><div className="export-stage-actions"><button className="primary" onClick={importLocalResources}><Icon name="plus"/>{t(locale, "Importer des fichiers NAM / WAV")}</button>{ownedDevices.includes('valeton') && <button className="secondary" data-action="upload-valeton-resource" disabled={!!busy} onClick={openValetonResourceUpload}><Icon name="device"/>{t(locale, "Installer un fichier sur le GP-150")}</button>}{ownedDevices.includes('valeton') && <button className="secondary danger" data-action="delete-valeton-resource" disabled={!!busy} onClick={openValetonResourceDelete}><Icon name="trash"/>{t(locale, "Supprimer un fichier du GP-150")}</button>}</div></div>
         <button className="primary" data-open-nam3000 onClick={() => setView('nam3000')}>NAM3000</button>
+        <NamCalibrationPanel locale={locale} resources={data.resources} report={namCalibrationReport}
+          onRefresh={refreshNamCalibration} busy={!!busy || client.isDemo()}/>
         <form className="tone-import" onSubmit={event => { event.preventDefault(); void run('Lecture des métadonnées TONE3000', () => client.importTone(toneUrl), resource => { setData(previous => previous ? { ...previous, resources: [resource, ...previous.resources.filter(item => item.id !== resource.id)] } : previous); setResourceEdit(structuredClone(resource)); setToneUrl(''); }); }}><div className="spark-box"><Icon name="link"/></div><label className="field"><span>{t(locale, "Ajouter depuis TONE3000")}</span><input type="url" required value={toneUrl} onChange={event => setToneUrl(event.target.value)} placeholder={t(locale, "https://www.tone3000.com/tones/soldano-slo100-90311")}/></label><button className="primary" disabled={!!busy || !toneUrl.trim()} type="submit"><Icon name="plus"/>{t(locale, "Importer la fiche")}</button></form>
         <div className="resource-principles"><p><strong>{t(locale, "Choix IA")}</strong>{' '}{t(locale, "Autorise la ressource pour concevoir un son, un genre ou une chanson. Votre préférence sera prise en compte ; ce n’est pas une mesure de qualité sonore.")}</p><p><strong>{t(locale, "Installation confirmée")}</strong>{' '}{t(locale, "Vous avez chargé le fichier dans l’appareil et vérifié son slot ou son chemin. Importer une fiche ou un fichier ici ne l’installe pas dans un appareil.")}</p></div>
         <div className="resource-filters" aria-label={t(locale, "Filtres du catalogue NAM et IR")}>
@@ -998,6 +1023,7 @@ export default function App() {
       {resourceEdit.localFile && <button className="secondary" onClick={() => exportResourceFile(resourceEdit)}><Icon name="download" size={15}/>{t(locale, "Récupérer une copie du fichier")}</button>}
       {resourceSourceUrl && <button className="text-button" onClick={() => void run('Ouverture', () => client.openExternal(resourceSourceUrl))}><Icon name="link" size={15}/>{t(locale, "Consulter la source TONE3000")}</button>}
       {resourceEdit.localFile && resourceEdit.metadata.localAssets !== undefined && <button className="secondary" onClick={() => void run('Copie du fichier local', () => client.exportToneResourceBundle(resourceEdit.id), result => setNotice(`${translateMessage(locale, result.message)}${result.path ? ` · ${result.path}` : ''}`))}>{t(locale, 'Exporter fichier, fiche et image')}</button>}
+      <NamCalibrationFacts resource={resourceEdit} locale={locale}/>
       <details className="metadata-details"><summary>{t(locale, "Métadonnées conservées")}</summary><pre>{JSON.stringify(resourceEdit.metadata, null, 2)}</pre></details>
     </div><div>{resourceEdit.localFile && resourceEdit.kind === 'nam' && <ResourceTargetTransfer
       locale={locale} resourceId={resourceEdit.id} resourceName={resourceEdit.name} kind={resourceEdit.kind}

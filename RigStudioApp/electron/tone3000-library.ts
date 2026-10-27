@@ -5,6 +5,7 @@ import type { ToneResource } from '../src/domain.js';
 import { ResourceFileVault, mergeToneRefresh } from './resource-files.js';
 import { downloadToneModel, type ToneAccessOptions } from './tone3000.js';
 import type { Tone3000AssetVault } from './tone3000-assets.js';
+import { calibrateNamResource } from './nam-calibration.js';
 
 export async function retainToneModel(
   input: string, modelId: string, vault: ResourceFileVault, existing: ToneResource[],
@@ -20,12 +21,15 @@ export async function retainToneModel(
     const imported = await vault.importFiles([path], existing);
     return await Promise.all(imported.map(async local => {
       const retained = assets && local.localFile ? await assets.retain(downloaded.resource, local.localFile) : undefined;
-      return mergeToneRefresh({
+      const merged = mergeToneRefresh({
       ...downloaded.resource, id: local.id, url: '', kind: local.kind, localFile: local.localFile,
       metadata: { ...downloaded.resource.metadata, ...local.metadata,
         downloadedFrom: 'tone3000', sourceToneUrl: downloaded.resource.url, toneModelId: downloaded.modelId,
+        tone3000Description: { description: downloaded.resource.description, url: downloaded.resource.url,
+          modelId: downloaded.modelId, sha256: local.localFile?.sha256 },
         ...(retained ? { localAssets: retained.metadata, assetWarning: retained.warning ?? '' } : {}) },
     }, existing.find(resource => resource.id === local.id));
+      return merged.kind === 'nam' ? calibrateNamResource(merged, downloaded.bytes) : merged;
     }));
   } finally {
     await unlink(path).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; });

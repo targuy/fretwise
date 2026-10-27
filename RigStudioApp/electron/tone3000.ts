@@ -71,7 +71,9 @@ export function parseToneHtml(html: string, input: string): ToneResource {
     id: `tone3000:${canonical.id}`, url: canonical.url, name: title,
     description: short(product.description, 20000) ?? short(meta['og:description'], 20000) ?? '', kind,
     creator, license, image: safeImage(product.image) ?? safeImage(meta['og:image']),
-    metadata: { source: 'tone3000-public-page', toneId: canonical.id, gearType, categories, keywords: Array.isArray(product.keywords) ? product.keywords.filter(value => typeof value === 'string').slice(0, 40) : [], attribution: 'Powered by TONE3000', installationVerified: false },
+    metadata: { source: 'tone3000-public-page', toneId: canonical.id, gearType, categories, keywords: Array.isArray(product.keywords) ? product.keywords.filter(value => typeof value === 'string').slice(0, 40) : [],
+      tone3000Description: { description: short(product.description, 20000) ?? short(meta['og:description'], 20000) ?? '', url: canonical.url },
+      attribution: 'Powered by TONE3000', installationVerified: false },
     retrievedAt: new Date().toISOString(), bindings: [], revision: 0,
   });
 }
@@ -105,7 +107,9 @@ export function parseToneApi(value: unknown, input: string): ToneResource {
     id: `tone3000:${canonical.id}`, url: canonical.url, name: short(tone.name ?? tone.title, 300), description: short(tone.description, 20000) ?? '',
     kind: format === 'nam' || format === 'ir' ? format : 'unknown', creator: short(creator.username) ?? short(creator.name) ?? short(tone.creator),
     license: short(tone.license), image, role,
-    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType, ...(role !== 'unknown' ? { roleSource: 'tone3000-gear' } : {}), publicFacts, attribution: 'Powered by TONE3000', installationVerified: false },
+    metadata: { source: 'tone3000-api-v1', toneId: canonical.id, gearType, ...(role !== 'unknown' ? { roleSource: 'tone3000-gear' } : {}), publicFacts,
+      tone3000Description: { description: short(tone.description, 20000) ?? '', url: canonical.url },
+      attribution: 'Powered by TONE3000', installationVerified: false },
     retrievedAt: new Date().toISOString(), bindings: [], revision: 0,
   });
 }
@@ -312,6 +316,25 @@ export async function inspectToneAccess(input: string, options: ToneAccessOption
 
 export async function importTone(input: string, options: ToneAccessOptions = {}): Promise<ToneResource> {
   return (await inspect(input, options)).result.resource;
+}
+
+/** Calibration maintenance needs author metadata, not every model page in a large capture pack. */
+export async function readToneAuthor(input: string, options: ToneAccessOptions = {}): Promise<ToneResource> {
+  const canonical = canonicalToneUrl(input), session = await readSession(options);
+  if (session.token) {
+    try {
+      const response = await authenticatedRead(`https://www.tone3000.com/api/v1/tones/${canonical.id}?architecture=2`, session, options, { accept: 'application/json' });
+      if (response.ok) {
+        const raw = await readBoundedResponse(response, 512 * 1024), parsed: unknown = JSON.parse(raw);
+        if (reflectsCredential(raw, session) || reflectsCredential(JSON.stringify(parsed), session)) throw new Error('credential reflection');
+        return parseToneApi(parsed, canonical.url);
+      }
+      await response.body?.cancel();
+    } catch { /* A validated public author page remains available without the optional API. */ }
+  }
+  const result = await page(canonical, options.fetch ?? fetch);
+  if (reflectsCredential(result.html, session) || reflectsCredential(JSON.stringify(result.resource), session)) throw new Error('Import TONE3000 impossible : vérifier l’URL et la connexion. Aucun fichier audio téléchargé.');
+  return result.resource;
 }
 
 /** Re-resolve a model ID server-side; never accept renderer-controlled download URLs. */

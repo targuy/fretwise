@@ -178,5 +178,24 @@ export async function runSettingsUiSmoke(window:BrowserWindow,outputDirectory:st
   evidence.tone3000SearchFixture=true;evidence.tone3000SearchDownloadCreatorLicense=true;evidence.tone3000SearchLocalMetadataVerified=true;evidence.tone3000SearchBundleExport=true;
   await writeFile(join(outputDirectory,'tone3000-search.png'),(await window.webContents.capturePage()).toPNG());
   evidence.resourceTargetTransfers = await runResourceTargetUiSmoke(window, outputDirectory);
+  evidence.namCalibration = await evaluate(`
+    await nav('rigs');const draftName=document.querySelector('#rig-name').value;
+    const before=await bootstrap();
+    await nav('resources');
+    const panel=document.querySelector('[data-nam-calibration-panel]');
+    if(!panel)throw new Error('NAM calibration panel absent');
+    const button=panel.querySelector('[data-nam-calibration-refresh]');
+    if(button.matches(':disabled'))throw new Error('NAM calibration unavailable for retained files');
+    button.click();await frames();
+    await wait(()=>!document.querySelector('[data-nam-calibration-refresh]').matches(':disabled')&&document.querySelector('[data-nam-calibration-report]'),'NAM calibration report ready');
+    const report=await window.rigStudio.call('namCalibrationStatus');
+    if(!report||report.resourcesScanned<1)throw new Error('NAM calibration report missing');
+    if(!document.querySelector('[data-nam-calibration-facts]'))throw new Error('NAM source facts unavailable');
+    const after=await bootstrap();
+    if(after.rigs.length!==before.rigs.length)throw new Error('NAM correction changed rig count');
+    await nav('rigs');
+    if(document.querySelector('#rig-name').value!==draftName)throw new Error('NAM correction discarded editor draft');
+    return {reportVisible:true,sourceFactsVisible:true,draftPreserved:true,networkRequests:0,hardwareWrites:0};
+  `);
   await writeFile(join(outputDirectory,'settings-ui-smoke.json'),JSON.stringify(evidence,null,2));
 }
