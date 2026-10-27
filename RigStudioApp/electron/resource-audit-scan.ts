@@ -18,6 +18,9 @@ const MAX_ENTRIES = 4096;
 const MAX_DEPTH = 12;
 const MAX_FILES = 25_000;
 const MAX_WARNINGS = 100;
+// Nested development environments must not consume the discovery budget before music.
+// An explicitly selected root with one of these names is still scanned.
+const TECHNICAL_DIRECTORIES = new Set(['.git', '.pixi', 'node_modules', '.venv', '__pycache__']);
 const hash = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : {};
@@ -310,6 +313,7 @@ export async function scanResourceFiles(roots: ResourceScanRoot[], accept: Resou
       const entries = await readdir(path, { withFileTypes: true });
       for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
         if (stopped) break;
+        if (entry.isDirectory() && TECHNICAL_DIRECTORIES.has(entry.name.toLowerCase())) continue;
         await walk(root, resolve(path, entry.name), depth + 1);
       }
     } catch (error) {

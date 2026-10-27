@@ -176,3 +176,16 @@ test('visitor persistence errors propagate instead of becoming a successful inco
   const failure = new Error('storage unavailable');
   await assert.rejects(scanResourceFiles([{ path, target: 'disk' }], async () => { throw failure; }), error => error === failure);
 });
+
+test('nested technical directories are pruned but an explicit technical root remains inspectable', async context => {
+  const path = await setup(context);
+  for (const name of ['.git', '.pixi', 'node_modules', '.venv', '__pycache__']) {
+    await mkdir(join(path, name)); await writeFile(join(path, name, `${name.replaceAll('.', '')}.nam`), nam);
+  }
+  await writeFile(join(path, 'Guitar.nam'), otherNam);
+  const found: ResourceAuditCandidate[] = [];
+  const report = await scanResourceFiles([{ path, target: 'disk' }, { path: join(path, '.pixi'), target: 'disk' }],
+    async candidate => { found.push(candidate); });
+  assert.deepEqual(found.map(candidate => candidate.fileName).sort(), ['Guitar.nam', 'pixi.nam']);
+  assert.equal(report.scanned, 2); assert.deepEqual(report.warnings, []);
+});
