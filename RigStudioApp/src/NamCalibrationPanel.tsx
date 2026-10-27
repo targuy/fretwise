@@ -44,6 +44,7 @@ const reportStatuses: Record<string, string> = { applied: 'Appliqué', updated: 
   skipped: 'Non appliqué', blocked: 'Bloqué', warning: 'À vérifier', error: 'Erreur', unsupported: 'Non pris en charge',
   'manual-preserved': 'Choix manuel conservé', 'missing-evidence': 'Preuve insuffisante', conflict: 'Contradictoire', 'source-changed': 'Source modifiée' };
 const reportStatus = (status: string): string => reportStatuses[status] ?? status;
+const internalVariant = (entry: NamCalibrationEvidence): boolean => /\.config\.submodels\[\d+\](?:\.|$)/.test(entry.path ?? '');
 
 /** Resource-card facts retain source units and distinguish declared reference levels from gain trims. */
 export function NamCalibrationFacts({ resource, locale }: { resource: ToneResource; locale: Locale }) {
@@ -58,11 +59,12 @@ export function NamCalibrationFacts({ resource, locale }: { resource: ToneResour
       </div>)}
     </dl> : <p className="small-text muted">{t(locale, 'Aucun niveau exploitable relevé pour ce fichier.')}</p>}
     <p className="small-text muted">{t(locale, 'Une référence en dBu n’est pas un ajustement de gain en dB.')}</p>
+    {facts.evidence.some(internalVariant) && <p className="small-text muted">{t(locale, 'Pour un NAM A2, les niveaux effectifs viennent de la racine ; les variantes internes restent informatives.')}</p>}
     {(facts.evidence.length > 0 || facts.warnings.length > 0) && <details className="metadata-details">
       <summary>{t(locale, 'Sources et limites des niveaux')}</summary>
       {facts.evidence.map((entry, index) => <div key={index} style={{ marginTop: 12, overflowWrap: 'anywhere' }}>
         <strong>{t(locale, entry.source === 'nam-metadata' ? 'Métadonnées du fichier NAM' : entry.source === 'tone3000-description' ? 'Description TONE3000' : 'Description dans le NAM')}</strong>
-        <p>{entry.field}{' : '}{entry.value.toLocaleString(locale, { maximumFractionDigits: 4 })}{' '}{entry.unit}{' · '}{t(locale, entry.scope === 'file' ? 'Ce fichier' : 'Ensemble de modèles')}</p>
+        <p>{entry.field}{' : '}{entry.value.toLocaleString(locale, { maximumFractionDigits: 4 })}{' '}{entry.unit}{' · '}{t(locale, internalVariant(entry) ? 'Variante interne (information)' : entry.scope === 'file' ? 'Ce fichier' : 'Ensemble de modèles')}</p>
         <code>{entry.reference}</code>{entry.path && <p>{entry.path}</p>}{entry.excerpt && <p>{entry.excerpt}</p>}
       </div>)}
       {facts.warnings.map((warning, index) => <p key={index} className="small-text" style={{ marginTop: 10 }}>{translateMessage(locale, warning)}</p>)}
@@ -81,7 +83,7 @@ export function NamCalibrationPanel({ locale, resources, onRefresh, report, busy
   const running = useRef(false), active = useRef(true);
   useEffect(() => { setLatest(report); }, [report]);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const local = resources.filter(resource => resource.kind === 'nam' && resource.localFile);
+  const local = [...resources.filter(resource => resource.kind === 'nam' && resource.localFile), ...(latest?.embeddedResources ?? [])];
   async function refresh() {
     if (running.current || busy) return;
     running.current = true; setWorking(true); setError('');
@@ -119,7 +121,7 @@ export function NamCalibrationPanel({ locale, resources, onRefresh, report, busy
       </details>}
     </div>}
     <details className="metadata-details" data-nam-calibration-sources><summary>{t(locale, 'Faits relevés dans les fichiers : {p0}', { p0: local.length })}</summary>
-      {local.map(resource => <NamCalibrationFacts key={resource.id} resource={resource} locale={locale}/>)}
+      {local.map((resource, index) => <NamCalibrationFacts key={`${resource.id}:${index}`} resource={resource} locale={locale}/>)}
     </details>
     <details className="metadata-details"><summary>{t(locale, 'Ce que les corrections peuvent appliquer')}</summary>
       <p>{t(locale, 'Les réglages d’ampli capturés et les poids NAM restent conservés.')}</p>

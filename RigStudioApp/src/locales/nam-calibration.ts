@@ -33,6 +33,8 @@ export const NAM_CALIBRATION_ROWS: readonly (readonly string[])[] = [
   ['Description dans le NAM', 'Description in the NAM', 'NAM 中的描述', 'NAM 内の説明', 'Descripción en el NAM', 'Descrição no NAM', 'Beschreibung im NAM'],
   ['Ce fichier', 'This file', '此文件', 'このファイル', 'Este archivo', 'Este ficheiro', 'Diese Datei'],
   ['Ensemble de modèles', 'Model set', '模型集合', 'モデル一式', 'Conjunto de modelos', 'Conjunto de modelos', 'Modellsammlung'],
+  ['Variante interne (information)', 'Internal variant (information)', '内部变体（仅供参考）', '内部バリアント（参考情報）', 'Variante interna (información)', 'Variante interna (informação)', 'Interne Variante (Information)'],
+  ['Pour un NAM A2, les niveaux effectifs viennent de la racine ; les variantes internes restent informatives.', 'For a NAM A2, effective levels come from the root; internal variants remain informational.', 'NAM A2 的有效电平来自根节点，内部变体仅供参考。', 'NAM A2 の有効なレベルはルートから取得します。内部バリアントは参考情報です。', 'En un NAM A2, los niveles efectivos proceden de la raíz; las variantes internas son informativas.', 'Num NAM A2, os níveis efetivos vêm da raiz; as variantes internas são informativas.', 'Bei NAM A2 stammen die wirksamen Pegel aus der Wurzel; interne Varianten dienen nur zur Information.'],
   ['Référence d’entrée du modèle', 'Model input reference', '模型输入参考', 'モデルの入力基準', 'Referencia de entrada del modelo', 'Referência de entrada do modelo', 'Eingangsreferenz des Modells'],
   ['Référence de sortie du modèle', 'Model output reference', '模型输出参考', 'モデルの出力基準', 'Referencia de salida del modelo', 'Referência de saída do modelo', 'Ausgangsreferenz des Modells'],
   ['Loudness déclaré', 'Declared loudness', '声明的响度', '宣言されたラウドネス', 'Sonoridad declarada', 'Loudness declarado', 'Angegebene Lautheit'],

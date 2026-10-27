@@ -42,3 +42,15 @@ test('non-finite levels and inconsistent source units stay out of the displayed 
   const facts = namCalibrationFacts(original);
   assert.deepEqual(facts.values, { inputGainDb: 0.75 }); assert.deepEqual(facts.evidence, []);
 });
+
+test('A2 internal variant evidence stays informational beside effective root levels', () => {
+  const original = resource();
+  const calibration = original.metadata.namCalibration as { values: Record<string, number>; evidence: unknown[] };
+  calibration.evidence.push({ source: 'nam-metadata', reference: `sha256:${'a'.repeat(64)}`,
+    path: '$.config.submodels[0].model.metadata.input_level_dbu', field: 'inputLevelDbu',
+    value: 18, unit: 'dBu', scope: 'file' });
+  assert.equal(namCalibrationFacts(original).values.inputLevelDbu, 12);
+  const markup = renderToStaticMarkup(<NamCalibrationFacts resource={original} locale="fr"/>);
+  assert.equal((markup.match(/Variante interne \(information\)/g) ?? []).length, 1);
+  assert.match(markup, /les niveaux effectifs viennent de la racine/);
+});
