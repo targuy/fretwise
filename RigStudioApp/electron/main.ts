@@ -813,6 +813,7 @@ async function start(): Promise<void> {
         { path: join(app.getPath('appData'), 'TONE3000'), target: 'tone3000', allowWav: true },
         ...(process.platform === 'win32' ? [{ path: join(process.env.ProgramData || 'C:/ProgramData', 'TONE3000', 'Presets'), target: 'tone3000' as const, allowWav: true }] : []),
         { path: join(app.getPath('appData'), 'REAPER'), target: 'reaper' },
+        { path: join(app.getPath('documents'), 'REAPER Media'), target: 'reaper' },
         { path: join(directory, 'reaper'), target: 'reaper' },
         { path: join(directory, 'tone3000-sources'), target: 'disk' },
         { path: legacyResourceFiles.directory, target: 'disk', allowWav: true },
@@ -823,7 +824,10 @@ async function start(): Promise<void> {
         const key = `${root.target}:${resolve(root.path).toLowerCase()}`, previous = uniqueRoots.get(key);
         uniqueRoots.set(key, { ...root, allowWav: root.allowWav || previous?.allowWav });
       }
-      const ordered = [...uniqueRoots.values()].sort((a, b) => Number(!!b.allowWav) - Number(!!a.allowWav));
+      // Explicit software and musical roots must finish before a broad Documents fallback
+      // can consume the bounded traversal budget or claim a project as a generic disk file.
+      const priority = (root: typeof roots[number]) => root.target === 'tone3000' ? 0 : root.target === 'reaper' ? 1 : root.allowWav ? 2 : 3;
+      const ordered = [...uniqueRoots.values()].sort((a, b) => priority(a) - priority(b));
       const result = await scanResourceFiles(ordered, accept, { exclude: [resourceFiles.directory] });
       if (!isolatedSmoke) {
         const recovered = await recoverValetonUploadSources(join(directory, 'valeton-bluetooth'), accept);
