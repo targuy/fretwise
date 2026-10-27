@@ -5,6 +5,7 @@ import { basename, extname, join, resolve } from 'node:path';
 import type { ToneResource } from '../src/domain.js';
 import { validateResource } from './store.js';
 import { enrichResources, inspectNamEvidence } from './resource-enrichment.js';
+import { calibrateNamResource } from './nam-calibration.js';
 
 export const MAX_RESOURCE_FILE_BYTES=64*1024*1024;
 const MAX_BATCH_BYTES=256*1024*1024;
@@ -129,12 +130,13 @@ export class ResourceFileVault {
       const id=`local:${file.sha256}`;
       if(seen.has(id))continue;seen.add(id);
       const previous=existing.find(item=>item.id===id);
-      const resource=validateResource(enrichResources([previous ? {...previous,metadata:{...previous.metadata,...inspection}} : {
+      let resource=validateResource(enrichResources([previous ? {...previous,metadata:{...previous.metadata,...inspection}} : {
         id,url:'',name:file.fileName,description:'Fichier conservé localement. Rôle sonore et compatibilité à renseigner et vérifier.',
         kind:format==='nam'?'nam':'ir',role:'unknown',aiEnabled:true,localFile:file,
         metadata:{source:'local-file',...inspection,contentKnown:false,installationVerified:false},
         retrievedAt:new Date().toISOString(),bindings:[],revision:0,
       }]).resources[0]);
+      if(format==='nam')resource=validateResource(calibrateNamResource(resource,bytes));
       await this.retain(bytes,file);resources.push(resource);
     }
     return resources;
