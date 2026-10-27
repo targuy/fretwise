@@ -681,6 +681,14 @@ les rigs de travail, autres ressources personnelles et clés restent hors du dé
 
 ### Compte et fichiers TONE3000
 
+**Bibliothèque locale NAM/IR (0.4.35)** : dans **NAM & IR** ou **Matériel &
+Logiciel**, choisir **Vérifier et compléter la bibliothèque**. Les originaux
+récupérables sont conservés dans `Documents/RigStudio/Bibliotheque`, une copie
+par SHA-256, sans supprimer les sources. Le panneau montre emplacements, dates et
+preuves de présence. Les fichiers manquants peuvent être retéléchargés depuis une
+source TONE3000 explicitement identifiée. Voir
+[périmètre et limites de l'audit](docs/RESOURCE_LIBRARY_AUDIT.md).
+
 Dans **Paramètres → Compte TONE3000**, enregistrer l'identifiant public de
 l'application, puis choisir **Connecter TONE3000**. Saisir le code affiché sur
 la page officielle et autoriser le compte. Les jetons utilisateur sont chiffrés

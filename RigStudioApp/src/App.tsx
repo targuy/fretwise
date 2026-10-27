@@ -24,6 +24,8 @@ import { SettingsPage } from './SettingsPage';
 import { Tone3000Search } from './Tone3000Search';
 import { NamCalibrationPanel, NamCalibrationFacts } from './NamCalibrationPanel';
 import type { NamCalibrationReport } from './nam-calibration-report';
+import { ResourceAuditPanel } from './ResourceAuditPanel';
+import type { ResourceAuditReport } from './resource-audit-domain';
 import { ResourceTargetTransfer } from './ResourceTargetTransfer';
 import { AIUsageLatest, AIUsagePanel } from './AIUsagePanel';
 import type { AIUsageAction } from './ai-usage-domain';
@@ -171,6 +173,14 @@ export default function App() {
   const [toneUrl, setToneUrl] = useState('');
   const [resourceEdit, setResourceEdit] = useState<ToneResource | null>(null);
   const [namCalibrationReport, setNamCalibrationReport] = useState<NamCalibrationReport>();
+  const [resourceAuditReport, setResourceAuditReport] = useState<ResourceAuditReport>();
+  useEffect(() => {
+    if (!['resources', 'devices'].includes(view) || client.isDemo()) return;
+    let active = true;
+    void client.resourceAuditStatus().then(value => { if (active) setResourceAuditReport(value ?? undefined); })
+      .catch(cause => { if (active) setError(message(cause)); });
+    return () => { active = false; };
+  }, [view]);
   useEffect(() => {
     if (view !== 'resources' || client.isDemo()) return;
     let active = true;
@@ -287,6 +297,17 @@ export default function App() {
       }
       return report;
     } finally { setBusy(''); }
+  }
+  async function auditResourceLibrary(): Promise<ResourceAuditReport> {
+    setBusy('Vérification et récupération des fichiers NAM et IR');
+    const progress = window.setInterval(() => {
+      void client.resourceAuditStatus().then(value => { if (value) setResourceAuditReport(value); }).catch(() => console.warn('Suivi de l’audit indisponible.'));
+    }, 1500);
+    try {
+      const report = await client.resourceAuditRun();
+      setResourceAuditReport(report); setData(await client.bootstrap()); invalidateHeadRushPreview();
+      return report;
+    } finally { window.clearInterval(progress); setBusy(''); }
   }
   async function load() {
     setBusy('Ouverture de la bibliothèque'); setError('');
@@ -890,6 +911,8 @@ export default function App() {
         <button className="primary" data-open-nam3000 onClick={() => setView('nam3000')}>NAM3000</button>
         <NamCalibrationPanel locale={locale} resources={data.resources} report={namCalibrationReport}
           onRefresh={refreshNamCalibration} busy={!!busy || client.isDemo()}/>
+        <ResourceAuditPanel locale={locale} report={resourceAuditReport} busy={!!busy || client.isDemo()}
+          onAudit={auditResourceLibrary} onOpenLibrary={client.resourceAuditOpenLibrary} onAddFolder={client.resourceAuditAddFolder}/>
         <form className="tone-import" onSubmit={event => { event.preventDefault(); void run('Lecture des métadonnées TONE3000', () => client.importTone(toneUrl), resource => { setData(previous => previous ? { ...previous, resources: [resource, ...previous.resources.filter(item => item.id !== resource.id)] } : previous); setResourceEdit(structuredClone(resource)); setToneUrl(''); }); }}><div className="spark-box"><Icon name="link"/></div><label className="field"><span>{t(locale, "Ajouter depuis TONE3000")}</span><input type="url" required value={toneUrl} onChange={event => setToneUrl(event.target.value)} placeholder={t(locale, "https://www.tone3000.com/tones/soldano-slo100-90311")}/></label><button className="primary" disabled={!!busy || !toneUrl.trim()} type="submit"><Icon name="plus"/>{t(locale, "Importer la fiche")}</button></form>
         <div className="resource-principles"><p><strong>{t(locale, "Choix IA")}</strong>{' '}{t(locale, "Autorise la ressource pour concevoir un son, un genre ou une chanson. Votre préférence sera prise en compte ; ce n’est pas une mesure de qualité sonore.")}</p><p><strong>{t(locale, "Installation confirmée")}</strong>{' '}{t(locale, "Vous avez chargé le fichier dans l’appareil et vérifié son slot ou son chemin. Importer une fiche ou un fichier ici ne l’installe pas dans un appareil.")}</p></div>
         <div className="resource-filters" aria-label={t(locale, "Filtres du catalogue NAM et IR")}>
@@ -915,6 +938,8 @@ export default function App() {
         <div hidden={view !== 'devices'}>
           <div className="page-heading"><div><span className="eyebrow">{t(locale, 'UNE CONCEPTION, PLUSIEURS DESTINATIONS')}</span><h1>{t(locale, 'Matériel & Logiciel')}</h1><p>{t(locale, 'Vos appareils, vos plugins et votre studio PC.')}</p></div><button className="secondary" disabled={!!busy || connectionDirty} onClick={testConnection}><Icon name="refresh"/>{t(locale, 'Actualiser')}</button></div>
           <HardwareOverview data={data} locale={locale} selected={hardwarePanel} onSelect={openHardware}/>
+          <ResourceAuditPanel locale={locale} report={resourceAuditReport} busy={!!busy || client.isDemo()}
+            onAudit={auditResourceLibrary} onOpenLibrary={client.resourceAuditOpenLibrary} onAddFolder={client.resourceAuditAddFolder}/>
           <section id="hardware-manager" className="hardware-manager" aria-label={t(locale, 'Gestion de la destination')}>
             <div className="section-heading"><h2>{hardwarePanel === 'reaper' ? 'REAPER' : hardwarePanel === 'headrush' ? 'HeadRush Core' : t(locale, TARGET_LABELS[hardwarePanel])}</h2><button className="text-button" onClick={() => { setView('rigs'); setRigWorkspace(hardwarePanel === 'reaper' ? 'reaper' : 'design'); }}>{t(locale, 'Retour à Mes rigs')}<Icon name="arrow"/></button></div>
             {hardwarePanel !== 'reaper' && <div className="hardware-tabs" aria-label={t(locale, 'Gestion de la destination')}>{(['content', 'connection', 'transfer'] as const).map(section => <button key={section} data-device-section={section} className="secondary" aria-pressed={hardwareSection === section} onClick={() => setHardwareSection(section)}>{t(locale, section === 'content' ? 'Contenu' : section === 'connection' ? hardwarePanel === 'tone3000' ? 'Configuration' : 'Connexion' : hardwarePanel === 'tone3000' ? 'Export' : 'Transfert')}</button>)}</div>}

@@ -64,6 +64,23 @@ function inspect(bytes:Buffer,format:LocalFile['format']):Record<string,unknown>
 export class ResourceFileVault {
   constructor(readonly directory:string){}
 
+  /** Retain exact recovered bytes once, regardless of disk/archive/software origin. */
+  async importBytes(bytes: Uint8Array, fileName: string, existing: ToneResource[]): Promise<ToneResource> {
+    const format = extname(fileName).toLowerCase() === '.nam' ? 'nam' : extname(fileName).toLowerCase() === '.wav' ? 'wav' : undefined;
+    if (!format || !bytes.byteLength || bytes.byteLength > MAX_RESOURCE_FILE_BYTES || basename(fileName) !== fileName) throw new Error('Fichier NAM/IR récupéré invalide.');
+    const content = Buffer.from(bytes), inspection = inspect(content, format);
+    const file: LocalFile = { sha256: sha(content), byteLength: content.length, fileName, format };
+    const id = `local:${file.sha256}`, previous = existing.find(item => item.id === id);
+    const resource = validateResource(enrichResources([previous ? { ...previous, localFile: previous.localFile ?? file, metadata: { ...previous.metadata, ...inspection } } : {
+      id, url: '', name: file.fileName, description: 'Fichier conservé localement. Rôle sonore et compatibilité à renseigner et vérifier.',
+      kind: format === 'nam' ? 'nam' : 'ir', role: 'unknown', aiEnabled: true, localFile: file,
+      metadata: { source: 'local-file', ...inspection, contentKnown: false, installationVerified: false },
+      retrievedAt: new Date().toISOString(), bindings: [], revision: 0,
+    }]).resources[0]);
+    await this.retain(content, file);
+    return format === 'nam' ? calibrateNamResource(resource, content) : resource;
+  }
+
   private path(file:LocalFile):string {
     if(!/^[a-f0-9]{64}$/.test(file.sha256)||!['nam','wav'].includes(file.format))throw new Error('Référence de fichier local invalide.');
     return join(this.directory,`${file.sha256}.${file.format}`);

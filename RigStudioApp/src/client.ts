@@ -9,6 +9,7 @@ import type { ReaperPlugin, ReaperSnapshot, ReaperStatus, ReaperUserCommand } fr
 import type { Tone3000AccessReport, Tone3000AuthStatus, Tone3000DeviceGrant, Tone3000SearchInput, Tone3000SearchReport } from './tone3000-domain';
 import type { ResourceTransferTarget, ResourceTargetPreview, ResourceTargetReceipt } from './resource-transfer-domain';
 import type { NamCalibrationReport } from './nam-calibration-report';
+import type { ResourceAuditReport } from './resource-audit-domain';
 
 declare global {
   interface Window { rigStudio?: { call(action: string, payload?: unknown): Promise<unknown> } }
@@ -77,6 +78,10 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
 }
 
 export const client = {
+  resourceAuditStatus: () => call<ResourceAuditReport | null>('resourceAuditStatus'),
+  resourceAuditRun: () => call<ResourceAuditReport>('resourceAuditRun'),
+  resourceAuditOpenLibrary: () => call<unknown>('resourceAuditOpenLibrary'),
+  resourceAuditAddFolder: () => call<unknown>('resourceAuditAddFolder'),
   namCalibrationStatus: () => call<NamCalibrationReport | null>('namCalibrationStatus'),
   namCalibrationRefresh: (excludeRigIds: string[] = []) => call<NamCalibrationReport>('namCalibrationRefresh', { excludeRigIds }),
   resourceTargetPreview: (target: ResourceTransferTarget, resourceId: string, name: string) =>

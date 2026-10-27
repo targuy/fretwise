@@ -496,14 +496,23 @@ export class Store {
     return this.withCurrentSnapshot(() => this.saveResourcesInSnapshot(values));
   }
 
+  /** A bounded library audit publishes its complete reconciliation in one snapshot. */
+  saveResourceAudit(values: unknown[]): VersionedResource[] {
+    return this.withCurrentSnapshot(() => {
+      const saved = this.prepareResourcesInSnapshot(values, 10000);
+      this.mutate(database => this.writeResources(database, saved));
+      return structuredClone(saved);
+    });
+  }
+
   private saveResourcesInSnapshot(values: unknown[]): VersionedResource[] {
     const saved = this.prepareResourcesInSnapshot(values);
     this.mutate(database => this.writeResources(database, saved));
     return structuredClone(saved);
   }
 
-  private prepareResourcesInSnapshot(values: unknown[]): VersionedResource[] {
-    if (!Array.isArray(values) || values.length > 2000) throw new Error('Lot de ressources invalide.');
+  private prepareResourcesInSnapshot(values: unknown[], maximum = 2000): VersionedResource[] {
+    if (!Array.isArray(values) || values.length > maximum) throw new Error('Lot de ressources invalide.');
     const current = new Map(this.listResources().map(item => [item.id, item]));
     const seen = new Set<string>();
     const saved = values.map(value => {

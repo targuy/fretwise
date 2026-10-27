@@ -8,6 +8,7 @@ const actions = new Set(['tone3000Status','tone3000Verify','tone3000SaveClientId
   'valetonBlePickResource','valetonBlePreviewResource','valetonBleUploadResource',
   'valeton.resource.delete.preview','valeton.resource.delete.apply']);
 actions.add('namCalibrationStatus');
+for (const action of ['resourceAuditStatus', 'resourceAuditRun', 'resourceAuditOpenLibrary', 'resourceAuditAddFolder']) actions.add(action);
 actions.add('namCalibrationRefresh');
 contextBridge.exposeInMainWorld('rigStudio', {call: (action: string, payload?: unknown) => {
   if (!actions.has(action)) return Promise.reject(new Error('Action inconnue.'));

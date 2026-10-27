@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, powerMonitor, safeStorage, shell } from 'electron';
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, stat, lstat } from 'node:fs/promises';
 import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
@@ -18,6 +18,11 @@ import { migrateResourceEvidence } from './resource-migration.js';
 import { NamCalibrationService, backupNamLibrary } from './nam-calibration-service.js';
 import { applyNamRigCalibration } from '../src/nam-rig-calibration.js';
 import { inspectEmbeddedNamCalibration } from './tone-nam-calibration.js';
+import { ResourceLibraryAudit } from './resource-audit.js';
+import { scanResourceFiles } from './resource-audit-scan.js';
+import { auditHeadRushFiles } from './resource-audit-headrush.js';
+import { auditValetonFiles, isValetonAuditComplete, recoverValetonUploadSources } from './resource-audit-valeton.js';
+import { recoverToneAuditResource } from './resource-audit-tone.js';
 import { CredentialStore, SettingsStore } from './settings.js';
 import { importTone, inspectToneAccess, readToneAuthor } from './tone3000.js';
 import { Tone3000Auth } from './tone3000-auth.js';
@@ -98,6 +103,8 @@ let appSettings: SettingsStore;
 let credentials: CredentialStore;
 let tone3000Auth: Tone3000Auth;
 let namCalibration: NamCalibrationService;
+let resourceAudit: ResourceLibraryAudit;
+let extraAuditRoots: { path: string; allowWav: boolean }[] = [];
 let tone3000Maintenance: ReturnType<typeof setInterval> | undefined;
 let tone3000Assets: Tone3000AssetVault;
 let headrushResourceUploader: HeadRushResourceUploader;
@@ -200,6 +207,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     if (result.handled) return result.value;
   }
   const input = payload === undefined ? {} : object(payload);
+  if (resourceAudit?.isBusy() && !['resourceAuditStatus', 'resourceAuditRun', 'resourceAuditOpenLibrary', 'bootstrap', 'tone3000Status', 'tone3000Verify', 'aiUsage', 'reaperStatus'].includes(action)) {
+    throw new Error('Audit des fichiers en cours. Attendez son résultat.');
+  }
   if (settingsSmoke) {
     const fixture = await dispatchToneSearchFixture(action, input, {
       vault: resourceFiles, resources: () => store.listResources(),
@@ -214,6 +224,25 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
   }
   switch(action) {
+    case 'resourceAuditStatus': return resourceAudit.status() ?? null;
+    case 'resourceAuditRun': {
+      if (resourceTargetTransfers?.isBusy() || isHeadrushWriting() || valetonBluetooth?.isWriting()) throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
+      return resourceAudit.run();
+    }
+    case 'resourceAuditOpenLibrary': {
+      await mkdir(resourceFiles.directory, { recursive: true });
+      const error = await shell.openPath(resourceFiles.directory); if (error) throw new Error('Ouverture de la bibliothèque locale impossible.');
+      return null;
+    }
+    case 'resourceAuditAddFolder': {
+      const selected = await dialog.showOpenDialog(window, { properties: ['openDirectory'] });
+      if (selected.canceled || !selected.filePaths[0]) return null;
+      const path = selected.filePaths[0];
+      if (!extraAuditRoots.some(root => root.path.toLowerCase() === path.toLowerCase())) extraAuditRoots.push({ path, allowWav: true });
+      if (extraAuditRoots.length > 20) throw new Error('Maximum de 20 dossiers source atteint.');
+      await writeFile(join(app.getPath('userData'), 'resource-audit-roots.json'), JSON.stringify({ schema: 1, roots: extraAuditRoots }, null, 2));
+      return { count: extraAuditRoots.length };
+    }
     case 'namCalibrationStatus': return namCalibration.status() ?? null;
     case 'namCalibrationRefresh': {
       if (resourceTargetTransfers?.isBusy() || isHeadrushWriting() || valetonBluetooth?.isWriting()) throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
@@ -699,7 +728,9 @@ async function start(): Promise<void> {
     if(!process.env.RIGSTUDIO_DATA_DIR||!inside||inside==='..'||inside.startsWith('..'+sep)||isAbsolute(inside))throw new Error('Le smoke NAM/IR exige une bibliothèque isolée dans artifacts.');
   }
   toneSources=new ToneSourceVault(join(directory,'tone3000-sources'));
-  resourceFiles=new ResourceFileVault(join(directory,'resource-files'));
+  const legacyResourceFiles = new ResourceFileVault(join(directory, 'resource-files'));
+  resourceFiles=new ResourceFileVault(isolatedSmoke ? join(directory, 'local-library') : join(app.getPath('documents'), 'RigStudio', 'Bibliotheque'));
+  await mkdir(resourceFiles.directory, { recursive: true });
   tone3000Assets=new Tone3000AssetVault(join(directory,'tone3000-assets'));
   headrushSettings=new HeadrushConnectionStore(join(directory,'headrush-connection.json'),isolatedSmoke?'qa-offline.invalid':legacyHeadrushHost);
   if(headrushSettings.get().revision===0) headrushSettings.save(headrushSettings.get());
@@ -758,6 +789,93 @@ async function start(): Promise<void> {
   referenceResourcesRestored=await restoreValetonReferences(join(directory,'reference-restores'),valetonReferences.manifestSha256,
     valetonReferences.inventory.filter(resource=>!deletedResources.has(resource.id)),()=>store.listResources(),resources=>store.saveResources(resources));
   await migrateResourceEvidence(store,join(directory,'library.sqlite'));
+  for (const resource of store.listResources().filter(value => value.localFile)) {
+    try { await resourceFiles.read(resource.localFile!); }
+    catch {
+      try { await resourceFiles.importBytes(await legacyResourceFiles.read(resource.localFile!), resource.localFile!.fileName, store.listResources()); }
+      catch { console.warn('Copie locale manquante ; audit de bibliothèque disponible.'); }
+    }
+  }
+  try {
+    const saved: unknown = JSON.parse(await readFile(join(directory, 'resource-audit-roots.json'), 'utf8'));
+    const roots = object(saved).roots;
+    if (object(saved).schema === 1 && Array.isArray(roots) && roots.length <= 20) extraAuditRoots = roots.flatMap(value => {
+      const row = object(value);
+      return typeof row.path === 'string' && isAbsolute(row.path) && typeof row.allowWav === 'boolean' ? [{ path: row.path, allowWav: row.allowWav }] : [];
+    });
+  } catch { extraAuditRoots = []; }
+  resourceAudit = new ResourceLibraryAudit({ store, vault: resourceFiles,
+    backup: () => backupNamLibrary(join(directory, 'library.sqlite')),
+    scan: async accept => {
+      const roots: { path: string; target: 'disk' | 'tone3000' | 'reaper'; allowWav?: boolean }[] = isolatedSmoke ? [] : [
+        { path: app.getPath('downloads'), target: 'disk' },
+        { path: app.getPath('documents'), target: 'disk' },
+        { path: join(app.getPath('appData'), 'TONE3000'), target: 'tone3000', allowWav: true },
+        ...(process.platform === 'win32' ? [{ path: join(process.env.ProgramData || 'C:/ProgramData', 'TONE3000', 'Presets'), target: 'tone3000' as const, allowWav: true }] : []),
+        { path: join(app.getPath('appData'), 'REAPER'), target: 'reaper' },
+        { path: join(directory, 'reaper'), target: 'reaper' },
+        { path: join(directory, 'tone3000-sources'), target: 'disk' },
+        { path: legacyResourceFiles.directory, target: 'disk', allowWav: true },
+        ...extraAuditRoots.map(root => ({ ...root, target: 'disk' as const })),
+      ];
+      const uniqueRoots = new Map<string, typeof roots[number]>();
+      for (const root of roots) {
+        const key = `${root.target}:${resolve(root.path).toLowerCase()}`, previous = uniqueRoots.get(key);
+        uniqueRoots.set(key, { ...root, allowWav: root.allowWav || previous?.allowWav });
+      }
+      const ordered = [...uniqueRoots.values()].sort((a, b) => Number(!!b.allowWav) - Number(!!a.allowWav));
+      const result = await scanResourceFiles(ordered, accept, { exclude: [resourceFiles.directory] });
+      if (!isolatedSmoke) {
+        const recovered = await recoverValetonUploadSources(join(directory, 'valeton-bluetooth'), accept);
+        result.scanned += recovered.scanned; result.warnings.push(...recovered.warnings);
+      }
+      return result;
+    },
+    ...(!isolatedSmoke ? {
+      checkSoftware: async resource => {
+        const binding = resource.bindings.find(value => value.target === 'tone3000');
+        if (!binding?.fileName) return undefined;
+        const root = resolve(app.getPath('appData'), 'TONE3000', 'Presets');
+        const installation = object(resource.metadata.tone3000LocalInstallation ?? {});
+        const expected = typeof installation.presetPath === 'string' ? resolve(installation.presetPath) : join(root, binding.fileName);
+        if (!expected.toLowerCase().startsWith((root + sep).toLowerCase()) || basename(expected) !== binding.fileName) return { location: expected, presence: 'unreachable' as const };
+        try { const info = await lstat(expected); return { location: expected, presence: info.isFile() && !info.isSymbolicLink() ? 'present' as const : 'unreachable' as const }; }
+        catch (error) { return { location: expected, presence: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' as const : 'unreachable' as const }; }
+      },
+      headrush: async () => auditHeadRushFiles(headrushSettings.get().host),
+      valeton: async () => {
+        let address = store.lastValetonInventory()?.device.id;
+        let inventory;
+        if (address) try { inventory = await valetonBluetooth.inventory(address); } catch { console.warn('Adresse GP-150 précédente indisponible ; nouvelle détection.'); }
+        if (!inventory) {
+          const scanned = await valetonBluetooth.scan();
+          const devices = scanned.devices.filter(device => /GP.?150/i.test(device.name));
+          if (devices.length !== 1) throw new Error('GP-150 non identifié.');
+          address = devices[0].id;
+          inventory = await valetonBluetooth.inventory(address);
+        }
+        const complete = isValetonAuditComplete(inventory);
+        if (complete) store.syncValetonInventory(inventory);
+        return { files: auditValetonFiles(inventory), complete, warnings: [
+          'GP-150 : noms et slots relus ; export binaire non pris en charge.',
+          ...(!complete ? ['GP-150 : certains noms NAM/IR sont illisibles ; inventaire partiel, aucune absence ni affectation déduite.'] : []),
+        ] };
+      },
+      recover: resource => recoverToneAuditResource(resource, { accessToken: () => tone3000Auth.accessToken(), refreshAccessToken: () => tone3000Auth.accessToken({ forceRefresh: true }) }),
+    } : {}),
+    persistReport: async report => {
+      const index = { schema: 1, checkedAt: report.checkedAt, files: report.entries.filter(entry => entry.local === 'present' && entry.sha256)
+        .map(entry => ({ sha256: entry.sha256, file: `${entry.sha256}.${entry.kind === 'nam' ? 'nam' : 'wav'}`, name: entry.name, kind: entry.kind, locations: entry.locations })) };
+      try { await writeFile(join(resourceFiles.directory, 'library.index.json'), JSON.stringify(index, null, 2)); }
+      catch { report.warnings.push('Index du dossier non enregistré ; fichiers et catalogue conservés.'); }
+      try { await writeFile(join(directory, 'resource-audit-report.json'), JSON.stringify(report, null, 2)); }
+      catch { report.warnings.push('Rapport non enregistré sur disque ; fichiers et catalogue conservés.'); }
+    },
+  });
+  try {
+    const path = join(directory, 'resource-audit-report.json'), info = await stat(path);
+    if (info.isFile() && info.size < 16 * 1024 * 1024) resourceAudit.restore(JSON.parse(await readFile(path, 'utf8')));
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('Ancien rapport d’audit illisible ; une nouvelle vérification est disponible.'); }
   namCalibration = new NamCalibrationService({ store, equipment, read: file => resourceFiles.read(file),
     minAuthorIntervalMs: 750,
     backup: () => backupNamLibrary(join(directory, 'library.sqlite')),
@@ -802,7 +920,7 @@ async function start(): Promise<void> {
         let size=0;const chunks:Buffer[]=[];
         for await(const chunk of req){size+=chunk.length;if(size>600*1024)throw new Error('Requête trop volumineuse.');chunks.push(chunk);}
         const body=object(JSON.parse(Buffer.concat(chunks).toString()));
-        if(body.action==='setAIKey'||String(body.action).startsWith('tone3000')||String(body.action).startsWith('namCalibration')||String(body.action).startsWith('resourceTarget'))throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
+        if(body.action==='setAIKey'||String(body.action).startsWith('tone3000')||String(body.action).startsWith('namCalibration')||String(body.action).startsWith('resourceAudit')||String(body.action).startsWith('resourceTarget'))throw new Error('Gestion des clés disponible uniquement dans l’application installée.');
         const data=await dispatch(String(body.action),body.payload);
         res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(data??null));
       }catch(error){res.writeHead(400,{'Content-Type':'application/json'}).end(JSON.stringify({error:translateMessage(appSettings.get().language,error instanceof Error?error.message:'Échec.')}));}

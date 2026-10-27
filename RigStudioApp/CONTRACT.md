@@ -1,4 +1,13 @@
-﻿# RigStudioApp implementation contract
+# RigStudioApp implementation contract
+
+User request 2026-10-27: audit NAM/IR files across local musical folders, native
+software caches and connected equipment. Recover originals into one managed
+Documents/RigStudio/Bibliotheque copy per SHA-256, without deleting sources or
+merging byte-distinct variants by name. Show dated locations and proof strength.
+TONE3000 recovery requires explicit source/model identity; changed bytes remain
+variants. Device indexes prove names/slots, not binary equality. Offline/partial
+indexes cannot establish absence. Back up the catalogue before auditing;
+persist changes atomically. See docs/RESOURCE_LIBRARY_AUDIT.md.
 
 User request 2026-10-27: inspect exact NAM bytes and TONE3000 author descriptions
 for physical calibration and explicit gain instructions, then update existing
