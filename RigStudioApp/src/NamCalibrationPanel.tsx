@@ -94,7 +94,7 @@ export function NamCalibrationPanel({ locale, resources, onRefresh, report, busy
     <div className="settings-section-heading"><div><h2>{t(locale, 'Niveaux et calibration des NAM')}</h2>
       <p>{t(locale, 'Relevé à l’import et au démarrage. Les corrections des rigs utilisent uniquement les valeurs qualifiées.')}</p>
     </div></div>
-    <button className="secondary" data-nam-calibration-refresh disabled={busy || working || local.length === 0} onClick={() => void refresh()}>
+    <button className="secondary" data-nam-calibration-refresh disabled={busy || working || !resources.some(resource => resource.kind === 'nam')} onClick={() => void refresh()}>
       {t(locale, busy || working ? 'Recherche des niveaux NAM…' : 'Rechercher les niveaux et corriger les rigs')}
     </button>
     <p className="small-text muted" style={{ marginTop: 10 }}>{t(locale, 'Les corrections concernent les rigs enregistrés dans RigStudio. Réexportez ou renvoyez-les pour les appliquer à l’appareil.')}</p>
@@ -102,7 +102,7 @@ export function NamCalibrationPanel({ locale, resources, onRefresh, report, busy
     {latest && <div data-nam-calibration-report role="status" style={{ marginTop: 15 }}>
       <p className="small-text muted">{t(locale, 'Dernier relevé : {p0}', { p0: checked ?? '' })}</p>
       <dl className="metadata-list" style={{ gridTemplateColumns: 'minmax(140px, 1fr) auto' }}>
-        <dt>{t(locale, 'Fichiers NAM examinés')}</dt><dd>{latest.resourcesScanned}</dd>
+        <dt>{t(locale, 'Ressources NAM examinées')}</dt><dd>{latest.resourcesScanned}</dd>
         <dt>{t(locale, 'Fiches mises à jour')}</dt><dd>{latest.resourcesUpdated}</dd>
         <dt>{t(locale, 'Rigs examinés')}</dt><dd>{latest.rigsScanned}</dd>
         <dt>{t(locale, 'Rigs mis à jour')}</dt><dd>{latest.rigsUpdated}</dd>

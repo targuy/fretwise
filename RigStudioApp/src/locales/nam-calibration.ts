@@ -8,6 +8,7 @@ export const NAM_CALIBRATION_ROWS: readonly (readonly string[])[] = [
   ['Recherche des niveaux NAM impossible.', 'NAM levels could not be checked.', '无法检查 NAM 电平。', 'NAM レベルを確認できませんでした。', 'No se han podido comprobar los niveles NAM.', 'Não foi possível verificar os níveis NAM.', 'NAM-Pegel konnten nicht geprüft werden.'],
   ['Dernier relevé : {p0}', 'Last checked: {p0}', '上次检查：{p0}', '最終確認：{p0}', 'Última comprobación: {p0}', 'Última verificação: {p0}', 'Zuletzt geprüft: {p0}'],
   ['Fichiers NAM examinés', 'NAM files checked', '已检查 NAM 文件', '確認した NAM ファイル', 'Archivos NAM examinados', 'Ficheiros NAM examinados', 'Geprüfte NAM-Dateien'],
+  ['Ressources NAM examinées', 'NAM resources checked', '已检查 NAM 资源', '確認した NAM リソース', 'Recursos NAM examinados', 'Recursos NAM examinados', 'Geprüfte NAM-Ressourcen'],
   ['Fiches mises à jour', 'Records updated', '已更新资料', '更新したデータ', 'Fichas actualizadas', 'Fichas atualizadas', 'Aktualisierte Einträge'],
   ['Rigs examinés', 'Rigs checked', '已检查音色', '確認したリグ', 'Rigs examinados', 'Rigs examinados', 'Geprüfte Rigs'],
   ['Rigs mis à jour', 'Rigs updated', '已更新音色', '更新したリグ', 'Rigs actualizados', 'Rigs atualizados', 'Aktualisierte Rigs'],
