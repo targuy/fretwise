@@ -9,7 +9,7 @@ export interface MessageEntry { source:string; occurrences:MessageOccurrence[] }
 const attributes=new Set(['title','placeholder','aria-label','alt']);
 const displayProperties=new Set(['title','text','confirmLabel','label','detail','message']);
 const displayCalls=new Set(['setNotice','setBusy','setError','run']);
-export const DEFAULT_UI_FILES=['src/App.tsx','src/AIUsagePanel.tsx','src/ValetonBluetoothPanel.tsx','src/ValetonResourceUploadPanel.tsx','src/ValetonResourceDeletePanel.tsx','src/ResourceTargetTransfer.tsx','src/LibraryManager.tsx','src/SettingsPage.tsx','src/Tone3000Settings.tsx','src/Tone3000ConnectionStatus.tsx','src/Tone3000Search.tsx','src/NamCalibrationPanel.tsx','src/LanguageMenu.tsx','src/resource-workflow.ts','src/rig-workflow.ts','src/headrush-name.ts','src/domain.ts','src/catalog.ts','electron/main.ts','electron/tone-session-search.ts','electron/tone3000-auth.ts','electron/nam-calibration-service.ts'];
+export const DEFAULT_UI_FILES=['src/App.tsx','src/AIUsagePanel.tsx','src/ValetonBluetoothPanel.tsx','src/ValetonResourceUploadPanel.tsx','src/ValetonResourceDeletePanel.tsx','src/ResourceTargetTransfer.tsx','src/LibraryManager.tsx','src/SettingsPage.tsx','src/Tone3000Settings.tsx','src/Tone3000ConnectionStatus.tsx','src/Tone3000Search.tsx','src/NamCalibrationPanel.tsx','src/LanguageMenu.tsx','src/resource-workflow.ts','src/rig-workflow.ts','src/headrush-name.ts','src/domain.ts','src/catalog.ts','electron/main.ts','electron/tone-session-search.ts','electron/tone3000-auth.ts','electron/nam-calibration-service.ts','electron/nam-calibration.ts'];
 
 export function messageText(node:ts.Node):string|undefined {
   if(ts.isStringLiteral(node)||ts.isNoSubstitutionTemplateLiteral(node))return node.text;
@@ -48,6 +48,7 @@ export function messagesFromSource(file:string,text:string):MessageEntry[] {
     if(ts.isCallExpression(node)){
       const name=ts.isIdentifier(node.expression)?node.expression.text:'';
       if(['t','translate','translateMessage'].includes(name)&&node.arguments[1])literals(node.arguments[1],'call');
+      if(file==='electron/nam-calibration.ts'&&name==='warn'&&node.arguments[1])literals(node.arguments[1],'display');
       if(displayCalls.has(name)&&node.arguments[0])literals(node.arguments[0],'display');
       if(file==='src/catalog.ts') {
         if(name==='entry'){if(node.arguments[3])literals(node.arguments[3],'display');if(node.arguments[4])literals(node.arguments[4],'display');}
