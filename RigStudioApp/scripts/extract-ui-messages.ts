@@ -11,6 +11,9 @@ const displayProperties=new Set(['title','text','confirmLabel','label','detail',
 const displayCalls=new Set(['setNotice','setBusy','setError','run']);
 export const DEFAULT_UI_FILES=['src/App.tsx','src/ResourceAuditPanel.tsx','src/AIUsagePanel.tsx','src/ValetonBluetoothPanel.tsx','src/ValetonResourceUploadPanel.tsx','src/ValetonResourceDeletePanel.tsx','src/ResourceTargetTransfer.tsx','src/LibraryManager.tsx','src/SettingsPage.tsx','src/Tone3000Settings.tsx','src/Tone3000ConnectionStatus.tsx','src/Tone3000Search.tsx','src/NamCalibrationPanel.tsx','src/LanguageMenu.tsx','src/resource-workflow.ts','src/rig-workflow.ts','src/headrush-name.ts','src/domain.ts','src/catalog.ts','electron/main.ts','electron/tone-session-search.ts','electron/tone3000-auth.ts','electron/nam-calibration-service.ts','electron/nam-calibration.ts'];
 
+DEFAULT_UI_FILES.push('electron/resource-audit.ts','electron/resource-audit-headrush.ts',
+  'electron/resource-audit-tone.ts','electron/resource-audit-valeton.ts');
+
 export function messageText(node:ts.Node):string|undefined {
   if(ts.isStringLiteral(node)||ts.isNoSubstitutionTemplateLiteral(node))return node.text;
   if(ts.isTemplateExpression(node))return node.head.text+node.templateSpans.map((span,index)=>`{p${index}}${span.literal.text}`).join('');
@@ -50,6 +53,9 @@ export function messagesFromSource(file:string,text:string):MessageEntry[] {
       if(['t','translate','translateMessage'].includes(name)&&node.arguments[1])literals(node.arguments[1],'call');
       if(file==='electron/nam-calibration.ts'&&name==='warn'&&node.arguments[1])literals(node.arguments[1],'display');
       if(displayCalls.has(name)&&node.arguments[0])literals(node.arguments[0],'display');
+      if(file.startsWith('electron/resource-audit') && ts.isPropertyAccessExpression(node.expression)
+        && node.expression.name.text==='push' && node.expression.expression.getText(source).endsWith('warnings')
+        && node.arguments[0])literals(node.arguments[0],'display');
       if(file==='src/catalog.ts') {
         if(name==='entry'){if(node.arguments[3])literals(node.arguments[3],'display');if(node.arguments[4])literals(node.arguments[4],'display');}
         if(['knob','choice'].includes(name)&&node.arguments[1])literals(node.arguments[1],'display');
@@ -57,8 +63,20 @@ export function messagesFromSource(file:string,text:string):MessageEntry[] {
     }
     if(ts.isNewExpression(node)&&node.expression.getText(source)==='Error'&&node.arguments?.[0])literals(node.arguments[0],'display');
     if(ts.isPropertyAssignment(node)&&displayProperties.has(node.name.getText(source).replace(/^['"]|['"]$/g,'')))literals(node.initializer,'display');
+    if(file.startsWith('electron/resource-audit') && ts.isPropertyAssignment(node)
+      && node.name.getText(source)==='warnings' && ts.isArrayLiteralExpression(node.initializer)) {
+      for(const item of node.initializer.elements)literals(item,'display');
+    }
+    if(file.startsWith('electron/resource-audit') && ts.isVariableDeclaration(node)
+      && node.name.getText(source)==='warnings' && node.initializer && ts.isArrayLiteralExpression(node.initializer)) {
+      for(const item of node.initializer.elements)literals(item,'display');
+    }
     if(ts.isVariableDeclaration(node)&&['RESOURCE_ROLE_LABELS','TARGET_LABELS','sourceLabels'].includes(node.name.getText(source))&&node.initializer&&ts.isObjectLiteralExpression(node.initializer)){
       for(const item of node.initializer.properties)if(ts.isPropertyAssignment(item))literals(item.initializer,'display');
+    }
+    if(file==='electron/resource-audit-tone.ts' && ts.isVariableDeclaration(node) && node.name.getText(source)==='MESSAGES' && node.initializer) {
+      const initializer=ts.isAsExpression(node.initializer)?node.initializer.expression:node.initializer;
+      if(ts.isObjectLiteralExpression(initializer))for(const item of initializer.properties)if(ts.isPropertyAssignment(item))literals(item.initializer,'display');
     }
     ts.forEachChild(node,visit);
   }
