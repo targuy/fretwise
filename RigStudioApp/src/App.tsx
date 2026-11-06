@@ -47,7 +47,7 @@ import { bindingLocation, canConfirmBinding, deviceResources, EMPTY_RESOURCE_FIL
 import type { ResourceFilters } from './resource-workflow';
 import type { LaunchContext } from './launch-context';
 import type { AdaptationVariant, GenerationReview } from './domain';
-import type { AppSettings, AICredentialStatus, Locale, Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
+import type { AppSettings, AICredentialStatus, FretWiseLinkStatus, Locale, Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
 
 type View = 'rigs' | 'equipment' | 'resources' | 'devices' | 'settings' | 'library' | 'nam3000';
 const LanguageContext = createContext<Locale>('fr');
@@ -158,6 +158,7 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [pendingLaunch, setPendingLaunch] = useState<LaunchContext | null>(null);
   const [fretwiseContext, setFretwiseContext] = useState<LaunchContext | null>(null);
+  const [fretwiseLink, setFretwiseLink] = useState<FretWiseLinkStatus>({ connected: false, origin: '', deviceId: '', secureStorageAvailable: false });
   const launchPollReady = useRef(false);
   const [gearQuery, setGearQuery] = useState('');
   const [category, setCategory] = useState('Tous');
@@ -262,6 +263,13 @@ export default function App() {
   }, [!!data]);
 
   useEffect(() => {
+    if (!window.rigStudio || client.isDemo()) return;
+    let active = true;
+    void client.fretwiseLinkStatus().then(value => { if (active) setFretwiseLink(value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     if (!pendingLaunch || busy || reaperBusy || dirty || launchIdeaDirty || resourceDirty || connectionDirty || settingsDirty ||
       confirm || resourceEdit || exportOpen || catalogOpen || createRigOpen || headrushFiles || generationReview) return;
     openFretwiseContext(pendingLaunch);
@@ -303,6 +311,16 @@ export default function App() {
     const refreshed = await client.bootstrap();
     setData(refreshed); setPreferredLocale(saved.language); invalidateHeadRushPreview();
     return saved;
+  }
+  async function connectFretWise(origin: string, code: string): Promise<FretWiseLinkStatus> {
+    const status = await client.fretwiseConnect(origin, code);
+    setFretwiseLink(status);
+    return status;
+  }
+  async function disconnectFretWise(): Promise<FretWiseLinkStatus> {
+    const status = await client.fretwiseDisconnect();
+    setFretwiseLink(status);
+    return status;
   }
   function credentialsChanged(credentials: AICredentialStatus) {
     setData(value => value ? { ...value, aiCredentials: credentials } : value);
@@ -538,6 +556,34 @@ export default function App() {
   }
   function createFretwiseSong() {
     if (fretwiseContext) acceptFretwiseContext({ ...fretwiseContext, action: 'create' });
+  }
+  function shareRigWithFretWise() {
+    const context = fretwiseContext;
+    if (!context?.filename || !context.origin) {
+      setError('Ouvrez un morceau depuis FretWise avant d’envoyer un rig.');
+      return;
+    }
+    if (!fretwiseLink.connected || fretwiseLink.origin !== context.origin) {
+      setError('Connectez RigStudio à cette instance FretWise dans Paramètres.');
+      setView('settings');
+      return;
+    }
+    if (dirty || rig.revision < 1 || !data?.rigs.some(value => value.id === rig.id && value.revision === rig.revision)) {
+      setError('Enregistrez d’abord le rig dans la bibliothèque RigStudio.');
+      return;
+    }
+    setConfirm({
+      title: 'Envoyer ce rig à FretWise',
+      text: `FretWise recevra « ${rig.name} », ses blocs, réglages et notes pour « ${context.title || context.filename} ». Les données natives d’appareil, chemins locaux et preuve de génération seront retirés. Une association existante sera remplacée seulement si sa révision est toujours ${context.expectedRevision}.`,
+      confirmLabel: 'Envoyer le rig',
+      action: () => void run('Envoi du rig vers FretWise', () => client.pushRigToFretwise({
+        rigId: rig.id, localRevision: rig.revision, filename: context.filename,
+        expectedRevision: context.expectedRevision, operationId: crypto.randomUUID(),
+      }), result => {
+        setFretwiseContext(previous => previous ? { ...previous, expectedRevision: result.revision } : previous);
+        setNotice(`« ${result.name} » associé à ${context.title || context.filename} dans FretWise · révision ${result.revision}.`);
+      }),
+    });
   }
   function selectChain(value: Rig, blockId?: string) {
     if (value.id === rig.id) { if (blockId) setActiveBlock(blockId); return; }
@@ -885,6 +931,7 @@ export default function App() {
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
       {pendingLaunch && <section className="fretwise-launch" data-fretwise-pending role="status"><div><strong>{t(locale, 'Demande FretWise en attente')}</strong><p>{[pendingLaunch.artist, pendingLaunch.title].filter(Boolean).join(' — ')}</p>{(dirty || launchIdeaDirty || resourceDirty || connectionDirty || settingsDirty) && <small>{t(locale, 'Enregistrez ou annulez vos modifications pour ouvrir cette demande.')}</small>}</div><div className="toolbar"><button className="secondary" data-action="accept-fretwise-launch" disabled={resourceDirty || connectionDirty || settingsDirty || reaperBusy} onClick={() => acceptFretwiseContext(pendingLaunch)}>{t(locale, 'Ouvrir la demande')}</button><button className="icon-button" aria-label={t(locale, 'Fermer')} onClick={() => setPendingLaunch(null)}><Icon name="close"/></button></div></section>}
       {fretwiseContext && <section className="fretwise-launch" data-fretwise-context={fretwiseContext.action}><div><span className="eyebrow">{t(locale, 'Contexte du morceau')}{' · '}{t(locale, 'FretWise')}</span><strong>{[fretwiseContext.artist, fretwiseContext.title].filter(Boolean).join(' — ') || t(locale, 'Mes rigs')}</strong>{fretwiseCreation && <p>{t(locale, 'Contexte prêt. Complétez la description, puis concevez le son.')}</p>}{fretwiseContext.action === 'search' && !filteredRigs.length && <p>{t(locale, 'Aucun rig pour cette recherche. Créez une conception pour ce morceau ou modifiez le filtre.')}</p>}</div><div className="toolbar">{fretwiseContext.action === 'search' && <><button className="secondary" data-action="create-fretwise-song" onClick={createFretwiseSong}>{t(locale, 'Créer pour ce morceau')}</button><button className="text-button" onClick={() => setQuery('')}>{t(locale, 'Afficher tous les rigs')}</button></>}<button className="icon-button" aria-label={t(locale, 'Fermer')} onClick={() => setFretwiseContext(null)}><Icon name="close"/></button></div></section>}
+      {view === 'rigs' && fretwiseContext?.filename && <section className="fretwise-launch" data-fretwise-return><div><strong>{t(locale, 'Retour vers FretWise')}</strong><p>{fretwiseLink.connected && fretwiseLink.origin === fretwiseContext.origin ? t(locale, 'RigStudio connecté à cette instance. Envoyez un rig enregistré après vérification.') : t(locale, 'Associez cette instance FretWise depuis Paramètres avant l’envoi.')}</p></div><button className="secondary" data-action="send-fretwise-rig" disabled={!!busy} onClick={shareRigWithFretWise}>{t(locale, 'Envoyer le rig ouvert')}</button></section>}
       {view === 'rigs' && <AIUsageLatest action={aiUsage[0]} locale={locale} error={aiUsageError} onOpen={() => setView('settings')}/>}
       {view==='rigs'&&rigWorkspace==='design'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
       {!busy && (error || notice) && <div className={`notification operation-feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} aria-atomic="true"><Icon name={error ? 'close' : 'check'} size={17}/><span>{translateMessage(locale, error || notice)}</span><button className="icon-button" aria-label={t(locale, "Fermer le message")} onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></div>}
@@ -1040,7 +1087,7 @@ export default function App() {
         </div>}
         <div hidden={!((view === 'devices' && hardwarePanel === 'reaper') || (view === 'rigs' && rigWorkspace === 'reaper'))} className="hardware-reaper-panel"><ReaperWorkspace locale={locale} active={(view === 'devices' && hardwarePanel === 'reaper') || (view === 'rigs' && rigWorkspace === 'reaper')} toneRigs={data.rigs} pendingSourceRig={pendingSourceRig} onSourceConsumed={() => setPendingSourceRig(null)} onImportTonePreset={importTonePresetForReaper} mode={view === 'devices' ? 'equipment' : 'rigs'} onOpenEquipment={() => openHardware('reaper', 'connection')} onOpenRigs={() => { setRigWorkspace('reaper'); setView('rigs'); }} onPendingChange={setReaperBusy}/></div>
       </div>
-      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} onResourcesChanged={resourcesChanged} connection={<button className="secondary" onClick={() => openHardware('headrush', 'connection')}>{t(locale, 'Connexion directe au HeadRush Core')}<Icon name="arrow"/></button>} usage={<AIUsagePanel actions={aiUsage} locale={locale} error={aiUsageError} onRefresh={refreshAIUsage} disabled={!!busy || usageRefreshing}/>}/></div>
+      <div hidden={view !== 'settings'}><SettingsPage locale={locale} settings={data.settings} credentials={data.aiCredentials} onSave={saveSettings} onLanguage={changeLanguage} onCredentials={credentialsChanged} onDirty={setSettingsDirty} onResourcesChanged={resourcesChanged} fretwiseLink={fretwiseLink} onFretwiseConnect={connectFretWise} onFretwiseDisconnect={disconnectFretWise} suggestedFretwiseOrigin={fretwiseContext?.origin || pendingLaunch?.origin || ''} connection={<button className="secondary" onClick={() => openHardware('headrush', 'connection')}>{t(locale, 'Connexion directe au HeadRush Core')}<Icon name="arrow"/></button>} usage={<AIUsagePanel actions={aiUsage} locale={locale} error={aiUsageError} onRefresh={refreshAIUsage} disabled={!!busy || usageRefreshing}/>}/></div>
     </main>
     {createRigOpen && <Modal title={t(locale, 'Créer un rig')} onClose={() => setCreateRigOpen(false)}><div className="modal-body rig-create-choices">
       <button className="export-choice" data-create-rig="reference" onClick={() => { setCreateRigOpen(false); guard(() => loadRig(localizedNewRig(locale), true, true)); }}><Icon name="music"/><span><strong>{t(locale, 'Conception et rig appareil')}</strong><small>{t(locale, 'Concevoir un son, puis adapter à votre équipement.')}</small></span><Icon name="arrow"/></button>

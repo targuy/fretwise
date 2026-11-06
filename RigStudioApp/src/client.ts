@@ -1,4 +1,4 @@
-import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
+import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, FretWiseAssociationReceipt, FretWiseLinkStatus, FretWisePushInput, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
 import type { AIUsageAction } from './ai-usage-domain';
 import { applicationErrorMessage } from './rig-workflow';
@@ -56,6 +56,7 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
       const resource = payload as ToneResource;
       data.resources = [resource, ...data.resources.filter(item => item.id !== resource.id)]; saveDemo(data); result = resource;
     } else if (action === 'probeDevices') result = [];
+    else if (action === 'fretwiseLinkStatus') result = { connected: false, origin: '', deviceId: '', secureStorageAvailable: false } satisfies FretWiseLinkStatus;
     else throw new Error('Fonction disponible dans l’application installée ou le serveur local. La démonstration reste dans ce navigateur.');
     return result as T;
   }
@@ -121,6 +122,10 @@ export const client = {
   saveSettings: (settings:AppSettings) => call<AppSettings>('saveSettings',settings),
   setLanguage: (language:Locale,revision:number) => call<AppSettings>('setLanguage',{language,revision}),
   setAIKey: (action:AIKeyAction) => call<AICredentialStatus>('setAIKey',action),
+  fretwiseLinkStatus: () => call<FretWiseLinkStatus>('fretwiseLinkStatus'),
+  fretwiseConnect: (origin:string, code:string) => call<FretWiseLinkStatus>('fretwiseConnect',{origin,code}),
+  fretwiseDisconnect: () => call<FretWiseLinkStatus>('fretwiseDisconnect'),
+  pushRigToFretwise: (input:FretWisePushInput) => call<FretWiseAssociationReceipt>('pushRigToFretwise',input),
   saveRig: (rig: Rig) => call<Rig>('saveRig', rig),
   deleteRig: (id: string) => call<void>('deleteRig', { id }),
   deleteLibraryItems: (selection: { rigIds: string[]; resourceIds: string[] }) => call<void>('deleteLibraryItems', selection),

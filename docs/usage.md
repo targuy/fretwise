@@ -126,7 +126,7 @@ la racine partitions ; ils appellent désormais les modules `fretwise.partitions
 
 **Parcours principal : Rig Studio.** Depuis l’en-tête, le bouton rig d’un morceau
 ou la partition, choisir **Créer**, **Rechercher** ou **Mes rigs**. Rig Studio
-0.4.40 ou ultérieur reçoit le contexte et fournit conception IA, édition,
+0.4.41 ou ultérieur reçoit le contexte et fournit conception IA, édition,
 adaptations, NAM/IR et exports. Installation requise sur l’ordinateur du navigateur.
 Les fiches existantes restent dans le volet de compatibilité ; les outils CLI
 ci-dessous conservent leurs formats historiques. Voir [intégration Rig Studio](rigstudio_fretwise.md).

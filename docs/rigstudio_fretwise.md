@@ -2,7 +2,7 @@
 
 Depuis le bouton **Rig Studio** de l’en-tête, la bibliothèque de morceaux ou
 la partition, FretWise propose **Créer dans Rig Studio**, **Rechercher dans
-Rig Studio** et **Mes rigs**. Rig Studio 0.4.40 ou ultérieur doit être installé
+Rig Studio** et **Mes rigs**. Rig Studio 0.4.41 ou ultérieur doit être installé
 sur l’ordinateur du navigateur. Le navigateur demande l’autorisation d’ouvrir
 l’application. Un serveur FretWise hébergé sur le NAS utilise le même parcours.
 
@@ -16,20 +16,22 @@ recherchables dans l’espace NAM3000 de Rig Studio.
 
 Les anciennes fiches restent consultables dans un volet replié, avec leurs
 commandes de compatibilité GP-180/HeadRush. Les formats `gear.v2`, bindings
-HeadRush, dossiers de preuves et API existantes sont conservés. Les fiches ne
-sont pas converties automatiquement en rigs natifs : ces modèles ont des
-contrats différents. Les nouveaux rigs restent dans la bibliothèque Rig Studio ;
-ils ne sont pas réécrits automatiquement dans les fiches du serveur FretWise.
+HeadRush, dossiers de preuves et API existantes restent séparés. Un rig natif
+peut être explicitement associé au morceau et son résumé apparaît dans FretWise.
+Il ne remplace pas les données des anciens formats.
 
 ## Contrat d’invocation
 
-`rigstudio://fretwise/{create|search|library}` transporte uniquement les champs
-texte optionnels `artist`, `title`, `genre`, `description`. Limites UTF-16 :
-200, 200, 120 et 2000 caractères ; URL complète limitée à 16000 caractères.
-Le navigateur raccourcit la description optionnelle pour respecter le budget
-d’encodage Unicode. Aucun nom de fichier, chemin, secret, session web ou commande
-matériel ne traverse cette frontière. Les paramètres inconnus, répétés, mal
-encodés, caractères de contrôle et actions inconnues sont rejetés par Electron.
+`rigstudio://fretwise/{create|search|library}` transporte les champs texte
+optionnels `artist`, `title`, `genre`, `description` (limites UTF-16 : 200, 200,
+120 et 2000 caractères), l’origine FretWise (512 caractères maximum), le nom de
+fichier de partition seul (255 caractères maximum) et la révision d’association.
+L’URL complète est limitée à 16000 caractères. La description optionnelle est
+raccourcie si nécessaire. Aucun chemin, cookie, jeton, code d’appariement ou
+ordre matériel ne traverse cette frontière. L’origine sert uniquement de valeur
+proposée dans les paramètres : Rig Studio ne la contacte pas avant confirmation
+explicite. Les paramètres inconnus, répétés, mal encodés, caractères de contrôle
+et actions inconnues sont rejetés par Electron.
 
 L’instance unique reçoit les arguments au démarrage, `second-instance` sous
 Windows et `open-url` sous macOS. Une file bornée conserve les demandes jusqu’au
@@ -44,7 +46,40 @@ Si l’application manque, le panneau FretWise explique l’installation et perm
 de copier le contexte. Le message « Ouverture demandée » ne prétend pas vérifier
 le lancement de l’application.
 
-## Validation
+## Association distante authentifiée
+
+Le serveur FretWise doit activer l’authentification multi-utilisateur, définir
+`FRETWISE_BASE_URL` à l’origine HTTPS publique (sans chemin), et conserver
+`FRETWISE_DATA_DIR` sur un volume persistant. Sans ces prérequis, l’appariement
+répond `503`. Les associations natives sont stockées dans
+`FRETWISE_DATA_DIR/rigstudio/associations.sqlite3`, par utilisateur et nom de
+partition, séparément des dossiers `gear.v2` et HeadRush. Dans le déploiement
+Docker mblanche, `/data/auth` est le volume persistant correspondant à
+`FRETWISE_DATA_DIR`.
+
+Le navigateur connecté demande un code d’appariement à usage unique, valide cinq
+minutes (`POST /api/rigstudio/pairing-codes`). Rig Studio l’échange contre un
+`deviceId` et un jeton Bearer (`POST /api/rigstudio/native/exchange`). Le serveur
+ne conserve que les empreintes du code et du jeton ; Rig Studio chiffre le jeton
+avec le stockage sécurisé du système d’exploitation. La page FretWise peut
+consulter et révoquer les appareils (`GET /api/rigstudio/devices`, `DELETE
+/api/rigstudio/devices/{id}`) ; Rig Studio peut aussi révoquer son appareil
+(`DELETE /api/rigstudio/native/device`). Aucun secret n’est inclus dans les
+liens `rigstudio://`.
+
+Depuis Rig Studio, l’utilisateur choisit d’envoyer le rig ouvert. Le rig doit
+être sauvegardé dans la bibliothèque locale et l’utilisateur confirme les
+données envoyées. Les binaires natifs d’appareils, chemins locaux et traces de
+génération sont retirés. L’envoi passe par HTTPS sortant du poste vers
+`POST /api/rigstudio/native/association` avec `filename`, `rig`,
+`expectedRevision` et `operationId`. Charge utile limitée à 2 MiB. Le contrôle de
+révision évite les écrasements silencieux ; une révision obsolète retourne `409`.
+FretWise lit le résumé via `GET /api/rigstudio/association?filename=...`.
+Rig Studio n’ouvre aucun port local et FretWise n’a pas à joindre le réseau
+privé du poste. Les routes natives ne suivent aucune origine fournie par le
+client et n’acceptent pas de redirection HTTP.
+
+## Contrôles avant installation
 
 ```powershell
 rtk pixi run -e dev pytest tests/test_web_rig_studio.py -q
@@ -59,6 +94,7 @@ rtk pixi run test-fretwise-launch-ui
 
 Le smoke Electron utilise une bibliothèque isolée et interdit le réseau. Il
 vérifie recherche, création, démarrage avec URL, seconde instance, conservation
-des brouillons et absence de sauvegarde/génération automatique. Le navigateur
-local vérifie les liens réels, le contexte et les présentations ordinateur/mobile.
-Ces contrôles ne qualifient ni un son ni un transfert matériel.
+des brouillons et absence de sauvegarde/génération automatique. Il ne couvre pas
+l’appariement distant. La vérification navigateur ↔ serveur doit être faite sur
+une instance FretWise HTTPS avant installation de cette version. Ces contrôles
+ne qualifient ni un son ni un transfert matériel.

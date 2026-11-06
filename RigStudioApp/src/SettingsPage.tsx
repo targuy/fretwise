@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { client } from './client';
 import { TARGET_LABELS } from './domain';
-import type { AICredentialStatus, AIKeyProvider, AppSettings, Locale, Target } from './domain';
+import type { AICredentialStatus, AIKeyProvider, AppSettings, FretWiseLinkStatus, Locale, Target } from './domain';
 import { t, translateMessage } from './i18n';
 import { LanguageMenu } from './LanguageMenu';
 import { rebaseSettingsDraft } from './settings-workflow';
@@ -13,10 +13,15 @@ interface Props {
   onSave: (settings: AppSettings) => Promise<AppSettings>;
   onLanguage: (locale: Locale) => void; onCredentials: (status: AICredentialStatus) => void;
   onDirty: (dirty: boolean) => void; connection: ReactNode;
+  fretwiseLink: FretWiseLinkStatus;
+  onFretwiseConnect: (origin: string, code: string) => Promise<FretWiseLinkStatus>;
+  onFretwiseDisconnect: () => Promise<FretWiseLinkStatus>;
+  suggestedFretwiseOrigin?: string;
   usage?: ReactNode;
   onResourcesChanged?: () => void;
 }
-export function SettingsPage({ locale, settings, credentials, onSave, onLanguage, onCredentials, onDirty, connection, usage, onResourcesChanged }: Props) {
+export function SettingsPage({ locale, settings, credentials, onSave, onLanguage, onCredentials, onDirty, connection,
+  fretwiseLink, onFretwiseConnect, onFretwiseDisconnect, suggestedFretwiseOrigin, usage, onResourcesChanged }: Props) {
   const [draft, setDraft] = useState<AppSettings>(() => structuredClone(settings));
   const previous = useRef(settings);
   const [keys, setKeys] = useState<Record<AIKeyProvider, string>>({ openai: '', anthropic: '' });
@@ -24,7 +29,15 @@ export function SettingsPage({ locale, settings, credentials, onSave, onLanguage
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [toneDirty, setToneDirty] = useState(false);
+  const [fretwiseOrigin, setFretwiseOrigin] = useState(fretwiseLink.origin || suggestedFretwiseOrigin || '');
+  const [fretwiseCode, setFretwiseCode] = useState('');
+  const [confirmFretwiseOrigin, setConfirmFretwiseOrigin] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
+  useEffect(() => {
+    if (!fretwiseLink.connected && suggestedFretwiseOrigin && !fretwiseOrigin) {
+      setFretwiseOrigin(suggestedFretwiseOrigin);
+    }
+  }, [fretwiseLink.connected, suggestedFretwiseOrigin, fretwiseOrigin]);
   useEffect(() => { const base = previous.current; setDraft(value => rebaseSettingsDraft(value, base, settings)); previous.current = settings; }, [settings]);
   useEffect(() => { onDirty(dirty || !!keys.openai || !!keys.anthropic || toneDirty); }, [dirty, keys, toneDirty, onDirty]);
   const patchAI = (patch: Partial<AppSettings['ai']>) => setDraft({ ...draft, ai: { ...draft.ai, ...patch } });
@@ -40,6 +53,23 @@ export function SettingsPage({ locale, settings, credentials, onSave, onLanguage
       const status = await client.setAIKey({ provider, action, ...(action === 'save' ? { key: keys[provider].trim() } : {}) });
       onCredentials(status); setKeys(value => ({ ...value, [provider]: '' }));
       setNotice(action === 'save' ? 'Clé enregistrée localement. Aucun appel IA de test effectué.' : action === 'remove' ? 'Clé locale retirée. Réutilisation automatique des anciennes clés désactivée.' : 'Réutilisation de la configuration existante activée.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  }
+  async function connectFretWise() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await onFretwiseConnect(fretwiseOrigin.trim(), fretwiseCode.trim());
+      setFretwiseCode(''); setConfirmFretwiseOrigin(false);
+      setNotice('RigStudio est connecté à FretWise.');
+    } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setBusy(false); }
+  }
+  async function disconnectFretWise() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await onFretwiseDisconnect();
+      setNotice('RigStudio est déconnecté de FretWise.');
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
     finally { setBusy(false); }
   }
@@ -59,6 +89,20 @@ export function SettingsPage({ locale, settings, credentials, onSave, onLanguage
       </section>
       <section className="settings-section"><div className="settings-section-heading"><span className="settings-number">04</span><div><h2>{t(locale, 'Clés des fournisseurs IA')}</h2><p>{t(locale, 'Les clés existantes ne sont jamais affichées. Une nouvelle clé se saisit uniquement pour la remplacer.')}</p></div></div>
         <div className="credential-grid">{(['openai', 'anthropic'] as AIKeyProvider[]).map(provider => <section className="credential-card" key={provider}><div><h3>{provider === 'openai' ? 'OpenAI' : 'Anthropic'}</h3><span className={credentials[provider].configured ? 'credential-ready' : 'needs-review'}>{t(locale, credentials[provider].configured ? 'Configurée' : 'Non configurée')}</span></div><p>{t(locale, sourceLabels[credentials[provider].source])}</p><label className="field">{t(locale, 'Nouvelle clé')}<input type="password" value={keys[provider]} autoComplete="new-password" spellCheck={false} placeholder={t(locale, 'Saisir une clé pour la remplacer')} onChange={event => setKeys({ ...keys, [provider]: event.target.value })}/></label><div className="credential-actions"><button className="secondary" disabled={!keys[provider].trim()} onClick={() => void keyAction(provider, 'save')}>{t(locale, 'Enregistrer la clé')}</button><button className="text-button danger" onClick={() => void keyAction(provider, 'remove')}>{t(locale, 'Retirer la clé locale')}</button><button className="text-button" onClick={() => void keyAction(provider, 'reuse')}>{t(locale, 'Réutiliser la configuration existante')}</button></div></section>)}</div>
+      </section>
+      <section className="settings-section fretwise-link-settings"><div className="settings-section-heading"><span className="settings-number">05</span><div><h2>{t(locale, 'Connexion FretWise')}</h2><p>{t(locale, 'Le code est envoyé une fois en HTTPS à l’origine confirmée, jamais dans un lien.')}</p></div></div>
+        <div className="fretwise-link-status" role="status">
+          <strong className={fretwiseLink.connected ? 'credential-ready' : 'needs-review'}>{t(locale, fretwiseLink.connected ? 'RigStudio connecté' : 'RigStudio n’est pas connecté.')}</strong>
+          {fretwiseLink.connected && <span>{t(locale, 'Origine vérifiée : {p0}', { p0: fretwiseLink.origin })}</span>}
+        </div>
+        {!fretwiseLink.secureStorageAvailable && <p className="info-panel">{t(locale, 'Stockage système chiffré indisponible. Configurez un trousseau système avant liaison.')}</p>}
+        <label className="field fretwise-link-field">{t(locale, 'Origine HTTPS publique')}<input type="url" value={fretwiseOrigin} autoComplete="url" spellCheck={false} placeholder="https://fretwise.example" onChange={event => { setFretwiseOrigin(event.target.value); setConfirmFretwiseOrigin(false); }}/><small>{t(locale, 'Confirmez le domaine FretWise public. RigStudio n’utilise jamais automatiquement l’origine d’une demande de morceau.')}</small></label>
+        <label className="field fretwise-link-field">{t(locale, 'Code de liaison')}<input type="password" value={fretwiseCode} autoComplete="off" spellCheck={false} maxLength={256} placeholder={t(locale, 'Collez le code à usage unique généré par FretWise.')} onChange={event => setFretwiseCode(event.target.value)}/><small>{t(locale, 'Collez le code à usage unique généré par FretWise. Aucun mot de passe ni cookie requis.')}</small></label>
+        <label className="checkbox-line fretwise-link-confirm"><input type="checkbox" checked={confirmFretwiseOrigin} onChange={event => setConfirmFretwiseOrigin(event.target.checked)}/><span>{t(locale, 'J’ai vérifié et confirme cette origine FretWise.')}</span></label>
+        <div className="fretwise-link-actions">
+          <button className="primary" disabled={!fretwiseLink.secureStorageAvailable || !fretwiseCode.trim() || !confirmFretwiseOrigin || !fretwiseOrigin.trim()} onClick={() => void connectFretWise()}>{t(locale, 'Connecter RigStudio')}</button>
+          {fretwiseLink.connected && <button className="text-button danger" onClick={() => void disconnectFretWise()}>{t(locale, 'Déconnecter')}</button>}
+        </div>
       </section>
       {(error || notice || busy) && <div className={`modal-result ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{busy ? t(locale, 'Enregistrement…') : translateMessage(locale, error || notice)}</div>}
     </fieldset>

@@ -11,7 +11,7 @@ import type { LaunchContext, LaunchContextInput } from '../src/launch-context.js
 
 const context = (overrides: Partial<LaunchContext> = {}): LaunchContext => ({
   action: 'create', artist: 'AC/DC', title: 'L’été & le blues ?', genre: 'Rock',
-  description: 'Son clair + délai / solo #2', ...overrides,
+  description: 'Son clair + délai / solo #2', origin: '', filename: '', expectedRevision: 0, ...overrides,
 });
 
 interface BrowserLauncher {

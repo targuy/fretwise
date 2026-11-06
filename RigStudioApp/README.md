@@ -1,10 +1,12 @@
 # RigStudio
 
-Version 0.4.40 : intégration FretWise par `rigstudio://fretwise/…`.
-Création et recherche reçoivent le contexte du morceau ; Mes rigs ouvre la
-bibliothèque. Les brouillons restent protégés. Génération IA et transferts
-gardent leurs commandes explicites. Installer cette version sur le poste
-du navigateur pour activer les liens FretWise.
+Version 0.4.41 : intégration FretWise par `rigstudio://fretwise/…` et association
+authentifiée. Création et recherche reçoivent le contexte du morceau ; Mes rigs
+ouvre la bibliothèque. Après appariement dans les paramètres, l’utilisateur
+peut envoyer explicitement un rig sauvegardé au morceau FretWise. Les brouillons
+restent protégés. Génération IA et transferts gardent leurs commandes explicites.
+Installer cette version sur le poste du navigateur pour activer les liens et le
+retour de rig FretWise.
 Voir [contrat d’intégration](../docs/rigstudio_fretwise.md).
 
 Version 0.4.34 : **Calibration et niveaux NAM** dans NAM & IR. Lecture des

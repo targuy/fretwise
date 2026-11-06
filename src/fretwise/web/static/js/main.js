@@ -3944,6 +3944,7 @@ async function _loadRig(filename) {
     artist: data.artist || '', title: data.song || '', genre: data.genre || '',
     description: data.guitare_originale && data.guitare_originale !== '—'
       ? `Guitare de référence : ${data.guitare_originale}` : '',
+    origin: window.location.origin, filename, expectedRevision: 0,
   });
   updateContext(_fallbackRigView(filename));
   const data = await fetchRig(filename) || _fallbackRigView(filename);

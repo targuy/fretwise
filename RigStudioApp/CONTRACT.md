@@ -513,13 +513,23 @@ and aiStatus() exports. Tone importTone(url) export. Devices export functions
 probeDevices(), exportDevice(rig,target,options) returning {data?:Uint8Array,fileName?:string,message:string};
 functions may be async. Communicate contract updates before implementation diverges.
 
-# FretWise invocation — 0.4.40
+# FretWise invocation and association — 0.4.41
 
-The packaged app owns `rigstudio://fretwise/{create|search|library}`. Only bounded
-artist/title/genre/description text is accepted. Startup argv, second-instance
-and open-url feed an eight-entry FIFO consumed through `consumeLaunchContext`.
-The renderer waits for bootstrap and respects busy/draft guards. Invocation
-prepares a draft or library filter; it never generates, saves, fetches external
-URLs or writes devices. Development does not register OS protocol associations.
-See [FretWise integration contract](../docs/rigstudio_fretwise.md).
+The packaged app owns `rigstudio://fretwise/{create|search|library}`. It accepts
+bounded artist/title/genre/description, an origin for display-only suggestion, a
+score basename, and expected association revision. The origin from a launch link
+is never fetched or trusted automatically. No credentials, cookies, arbitrary
+paths, or device commands cross the protocol. Startup argv, second-instance and
+open-url feed an eight-entry FIFO consumed through `consumeLaunchContext`. The
+renderer waits for bootstrap and respects busy/draft guards. Development does
+not register OS protocol associations.
+
+Settings pairs a user-selected public HTTPS FretWise origin with a one-use code
+created in that user's authenticated browser session. Electron main exchanges
+the code, stores only the OS-encrypted Bearer token, and makes outbound HTTPS
+requests without redirects or a local listener. The renderer never receives the
+token. A send action resolves the selected saved rig from the native library and
+checks its local revision; it omits device binaries, local paths and generation
+trace. The server stores the native document per user and score filename with
+optimistic revision checks. See [FretWise integration contract](../docs/rigstudio_fretwise.md).
 

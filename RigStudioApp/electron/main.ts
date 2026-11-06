@@ -69,6 +69,7 @@ import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig
 import { LaunchContextQueue } from '../src/launch-context.js';
 import { translate, translateMessage } from '../src/i18n.js';
 import type { Rig, Equipment, Target, DesignTarget } from '../src/domain.js';
+import { FretWiseLinkStore } from './fretwise-link.js';
 
 const base = dirname(fileURLToPath(import.meta.url));
 // Stable across packaged/development names, with an isolated location for verification.
@@ -88,6 +89,7 @@ const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenc
 const launchContexts = new LaunchContextQueue();
 let window: BrowserWindow;
 let store: Store;
+let fretwiseLink: FretWiseLinkStore;
 let equipment: Equipment[];
 let donors: ValetonDonor[] = [];
 let userDonors: ValetonDonor[] = [];
@@ -363,6 +365,24 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       headrushConnection:headrushSettings.get(),valetonInventory:store.lastValetonInventory(),
       ...await aiUsageSnapshot()};
     case 'aiUsage': return aiUsage.list();
+    case 'fretwiseLinkStatus': return fretwiseLink.status();
+    case 'fretwiseConnect': return fretwiseLink.connect(input.origin, input.code);
+    case 'fretwiseDisconnect': return fretwiseLink.disconnect();
+    case 'pushRigToFretwise': {
+      if (Object.keys(input).some(key => !['rigId', 'localRevision', 'filename', 'expectedRevision', 'operationId'].includes(key))
+        || typeof input.rigId !== 'string' || !input.rigId || input.rigId.length > 160) {
+        throw new Error('Sélection de rig FretWise invalide.');
+      }
+      const savedRig = store.listRigs().find(value => value.id === input.rigId);
+      if (!savedRig) throw new Error('Enregistrez le rig dans la bibliothèque RigStudio avant de l’envoyer à FretWise.');
+      if (!Number.isSafeInteger(input.localRevision) || savedRig.revision !== input.localRevision) {
+        throw new Error('Le rig a changé depuis son ouverture. Rechargez-le avant de l’envoyer à FretWise.');
+      }
+      if (typeof input.filename !== 'string' || !Number.isSafeInteger(input.expectedRevision)
+        || typeof input.operationId !== 'string') throw new Error('Association FretWise invalide.');
+      return fretwiseLink.push({ rigId: input.rigId, localRevision: input.localRevision as number, filename: input.filename,
+        expectedRevision: input.expectedRevision as number, operationId: input.operationId }, savedRig);
+    }
     case 'saveSettings': return appSettings.save(payload);
     case 'setLanguage': return appSettings.setLanguage(input.language,input.revision);
     case 'setAIKey': return credentials.configure(payload);
@@ -706,6 +726,10 @@ async function start(): Promise<void> {
     templatePath: app.isPackaged ? join(process.resourcesPath, 'reaper', 'bridge.lua') : resolve(base, '../resources/reaper/bridge.lua'),
   });
   appSettings=new SettingsStore(join(directory,'settings.json'));
+  fretwiseLink=new FretWiseLinkStore(join(directory,'fretwise-link.json'),{
+    available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
+    encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(Buffer.from(value)),
+  });
   credentials=new CredentialStore(join(directory,'ai-credentials.json'),{
     available:()=>safeStorage.isEncryptionAvailable()&&(process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text'),
     encrypt:value=>safeStorage.encryptString(value),decrypt:value=>safeStorage.decryptString(Buffer.from(value)),

@@ -155,6 +155,7 @@ from fretwise.web.hand_performance import (
     fingering_revision,
     source_revision,
 )
+from fretwise.web.rigstudio_routes import RigStudioStore, register_rigstudio_routes
 
 from . import settings as _settings
 from . import songs_metadata as _songs_metadata
@@ -346,6 +347,7 @@ def create_app(
     _log_songs_metadata_startup(app)
 
     _register_routes(app)
+    register_rigstudio_routes(app)
     register_device_routes(app, _require_admin)
 
     return app
@@ -391,6 +393,8 @@ def _setup_multiuser(app: FastAPI) -> None:
         user_store = UserStore(auth_cfg.data_dir)
         secrets_store = UserSecretsStore(auth_cfg.data_dir)
         account_store = LocalAccountStore(auth_cfg.data_dir)
+        app.state.rigstudio_store = RigStudioStore(auth_cfg.data_dir)
+        app.state.rigstudio_public_url = auth_cfg.base_url
         setup_auth(app, auth_cfg, user_store, secrets_store, account_store)
         app.state.user_store = user_store
         app.state.secrets_store = secrets_store

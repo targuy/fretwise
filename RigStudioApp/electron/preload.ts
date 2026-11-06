@@ -6,7 +6,8 @@ const actions = new Set(['tone3000Status','tone3000Verify','tone3000SaveClientId
   'saveHeadrushConnection','acknowledgeHeadrush','generationReview','exportGenerationTrace','browseHeadRushFiles',
   'valetonBleScan','valetonBleInventory','valetonBleReadPreset','valetonBleTestRig','valetonBleSaveRig',
   'valetonBlePickResource','valetonBlePreviewResource','valetonBleUploadResource',
-  'valeton.resource.delete.preview','valeton.resource.delete.apply']);
+  'valeton.resource.delete.preview','valeton.resource.delete.apply',
+  'fretwiseLinkStatus','fretwiseConnect','fretwiseDisconnect','pushRigToFretwise']);
 actions.add('consumeLaunchContext');
 actions.add('namCalibrationStatus');
 for (const action of ['resourceAuditStatus', 'resourceAuditRun', 'resourceAuditOpenLibrary', 'resourceAuditAddFolder']) actions.add(action);

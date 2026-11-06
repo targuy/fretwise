@@ -57,6 +57,11 @@ _PUBLIC_API_PATHS = frozenset({
     "/api/auth/register",
     "/api/auth/login",
     "/api/auth/resend",
+    # These native-app paths bypass the browser-session gate only because
+    # rigstudio_routes.py performs its own one-time-code or Bearer validation.
+    "/api/rigstudio/native/exchange",
+    "/api/rigstudio/native/association",
+    "/api/rigstudio/native/device",
 })
 
 
@@ -362,7 +367,10 @@ def setup_auth(
         # Google-specific `access_type`, so pass it explicitly here.
         extra: dict[str, str] = {}
         if provider == "google":
-            extra = {"access_type": "offline", "prompt": "consent", "include_granted_scopes": "true"}
+            extra = {
+                "access_type": "offline", "prompt": "consent",
+                "include_granted_scopes": "true",
+            }
         return await client.authorize_redirect(
             request, _redirect_uri(request, provider), **extra
         )

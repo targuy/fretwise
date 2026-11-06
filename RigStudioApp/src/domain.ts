@@ -7,6 +7,28 @@ export interface AppSettings {
   ai: { provider: 'manual' | AIKeyProvider; openaiModel: string; anthropicModel: string; webSearch: boolean };
   revision: number;
 }
+export interface FretWiseLinkStatus {
+  connected: boolean;
+  origin: string;
+  deviceId: string;
+  secureStorageAvailable: boolean;
+}
+export interface FretWisePushInput {
+  rigId: string;
+  localRevision: number;
+  filename: string;
+  expectedRevision: number;
+  operationId: string;
+}
+export interface FretWiseAssociationReceipt {
+  filename: string;
+  rigId: string;
+  name: string;
+  target: string;
+  blockCount: number;
+  revision: number;
+  updatedAt: string;
+}
 export type AICredentialStatus = Record<AIKeyProvider, {configured: boolean; source: 'local' | 'legacy' | 'environment' | 'none' | 'disabled'}>;
 export interface AIKeyAction { provider: AIKeyProvider; action: 'save' | 'remove' | 'reuse'; key?: string }
 export type IdeaKind = 'sound' | 'genre' | 'song';
