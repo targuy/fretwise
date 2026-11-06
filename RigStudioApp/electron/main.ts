@@ -60,11 +60,13 @@ import { runResourceUiSmoke } from './resource-ui-smoke.js';
 import { runSettingsUiSmoke } from './settings-ui-smoke.js';
 import { runChoiceUiSmoke } from './choice-ui-smoke.js';
 import { runWorkbenchUiSmoke } from './workbench-ui-smoke.js';
+import { runLaunchUiSmoke } from './launch-ui-smoke.js';
 import { configureAdaptationActionsProvider,runAdaptationActionsUiSmoke } from './adaptation-actions-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig, hydrateToneOrderGroups } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
 import { browseHeadRushFilesFlat } from './headrush-file-browser.js';
 import { inferDesignTarget, withValetonSource, withToneSource } from '../src/rig-workflow.js';
+import { LaunchContextQueue } from '../src/launch-context.js';
 import { translate, translateMessage } from '../src/i18n.js';
 import type { Rig, Equipment, Target, DesignTarget } from '../src/domain.js';
 
@@ -77,11 +79,13 @@ const resourceSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'resources';
 const settingsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'languages';
 const choicesSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'choices';
 const workbenchSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'workbench';
+const launchSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'fretwise-launch';
 const adaptationActionsSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'adaptation-actions';
 const valetonBluetoothSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'valeton-bluetooth';
 const valetonResourceUploadSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'valeton-resource-upload';
 const valetonResourceDeleteSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW === 'valeton-resource-delete';
-const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || adaptationActionsSmoke || valetonBluetoothSmoke || valetonResourceUploadSmoke || valetonResourceDeleteSmoke;
+const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || launchSmoke || adaptationActionsSmoke || valetonBluetoothSmoke || valetonResourceUploadSmoke || valetonResourceDeleteSmoke;
+const launchContexts = new LaunchContextQueue();
 let window: BrowserWindow;
 let store: Store;
 let equipment: Equipment[];
@@ -207,7 +211,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     if (result.handled) return result.value;
   }
   const input = payload === undefined ? {} : object(payload);
-  if (resourceAudit?.isBusy() && !['resourceAuditStatus', 'resourceAuditRun', 'resourceAuditOpenLibrary', 'bootstrap', 'tone3000Status', 'tone3000Verify', 'aiUsage', 'reaperStatus'].includes(action)) {
+  if (resourceAudit?.isBusy() && !['resourceAuditStatus', 'resourceAuditRun', 'resourceAuditOpenLibrary', 'bootstrap', 'consumeLaunchContext', 'tone3000Status', 'tone3000Verify', 'aiUsage', 'reaperStatus'].includes(action)) {
     throw new Error('Audit des fichiers en cours. Attendez son résultat.');
   }
   if (settingsSmoke) {
@@ -224,6 +228,7 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
     throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
   }
   switch(action) {
+    case 'consumeLaunchContext': return launchContexts.consume();
     case 'resourceAuditStatus': return resourceAudit.status() ?? null;
     case 'resourceAuditRun': {
       if (resourceTargetTransfers?.isBusy() || isHeadrushWriting() || valetonBluetooth?.isWriting()) throw new Error('Un transfert est déjà en cours. Attendez son résultat.');
@@ -945,6 +950,7 @@ async function start(): Promise<void> {
     if(settingsSmoke)await runSettingsUiSmoke(window,out);
     if(choicesSmoke)await runChoiceUiSmoke(window,out);
     if(workbenchSmoke)await runWorkbenchUiSmoke(window,out);
+    if(launchSmoke)await runLaunchUiSmoke(window,app.getPath('userData'),url=>launchContexts.acceptUrl(url));
     if(adaptationActionsSmoke)await runAdaptationActionsUiSmoke(window,out);
     if(valetonBluetoothSmoke)await runValetonBluetoothUiSmoke(window,out);
     if(valetonResourceUploadSmoke)await runValetonResourceUploadUiSmoke(window,out);
@@ -956,9 +962,21 @@ async function start(): Promise<void> {
 
 if(!app.requestSingleInstanceLock()) app.quit();
 else {
+  launchContexts.acceptArguments(process.argv);
   app.on('before-quit',preventBluetoothTestShutdown);
-  app.on('second-instance',()=>{window?.show();window?.focus();});
-  app.whenReady().then(start).catch(error=>{if(smoke)console.error(error);else dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
+  app.on('second-instance',(_event,argv)=>{
+    launchContexts.acceptArguments(argv);
+    if(window&&!window.isDestroyed()) {if(window.isMinimized())window.restore();window.show();window.focus();}
+  });
+  app.on('open-url',(event,url)=>{
+    event.preventDefault();
+    if(launchContexts.acceptUrl(url)&&window&&!window.isDestroyed()) {if(window.isMinimized())window.restore();window.show();window.focus();}
+  });
+  app.whenReady().then(async()=>{
+    // Installers declare this protocol too. Development never changes OS associations.
+    if(app.isPackaged)app.setAsDefaultProtocolClient('rigstudio');
+    await start();
+  }).catch(error=>{if(smoke)console.error(error);else dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
   app.on('window-all-closed',()=>app.quit());
   app.on('will-quit',()=>{if(tone3000Maintenance)clearInterval(tone3000Maintenance);headrushWorker?.close();store?.close();});
 }

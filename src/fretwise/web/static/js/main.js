@@ -5,7 +5,7 @@
  * Orchestra: renderer + playback + toolbar
  */
 
-import { activateRigProfile, activateSoundfont, addFavorite, cleanupLibrary, connectStorage, deleteSoundfont, disconnectStorage, downloadFile, fetchExportGp, fetchExportMusicXml, fetchExportMusicXmlAll, fetchExportPdf, fetchFiles, fetchGearVerificationPrompt, fetchGmInstruments, fetchLlmPrompt, fetchMe, fetchNotes, fetchSettings, fetchSongInfo, fetchSolve, fetchSongListDownload, fetchSoundfonts, fetchStorage, fetchTracks, fetchSaveGp, fetchRig, fetchRigBank, fetchRigMidiOutputs, fetchRuntime, recommendRigProfile, removeFavorite, saveGearSheet, saveRigBinding, saveRigProfile, importSongMetadata, saveSettings, uploadFile, uploadSoundfont } from './api.js';
+import { activateRigProfile, activateSoundfont, addFavorite, cleanupLibrary, connectStorage, deleteSoundfont, disconnectStorage, downloadFile, fetchExportGp, fetchExportMusicXml, fetchExportMusicXmlAll, fetchExportPdf, fetchFiles, fetchGmInstruments, fetchLlmPrompt, fetchMe, fetchNotes, fetchSettings, fetchSongInfo, fetchSolve, fetchSongListDownload, fetchSoundfonts, fetchStorage, fetchTracks, fetchSaveGp, fetchRig, fetchRigBank, fetchRigMidiOutputs, fetchRuntime, recommendRigProfile, removeFavorite, saveRigBinding, saveRigProfile, importSongMetadata, saveSettings, uploadFile, uploadSoundfont } from './api.js';
 import { getMaskedMeasures, renderAuditBanner, resetAuditBanner, statusBanner } from './audit.js';
 import { TabRenderer, buildLegendHTML } from './renderer.js';
 import { SlopeRenderer } from './slope-renderer.js';
@@ -19,6 +19,7 @@ import { applyLeatherIcons } from './icons.js';
 import { initReview, resetReview } from './review.js';
 import { chordDiagramSVG } from './fretboard-diagram.js';
 import { initHeadrush } from './headrush.js';
+import { initRigStudio } from './rig-studio.js';
 import { initTraining } from './training.js';
 import { initTuner, setTunerActive } from './tuner.js';
 import { initListening, resetListening, toggleListening } from './listening.js';
@@ -791,7 +792,7 @@ function _renderLibTable() {
       <td class="lib-cell-actions">
         <button class="lib-btn-fav${f.favorite ? ' is-fav' : ''}" title="${f.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}" data-file="${_esc(f.name)}">★</button>
         <button class="lib-btn-info" title="Song info" data-file="${_esc(f.name)}">ℹ</button>
-        <button class="lib-btn-rig" title="Profil GP-180" data-file="${_esc(f.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="8" width="20" height="10" rx="2"/><path d="M6 8V6a2 2 0 012-2h8a2 2 0 012 2v2"/><circle cx="8" cy="13" r="1.5" fill="currentColor"/><circle cx="13" cy="13" r="1.5" fill="currentColor"/><circle cx="18" cy="13" r="1.5" fill="currentColor"/></svg></button>
+        <button class="lib-btn-rig" title="Rig Studio — créer ou rechercher un rig" data-file="${_esc(f.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="8" width="20" height="10" rx="2"/><path d="M6 8V6a2 2 0 012-2h8a2 2 0 012 2v2"/><circle cx="8" cy="13" r="1.5" fill="currentColor"/><circle cx="13" cy="13" r="1.5" fill="currentColor"/><circle cx="18" cy="13" r="1.5" fill="currentColor"/></svg></button>
         <button class="lib-btn-dl" title="Download ${_esc(f.name)}" data-file="${_esc(f.name)}">⬇</button>
       </td>
     `;
@@ -3897,7 +3898,7 @@ async function _computeOtherGuitarTracks(file, primaryTrack) {
 
 if (btnInsertFingerings) btnInsertFingerings.addEventListener('click', () => _insertFingerings());
 
-// ── Rig GP-180 floating panel ──────────────────────────────────────────
+// ── Rig Studio and existing song sheets ──────────────────────────────────────────
 
 function _toggleRig() {
   if (!rigPanel) return;
@@ -3909,6 +3910,12 @@ function _toggleRig() {
     rigPanel.style.display = 'flex';
     if (btnRig) btnRig.classList.add('tb-btn-active');
     if (currentFile) _loadRig(currentFile);
+    else {
+      ++_rigLoadEpoch;
+      _lastRigFile = null;
+      rigStudio.setContext();
+      document.getElementById('rig-legacy-sheet').hidden = true;
+    }
   }
 }
 
@@ -3918,24 +3925,44 @@ let _lastRig = null;
 let _lastRigFile = null;
 let _rigBank = null;
 let _lastRigResolution = null;
+let _rigLoadEpoch = 0;
+const rigStudio = initRigStudio();
+document.getElementById('btn-rigstudio')?.addEventListener('click', () => {
+  if (rigPanel?.style.display === 'none') _toggleRig();
+});
 
 async function _loadRig(filename) {
   // The server returns the new-format gears sheet when one exists for this song,
   // otherwise the legacy .md; a stub covers songs with neither. That lookup also
   // resolves the song identity, which the HeadRush view needs too.
+  const epoch = ++_rigLoadEpoch;
+  _lastRigFile = filename;
+  _lastRig = null;
+  const legacy = document.getElementById('rig-legacy-sheet');
+  if (legacy) legacy.hidden = true;
+  const updateContext = data => rigStudio.setContext({
+    artist: data.artist || '', title: data.song || '', genre: data.genre || '',
+    description: data.guitare_originale && data.guitare_originale !== '—'
+      ? `Guitare de référence : ${data.guitare_originale}` : '',
+  });
+  updateContext(_fallbackRigView(filename));
   const data = await fetchRig(filename) || _fallbackRigView(filename);
+  if (epoch !== _rigLoadEpoch) return;
+  updateContext(data);
+  if (legacy) legacy.hidden = false;
   _lastRig = data;
   _lastRigFile = filename;
   // Re-read the selected unit each time: it is a server setting and may have
   // been changed from another tab or device since this page loaded.
   try { await headrush.refreshDevices(); } catch { /* keep the last known unit */ }
+  if (epoch !== _rigLoadEpoch) return;
   if (_headrushActive()) {
-    await _renderHeadrushRig(data);
+    await _renderHeadrushRig(data, epoch);
     return;
   }
   _showGp180Blocks(true);
   _renderRig(data);
-  await _loadRigBankControl(filename, data);
+  await _loadRigBankControl(filename, data, epoch);
 }
 
 // `headrush` is created further down; this runs from UI events long after, but
@@ -3962,28 +3989,22 @@ function _showGp180Blocks(show) {
   }
 }
 
-async function _renderHeadrushRig(data) {
+async function _renderHeadrushRig(data, epoch) {
   const artist = data?.artist || '';
   const song = data?.song || '';
   window.__fretwiseSong = { artist, title: song };
   _showGp180Blocks(false);
   const title = document.getElementById('rig-panel-title');
-  if (title) title.textContent = `Rig HeadRush Core — ${artist || '?'} · ${song || '?'}`;
+  if (title) title.textContent = 'Rig Studio';
   const view = document.getElementById('rig-headrush-view');
   if (view) view.innerHTML = '<p class="settings-hint">Chargement du rig…</p>';
   const payload = await headrush.fetchRigView(artist, song);
+  if (epoch !== _rigLoadEpoch) return;
   headrush.renderRigView(view, payload, {
     onChanged: () => { if (_lastRigFile) _loadRig(_lastRigFile); },
+    emptyHint: 'Créez ou recherchez un rig dans Rig Studio avec les boutons ci-dessus.',
   });
-  const btn = document.getElementById('rig-verify-ai-btn');
-  if (btn) {
-    const has = !!payload?.binding;
-    btn.dataset.mode = has ? 'verify' : 'create';
-    btn.textContent = has ? '✨ Corriger avec IA' : "✨ Créer avec l'IA";
-    btn.title = has
-      ? 'Faire corriger ce rig HeadRush par votre LLM…'
-      : 'Créer un rig HeadRush avec votre LLM…';
-  }
+
 }
 
 function _fallbackRigView(filename) {
@@ -4020,7 +4041,7 @@ function _parseArtistTitleFromFilename(filename) {
   return { artist: '', title: stem };
 }
 
-async function _loadRigBankControl(filename, rigData) {
+async function _loadRigBankControl(filename, rigData, epoch) {
   const wrap = document.getElementById('rig-bank-control');
   const select = document.getElementById('rig-profile-select');
   const outputSelect = document.getElementById('rig-midi-output-select');
@@ -4031,7 +4052,9 @@ async function _loadRigBankControl(filename, rigData) {
   if (outputSelect) outputSelect.innerHTML = '';
   _lastRigResolution = null;
   try {
-    _rigBank = await fetchRigBank();
+    const bank = await fetchRigBank();
+    if (epoch !== _rigLoadEpoch) return;
+    _rigBank = bank;
     const profiles = Array.isArray(_rigBank.profiles) ? _rigBank.profiles : [];
     if (!profiles.length) {
       wrap.style.display = '';
@@ -4054,6 +4077,7 @@ async function _loadRigBankControl(filename, rigData) {
       rig_modules: _activeRigModules(rigData),
     };
     const recommendation = await recommendRigProfile(body);
+    if (epoch !== _rigLoadEpoch) return;
     const orderedProfiles = _sortRigProfilesForRecommendation(profiles, recommendation, rigData);
     _renderRigProfileOptions(select, orderedProfiles);
     if (recommendation?.profile?.id) {
@@ -4375,20 +4399,10 @@ async function _activateSelectedRigProfile() {
 }
 
 function _renderRig(data) {
-  const gearVerifyBtn = document.getElementById('rig-verify-ai-btn');
-  if (gearVerifyBtn) {
-    const hasGearSheet = data?.is_gears === true;
-    gearVerifyBtn.dataset.mode = hasGearSheet ? 'verify' : 'create';
-    gearVerifyBtn.textContent = hasGearSheet ? '✨ Vérifier avec IA' : "✨ Créer avec l'IA";
-    gearVerifyBtn.title = hasGearSheet
-      ? 'Vérifier et corriger cette fiche avec une IA…'
-      : 'Créer une fiche avec une IA…';
-  }
-  const generated = data.is_generated === true;
   // The HeadRush panel needs the song identity and this is where it is known.
   window.__fretwiseSong = { artist: data.artist || '', title: data.song || '' };
   const title = document.getElementById('rig-panel-title');
-  if (title) title.textContent = `Rig GP-180${generated ? ' (IA)' : ''} — ${data.artist || '?'} · ${data.song || '?'}`;
+  if (title) title.textContent = 'Rig Studio';
 
   const meta = document.getElementById('rig-meta');
   if (meta) {
@@ -4557,8 +4571,7 @@ if (btnRig) btnRig.addEventListener('click', _toggleRig);
 
 // ── HeadRush Core panel ─────────────────────────────────────────────────
 // Owns its own DOM; main.js only tells it which song is open and lets the
-// existing "verify with AI" button route to it when the Core is the selected
-// unit. The two workflows are not interchangeable (different schema, different
+// compatibility view use the Core when it is the selected unit. The two workflows are not interchangeable (different schema, different
 // transport), so they never share a panel.
 const headrush = initHeadrush({
   getSong: () => {
@@ -4572,128 +4585,6 @@ const headrush = initHeadrush({
     if (_lastRigFile && rigPanel?.style.display !== 'none') _loadRig(_lastRigFile);
   },
 });
-
-// ── Gear AI-verification floating panel ─────────────────────────────────
-{
-  const gearVerifyBtn = document.getElementById('rig-verify-ai-btn');
-  const gearVerifyPanel = document.getElementById('gear-verify-panel');
-  const gearVerifyClose = document.getElementById('gear-verify-close');
-  // When the HeadRush Core is the selected unit, the same button opens its own
-  // panel: the schema and the transport differ, so the GP-180 flow cannot serve it.
-  gearVerifyBtn?.addEventListener('click', (event) => {
-    if (!headrush.isActive()) return;
-    event.stopImmediatePropagation();
-    event.preventDefault();
-    headrush.open();
-  }, true);
-  const gearVerifyPromptEl = document.getElementById('gear-verify-prompt');
-  const gearVerifyTitleEl = document.getElementById('gear-verify-title');
-  const gearVerifyHintEl = document.getElementById('gear-verify-hint');
-  const gearVerifyModelEl = document.getElementById('gear-verify-model');
-  const gearVerifyPasteEl = document.getElementById('gear-verify-paste');
-  const gearVerifyStatusEl = document.getElementById('gear-verify-status');
-  const gearVerifyCopyBtn = document.getElementById('gear-verify-copy-btn');
-  const gearVerifySaveBtn = document.getElementById('gear-verify-save-btn');
-  let gearVerifyCreateMode = false;
-
-  function _setGearVerifyStatus(msg, isError = false) {
-    if (!gearVerifyStatusEl) return;
-    gearVerifyStatusEl.textContent = msg || '';
-    gearVerifyStatusEl.classList.toggle('gear-verify-status-error', !!isError);
-  }
-
-  if (gearVerifyBtn) gearVerifyBtn.addEventListener('click', async () => {
-    if (!gearVerifyPanel || !_lastRigFile) return;
-    gearVerifyCreateMode = gearVerifyBtn.dataset.mode === 'create';
-    gearVerifyPanel.dataset.mode = gearVerifyCreateMode ? 'create' : 'verify';
-    if (gearVerifyTitleEl) {
-      gearVerifyTitleEl.textContent = gearVerifyCreateMode ? 'Créer avec une IA' : 'Vérifier avec une IA';
-    }
-    if (gearVerifyHintEl) {
-      gearVerifyHintEl.textContent = gearVerifyCreateMode
-        ? "Copiez le prompt dans un LLM connecté, collez sa réponse JSON, puis créez la fiche."
-        : "Copiez le prompt dans un LLM connecté, collez sa réponse JSON, puis mettez la fiche à jour.";
-    }
-    if (gearVerifyModelEl) {
-      gearVerifyModelEl.textContent = 'Modèle conseillé : GPT-5.6 Sol · raisonnement élevé · recherche Web activée.';
-    }
-    if (gearVerifySaveBtn) {
-      gearVerifySaveBtn.textContent = gearVerifyCreateMode ? 'Créer et enregistrer' : 'Valider et enregistrer';
-    }
-    gearVerifyPanel.style.display = 'flex';
-    if (gearVerifyPasteEl) gearVerifyPasteEl.value = '';
-    _setGearVerifyStatus('');
-    if (gearVerifyPromptEl) gearVerifyPromptEl.value = 'Chargement du prompt…';
-    try {
-      const prompt = await fetchGearVerificationPrompt(_lastRigFile);
-      if (gearVerifyPromptEl) gearVerifyPromptEl.value = prompt;
-    } catch (e) {
-      if (gearVerifyPromptEl) gearVerifyPromptEl.value = '';
-      _setGearVerifyStatus(e.message || 'Échec du chargement du prompt', true);
-    }
-  });
-
-  if (gearVerifyClose) gearVerifyClose.addEventListener('click', () => {
-    if (gearVerifyPanel) gearVerifyPanel.style.display = 'none';
-  });
-
-  if (gearVerifyCopyBtn) gearVerifyCopyBtn.addEventListener('click', async () => {
-    if (!gearVerifyPromptEl) return;
-    try {
-      await navigator.clipboard.writeText(gearVerifyPromptEl.value);
-      _setGearVerifyStatus('Prompt copié dans le presse-papiers.');
-    } catch (_e) {
-      gearVerifyPromptEl.select();
-      document.execCommand('copy');
-      _setGearVerifyStatus('Prompt copié dans le presse-papiers.');
-    }
-  });
-
-  if (gearVerifySaveBtn) gearVerifySaveBtn.addEventListener('click', async () => {
-    if (!_lastRigFile || !gearVerifyPasteEl) return;
-    let gear;
-    try {
-      gear = JSON.parse(gearVerifyPasteEl.value);
-    } catch (_e) {
-      _setGearVerifyStatus('JSON invalide — vérifiez le collage.', true);
-      return;
-    }
-    _setGearVerifyStatus('Enregistrement…');
-    try {
-      const result = await saveGearSheet(_lastRigFile, gear);
-      _lastRig = result.view;
-      _renderRig(result.view);
-      const warn = (result.warnings || []).length ? ` (${result.warnings.length} avertissement(s))` : '';
-      _setGearVerifyStatus(`${gearVerifyCreateMode ? 'Fiche créée' : 'Fiche mise à jour'}${warn}.`);
-      if (gearVerifyPanel) setTimeout(() => { gearVerifyPanel.style.display = 'none'; }, 1200);
-    } catch (e) {
-      _setGearVerifyStatus(e.message || "Échec de l'enregistrement", true);
-    }
-  });
-
-  // Drag support (same pattern as the rig panel).
-  const gearVerifyDrag = document.getElementById('gear-verify-drag');
-  if (gearVerifyDrag && gearVerifyPanel) {
-    let _gearVerifyDrag = null;
-    gearVerifyDrag.addEventListener('mousedown', (e) => {
-      if (e.target.closest('.floating-panel-btn')) return;
-      const rect = gearVerifyPanel.getBoundingClientRect();
-      _gearVerifyDrag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
-      e.preventDefault();
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!_gearVerifyDrag) return;
-      const rect = gearVerifyPanel.getBoundingClientRect();
-      const x = Math.max(12 - rect.width, Math.min(window.innerWidth - 48, e.clientX - _gearVerifyDrag.dx));
-      const y = Math.max(4, Math.min(window.innerHeight - 48, e.clientY - _gearVerifyDrag.dy));
-      gearVerifyPanel.style.left = x + 'px';
-      gearVerifyPanel.style.top = y + 'px';
-      gearVerifyPanel.style.right = 'auto';
-      gearVerifyPanel.style.bottom = 'auto';
-    });
-    window.addEventListener('mouseup', () => { _gearVerifyDrag = null; });
-  }
-}
 
 
 if (btnHeaderPdf) {
@@ -5653,7 +5544,6 @@ if (btnSettings) {
   btnSettings.addEventListener('click', () => {
     showPage('settings');
     initSettingsPage();
-    headrush.refreshAiSettings();
   });
 }
 

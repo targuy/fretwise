@@ -177,6 +177,7 @@ def test_studio_generation_requires_click_and_ignores_previous_song_result() -> 
     querySelectorAll: selector => selector === '[data-st-manual]' ? manual : [],
   };
   global.setInterval = () => 0;
+  global.location = {search: ''};
   let finishGeneration;
   const calls = [];
   global.fetch = async (url, options) => {
@@ -193,6 +194,9 @@ def test_studio_generation_requires_click_and_ignores_previous_song_result() -> 
   const source = fs.readFileSync(process.argv[2], 'utf8').replace(
     /import\s*\{([\s\S]*?)\}\s*from '\/shared\/headrush.js';/,
     'const {$1} = module;'
+  ).replace(
+    "import { initValetonStudio } from '/static/valeton.js';",
+    'const initValetonStudio = () => ({refreshAiMode() {}});'
   );
   new Function('module', source)(module);
   await new Promise(resolve => setImmediate(resolve));

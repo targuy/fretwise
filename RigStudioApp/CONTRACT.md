@@ -513,3 +513,13 @@ and aiStatus() exports. Tone importTone(url) export. Devices export functions
 probeDevices(), exportDevice(rig,target,options) returning {data?:Uint8Array,fileName?:string,message:string};
 functions may be async. Communicate contract updates before implementation diverges.
 
+# FretWise invocation — 0.4.40
+
+The packaged app owns `rigstudio://fretwise/{create|search|library}`. Only bounded
+artist/title/genre/description text is accepted. Startup argv, second-instance
+and open-url feed an eight-entry FIFO consumed through `consumeLaunchContext`.
+The renderer waits for bootstrap and respects busy/draft guards. Invocation
+prepares a draft or library filter; it never generates, saves, fetches external
+URLs or writes devices. Development does not register OS protocol associations.
+See [FretWise integration contract](../docs/rigstudio_fretwise.md).
+

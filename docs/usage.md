@@ -124,6 +124,13 @@ la racine partitions ; ils appellent désormais les modules `fretwise.partitions
 
 ## 4. Fiches gears (son par chanson)
 
+**Parcours principal : Rig Studio.** Depuis l’en-tête, le bouton rig d’un morceau
+ou la partition, choisir **Créer**, **Rechercher** ou **Mes rigs**. Rig Studio
+0.4.40 ou ultérieur reçoit le contexte et fournit conception IA, édition,
+adaptations, NAM/IR et exports. Installation requise sur l’ordinateur du navigateur.
+Les fiches existantes restent dans le volet de compatibilité ; les outils CLI
+ci-dessous conservent leurs formats historiques. Voir [intégration Rig Studio](rigstudio_fretwise.md).
+
 Les fiches JSON `data/gears/<artiste>__<titre>.json` (schéma
 `songsgear.fretwise.gear.v2`) décrivent le rig GP-180/NAM par chanson et sont
 servies par l'interface web (`/api/rig/<fichier>`), avec priorité sur les fiches

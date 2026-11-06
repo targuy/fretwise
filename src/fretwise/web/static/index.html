@@ -135,6 +135,9 @@
 
   <!-- Icon buttons -->
   <div class="header-right">
+    <button class="ic-btn" id="btn-rigstudio" title="Rig Studio — créer et rechercher des rigs" aria-label="Rig Studio">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="7" width="20" height="13" rx="2"/><path d="M7 7V4h10v3"/><circle cx="7" cy="13" r="1.5"/><circle cx="12" cy="13" r="1.5"/><circle cx="17" cy="13" r="1.5"/></svg>
+    </button>
     <!-- Home — always visible (unlike btn-header-back, viewer-only), so
          there's a one-click way back to the library from any page. -->
     <button class="ic-btn ic-btn-home" id="btn-home" title="Accueil — liste des morceaux" aria-label="Accueil, liste des morceaux">
@@ -442,7 +445,7 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M18 11V6a2 2 0 00-4 0v5"/><path d="M14 10V4a2 2 0 00-4 0v6"/><path d="M10 10.5V6a2 2 0 00-4 0v8"/><path d="M6 14v1a6 6 0 0012 0v-2"/></svg>
       <span class="btn-insert-label">Doigtés</span>
     </button>
-    <button id="btn-rig" class="tx-btn" title="Voir le rig de ce morceau (GP-180 ou HeadRush selon les préférences)" style="display:none">
+    <button id="btn-rig" class="tx-btn" title="Rig Studio — créer ou rechercher un rig pour ce morceau" aria-label="Rig Studio pour ce morceau" style="display:none">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="8" width="20" height="10" rx="2"/><path d="M6 8V6a2 2 0 012-2h8a2 2 0 012 2v2"/><circle cx="8" cy="13" r="1.5" fill="currentColor"/><circle cx="13" cy="13" r="1.5" fill="currentColor"/><circle cx="18" cy="13" r="1.5" fill="currentColor"/></svg>
     </button>
     <span id="pdf-export-status" class="tb-status" aria-live="polite"></span>
@@ -534,16 +537,40 @@
 
 </footer>
 
-<!-- ═══════════════ RIG GP-180 FLOATING PANEL ═══════════════ -->
+<!-- ═══════════════ RIG STUDIO ═══════════════ -->
 <div id="rig-panel" class="floating-panel" style="display:none;width:760px">
   <div class="floating-panel-header" id="rig-drag">
-    <span class="floating-panel-title" id="rig-panel-title">Rig GP-180</span>
+    <span class="floating-panel-title" id="rig-panel-title">Rig Studio</span>
     <div class="floating-panel-actions">
-      <button class="floating-panel-btn" id="rig-verify-ai-btn" title="Vérifier ces données avec une IA…">✨ Vérifier avec IA</button>
       <button class="floating-panel-btn" id="rig-close" title="Fermer">×</button>
     </div>
   </div>
   <div id="rig-body" class="rig-body">
+    <section class="rigstudio-launch" aria-label="Rig Studio">
+      <p class="rigstudio-eyebrow">Votre atelier de son</p>
+      <h2 id="rigstudio-song">Tous vos rigs</h2>
+      <p>Conception IA, chaîne d’effets éditable, variantes par appareil, NAM / IR,
+        recherche TONE3000 et exports : retrouvez vos outils dans Rig Studio.</p>
+      <label for="rigstudio-description">Son recherché <span>(optionnel)</span></label>
+      <textarea id="rigstudio-description" maxlength="1600" rows="3" placeholder="Version studio ou live, rythmique ou solo, guitare, micros, type de son…"></textarea>
+      <div class="rigstudio-actions">
+        <a class="tx-btn rigstudio-primary" data-rigstudio-action="create" href="rigstudio://fretwise/create">Créer dans Rig Studio ↗</a>
+        <a class="tx-btn" data-rigstudio-action="search" href="rigstudio://fretwise/search">Rechercher dans Rig Studio ↗</a>
+        <a class="tx-btn" data-rigstudio-action="library" href="rigstudio://fretwise/library">Mes rigs ↗</a>
+      </div>
+      <p id="rigstudio-status" class="rigstudio-status" role="status" aria-live="polite"></p>
+      <details class="rigstudio-help">
+        <summary>Rig Studio ne s’ouvre pas ?</summary>
+        <p>Installez Rig Studio 0.4.40 ou une version ultérieure sur cet ordinateur,
+          puis autorisez son ouverture dans le navigateur. FretWise peut être hébergé
+          sur le NAS : Rig Studio s’ouvre sur votre poste. Sur mobile, utilisez un
+          ordinateur équipé de Rig Studio.</p>
+        <button id="rigstudio-copy" type="button" class="tx-btn">Copier le contexte du morceau</button>
+        <p>Avec une version plus ancienne, ouvrez Rig Studio et collez le contexte dans la description du son.</p>
+      </details>
+    </section>
+    <details id="rig-legacy-sheet" class="rigstudio-legacy" hidden>
+      <summary>Fiche existante du morceau et commandes de compatibilité</summary>
     <!-- Filled by headrush.js when the HeadRush Core is the selected unit; the
          GP-180 blocks below are hidden then, never shown side by side. -->
     <div id="rig-headrush-view" class="rig-headrush-view" style="display:none"></div>
@@ -578,45 +605,12 @@
         <div id="rig-improvements" class="rig-improvements"></div>
       </details>
     </div>
-  </div>
-</div>
-
-<!-- ═══════════════ GEAR AI-VERIFICATION FLOATING PANEL ═══════════════ -->
-<div id="gear-verify-panel" class="floating-panel" style="display:none;width:640px">
-  <div class="floating-panel-header" id="gear-verify-drag">
-    <span class="floating-panel-title" id="gear-verify-title">Vérifier avec une IA</span>
-    <div class="floating-panel-actions">
-      <button class="floating-panel-btn" id="gear-verify-close" title="Fermer">×</button>
-    </div>
-  </div>
-  <div class="rig-body">
-    <p class="gear-verify-hint" id="gear-verify-hint">
-      1. Copiez le prompt ci-dessous et collez-le dans un LLM connecté (ChatGPT, Claude, Perplexity…).
-      2. Collez sa réponse JSON dans la seconde zone. 3. Enregistrez pour remplacer la fiche actuelle.
-    </p>
-    <p class="gear-verify-hint" id="gear-verify-model">
-      Modèle conseillé : GPT-5.6 Sol · raisonnement élevé · recherche Web activée.
-    </p>
-    <div class="gear-verify-field">
-      <div class="gear-verify-field-row">
-        <label for="gear-verify-prompt">Prompt à copier</label>
-        <button id="gear-verify-copy-btn" class="tx-btn" type="button">Copier</button>
-      </div>
-      <textarea id="gear-verify-prompt" class="gear-verify-textarea" readonly rows="8"></textarea>
-    </div>
-    <div class="gear-verify-field">
-      <label for="gear-verify-paste">Réponse JSON de l'IA</label>
-      <textarea id="gear-verify-paste" class="gear-verify-textarea" rows="10" placeholder="Collez ici le JSON renvoyé par le LLM…"></textarea>
-    </div>
-    <div class="gear-verify-actions">
-      <button id="gear-verify-save-btn" class="tx-btn" type="button">Valider et enregistrer</button>
-      <span id="gear-verify-status" class="gear-verify-status"></span>
-    </div>
+    </details>
   </div>
 </div>
 
 <!-- ═══════════════ HEADRUSH CORE FLOATING PANEL ═══════════════ -->
-<div id="headrush-panel" class="floating-panel" style="display:none;width:720px">
+<div id="headrush-panel" hidden class="floating-panel" style="display:none;width:720px">
   <div class="floating-panel-header" id="headrush-drag">
     <span class="floating-panel-title" id="headrush-title">HeadRush Core</span>
     <div class="floating-panel-actions">
@@ -699,7 +693,11 @@
         <p id="set-headrush-conn" class="settings-hint"></p>
       </div>
     </section>
-    <section id="settings-rig-ai" class="settings-section rig-ai-settings"></section>
+    <section class="settings-section">
+      <h3>Rig Studio</h3>
+      <p class="settings-hint">Création, recherche, IA et matériel se configurent dans Rig Studio.</p>
+      <a class="tx-btn" data-rigstudio-action="library" href="rigstudio://fretwise/library">Ouvrir Rig Studio ↗</a>
+    </section>
     <section id="settings-cloud-section" class="settings-section" style="display:none">
       <h3>Cloud Storage</h3>
       <div class="settings-field">

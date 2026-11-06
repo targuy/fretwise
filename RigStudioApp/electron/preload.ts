@@ -7,6 +7,7 @@ const actions = new Set(['tone3000Status','tone3000Verify','tone3000SaveClientId
   'valetonBleScan','valetonBleInventory','valetonBleReadPreset','valetonBleTestRig','valetonBleSaveRig',
   'valetonBlePickResource','valetonBlePreviewResource','valetonBleUploadResource',
   'valeton.resource.delete.preview','valeton.resource.delete.apply']);
+actions.add('consumeLaunchContext');
 actions.add('namCalibrationStatus');
 for (const action of ['resourceAuditStatus', 'resourceAuditRun', 'resourceAuditOpenLibrary', 'resourceAuditAddFolder']) actions.add(action);
 actions.add('namCalibrationRefresh');

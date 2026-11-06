@@ -1,6 +1,6 @@
 [workspace]
 name = "rigstudio-app"
-version = "0.4.39"
+version = "0.4.40"
 channels = ["conda-forge"]
 platforms = ["win-64", "osx-arm64", "osx-64", "linux-64"]
 
@@ -29,6 +29,8 @@ install = "npm ci"
 dev = "npm run dev"
 build = "npm run build"
 test = "npm test"
+
+test-fretwise-launch-ui = { cmd = "powershell -NoProfile -File scripts/check-fretwise-launch-ui.ps1", depends-on = ["build"] }
 test-release-payload = "node --test tests/release-payload.test.mjs"
 verify-release = "node scripts/verify-release.mjs"
 verify-installed = "node scripts/verify-installed.mjs"

@@ -1,5 +1,12 @@
 # RigStudio
 
+Version 0.4.40 : intégration FretWise par `rigstudio://fretwise/…`.
+Création et recherche reçoivent le contexte du morceau ; Mes rigs ouvre la
+bibliothèque. Les brouillons restent protégés. Génération IA et transferts
+gardent leurs commandes explicites. Installer cette version sur le poste
+du navigateur pour activer les liens FretWise.
+Voir [contrat d’intégration](../docs/rigstudio_fretwise.md).
+
 Version 0.4.34 : **Calibration et niveaux NAM** dans NAM & IR. Lecture des
 métadonnées exactes, des modèles actifs embarqués et des consignes TONE3000,
 avec provenance et conflits explicites. Correction native HeadRush et trims

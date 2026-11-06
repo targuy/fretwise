@@ -45,6 +45,7 @@ import { selectableTargets } from './settings-workflow';
 import { equipmentResourceKind, resourceIsAIEnabled, resourceRole, resourceUsableForBlock } from './resource-policy';
 import { bindingLocation, canConfirmBinding, deviceResources, EMPTY_RESOURCE_FILTERS, filterResources, RESOURCE_ROLE_LABELS, resourceMatchesQuery, resourceRoleIssue, rigMatchesQuery } from './resource-workflow';
 import type { ResourceFilters } from './resource-workflow';
+import type { LaunchContext } from './launch-context';
 import type { AdaptationVariant, GenerationReview } from './domain';
 import type { AppSettings, AICredentialStatus, Locale, Binding, Block, Bootstrap, Equipment, HeadRushConnection, HeadRushPreview, IdeaKind, Parameter, ResourceRole, Rig, Target, ToneResource } from './domain';
 
@@ -155,6 +156,9 @@ export default function App() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
+  const [pendingLaunch, setPendingLaunch] = useState<LaunchContext | null>(null);
+  const [fretwiseContext, setFretwiseContext] = useState<LaunchContext | null>(null);
+  const launchPollReady = useRef(false);
   const [gearQuery, setGearQuery] = useState('');
   const [category, setCategory] = useState('Tous');
   const [catalogScope, setCatalogScope] = useState('references');
@@ -235,6 +239,34 @@ export default function App() {
   const variantLabel = rig.adaptation?.variant ? t(locale,VARIANT_LABELS[rig.adaptation.variant]) : rigTarget==='reference' ? t(locale,'Conception générique') : t(locale,'Preset importé');
   const nativeExportMismatch = deviceFormat==='native' && rigTarget!==target;
   const hasInheritedValetonSettings=rigTarget==='valeton'&&rig.blocks.some(block=>equipment.find(item=>item.id===block.equipmentId)?.parameters.some(parameter=>!Object.hasOwn(block.settings,parameter.key)));
+  const launchIdeaDirty = idea !== rig.description;
+  launchPollReady.current = !!data && !busy && !reaperBusy && !pendingLaunch && !confirm;
+
+  useEffect(() => {
+    if (!data || !window.rigStudio || client.isDemo()) return;
+    let active = true, polling = false, failed = false;
+    const consume = async () => {
+      if (!active || polling || failed || !launchPollReady.current) return;
+      polling = true;
+      try {
+        const context = await window.rigStudio!.call('consumeLaunchContext') as LaunchContext | null;
+        if (active && context) setPendingLaunch(context);
+      } catch (cause) {
+        failed = true;
+        if (active) setError(message(cause));
+      } finally { polling = false; }
+    };
+    void consume();
+    const timer = window.setInterval(() => { void consume(); }, 500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [!!data]);
+
+  useEffect(() => {
+    if (!pendingLaunch || busy || reaperBusy || dirty || launchIdeaDirty || resourceDirty || connectionDirty || settingsDirty ||
+      confirm || resourceEdit || exportOpen || catalogOpen || createRigOpen || headrushFiles || generationReview) return;
+    openFretwiseContext(pendingLaunch);
+  }, [pendingLaunch, busy, reaperBusy, dirty, launchIdeaDirty, resourceDirty, connectionDirty, settingsDirty,
+    confirm, resourceEdit, exportOpen, catalogOpen, createRigOpen, headrushFiles, generationReview]);
 
   useEffect(() => { void load(); }, []);
   useEffect(() => { document.documentElement.lang = locale; document.title = `RigStudio — ${t(locale, 'Atelier de sons')}`; }, [locale]);
@@ -477,6 +509,35 @@ export default function App() {
   function guard(action: () => void) {
     if (dirty) setConfirm({ title: 'Modifications non enregistrées', text: 'Continuer abandonnera les modifications du rig ouvert. Enregistrez-le pour les conserver.', action });
     else action();
+  }
+  function openFretwiseContext(context: LaunchContext) {
+    setPendingLaunch(null); setFretwiseContext(context);
+    setCreateRigOpen(false); setCatalogOpen(false); setExportOpen(false);
+    setRigWorkspace('design'); setError(''); setNotice('');
+    if (context.action === 'create') {
+      const identity = [context.artist, context.title].filter(Boolean).join(' — ');
+      const description = [identity, context.genre, context.description].filter(Boolean).join('\n');
+      const draft = localizedNewRig(locale);
+      loadRig({ ...draft, ...(identity ? { name: identity.slice(0, 120).replace(/[\uD800-\uDBFF]$/, '') } : {}), kind: context.title ? 'song' : 'sound',
+        description, tags: [] }, true);
+      setQuery('');
+      requestAnimationFrame(() => document.getElementById('sound-description')?.focus());
+    } else {
+      setQuery(context.action === 'search' ? context.title || context.artist || context.genre : '');
+      setView(context.action === 'library' ? 'library' : 'rigs');
+    }
+  }
+  function acceptFretwiseContext(context: LaunchContext) {
+    if (resourceDirty || connectionDirty || settingsDirty || reaperBusy) return;
+    if (context.action === 'create' && !dirty && launchIdeaDirty) {
+      setConfirm({ title: 'Modifications non enregistrées',
+        text: 'Continuer remplacera la description du son en cours. Copiez-la pour la conserver.',
+        action: () => openFretwiseContext(context) });
+    } else if (context.action === 'create') guard(() => openFretwiseContext(context));
+    else openFretwiseContext(context);
+  }
+  function createFretwiseSong() {
+    if (fretwiseContext) acceptFretwiseContext({ ...fretwiseContext, action: 'create' });
   }
   function selectChain(value: Rig, blockId?: string) {
     if (value.id === rig.id) { if (blockId) setActiveBlock(blockId); return; }
@@ -763,6 +824,7 @@ export default function App() {
     } else setResourceEdit(null);
   }
   const filteredRigs = (data?.rigs ?? []).filter(value => rigMatchesQuery(value, data?.resources ?? [], query));
+  const fretwiseCreation = fretwiseContext?.action === 'create';
   const scopedEntries = catalogueEntries(equipment).filter(({equipment:item}) => (!item.id.startsWith('valeton:') || isValetonUsableEquipment(item)) && (catalogScope === 'all' || (catalogScope === 'native' ? item.id.startsWith('valeton:') : catalogScope === 'headrush' ? item.id.startsWith('headrush:') : catalogScope === 'tone3000' ? item.id.startsWith('tone3000:') : !/^(valeton|headrush|tone3000):/.test(item.id))));
   const scopedEquipment = scopedEntries.map(entry=>entry.equipment);
   const filteredGear = scopedEntries.filter(({equipment:item,label,collection}) => (category === 'Tous' || item.category === category) && `${label} ${collection??''} ${item.name} ${item.manufacturer} ${item.description} ${item.category} ${translateMessage(locale, item.description)} ${t(locale, item.category)}`.toLocaleLowerCase(locale).includes(gearQuery.toLocaleLowerCase(locale)));
@@ -821,6 +883,8 @@ export default function App() {
     <main className="main">
       <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Matériel & Logiciel'), settings: t(locale, 'Paramètres'), nam3000: 'NAM3000' })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
+      {pendingLaunch && <section className="fretwise-launch" data-fretwise-pending role="status"><div><strong>{t(locale, 'Demande FretWise en attente')}</strong><p>{[pendingLaunch.artist, pendingLaunch.title].filter(Boolean).join(' — ')}</p>{(dirty || launchIdeaDirty || resourceDirty || connectionDirty || settingsDirty) && <small>{t(locale, 'Enregistrez ou annulez vos modifications pour ouvrir cette demande.')}</small>}</div><div className="toolbar"><button className="secondary" data-action="accept-fretwise-launch" disabled={resourceDirty || connectionDirty || settingsDirty || reaperBusy} onClick={() => acceptFretwiseContext(pendingLaunch)}>{t(locale, 'Ouvrir la demande')}</button><button className="icon-button" aria-label={t(locale, 'Fermer')} onClick={() => setPendingLaunch(null)}><Icon name="close"/></button></div></section>}
+      {fretwiseContext && <section className="fretwise-launch" data-fretwise-context={fretwiseContext.action}><div><span className="eyebrow">{t(locale, 'Contexte du morceau')}{' · '}{t(locale, 'FretWise')}</span><strong>{[fretwiseContext.artist, fretwiseContext.title].filter(Boolean).join(' — ') || t(locale, 'Mes rigs')}</strong>{fretwiseCreation && <p>{t(locale, 'Contexte prêt. Complétez la description, puis concevez le son.')}</p>}{fretwiseContext.action === 'search' && !filteredRigs.length && <p>{t(locale, 'Aucun rig pour cette recherche. Créez une conception pour ce morceau ou modifiez le filtre.')}</p>}</div><div className="toolbar">{fretwiseContext.action === 'search' && <><button className="secondary" data-action="create-fretwise-song" onClick={createFretwiseSong}>{t(locale, 'Créer pour ce morceau')}</button><button className="text-button" onClick={() => setQuery('')}>{t(locale, 'Afficher tous les rigs')}</button></>}<button className="icon-button" aria-label={t(locale, 'Fermer')} onClick={() => setFretwiseContext(null)}><Icon name="close"/></button></div></section>}
       {view === 'rigs' && <AIUsageLatest action={aiUsage[0]} locale={locale} error={aiUsageError} onOpen={() => setView('settings')}/>}
       {view==='rigs'&&rigWorkspace==='design'&&<div className="current-document-context"><div><strong>{rig.name}</strong><small>{rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}{dirty?` · ${t(locale,'Modifications non enregistrées')}`:''}</small></div><a href="#rig-adaptation">{t(locale,'Comparer les versions')}</a><a href="#rig-workbench">{t(locale,'Modifier la chaîne')}</a></div>}
       {!busy && (error || notice) && <div className={`notification operation-feedback ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'} aria-live={error ? 'assertive' : 'polite'} aria-atomic="true"><Icon name={error ? 'close' : 'check'} size={17}/><span>{translateMessage(locale, error || notice)}</span><button className="icon-button" aria-label={t(locale, "Fermer le message")} onClick={() => { setError(''); setNotice(''); }}><Icon name="close" size={14}/></button></div>}

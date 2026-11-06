@@ -257,6 +257,14 @@ de chaque changement de mode. `playback.usesSvgCursor = !!_svgDriver` arbitre le
 
 ### 9.6 Rigs HeadRush et fournisseurs IA
 
+Le parcours de création/recherche FretWise utilise désormais
+[`rig-studio.js`](../src/fretwise/web/static/js/rig-studio.js) pour invoquer
+Rig Studio sur le poste du navigateur. Le contrat borné
+[`launch-context.ts`](../RigStudioApp/src/launch-context.ts) et la file Electron
+préparent l’interface, sans génération ni écriture automatique. Les modules
+ci-dessous restent disponibles pour les fiches et API de compatibilité.
+Voir [contrat, limites et validation](rigstudio_fretwise.md).
+
 [`headrush.js`](../src/fretwise/web/static/js/headrush.js) partage réglages et génération
 entre FretWise web et HeadRush Studio. Le binding reste `fretwise.device.binding.v1`.
 
