@@ -236,7 +236,7 @@ L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.
 L’installateur NSIS apparaît dans `release/0.4.19/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
-La commande `package` reconstruit aussi le moteur natif depuis le snapshot versionné.
+La commande `package` reconstruit aussi le moteur natif depuis `../src/fretwise` commité.
 Installateur personnel non signé : aucune signature commerciale n'est revendiquée.
 
 En développement navigateur, lancer `pixi run preview` et `pixi run dev` dans deux
