@@ -71,7 +71,7 @@ def _rig_metadata(document: dict[str, Any]) -> dict[str, Any]:
         "rigId": document["id"],
         "name": document["name"],
         "target": target,
-        "blockCount": len(blocks),
+        "blockCount": len(blocks) if isinstance(blocks, list) else 0,
     }
 
 

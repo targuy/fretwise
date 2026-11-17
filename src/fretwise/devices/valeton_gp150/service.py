@@ -60,7 +60,9 @@ def _document(response: str | dict[str, Any]) -> dict[str, Any]:
         if "slot" in plan and (
             type(plan["slot"]) is not int or not 0 <= plan["slot"] <= 199
         ):
-            raise ValetonError("invalid_document", "Le slot PRST doit être compris entre 0 et 199.", 422)
+            raise ValetonError(
+                "invalid_document", "Le slot PRST doit être compris entre 0 et 199.", 422
+            )
     if "notes" in document:
         _text(document["notes"], 10000, "notes")
     if "sources" in document:

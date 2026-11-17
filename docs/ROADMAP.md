@@ -235,7 +235,7 @@ Les trois projets utilitaires ont été consolidés dans FretWise
   seuls les artefacts v1 existent côté dataset (recette v1→v2 à rejouer/documenter)
 - [ ] `transition_cost_v4` : spec draft 55 features + extracteur existent,
   entraînement jamais lancé
-- [ ] Export Guitar Pro from scratch (bloque MusicXML → GP, cf. plan court terme CLAUDE.md)
+- [ ] Export Guitar Pro from scratch (bloque MusicXML → GP, cf. plan court terme dans docs/claude-ref/modeles-cli-phases.md)
 
 ### Reste à faire — nettoyage (code mort / orphelins identifiés)
 Racine du repo : ~~`_archive_dupes.py`, `_diff_missing.py`, `_find_dupes.py`~~
