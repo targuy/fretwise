@@ -9,11 +9,10 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+from fretwise.errors import FretwiseError
 from fretwise.models import NoteEvent
 
-
-class FretwiseError(Exception):
-    """Base exception for all FretWise domain errors."""
+__all__ = ["BaseParser", "FretwiseError", "ParseError", "UnsupportedFormatError"]
 
 
 class ParseError(FretwiseError):

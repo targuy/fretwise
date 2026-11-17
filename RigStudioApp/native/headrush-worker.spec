@@ -28,11 +28,12 @@ if sys.platform == "win32":
                 bluetooth_binaries.append((str(distribution.locate_file(file)), directory))
 analysis = Analysis(
     [str(native / "worker.py")],
-    pathex=[str(native / "vendor")],
+    # The engine is analysed from the repository's single source tree; only the
+    # modules the worker actually imports end up in the bundle.
+    pathex=[str(app_root.parent / "src")],
     binaries=bluetooth_binaries,
     datas=[
         (str(native / "catalog.json"), "."),
-        (str(native / "provenance.json"), "."),
         (str(native / "THIRD_PARTY.md"), "."),
         (str(app_root / "artifacts/native-build/notices/LICENSE_PYTHON.txt"), "."),
     ] + bluetooth_data,

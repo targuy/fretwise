@@ -61,6 +61,17 @@ def catalog_compatibility_errors(
 
         errors: list[str] = []
         for step in plan.steps:
+            if step.kind == "routing":
+                # Firmware 5.2 Core metadata: integer 0..9, first option S = serial.
+                meta = transport.meta(step.path)
+                routing = (meta.get("properties") or {}).get("Routing")
+                if (step.path != "/Evil/Engine/Patch/Chain" or step.payload != {"Routing": 0}
+                        or not isinstance(routing, dict) or routing.get("type") != "integer"
+                        or routing.get("minimum") != 0 or routing.get("maximum") != 9
+                        or routing.get("readOnly", False) is not False
+                        or (routing.get("x-options") or {}).get("strings", [])[:1] != ["S"]):
+                    errors.append("Contrat de routage série HeadRush absent ou incompatible.")
+                continue
             if step.kind not in {"put", "file"} or not step.path.startswith("/Evil/Engine/Patch/"):
                 continue
             saved_block = catalog.block(step.path.rsplit("/", 1)[-1])

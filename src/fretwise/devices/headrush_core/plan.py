@@ -28,6 +28,7 @@ from fretwise.devices.headrush_core.binding_contract import (
     BINDING_SCHEMA_VERSION as BINDING_SCHEMA_VERSION,
 )
 from fretwise.devices.headrush_core.binding_contract import (
+    STUDIO_BINDING_SCHEMA_VERSION,
     SUPPORTED_BINDING_SCHEMAS,
     BindingContractError,
     decode_binding_json,
@@ -36,6 +37,7 @@ from fretwise.devices.headrush_core.binding_contract import (
 from fretwise.devices.headrush_core.catalog import BlockSchema, Catalog
 from fretwise.devices.headrush_core.chain import (
     Placement,
+    assign_listed_slots,
     assign_slots,
     check_relocation,
     placement_calls,
@@ -64,6 +66,13 @@ FILE_INVENTORY_SCHEMA = "headrush.file-inventory.v1"
 #: radius on hand-made rigs is zero.
 GENERATED_PREFIX = "#FW - "
 
+#: Namespace of rigs authored in Rig Studio, which drives this same engine.
+STUDIO_PREFIX = "#RS "
+
+#: Every prefix the applier may write to. A rig named otherwise is hand-made
+#: and is never touched.
+OWNED_PREFIXES: tuple[str, ...] = (GENERATED_PREFIX, STUDIO_PREFIX)
+
 
 class PlanError(ValueError):
     """The binding document cannot be turned into a valid plan."""
@@ -90,6 +99,7 @@ class Plan:
     rig_name: str
     program_change: int | None
     app_version: str
+    chain_order: str = "legacy-template"
     placements: list[Placement] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
@@ -118,7 +128,8 @@ class Plan:
             "  Chaîne :",
         ]
         for placement in self.placements:
-            marker = "*" if placement.is_frozen_head else " "
+            frozen = self.chain_order == "legacy-template" and placement.is_frozen_head
+            marker = "*" if frozen else " "
             lines.append(
                 f"   {placement.slot:>2}{marker} CC{placement.bypass_cc:<3} "
                 f"{placement.category:<12} {placement.module}"
@@ -181,9 +192,13 @@ def file_inventory_index(document: object, catalog: Catalog) -> tuple[frozenset[
     if document.get("schemaVersion") != FILE_INVENTORY_SCHEMA:
         errors.append(f"l'inventaire doit être un document {FILE_INVENTORY_SCHEMA}")
     device = document.get("device")
+    # A catalog captured from a unit names it. A catalog shipped with an
+    # application (Rig Studio) describes a firmware, not a unit, and carries an
+    # empty name: the inventory must still name its unit, and that name is then
+    # only matched against the live device at write time (check_inventory_device).
     expected_identity = {
         "app_version": catalog.app_version,
-        "device_name": catalog.device_name,
+        "device_name": catalog.device_name or None,
         "product": catalog.product,
     }
     if not isinstance(device, dict):
@@ -193,7 +208,7 @@ def file_inventory_index(document: object, catalog: Catalog) -> tuple[frozenset[
         actual = device.get(key)
         if not isinstance(actual, str) or not actual.strip():
             errors.append(f"l'inventaire doit identifier device.{key}")
-        elif actual != expected:
+        elif expected is not None and actual != expected:
             errors.append(
                 f"l'inventaire vise device.{key}={actual!r}, le catalogue {expected!r}"
             )
@@ -317,7 +332,7 @@ def build_plan(
     )
     plan.errors.extend(validate_scene_manifest(plan.previous_scenes))
 
-    if not name.startswith(GENERATED_PREFIX):
+    if not name.startswith(OWNED_PREFIXES):
         plan.errors.append(
             f"le nom du rig doit commencer par {GENERATED_PREFIX!r} — "
             "garde-fou contre l'écrasement d'un rig fait main"
@@ -348,15 +363,29 @@ def build_plan(
     if plan.errors:
         return plan
 
+    listed_order = binding.get("schemaVersion") == STUDIO_BINDING_SCHEMA_VERSION
+    if listed_order:
+        plan.chain_order = "as-listed"
     try:
-        plan.placements = assign_slots(resolved)
+        plan.placements = assign_listed_slots(resolved) if listed_order else assign_slots(resolved)
     except Exception as exc:  # ChainError and anything assign_slots raises
         plan.errors.append(str(exc))
         return plan
 
     plan.errors.extend(check_relocation(plan.placements))
-    for problem in validate_order(plan.placements):
+    for problem in ([] if listed_order else validate_order(plan.placements)):
         (plan.warnings if problem.startswith("note:") else plan.errors).append(problem)
+
+    if listed_order:
+        plan.steps.append(
+            Step(
+                kind="routing",
+                path="/Evil/Engine/Patch/Chain",
+                method=None,
+                payload={"Routing": 0},
+                describe="Routage série (S), ordre exact de la chaîne affichée",
+            )
+        )
 
     for zero_based, module in placement_calls(plan.placements):
         plan.steps.append(

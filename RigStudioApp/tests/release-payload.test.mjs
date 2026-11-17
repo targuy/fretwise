@@ -23,12 +23,13 @@ async function fixture(t, modify = () => {}) {
     'dist/assets/app.js': 'PC · REAPER data-reaper-workspace data-view data-ai-usage data-ai-usage-latest',
   };
   const bridge = "if action == 'loadTonePreset' then return {} end", worker = 'fixture worker';
-  const sourceFiles = { 'native/provenance.json': hash('snapshot'), 'pixi.lock': hash('lock'),
+  const sharedCore = { path: 'src/fretwise', tree: 'c'.repeat(40), dirty: false };
+  const sourceFiles = { 'pixi.lock': hash('lock'),
     'native/gp150_resource_delete.py': hash('delete source'), 'resources/reaper/bridge.lua': hash(bridge) };
   const provenance = { schema: 'rigstudio.app-build.v1', version: '0.4.19', gitSha, sourceDirty: false,
-    sourceFiles, reaperBridgeSha256: hash(bridge), applicationFiles: Object.fromEntries(Object.entries(appFiles)
+    sharedCore: { ...sharedCore }, sourceFiles, reaperBridgeSha256: hash(bridge), applicationFiles: Object.fromEntries(Object.entries(appFiles)
       .filter(([name]) => name !== 'package.json').map(([name, bytes]) => [name, hash(bytes)])) };
-  const native = { schema: 'rigstudio.native-build.v1', snapshotSha256: sourceFiles['native/provenance.json'],
+  const native = { schema: 'rigstudio.native-build.v1', sharedCore: { ...sharedCore, commit: gitSha },
     pixiLockSha256: sourceFiles['pixi.lock'], sourceInputs: { 'native/gp150_resource_delete.py': sourceFiles['native/gp150_resource_delete.py'] },
     files: [{ path: 'headrush-worker.exe', bytes: Buffer.byteLength(worker), sha256: hash(worker) }] };
   const state = { appFiles, provenance, native, bridge, includeProvenance: true };
@@ -111,6 +112,19 @@ test('release payload rejects uncommitted sources and wrong Git identity', async
   await assert.rejects(verifyPayload(clean, { expectedGitSha: '0'.repeat(40) }), /Git SHA mismatch/);
 });
 
+test('release payload requires one committed FretWise engine for worker and application', async t => {
+  const unidentified = await fixture(t, state => { delete state.native.sharedCore; });
+  await assert.rejects(verifyPayload(unidentified), /does not identify its FretWise engine/);
+  const dirtyWorker = await fixture(t, state => { state.native.sharedCore.dirty = true; });
+  await assert.rejects(verifyPayload(dirtyWorker), /Native worker must be built from the committed FretWise engine/);
+  const dirtyApp = await fixture(t, state => { state.provenance.sharedCore.dirty = true; });
+  await assert.rejects(verifyPayload(dirtyApp), /Release must be built from the committed FretWise engine/);
+  const missingApp = await fixture(t, state => { state.provenance.sharedCore = null; });
+  await assert.rejects(verifyPayload(missingApp), /Release must be built from the committed FretWise engine/);
+  const different = await fixture(t, state => { state.native.sharedCore.tree = 'd'.repeat(40); });
+  await assert.rejects(verifyPayload(different), /different FretWise engines/);
+});
+
 test('release payload rejects stale native source and missing deletion module', async t => {
   const stale = await fixture(t, state => { state.native.sourceInputs['native/gp150_resource_delete.py'] = '0'.repeat(64); });
   await assert.rejects(verifyPayload(stale), /Stale native build input/);
@@ -172,6 +186,17 @@ test('build provenance records actual Git identity, relative source hashes and d
   assert.equal(clean.sourceFiles['resources/reaper/bridge.lua'], hash(sourceFiles['resources/reaper/bridge.lua']));
   assert.equal(clean.applicationFiles['dist-electron/main.mjs'], hash('// bundle'));
   assert.equal(clean.applicationFiles[provenancePath], undefined);
+  assert.equal(clean.sharedCore, null); // this fixture repository carries no FretWise engine
+  await mkdir(join(directory, 'src/fretwise'), { recursive: true });
+  await writeFile(join(directory, 'src/fretwise/__init__.py'), '');
+  git(['add', '.']);
+  git(['-c', 'user.name=Release fixture', '-c', 'user.email=release-fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'engine']);
+  const engine = (await writeBuildProvenance(directory)).sharedCore;
+  assert.deepEqual(engine, { path: 'src/fretwise', tree: git(['rev-parse', 'HEAD:src/fretwise']), dirty: false });
+  await writeFile(join(directory, 'src/fretwise/__init__.py'), '# edited');
+  assert.equal((await writeBuildProvenance(directory)).sharedCore.dirty, true);
+  await writeFile(join(directory, 'src/fretwise/__init__.py'), '');
   await writeFile(join(directory, 'resources/reaper/bridge.lua'), '-- edited bridge');
   assert.equal((await writeBuildProvenance(directory)).sourceDirty, true);
 });

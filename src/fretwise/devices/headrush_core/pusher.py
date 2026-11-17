@@ -42,7 +42,12 @@ from fretwise.devices.headrush_core.catalog import Catalog
 from fretwise.devices.headrush_core.client import DeviceError, DeviceWriteTransport
 from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.params import round_trip_error, to_display, within_grid
-from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan, Step
+from fretwise.devices.headrush_core.plan import (
+    GENERATED_PREFIX,
+    OWNED_PREFIXES,
+    Plan,
+    Step,
+)
 from fretwise.devices.headrush_core.scene_ownership import (
     SceneManifest,
     assignment_keys,
@@ -299,7 +304,7 @@ def _check_gates(
     rigs = transport.properties("/Evil/API/Rigs")
     check_inventory_device(transport, plan)
     loaded = str(rigs.get("loadedName", ""))
-    if not loaded.startswith(GENERATED_PREFIX):
+    if not loaded.startswith(OWNED_PREFIXES):
         raise WriteRefused(
             f"le rig chargé est {loaded!r} : l'applicateur n'écrit que dans un rig "
             f"dont le nom commence par {GENERATED_PREFIX!r}. Charger le bac à sable."
@@ -333,6 +338,13 @@ def _verify_params(transport: DeviceWriteTransport, plan: Plan, catalog: Catalog
     verified: list[str] = []
     mismatches: list[str] = []
     for step in plan.steps:
+        if step.kind == "routing":
+            actual = transport.properties(step.path).get("Routing")
+            if type(actual) is not int or actual != step.payload.get("Routing"):
+                mismatches.append(f"Chain.Routing : attendu 0 (série), relu {actual!r}")
+            else:
+                verified.append("Chain.Routing")
+            continue
         if step.kind != "put" or not step.path.startswith("/Evil/Engine/Patch/"):
             continue
         block_name = step.path.rsplit("/", 1)[-1]
@@ -766,7 +778,7 @@ def promote_loaded_rig(
         WriteRefused: The name lacks the guard prefix, or the device declined.
         DeviceBusy: The device did not report the new rig as loaded afterwards.
     """
-    if not name.startswith(GENERATED_PREFIX):
+    if not name.startswith(OWNED_PREFIXES):
         raise WriteRefused(
             f"un rig promu doit être nommé {GENERATED_PREFIX!r}… — reçu {name!r}"
         )

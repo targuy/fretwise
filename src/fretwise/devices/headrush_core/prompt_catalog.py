@@ -1,8 +1,9 @@
 """Render only catalog choices the current binding importer can express.
 
 The catalog describes the device, not every capability of FretWise's importer.
-In particular, file selectors and reversed numeric bounds cannot currently be
-written through ``device_value``. Keep those gaps visible without inventing data.
+In particular, file selectors and reversed bounds on a non-linear curve cannot
+currently be written through ``device_value``. Keep those gaps visible without
+inventing data.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import json
 import re
 
 from fretwise.devices.headrush_core.catalog import BlockSchema, Catalog, ParamSchema
+from fretwise.devices.headrush_core.params import LINEAR
 
 OFFERED_CATEGORIES = (
     "Amp", "Cab", "Clone", "Overdrive", "Distortion", "Eq", "Compressor",
@@ -61,8 +63,10 @@ def _unsupported_reason(param: ParamSchema) -> str:
         return "chaîne non prise en charge par le binding"
     if param.minimum is None or param.maximum is None:
         return "bornes absentes du catalogue"
-    if param.minimum > param.maximum:
-        return "bornes inversées, refusées par le convertisseur actuel"
+    # A descending linear range (ReValver Cab Proximity, 3 to -3) is converted
+    # exactly; only a descending non-linear curve is left unqualified.
+    if param.minimum > param.maximum and (param.normalize_algo or LINEAR) != LINEAR:
+        return "bornes inversées sur une courbe non linéaire, refusées par le convertisseur"
     return ""
 
 

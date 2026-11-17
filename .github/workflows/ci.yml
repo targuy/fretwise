@@ -3,14 +3,17 @@ name: CI
 on:
   push:
     branches:
+      - main
       - master
       - develop
+      - "integration/*"
       - "refactor/*"
       - "feature/*"
       - "fix/*"
       - "claude/*"
   pull_request:
     branches:
+      - main
       - master
       - develop
       - "refactor/*"
@@ -38,6 +41,12 @@ jobs:
 
       - name: Type check with mypy
         run: mypy src/fretwise --ignore-missing-imports
+
+      # Rig Studio's standalone worker imports src/fretwise as-is: prove early,
+      # with no site-packages at all, that the engine needs the standard library only.
+      # (tests/test_rigstudio_shared_core.py also runs the worker's own suite.)
+      - name: Shared engine imports with the standard library only
+        run: python RigStudioApp/scripts/shared-core.py --check
 
       - name: Run tests with coverage
         run: pytest --cov=fretwise --cov-report=xml --tb=short -q

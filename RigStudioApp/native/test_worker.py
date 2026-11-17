@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -45,6 +46,9 @@ class DescendingRangeTests(unittest.TestCase):
             to_normalized(param, 0)
 
 
+# The HeadRush tests also run in FretWise's own suite, where the locked GP-150
+# Bluetooth runtime is not installed; the native environment always has it.
+@unittest.skipUnless(importlib.util.find_spec("bleak"), "Bluetooth runtime not installed")
 class BluetoothPackagingTests(unittest.TestCase):
     def test_ping_resolves_bluetooth_runtime_without_discovery_or_connection(self) -> None:
         with patch("bleak.BleakScanner.discover", side_effect=AssertionError("No device scan")), \
@@ -164,7 +168,8 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(file_value(param, path), path)
                 inventory = {
                     "schemaVersion": "headrush.file-inventory.v1",
-                    "device": {"app_version": self.worker.catalog.app_version},
+                    "device": {"app_version": self.worker.catalog.app_version,
+                               "device_name": "Test Core", "product": "HV01"},
                     "entries": [{"kind": "file", "fileType": param.file_type,
                                  "path": path.replace("#01", "#02")}],
                 }
@@ -349,7 +354,7 @@ class WorkerTests(unittest.TestCase):
             self.apply(preview)
         self.assertEqual(self.write_clients, 0)
 
-    def test_vendor_loads_and_verifies_scratch_before_parameter_application_from_empty(self):
+    def test_engine_loads_and_verifies_scratch_before_parameter_application_from_empty(self):
         from fretwise.devices.headrush_core import provision
         for load_succeeds in (True, False):
             with self.subTest(load_succeeds=load_succeeds):
@@ -360,6 +365,7 @@ class WorkerTests(unittest.TestCase):
                     events.append((path, method, arguments))
                     if load_succeeds:
                         self.client.rigs.update(loadedID="scratch-id", loadedName="#FW - SCRATCH")
+                    return True  # acknowledged either way; only the readback proves the load
 
                 def apply_parameters(*args, **kwargs):
                     self.assertEqual(self.client.rigs["loadedID"], "scratch-id")
@@ -854,6 +860,9 @@ class ListedOrderTests(unittest.TestCase):
                 rigs["dirty"] = True
             elif endpoint.endswith("/saveRigAs"):
                 rigs.update(loadedID="new-id", loadedName=body["arguments"][0], dirty=False)
+                return {"methodReturnValue": True}  # the engine requires the Core's explicit yes
+            elif endpoint.endswith("/loadRigConfirm"):
+                return {"methodReturnValue": True}
             return {"methodReturnValue": None}
         transport._request = request
         return transport, chain, rigs, events, plan
@@ -874,6 +883,25 @@ class ListedOrderTests(unittest.TestCase):
         self.assertEqual([chain[f"ModuleType{i}"] for i in range(1, 5)], [x[1] for x in placed])
         self.assertEqual(rigs["loadedName"], "#RS Test")
         self.assertIn("Chain.Routing", result.report.verified)
+        # Persistence is proven by one in-place reload of the rig just created.
+        reloads = [e[1]["arguments"] for e in events if e[0].endswith("/loadRigConfirm")]
+        self.assertEqual(reloads, [["new-id", ""]])
+        self.assertTrue(result.report.saved)
+
+    def test_after_creation_only_the_created_clean_rig_may_be_reloaded(self):
+        transport, _, rigs, events, _ = self.transport()
+        transport._created_name = "#RS Test"
+        for state in ({"loadedID": "new-id", "loadedName": "Hand made", "dirty": False},
+                      {"loadedID": "new-id", "loadedName": "#RS Test", "dirty": True},
+                      {"loadedID": transport.target_id, "loadedName": "#RS Test", "dirty": False}):
+            rigs.update(state)
+            with self.assertRaisesRegex(worker.WorkerError, "Rechargement de contrôle refusé"):
+                transport.invoke(worker.RIGS, "loadRigConfirm", [rigs["loadedID"], ""])
+        rigs.update(loadedID="new-id", loadedName="#RS Test", dirty=False)
+        with self.assertRaisesRegex(worker.WorkerError, "Rechargement de contrôle refusé"):
+            transport.invoke(worker.RIGS, "loadRigConfirm", ["other-id", ""])
+        self.assertEqual(events, [])
+        self.assertIs(transport.invoke(worker.RIGS, "loadRigConfirm", ["new-id", ""]), True)
 
     def test_missing_or_changed_routing_contract_refuses_before_mutation(self):
         from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors

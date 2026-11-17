@@ -16,6 +16,7 @@ Règle : toute décision d'implémentation doit être traçable à une spec. Amb
 | Architecture globale : `partitions/`/`gears/`/`dataset/`, contrats, envs pixi | `docs/architecture.md` |
 | Workflows par domaine + variables d'environnement | `docs/usage.md` |
 | Chanson de bout en bout (téléchargement → gears → doigtés) | `docs/Chansons_creation_workflow.md` |
+| Rig Studio ↔ FretWise : invocation, association, moteur HeadRush partagé | `docs/rigstudio_fretwise.md` |
 | Écoute : capture navigateur, YIN, parité Python↔worklet, accordeur | `docs/ecoute.md` |
 | Inventaire des CLI | `scripts/README.md` |
 | Arborescence détaillée, stack et versions | `docs/claude-ref/structure-stack.md` |
@@ -38,6 +39,7 @@ Trois domaines consolidés (juillet 2026) : `partitions/` (bibliothèque Songste
 
 - `fretwise.gears.naming.gears_key` : clé partagée producteur/consommateur — toute modification casse la correspondance avec les 1980+ fichiers `data/gears/`.
 - Parité features entraînement↔inférence : `fretwise.dataset.features.*` et `fretwise.ml` produisent des vecteurs identiques (calibrations JSON de `data/models/`, vérifiées par `tests/test_ml_phrase_window.py` / `test_dataset_port.py`).
+- Moteur HeadRush partagé avec Rig Studio : `RigStudioApp/native/worker.py` importe `src/fretwise` tel quel (aucune copie). Les modules qu'il charge (`devices/headrush_core/*`, `errors.py`, `rig_research/{errors,hashing,file_inventory}.py`, `gears/__init__` et ses imports) restent **stdlib-only** ; vérifié par `tests/test_rigstudio_shared_core.py`. Détail : `docs/rigstudio_fretwise.md`.
 - Schémas `songsgear.fretwise.rig.v1` / `gear.v2` : producteur (`gears/production`) et adapter (`gears/adapter.py`) évoluent ensemble.
 
 ### Fonction de coût

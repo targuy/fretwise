@@ -616,7 +616,9 @@ utilisent les crédits du compte configuré.
 - `electron/tone3000.ts` : lecture d'une fiche demandée, URL d'origine contrôlée.
 - `electron/devices.ts` et adaptateurs associés : capacités et formats propres aux appareils.
 - `electron/headrush-runtime.ts` : dialogue avec l'exécutable HeadRush par entrée/sortie standard.
-- `native/vendor/` : fonctions FretWise originales, catalogue et provenance versionnés.
+- `../src/fretwise/` : moteur HeadRush partagé avec FretWise, importé tel quel (aucune copie) ;
+  `scripts/shared-core.py` vérifie qu'il ne dépend que de la bibliothèque standard.
+- `native/catalog.json` : catalogue firmware, projeté par `scripts/project-catalog.py`.
 - `native/worker.py` : contrôle des aperçus, communication directe et suivi des envois.
 - `electron/main.ts`, `preload.ts` : accès natifs, IPC borné, dialogs et PDF.
 - `tests/` : persistance, validation, entrées réseau et intégrité des formats.

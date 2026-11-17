@@ -1,8 +1,11 @@
 """Standalone HeadRush JSONL worker. Device writes require a fresh, single-use preview.
 
-FretWise's versioned native core owns planning, parameter conversion, provisioning
-and readback. This entry point adds process boundaries, bounded transports, atomic
-local state, and application confirmation guards. No web server is involved.
+FretWise's HeadRush engine owns planning, parameter conversion, provisioning and
+readback. It is imported straight from the repository's ``src/`` tree — the very
+modules the FretWise web container runs — and bundled from there by PyInstaller;
+Rig Studio keeps no copy. This entry point adds process boundaries, bounded
+transports, atomic local state, and application confirmation guards. No web
+server is involved.
 """
 
 from __future__ import annotations
@@ -27,7 +30,8 @@ from typing import Any, Callable, Iterator
 # JSON and the reused native transport use heterogeneous objects at this boundary.
 NATIVE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 if not getattr(sys, "frozen", False):
-    sys.path.insert(0, str(NATIVE_ROOT / "vendor"))
+    # Unfrozen (tests, development): <repository>/src is the single engine source.
+    sys.path.insert(0, str(NATIVE_ROOT.parents[1] / "src"))
 
 from fretwise.devices.headrush_core.binding_contract import validate_binding_document
 from fretwise.devices.headrush_core.bindings import BINDINGS_SCHEMA_VERSION, BindingStore
@@ -36,7 +40,7 @@ from fretwise.devices.headrush_core.client import (
     PURE_METHODS, CoreClient, DeviceIdentity, DeviceProtocolError, UnsafeMethodError,
 )
 from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
-from fretwise.devices.headrush_core.plan import Plan, build_plan
+from fretwise.devices.headrush_core.plan import STUDIO_PREFIX, Plan, build_plan
 from fretwise.devices.headrush_core.params import ParamError, file_value
 from fretwise.devices.headrush_core.provision import SANDBOX_NAME, provision_rig
 from fretwise.devices.headrush_core.pusher import plan_token
@@ -50,7 +54,7 @@ MAX_RESPONSE = 4 * 1024 * 1024
 PREVIEW_SECONDS = 300
 RIGS = "/Evil/API/Rigs"
 CHAIN = "/Evil/Engine/Patch/Chain"
-APP_PREFIX = "#RS "
+APP_PREFIX = STUDIO_PREFIX
 
 
 class WorkerError(ValueError):
@@ -189,6 +193,7 @@ class BoundedWriteClient(BoundedReadClient):
         self.target_name = ""
         self.output_name = ""
         self.allow_save_existing = False
+        self._created_name = ""
         self.cleared_slots: list[int] = []
         self._chain_checked = False
         self._pre_mute_chain: dict[int, int] | None = None
@@ -331,6 +336,17 @@ class BoundedWriteClient(BoundedReadClient):
         if (path, method) not in allowed:
             raise UnsafeMethodError("Méthode HeadRush non autorisée en écriture.")
         if (path, method) == (RIGS, "loadRigConfirm"):
+            if self._created_name:
+                # The engine proves persistence by reloading, in place, the rig it has
+                # just created. Once that save happened nothing else may be loaded.
+                rigs = self.properties(RIGS)
+                loaded = rigs.get("loadedID")
+                if (not isinstance(loaded, str) or not loaded or loaded == self.target_id
+                        or arguments != [loaded, ""]
+                        or rigs.get("loadedName") != self._created_name
+                        or rigs.get("dirty") is not False):
+                    raise WorkerError("Rechargement de contrôle refusé : le rig créé n’est plus le rig chargé.")
+                return self._method_effect(path, method, arguments, "verify-created-rig")
             if not self.target_id or arguments != [self.target_id, ""]:
                 raise WorkerError("Chargement d’un GUID différent de la cible refusé.")
             return self._method_effect(path, method, arguments, "load-target")
@@ -350,7 +366,10 @@ class BoundedWriteClient(BoundedReadClient):
                     raise WorkerError("Liste des noms inconnue avant création du rig.")
                 if self.output_name in names:
                     raise WorkerError("Un rig porte déjà ce nom #RS ; choisir un autre nom.")
-            return self._method_effect(path, method, arguments, "save-rig")
+            result = self._method_effect(path, method, arguments, "save-rig")
+            if method == "saveRigAs" and result is True:
+                self._created_name = self.output_name
+            return result
         if (len(arguments) != 2 or type(arguments[0]) is not int or type(arguments[1]) is not int
                 or self.planned_modules.get(arguments[0] + 1) != arguments[1]):
             raise WorkerError("Placement de module absent du plan validé.")

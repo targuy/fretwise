@@ -15,8 +15,9 @@ pyinstaller = ">=6.16,<7"
 native = { features = ["native"], solve-group = "default" }
 
 [feature.native.tasks]
-snapshot-native = "python scripts/snapshot-native.py --source ../src"
-check-native-snapshot = "python scripts/snapshot-native.py --check"
+check-shared-core = "python scripts/shared-core.py --check"
+project-catalog = "python scripts/project-catalog.py"
+test-native = "python -m unittest discover -s native"
 build-native = "python scripts/build-native.py"
 verify-native = "python scripts/verify-native.py"
 test-gp150-bluetooth = "python -m unittest discover -s native -p test_gp150_*.py -v"

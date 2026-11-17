@@ -399,7 +399,7 @@ def test_binding_names_every_supported_version_when_refusing_another() -> None:
 
     assert errors == [
         "schemaVersion doit être l'une de 'fretwise.device.binding.v2', "
-        "'fretwise.device.binding.v1'"
+        "'fretwise.device.binding.v1', 'rigstudio.headrush.binding.v1'"
     ]
 
 

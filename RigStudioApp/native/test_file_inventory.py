@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import unittest
 
-import worker  # Initializes only the vendored import path, without a device call.
+import worker  # Puts <repository>/src on the import path; no device call.
 from fretwise.devices.headrush_core.client import DeviceIdentity
 from fretwise.rig_research.file_inventory import (
     FILE_ACCESS, FILE_ACCESS_METADATA, GUI_OBJECT, IR_OBJECT, RIGS_OBJECT,

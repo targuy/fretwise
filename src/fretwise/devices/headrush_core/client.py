@@ -30,7 +30,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
-from fretwise.parser.base import FretwiseError
+from fretwise.errors import FretwiseError
 
 #: Default mDNS name of the device. Override with ``FRETWISE_CORE_HOST`` — an IP
 #: literal is preferred for anything but casual reads, because ``*.local`` is

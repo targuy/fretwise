@@ -98,3 +98,45 @@ des brouillons et absence de sauvegarde/génération automatique. Il ne couvre p
 l’appariement distant. La vérification navigateur ↔ serveur doit être faite sur
 une instance FretWise HTTPS avant installation de cette version. Ces contrôles
 ne qualifient ni un son ni un transfert matériel.
+
+## Un seul moteur HeadRush, deux exécutions
+
+Rig Studio ne contient plus de copie de FretWise. `RigStudioApp/native/worker.py`
+importe `fretwise.*` directement depuis `src/` ; le conteneur web exécute ces
+mêmes fichiers. Il n’y a ni portage, ni instantané à rafraîchir : une modification
+de `src/fretwise/devices/headrush_core/` vaut pour les deux.
+
+| Exécution | Ce qui tourne | Comment le moteur y arrive |
+|---|---|---|
+| Conteneur FretWise (NAS) | FastAPI + `fretwise` complet | `COPY src ./src` (le `Dockerfile` n’embarque pas `RigStudioApp/`) |
+| Rig Studio en développement / tests | `python native/worker.py` | `sys.path` pointe sur `<dépôt>/src` |
+| Rig Studio installé | `headrush-worker.exe` (PyInstaller) | `pathex=<dépôt>/src` : seuls les modules importés sont embarqués |
+
+Le seul contrat à tenir : **les modules importés par le worker ne dépendent que
+de la bibliothèque standard** (pas de FastAPI, numpy, music21, PyGuitarPro).
+C’est pourquoi `FretwiseError` vit dans `fretwise/errors.py`, `DossierError` dans
+`rig_research/errors.py` et `content_hash` dans `rig_research/hashing.py` ; leurs
+anciens emplacements les réexportent.
+
+Garde-fous, sans étape CI/CD propre à Rig Studio :
+
+- `python RigStudioApp/scripts/shared-core.py --check` importe le moteur avec
+  `python -I -S` (aucun site-packages) et échoue au premier import tiers. La CI
+  l’exécute, et `tests/test_rigstudio_shared_core.py` aussi, avec en plus la suite
+  HeadRush du worker (`native/test_worker.py`, `test_file_inventory.py`).
+- `pixi run -e native build-native` (depuis `RigStudioApp`) refait ce contrôle et
+  écrit dans `build-manifest.json` l’identité du moteur (`sharedCore` : commit et
+  arbre Git de `src/fretwise`, propreté, empreinte des fichiers chargés).
+- `verify-release` / `verify-installed` exigent que l’application et le worker
+  proviennent du même arbre `src/fretwise` committé.
+
+Espaces de noms sur l’appareil : `#FW - ` (FretWise) et `#RS ` (Rig Studio),
+déclarés une seule fois (`OWNED_PREFIXES` dans `headrush_core/plan.py`). Tout autre
+rig est fait main et n’est jamais modifié.
+
+`RigStudioApp/native/catalog.json` est le catalogue firmware livré avec le worker :
+`pixi run -e native project-catalog` le projette depuis la capture
+`data/devices/headrush-core/catalog/<firmware>.json`, sans le nom de l’unité ni
+ses fichiers sélectionnés. Un catalogue sans nom d’unité décrit un firmware : le
+moteur exige alors que l’inventaire nomme son unité, et vérifie ce nom sur
+l’appareil au moment d’écrire.

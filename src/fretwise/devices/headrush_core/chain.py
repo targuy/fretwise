@@ -161,6 +161,14 @@ def assign_slots(blocks: list[tuple[str, str]]) -> list[Placement]:
     return [placements[s] for s in sorted(placements)]
 
 
+def assign_listed_slots(blocks: list[tuple[str, str]]) -> list[Placement]:
+    """Keep the editor's exact signal order; category templates are not hardware limits."""
+    if not 1 <= len(blocks) <= 14:
+        raise ChainError("Une chaîne HeadRush doit contenir entre 1 et 14 blocs.")
+    return [Placement(slot, module, category)
+            for slot, (module, category) in enumerate(blocks, start=1)]
+
+
 def validate_order(placements: list[Placement]) -> list[str]:
     """Return the ordering violations of a laid-out chain.
 

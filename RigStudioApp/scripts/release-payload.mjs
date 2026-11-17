@@ -34,6 +34,21 @@ function git(root, args) {
   return execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', windowsHide: true }).trimEnd();
 }
 
+/**
+ * Identity of the FretWise engine the native worker imports from the repository's
+ * single source tree. Null when the application is not inside that repository.
+ */
+export function sharedCoreIdentity(root) {
+  const path = 'src/fretwise';
+  try {
+    const top = git(root, ['rev-parse', '--show-toplevel']);
+    const tree = execFileSync('git', ['-C', top, 'rev-parse', '--verify', '--quiet', `HEAD:${path}`],
+      { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const status = git(top, ['status', '--porcelain=v1', '--untracked-files=normal', '--', path]);
+    return { path, tree, dirty: status.length > 0 };
+  } catch { return null; }
+}
+
 export async function writeBuildProvenance(root) {
   const packageInfo = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   const sourceNames = new Set([
@@ -51,7 +66,7 @@ export async function writeBuildProvenance(root) {
   const sourceStatus = git(root, ['status', '--porcelain=v1', '--untracked-files=normal', '--', '.']);
   const record = { schema: 'rigstudio.app-build.v1', version: packageInfo.version,
     builtAt: new Date().toISOString(), gitSha: git(root, ['rev-parse', 'HEAD']),
-    sourceDirty: sourceStatus.length > 0, sourceFiles, applicationFiles,
+    sourceDirty: sourceStatus.length > 0, sharedCore: sharedCoreIdentity(root), sourceFiles, applicationFiles,
     reaperBridgeSha256: hash(await readFile(join(root, 'resources/reaper/bridge.lua'))) };
   await writeFile(join(root, provenancePath), `${JSON.stringify(record, null, 2)}\n`);
   return record;
@@ -119,7 +134,12 @@ export async function verifyPayload(resources, { expectedVersion, expectedGitSha
     const appNames = names.filter(name => /^(?:dist|dist-electron)\//.test(name) && name !== provenancePath && !names.some(other => other.startsWith(`${name}/`)));
     assert.deepEqual(Object.keys(provenance.applicationFiles).sort(), appNames.sort(), 'Application file inventory mismatch');
     for (const [name, digest] of Object.entries(provenance.applicationFiles)) assert.equal(hash(readArchive(name)), digest, `Application provenance mismatch: ${name}`);
-    assert.equal(nativeManifest.snapshotSha256, provenance.sourceFiles['native/provenance.json']);
+    // The worker imports the FretWise engine from the repository: both halves of a
+    // release must come from the same committed tree of src/fretwise.
+    assert.match(nativeManifest.sharedCore?.tree ?? '', /^[a-f0-9]{40,64}$/, 'Native worker does not identify its FretWise engine');
+    assert.equal(nativeManifest.sharedCore.dirty, false, 'Native worker must be built from the committed FretWise engine');
+    assert.equal(provenance.sharedCore?.dirty, false, 'Release must be built from the committed FretWise engine');
+    assert.equal(nativeManifest.sharedCore.tree, provenance.sharedCore.tree, 'Native worker and application were built from different FretWise engines');
     assert.equal(nativeManifest.pixiLockSha256, provenance.sourceFiles['pixi.lock']);
     for (const [name, digest] of Object.entries(nativeManifest.sourceInputs)) assert.equal(digest, provenance.sourceFiles[name], `Stale native build input: ${name}`);
     const reaperBridge = await readFile(join(resources, 'reaper/bridge.lua'));

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 from collections.abc import Callable
 from copy import deepcopy
@@ -18,20 +16,10 @@ from fretwise.rig_research.dossier import (
     read_bounded,
     write_document,
 )
+from fretwise.rig_research.hashing import content_hash as content_hash
 
 Validator = Callable[[object], list[str]]
 MAX_LINEAGE_DEPTH = 256
-
-
-def content_hash(document: object) -> str:
-    """Hash canonical JSON; non-finite values cannot identify a variant."""
-    try:
-        raw = json.dumps(
-            document, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-        ).encode("utf-8")
-    except (ValueError, TypeError, RecursionError) as exc:
-        raise DossierError("Contenu non représentable en JSON strict") from exc
-    return hashlib.sha256(raw).hexdigest()
 
 
 def object_fields(value: object, fields: str, path: str) -> dict[str, object]:

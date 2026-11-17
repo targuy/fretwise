@@ -111,13 +111,15 @@ def test_units_do_not_leak_printf_or_invent_units_for_resampling(prompt: str) ->
     assert "Resampling [0.0033333334140479565 à 1] Hz" not in crush
 
 
-def test_unwriteable_file_and_reversed_bound_controls_are_explained_not_offered(
+def test_unwriteable_file_explained_and_descending_linear_control_offered(
     catalog: Catalog, prompt: str,
 ) -> None:
     assert "LoadedClone" not in _module_line(prompt, "Neural Amp Modeler")
     assert "ReverbFile" not in _module_line(prompt, "C-Verb")
-    assert "Proximity" not in _module_line(prompt, "ReValver Cab")
-    assert "`ReValver Cab.Proximity` (bornes inversées" in prompt
+    # Proximity runs from 3 to -3 on a linear curve: the converter keeps the
+    # native direction, so the control is offered like any other.
+    assert "Proximity" in _module_line(prompt, "ReValver Cab")
+    assert "`ReValver Cab.Proximity` (bornes inversées" not in prompt
     # This catalog predates the selector metadata, so the prompt says so plainly
     # instead of offering a file: the 5.1 artifact carries no fileType/startPath.
     assert "`Neural Amp Modeler.LoadedClone` (chaîne non prise en charge" in prompt
@@ -127,8 +129,10 @@ def test_unwriteable_file_and_reversed_bound_controls_are_explained_not_offered(
     assert block is not None
     proximity = block.param("Proximity")
     assert proximity is not None
+    assert device_value(proximity, 0) == pytest.approx(0.5)
+    assert device_value(proximity, 3) == pytest.approx(0.0)
     with pytest.raises(ParamError, match="outside"):
-        device_value(proximity, 0)
+        device_value(proximity, 3.5)
 
 
 def test_example_preserves_binding_contract_and_imports_without_repair(

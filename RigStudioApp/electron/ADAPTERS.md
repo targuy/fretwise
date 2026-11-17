@@ -62,15 +62,16 @@ consumes the token and leaves a durable journal. Manual acknowledgement verifies
 the same Core, a saved rig and a closed dialog, archives the journal, then requires
 a new preview. No write is automatically retried.
 
-The original `params`, `plan`, `provision`, `pusher`, compatibility, binding and
-inventory modules are snapshotted under `native/vendor`. Three exact, recorded
-prefix-guard adaptations in plan/pusher additionally accept `#RS `; worker policy
-restricts new creations to that prefix and legacy updates to stored GUIDs. Source
-hashes and dirty-source provenance are recorded in `native/provenance.json`.
-Package initializers exclude unrelated score parsers. Two supporting dependencies
-retain exact original function/class text with minimal imports, recorded separately.
-PyInstaller includes Python and the factual catalog. Snapshot refresh is explicit;
-ordinary builds verify the app's own sources and never read the parent checkout.
+The `params`, `plan`, `provision`, `pusher`, compatibility, binding and inventory
+modules are not copied: the worker imports them from the repository's
+`src/fretwise`, the very code the FretWise server runs. The engine accepts the
+`#FW - ` and `#RS ` namespaces; worker policy restricts new creations to `#RS `
+and legacy updates to stored GUIDs. `scripts/shared-core.py` proves the imported
+closure needs the standard library only (unrelated score parsers stay out), and
+the native build records the Git tree of `src/fretwise` in `build-manifest.json`;
+release verification requires the application and the worker to come from the
+same committed tree. PyInstaller includes Python and the factual catalog, itself
+projected from a device capture by `scripts/project-catalog.py`.
 
 Connection configuration and rig bindings are stored under the application's
 userData, not `~/.fretwise` or the old Studio data directory. Only the old address
@@ -122,7 +123,7 @@ Sources:
 - [Official plugin guide](https://www.tone3000.com/guides/tone3000-plugin)
 - [Official PresetFile implementation](https://github.com/tone-3000/tone3000-plugin/blob/main/plugin/src/PresetFile.cpp)
 - FretWise `tools/valeton_gp150_lab/src/valeton_gp150_lab/prst.py` and `rig.py`
-- Embedded FretWise `native/vendor/fretwise/devices/headrush_core/params.py`, `plan.py`, `provision.py`, `pusher.py`
+- Shared FretWise engine `../src/fretwise/devices/headrush_core/params.py`, `plan.py`, `provision.py`, `pusher.py`
 - [PyInstaller operating mode](https://pyinstaller.org/en/stable/operating-mode.html)
 
 Generic equipment references are a separate musical catalogue. Export does not

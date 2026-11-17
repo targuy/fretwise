@@ -196,7 +196,11 @@ def to_normalized(param: ParamSchema, display: float) -> float:
             "denormalization entry in the device's own editor — refusing to guess"
         )
     low, high = _bounds(param)
-    if not (low - 1e-9 <= display <= high + 1e-9):
+    # Core ReValver Cab Proximity is a descending linear range (3 to -3).
+    # Validate sorted bounds but preserve native endpoints for normalization.
+    if low > high and algo != LINEAR:
+        raise ParamError(f"{param.name}: descending nonlinear curve is not qualified")
+    if not (min(low, high) - 1e-9 <= display <= max(low, high) + 1e-9):
         raise ParamError(
             f"{param.name}: {display} is outside [{low}, {high}] "
             f"{param.unit_format or ''}".strip()
@@ -270,9 +274,10 @@ def enum_label(param: ParamSchema, index: int) -> str:
     return param.options[index]
 
 
-#: Characters a library path may never carry. ``\\`` and the URL metacharacters
-#: would change which object a quoted request addresses; ``..`` is handled apart.
-_FORBIDDEN_IN_PATH = "\\%?#"
+#: Conservative library path restrictions; ``..`` is handled separately.
+#: Literal # is valid in Core filenames: selector values travel unchanged in
+#: a JSON PUT body, never in the object URL. Do not percent-encode the value.
+_FORBIDDEN_IN_PATH = "\\%?"
 
 #: Longest selector value accepted. Observed values are far shorter; the bound
 #: exists so a plan cannot carry an unbounded string to the device.

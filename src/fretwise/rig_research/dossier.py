@@ -11,6 +11,7 @@ from pathlib import Path, PureWindowsPath
 from typing import cast
 
 from fretwise.rig_research.context import EXTRACTOR_VERSION, SCHEMA_VERSION, validate_song_context
+from fretwise.rig_research.errors import DossierError as DossierError
 from fretwise.rig_research.evidence import (
     EVIDENCE_SCHEMA_VERSION,
     empty_evidence,
@@ -20,10 +21,6 @@ from fretwise.rig_research.guitar_pro import MAX_SOURCE_BYTES, build_song_contex
 
 DOSSIER_VERSION = "rig.research.dossier.v1"
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024
-
-
-class DossierError(ValueError):
-    """A local dossier is invalid, inconsistent or outside the allowed budget."""
 
 
 def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:

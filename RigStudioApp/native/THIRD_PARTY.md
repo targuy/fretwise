@@ -5,7 +5,7 @@ The runtime contains CPython and selected project-owned FretWise modules.
 `third-party/` includes the exact notices from the locked distribution packages
 whose files are included, including compression, TLS and Windows runtime libraries.
 `third-party/packages.json` links those notices to package versions and bundled names.
-The source snapshot and its provenance are shipped with RigStudioApp source; project
+Those modules are imported from the repository's `src/fretwise`, not copied; project
 code remains private under the enclosing application's UNLICENSED designation.
 No NAM, IR audio files or manufacturer's executable is bundled.
 
@@ -54,16 +54,18 @@ Builds are host-specific. Windows builds the Windows worker; macOS must build it
 own architecture and sign/notarize its application and embedded executable:
 https://pyinstaller.org/en/stable/operating-mode.html
 
-`provenance.json` identifies original module hashes, parent revision and dirty input
-status. Namespace-only initializers prevent importing unrelated score parsers.
-Business source files remain byte-for-byte identical except three documented
-prefix checks in `plan.py`/`pusher.py`: `#RS ` is accepted alongside `#FW - `.
-The worker restricts new creation to `#RS ` and legacy updates to the exact GUID
-already recorded in its local binding table; SCRATCH is never saved in place.
-`scripts/snapshot-native.py` declares the exact adaptations, while provenance
-retains both original and destination SHA256. No runtime monkeypatch is used.
-Two lightweight dependencies, `history.content_hash` and `dossier.DossierError`,
-retain the exact original symbol text with minimal imports. Provenance records
-their original file hashes, source line ranges and selected-symbol hashes.
-`build-manifest.json` records versions, lockfile hash and bundled file hashes.
+The worker and the FretWise server run the same HeadRush engine: `worker.py`
+imports `fretwise.*` from `<repository>/src`, and PyInstaller bundles only the
+modules that import reaches. `scripts/shared-core.py` proves, with `python -I -S`,
+that this closure needs the standard library only, so unrelated score parsers and
+web dependencies cannot enter the bundle. The engine owns two rig namespaces,
+`#FW - ` (FretWise) and `#RS ` (Rig Studio); the worker restricts new creation to
+`#RS ` and legacy updates to the exact GUID already recorded in its local binding
+table; SCRATCH is never saved in place. No runtime monkeypatch is used.
+`catalog.json` is the factual firmware catalog projected by
+`scripts/project-catalog.py` from a device capture, without the unit's name or its
+selected files.
+`build-manifest.json` records versions, lockfile hash, bundled file hashes and the
+engine identity (`sharedCore`: Git commit and tree of `src/fretwise`, cleanliness,
+and the hash of every engine file loaded).
 This gives reproducible inputs and traceable outputs, not a bit-identical build claim.

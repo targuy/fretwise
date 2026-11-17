@@ -79,8 +79,13 @@ def include_distribution_notices(directory: Path) -> list[dict[str, object]]:
 
 
 def main() -> None:
-    """Verify snapshot, include Python notices, build onedir and emit a reproducibility record."""
-    subprocess.run([sys.executable, str(APP / "scripts/snapshot-native.py"), "--check"], check=True)
+    """Check the shared engine, include notices, build onedir and emit a reproducibility record."""
+    # The engine is imported from <repository>/src: prove it needs the standard
+    # library only, and record which Git tree of src/fretwise this build used.
+    shared_core = json.loads(subprocess.run(
+        [sys.executable, str(APP / "scripts/shared-core.py")],
+        check=True, capture_output=True, text=True, encoding="utf-8").stdout)
+    subprocess.run([sys.executable, str(APP / "scripts/project-catalog.py"), "--check"], check=True)
     if not (NATIVE / "worker.py").is_file():
         raise SystemExit("Missing native/worker.py")
     for destination in (DIST, WORK):
@@ -97,7 +102,7 @@ def main() -> None:
     directory = DIST / "headrush-worker"
     packages = include_distribution_notices(directory)
     files = sorted(path for path in directory.rglob("*") if path.is_file())
-    record = {"schema": "rigstudio.native-build.v1", "platform": platform.system(), "machine": platform.machine(), "python": platform.python_version(), "pyinstaller": PyInstaller.__version__, "snapshotSha256": hashlib.sha256((NATIVE / "provenance.json").read_bytes()).hexdigest(), "pixiLockSha256": hashlib.sha256((APP / "pixi.lock").read_bytes()).hexdigest(), "bytes": sum(path.stat().st_size for path in files), "files": [{"path": path.relative_to(directory).as_posix(), "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in files]}
+    record = {"schema": "rigstudio.native-build.v1", "platform": platform.system(), "machine": platform.machine(), "python": platform.python_version(), "pyinstaller": PyInstaller.__version__, "sharedCore": shared_core, "pixiLockSha256": hashlib.sha256((APP / "pixi.lock").read_bytes()).hexdigest(), "bytes": sum(path.stat().st_size for path in files), "files": [{"path": path.relative_to(directory).as_posix(), "bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in files]}
     record["sourceInputs"] = {str(path.relative_to(APP)).replace("\\", "/"):
                               hashlib.sha256(path.read_bytes()).hexdigest()
                               for path in [NATIVE / "worker.py", NATIVE / "gp150_ble.py",
@@ -105,11 +110,13 @@ def main() -> None:
                                            NATIVE / "gp150_resources.py", NATIVE / "gp150_resource_transaction.py",
                                            NATIVE / "gp150_resource_delete.py",
                                            NATIVE / "headrush-worker.spec",
+                                           NATIVE / "catalog.json",
                                            NATIVE / "THIRD_PARTY.md",
-                                           Path(__file__), APP / "scripts/snapshot-native.py"]}
+                                           Path(__file__), APP / "scripts/shared-core.py",
+                                           APP / "scripts/project-catalog.py"]}
     record["packages"] = packages
     (directory / "build-manifest.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"nativeDirectory": str(directory), "platform": record["platform"], "python": record["python"], "pyinstaller": record["pyinstaller"], "files": len(files), "bytes": record["bytes"]}))
+    print(json.dumps({"nativeDirectory": str(directory), "platform": record["platform"], "python": record["python"], "pyinstaller": record["pyinstaller"], "files": len(files), "bytes": record["bytes"], "sharedCoreTree": shared_core["tree"], "sharedCoreDirty": shared_core["dirty"]}))
 
 
 if __name__ == "__main__":
