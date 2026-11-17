@@ -7,6 +7,7 @@ Populates:
 """
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -27,10 +28,10 @@ FINGER_NAMES = ["open", "index", "middle", "ring", "pinky"]
 FINGER_TO_INT = {n: i for i, n in enumerate(FINGER_NAMES)}
 
 
-def load_models():
+def load_models() -> tuple[dict[str, Any], list[str], list[str]]:
     feat_names = feature_names(WINDOW_SIZE)
     f_names = [f"f{i}" for i in range(len(feat_names))]
-    models = {}
+    models: dict[str, Any] = {}
     for slot in range(WINDOW_SIZE):
         m = xgb.Booster()
         m.load_model(str(PHASE4_DIR / f"xgb_slot{slot}_finger_v1.json"))
@@ -41,10 +42,15 @@ def load_models():
     return models, feat_names, f_names
 
 
-def predict_row(models, feat_names, f_names, feats_dict):
+def predict_row(
+    models: dict[str, Any],
+    feat_names: list[str],
+    f_names: list[str],
+    feats_dict: dict[str, float],
+) -> dict[str, Any]:
     x = np.array([[feats_dict[n] for n in feat_names]], dtype=np.float32)
     dm = xgb.DMatrix(x, feature_names=f_names)
-    out = {
+    out: dict[str, Any] = {
         "slot_finger_probs": [],
         "anchor_probability": float(models["anchor"].predict(dm)[0]),
     }
@@ -62,8 +68,8 @@ def fretwise_string_to_internal(string_num_1based: int) -> int:
     return string_num_1based - 1
 
 
-def golden_case_to_window(case: dict) -> list[dict]:
-    notes = []
+def golden_case_to_window(case: dict[str, Any]) -> list[dict[str, Any]]:
+    notes: list[dict[str, Any]] = []
     for n in case["expected"][:WINDOW_SIZE]:
         notes.append({
             "string": fretwise_string_to_internal(n["string_num"]),
@@ -76,7 +82,7 @@ def golden_case_to_window(case: dict) -> list[dict]:
     return notes
 
 
-def main():
+def main() -> None:
     models, feat_names, f_names = load_models()
 
     # ----- 1. Populate calibration outputs -----
@@ -116,7 +122,7 @@ def main():
             if line:
                 cases.append(json.loads(line))
 
-    golden_report = {
+    golden_report: dict[str, Any] = {
         "schema_version": "fretwise-ml-v2",
         "model_name": "phrase_window_fingering_v1",
         "cases": [],
@@ -141,7 +147,7 @@ def main():
 
         # Heuristic: take the first WINDOW_SIZE notes as the window.
         window_notes = gt_notes[:WINDOW_SIZE]
-        notes_internal = []
+        notes_internal: list[dict[str, Any]] = []
         for n in window_notes:
             notes_internal.append({
                 "string": fretwise_string_to_internal(n["string_num"]),
@@ -160,7 +166,7 @@ def main():
             None,
         )
 
-        best = None
+        best: dict[str, Any] | None = None
         all_scores = []
         for cand in cands:
             feats = build_window_feature_vector(notes_internal, cand, WINDOW_SIZE)
@@ -187,6 +193,9 @@ def main():
                     "out": out,
                     "anchor_prob": anchor_prob,
                 }
+
+        if best is None:
+            continue
 
         # Per-note metrics under the best anchor
         n_correct_local = 0

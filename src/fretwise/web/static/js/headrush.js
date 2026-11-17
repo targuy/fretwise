@@ -37,6 +37,26 @@ function paramsText(params) {
     .join(' · ');
 }
 
+/** Render selected library paths without treating them as links or live evidence. */
+function filesText(files) {
+  const labels = { LoadedClone: 'Capture A', LoadedClone2: 'Capture B', IR: 'IR' };
+  return Object.entries(files || {}).map(([selector, path]) => (
+    '<div class="hr-slot-files" style="overflow-wrap:anywhere">' +
+      `${esc(labels[selector] || 'Fichier')} : ${esc(path)}</div>`
+  )).join('');
+}
+
+/** Shared scene descriptions and validation notes for stored and newly authored rigs. */
+function rigDetails(view) {
+  const scenes = Array.isArray(view?.scenes) ? view.scenes : [];
+  const warnings = Array.isArray(view?.warnings) ? view.warnings : [];
+  return (scenes.length
+    ? '<div class="hr-scenes"><h4>Scènes au pied</h4><ul>' +
+      scenes.map((scene) => `<li>${esc(scene)}</li>`).join('') + '</ul></div>' : '') +
+    (warnings.length
+      ? `<ul class="hr-warn">${warnings.map((note) => `<li>${esc(note)}</li>`).join('')}</ul>` : '');
+}
+
 /** Save a JSON document through a temporary link. */
 function downloadJson(document_, filename) {
   const blob = new Blob([JSON.stringify(document_, null, 1)], { type: 'application/json' });
@@ -95,6 +115,10 @@ export function initRigAiSettings({ container, onChange = () => {} }) {
   let settings = null;
   let saving = false;
   let revision = 0;
+  let importingLibrary = false;
+  let libraryRevision = 0;
+  const libraryUrl = '/api/devices/headrush/file-inventory';
+  const maxInventoryBytes = 4 * 1024 * 1024;
   if (container) {
     container.innerHTML = '<h3>Génération IA des rigs HeadRush</h3>' +
       '<label>Mode <select data-ai="mode"><option value="manual">Texte manuel</option>' +
@@ -116,7 +140,16 @@ export function initRigAiSettings({ container, onChange = () => {} }) {
       '<label data-ai="search-field" class="rig-ai-check" hidden><input data-ai="search" type="checkbox"> ' +
       'Recherche web pour documenter le son (coût fournisseur possible)</label>' +
       '<button data-ai="save" class="tx-btn st-btn st-primary" type="button">Enregistrer le mode IA</button>' +
-      '<p data-ai="status" class="settings-hint st-status" role="status" aria-live="polite"></p>';
+      '<p data-ai="status" class="settings-hint st-status" role="status" aria-live="polite"></p>' +
+      '<h3>Bibliothèque NAM/IR</h3>' +
+      '<p class="settings-hint st-muted">Importez l’inventaire JSON déjà relevé sur votre pédalier. ' +
+      'Cet import reste sur le serveur, sans contacter ni modifier le HeadRush. ' +
+      'La liste décrit son relevé passé ; elle ne prouve pas la présence actuelle des fichiers.</p>' +
+      '<p data-ai="library-summary" class="settings-hint" role="status" aria-live="polite"></p>' +
+      '<label data-ai="library-file-field">Inventaire JSON (4 Mio maximum) ' +
+      '<input data-ai="library-file" type="file" accept=".json,application/json"></label>' +
+      '<button data-ai="library-import" class="tx-btn st-btn" type="button">Importer l’inventaire</button>' +
+      '<p data-ai="library-status" class="settings-hint st-status" role="status" aria-live="polite"></p>';
   }
   const el = (name) => container?.querySelector(`[data-ai="${name}"]`);
   function showFields() {
@@ -138,6 +171,28 @@ export function initRigAiSettings({ container, onChange = () => {} }) {
     }
     el('search-field').hidden = mode === 'manual';
     el('search').disabled = mode === 'manual' || !canEdit;
+    el('library-file').disabled = !settings?.canEdit || importingLibrary;
+    el('library-file-field').hidden = !settings?.canEdit;
+    el('library-import').hidden = !settings?.canEdit;
+    el('library-import').disabled = !settings?.canEdit || importingLibrary;
+  }
+  async function refreshLibrary() {
+    if (!container) return;
+    const request = ++libraryRevision;
+    try {
+      const res = await fetch(libraryUrl, { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (request !== libraryRevision) return;
+      if (!res.ok) throw new Error(detailOf(data, res));
+      el('library-summary').textContent = data.available
+        ? `${data.files} fichier(s) dans l’inventaire · relevé : ${data.capturedAt || 'date inconnue'}. ` +
+          'Présence actuelle sur le pédalier non vérifiée.'
+        : 'Aucun inventaire importé. Les captures NAM et IR ne peuvent pas encore être choisies.';
+    } catch (err) {
+      if (request === libraryRevision) {
+        el('library-summary').textContent = `Bibliothèque indisponible : ${err.message}`;
+      }
+    }
   }
   function render() {
     if (!container || !settings) return;
@@ -163,7 +218,11 @@ export function initRigAiSettings({ container, onChange = () => {} }) {
       settings = data;
       render();
       if (el('status')) el('status').textContent = data.canEdit ? '' : 'Réglages réservés aux administrateurs.';
+      if (el('library-status') && !importingLibrary) {
+        el('library-status').textContent = data.canEdit ? '' : 'Import réservé aux administrateurs.';
+      }
       onChange(settings);
+      await refreshLibrary();
       return settings;
     } catch (err) {
       if (el('status')) el('status').textContent = `Réglages IA indisponibles : ${err.message}`;
@@ -177,6 +236,47 @@ export function initRigAiSettings({ container, onChange = () => {} }) {
       el(`${provider}-clear`).checked = false;
     }
     showFields();
+  });
+  el('library-import')?.addEventListener('click', async () => {
+    if (importingLibrary || !settings?.canEdit) return;
+    const file = el('library-file').files?.[0];
+    const status = el('library-status');
+    if (!file) {
+      status.textContent = 'Choisissez d’abord un inventaire JSON.';
+      return;
+    }
+    if (file.size > maxInventoryBytes) {
+      status.textContent = 'Inventaire trop volumineux : 4 Mio maximum.';
+      return;
+    }
+    importingLibrary = true;
+    ++libraryRevision;
+    showFields();
+    status.textContent = 'Import de l’inventaire…';
+    try {
+      const raw = await file.text();
+      // Keep the original bytes in the request: the server must still reject
+      // duplicate JSON keys instead of receiving a silently repaired object.
+      if (new TextEncoder().encode(raw).byteLength > maxInventoryBytes) {
+        throw new Error('Inventaire trop volumineux : 4 Mio maximum.');
+      }
+      try { JSON.parse(raw.replace(/^\uFEFF/, '')); }
+      catch { throw new Error('Ce fichier ne contient pas un JSON valide.'); }
+      const res = await fetch(libraryUrl, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' }, body: raw,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(detailOf(data, res));
+      await refreshLibrary();
+      status.textContent = 'Inventaire importé. Les prochains rigs pourront utiliser cette bibliothèque.';
+      el('library-file').value = '';
+    } catch (err) {
+      status.textContent = `Import refusé : ${err.message}`;
+    } finally {
+      importingLibrary = false;
+      showFields();
+    }
   });
   el('save')?.addEventListener('click', async () => {
     if (saving || !settings?.canEdit) return;
@@ -392,6 +492,7 @@ export function renderRigView(container, payload, { onChanged, emptyHint } = {})
       (b.image ? `<img class="hr-slot-img" src="${esc(b.image)}" alt="" loading="lazy">` : '') +
       `<div class="hr-slot-mod">${esc(b.module)}</div>` +
       `<div class="hr-slot-params">${paramsText(b.params)}</div>` +
+      filesText(b.files) +
     '</div>'
   )).join('');
   const problems = (view.errors || []).length
@@ -408,7 +509,7 @@ export function renderRigView(container, payload, { onChanged, emptyHint } = {})
     '<span class="hr-head-actions">' +
     `<button type="button" class="tx-btn hr-push-btn"${canWrite ? '' : ' disabled'}>${pushLabel}</button>` +
     '<button type="button" class="tx-btn hr-download-stored">Télécharger le rig</button></span></div>' +
-    `${tone}<div class="hr-slots">${slots}</div>${problems}` +
+    `${tone}<div class="hr-slots">${slots}</div>${rigDetails(view)}${problems}` +
     '<div class="hr-push" hidden></div>' + pushHint;
   // A picture the Core cannot provide (switched off, unknown model) leaves the text alone.
   container.querySelectorAll('.hr-slot-img').forEach((img) => {
@@ -426,12 +527,12 @@ export function renderRigView(container, payload, { onChanged, emptyHint } = {})
 /** Render the validated chain inside the authoring panel. */
 function chainRows(view) {
   const blocks = Array.isArray(view?.blocks) ? view.blocks : [];
-  if (!blocks.length) return '<p class="settings-hint">Aucun bloc.</p>';
+  if (!blocks.length) return '<p class="settings-hint">Aucun bloc.</p>' + rigDetails(view);
   const rows = blocks.map((b) => (
     `<tr><td class="hr-mod">${esc(b.slot)} · ${esc(b.module)}</td>` +
-    `<td class="hr-params">${paramsText(b.params)}</td></tr>`
+    `<td class="hr-params">${paramsText(b.params)}${filesText(b.files)}</td></tr>`
   )).join('');
-  return `<table class="hr-chain"><tbody>${rows}</tbody></table>`;
+  return `<table class="hr-chain"><tbody>${rows}</tbody></table>${rigDetails(view)}`;
 }
 
 /**
@@ -618,11 +719,11 @@ export function initHeadrush({ getSong, onSaved, onDeviceChange }) {
     lastFilename = data.suggestedFilename || 'rig.json';
     const source = data.generation ? ` · ${rigAiProviderName(data.generation.provider)} · ${data.generation.model}` : '';
     setStatus(`Validé et enregistré — ${data.blocks} blocs${source}`, 'ok');
-    const warn = (data.warnings || []).length
-      ? `<ul class="hr-warn">${data.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>`
-      : '';
+    const view = { ...data.view, warnings: [...new Set([
+      ...(data.view?.warnings || []), ...(data.warnings || []),
+    ])] };
     resultEl.innerHTML =
-      `<p class="hr-rig">${esc(data.rig)}</p>${chainRows(data.view)}${warn}` +
+      `<p class="hr-rig">${esc(data.rig)}</p>${chainRows(view)}` +
       '<p class="settings-hint">Le rig est enregistré dans le panneau Rig de ce morceau. ' +
       'Ouvrez ce panneau pour prévisualiser puis confirmer son envoi au HeadRush.</p>';
     if (downloadBtn) downloadBtn.style.display = '';

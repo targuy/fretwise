@@ -11,10 +11,13 @@ Usage:
     python scripts/train_finger_classifier.py --model neural
     python scripts/train_finger_classifier.py --model both
 """
+from __future__ import annotations
+
 import argparse
 import json
 import logging
 import time
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -23,8 +26,11 @@ from fretwise.dataset.config import PROCESSED_DIR
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
+if TYPE_CHECKING:
+    import torch
 
-def load_dataset():
+
+def load_dataset() -> tuple[list[dict[str, Any]], dict[str, list[int]]]:
     """Load chord dataset and splits."""
     with open(PROCESSED_DIR / "chord_dataset.json", encoding="utf-8") as f:
         chords = json.load(f)
@@ -33,7 +39,9 @@ def load_dataset():
     return chords, splits
 
 
-def chord_to_samples(chord, chord_idx):
+def chord_to_samples(
+    chord: dict[str, Any], chord_idx: int
+) -> tuple[list[list[int | float]], list[int]]:
     """Convert a chord to per-note training samples.
 
     Each fretted note becomes one sample with:
@@ -43,7 +51,7 @@ def chord_to_samples(chord, chord_idx):
     strings = chord["strings"]
     fingers = chord["fingers"]
 
-    fretted_notes = []
+    fretted_notes: list[tuple[int, int, int]] = []
     for i in range(6):
         if strings[i] is not None and strings[i] > 0 and fingers[i] is not None and fingers[i] > 0:
             fretted_notes.append((i, strings[i], fingers[i]))
@@ -61,8 +69,8 @@ def chord_to_samples(chord, chord_idx):
     num_open = sum(1 for s in strings if s == 0)
     has_barre = chord.get("is_barre", False)
 
-    samples = []
-    labels = []
+    samples: list[list[int | float]] = []
+    labels: list[int] = []
 
     for note_idx, (string_idx, fret, finger) in enumerate(fretted_notes):
         # Note-specific features
@@ -131,7 +139,9 @@ FEATURE_NAMES = [
 ]
 
 
-def build_arrays(chords, indices):
+def build_arrays(
+    chords: list[dict[str, Any]], indices: list[int]
+) -> tuple[np.ndarray, np.ndarray]:
     """Build feature/label arrays from chord indices."""
     all_X = []
     all_y = []
@@ -143,7 +153,10 @@ def build_arrays(chords, indices):
     return np.array(all_X, dtype=np.float32), np.array(all_y, dtype=np.int64)
 
 
-def train_xgboost(X_train, y_train, X_val, y_val, X_test, y_test):
+def train_xgboost(
+    X_train: np.ndarray, y_train: np.ndarray, X_val: np.ndarray, y_val: np.ndarray,
+    X_test: np.ndarray, y_test: np.ndarray,
+) -> dict[str, Any] | None:
     """Train XGBoost classifier."""
     try:
         import xgboost as xgb
@@ -255,7 +268,10 @@ def train_xgboost(X_train, y_train, X_val, y_val, X_test, y_test):
     }
 
 
-def train_neural(X_train, y_train, X_val, y_val, X_test, y_test):
+def train_neural(
+    X_train: np.ndarray, y_train: np.ndarray, X_val: np.ndarray, y_val: np.ndarray,
+    X_test: np.ndarray, y_test: np.ndarray,
+) -> dict[str, Any] | None:
     """Train a small neural net classifier with PyTorch."""
     try:
         import torch
@@ -279,28 +295,49 @@ def train_neural(X_train, y_train, X_val, y_val, X_test, y_test):
     train_ds = TensorDataset(X_tr, y_tr)
     train_loader = DataLoader(train_ds, batch_size=512, shuffle=True, pin_memory=True)
 
-    # Model
+    # Preserve the nested module name used by saved neural checkpoints (`net.*`).
     n_features = X_train.shape[1]
+    if TYPE_CHECKING:
+        class FingerNet:
+            """Typed interface for the optional runtime torch module."""
 
-    class FingerNet(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.net = nn.Sequential(
-                nn.Linear(n_features, 128),
-                nn.ReLU(),
-                nn.BatchNorm1d(128),
-                nn.Dropout(0.2),
-                nn.Linear(128, 64),
-                nn.ReLU(),
-                nn.BatchNorm1d(64),
-                nn.Dropout(0.2),
-                nn.Linear(64, 32),
-                nn.ReLU(),
-                nn.Linear(32, 4),
-            )
+            def __init__(self) -> None: ...
 
-        def forward(self, x):
-            return self.net(x)
+            def forward(self, x: torch.Tensor) -> torch.Tensor: ...
+
+            def __call__(self, x: torch.Tensor) -> torch.Tensor: ...
+
+            def parameters(self) -> Any: ...
+
+            def train(self) -> None: ...
+
+            def eval(self) -> None: ...
+
+            def state_dict(self) -> dict[str, Any]: ...
+
+            def load_state_dict(self, state: dict[str, Any]) -> Any: ...
+
+            def to(self, device: Any) -> FingerNet: ...
+    else:
+        class FingerNet(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.net = nn.Sequential(
+                    nn.Linear(n_features, 128),
+                    nn.ReLU(),
+                    nn.BatchNorm1d(128),
+                    nn.Dropout(0.2),
+                    nn.Linear(128, 64),
+                    nn.ReLU(),
+                    nn.BatchNorm1d(64),
+                    nn.Dropout(0.2),
+                    nn.Linear(64, 32),
+                    nn.ReLU(),
+                    nn.Linear(32, 4),
+                )
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.net(x)
 
     model = FingerNet().to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3, weight_decay=1e-4)
@@ -352,6 +389,8 @@ def train_neural(X_train, y_train, X_val, y_val, X_test, y_test):
     train_time = time.time() - t0
 
     # Load best model and evaluate on test
+    if best_state is None:
+        raise RuntimeError("Neural training did not produce a best validation checkpoint")
     model.load_state_dict(best_state)
     model.eval()
     with torch.no_grad():
@@ -404,7 +443,7 @@ def train_neural(X_train, y_train, X_val, y_val, X_test, y_test):
     }
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Train chord finger classifier")
     parser.add_argument("--model", choices=["xgboost", "neural", "both"], default="both")
     args = parser.parse_args()

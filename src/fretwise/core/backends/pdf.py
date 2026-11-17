@@ -10,6 +10,20 @@ from reportlab.pdfgen import canvas as rl_canvas
 from fretwise.core.scene import RenderScene
 
 
+def _as_float(value: object) -> float:
+    """Convert supported render parameter values to float."""
+    if isinstance(value, (int, float, str)):
+        return float(value)
+    raise TypeError(f"Expected numeric render parameter, got {type(value).__name__}")
+
+
+def _as_int(value: object) -> int:
+    """Convert supported render parameter values to int."""
+    if isinstance(value, (int, float, str)):
+        return int(value)
+    raise TypeError(f"Expected integer render parameter, got {type(value).__name__}")
+
+
 def render_scene_to_pdf_bytes(scene: RenderScene) -> bytes:
     """Render scene to PDF bytes."""
     if not scene.document_scene.pages:
@@ -131,11 +145,11 @@ def _draw_lines(
     *,
     color: tuple[float, float, float],
 ) -> None:
-    x = float(params.get("x", 0.0))
-    y = float(params.get("y", 0.0))
-    width = float(params.get("width", 100.0))
-    count = int(params.get("count", 6))
-    spacing = float(params.get("spacing", 16.0))
+    x = _as_float(params.get("x", 0.0))
+    y = _as_float(params.get("y", 0.0))
+    width = _as_float(params.get("width", 100.0))
+    count = _as_int(params.get("count", 6))
+    spacing = _as_float(params.get("spacing", 16.0))
     canvas.setStrokeColorRGB(*color)
     canvas.setLineWidth(1.0)
     for idx in range(count):
@@ -149,10 +163,10 @@ def _draw_stem_line(
     page_h: float,
     params: dict[str, object],
 ) -> None:
-    x = float(params.get("x", 0.0))
-    y0 = float(params.get("y0", 0.0))
-    y1 = float(params.get("y1", 0.0))
-    width = float(params.get("width", 0.8))
+    x = _as_float(params.get("x", 0.0))
+    y0 = _as_float(params.get("y0", 0.0))
+    y1 = _as_float(params.get("y1", 0.0))
+    width = _as_float(params.get("width", 0.8))
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setLineWidth(max(0.5, width))
     canvas.line(x, _to_pdf_y(page_h, y0), x, _to_pdf_y(page_h, y1))
@@ -163,10 +177,10 @@ def _draw_barline(
     page_h: float,
     params: dict[str, object],
 ) -> None:
-    x = float(params.get("x", 0.0))
-    y0 = float(params.get("y0", 0.0))
-    y1 = float(params.get("y1", y0))
-    width = float(params.get("width", 0.8))
+    x = _as_float(params.get("x", 0.0))
+    y0 = _as_float(params.get("y0", 0.0))
+    y1 = _as_float(params.get("y1", y0))
+    width = _as_float(params.get("width", 0.8))
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setLineWidth(max(0.6, width))
     canvas.line(x, _to_pdf_y(page_h, y0), x, _to_pdf_y(page_h, y1))
@@ -177,10 +191,10 @@ def _draw_ledger_line(
     page_h: float,
     params: dict[str, object],
 ) -> None:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y = float(params.get("y", 0.0))
-    width = float(params.get("width", 1.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y = _as_float(params.get("y", 0.0))
+    width = _as_float(params.get("width", 1.0))
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setLineWidth(max(0.8, width))
     y_pdf = _to_pdf_y(page_h, y)
@@ -192,11 +206,11 @@ def _draw_flag_stack(
     page_h: float,
     params: dict[str, object],
 ) -> None:
-    x = float(params.get("x", 0.0))
-    y = float(params.get("y", 0.0))
-    count = int(params.get("count", 0))
-    spacing = float(params.get("spacing", 4.0))
-    width = float(params.get("width", 0.75))
+    x = _as_float(params.get("x", 0.0))
+    y = _as_float(params.get("y", 0.0))
+    count = _as_int(params.get("count", 0))
+    spacing = _as_float(params.get("spacing", 4.0))
+    width = _as_float(params.get("width", 0.75))
     direction = str(params.get("direction", "up"))
     if count <= 0:
         return
@@ -238,14 +252,14 @@ def _draw_beam_group(
     page_h: float,
     params: dict[str, object],
 ) -> None:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    base_y = float(params.get("y", 0.0))
-    y0 = float(params.get("y0", base_y))
-    y1 = float(params.get("y1", y0))
-    level = int(params.get("level", 1))
-    thickness = float(params.get("thickness", 2.5))
-    gap = float(params.get("gap", 3.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    base_y = _as_float(params.get("y", 0.0))
+    y0 = _as_float(params.get("y0", base_y))
+    y1 = _as_float(params.get("y1", y0))
+    level = _as_int(params.get("level", 1))
+    thickness = _as_float(params.get("thickness", 2.5))
+    gap = _as_float(params.get("gap", 3.0))
     direction = str(params.get("direction", "up"))
     if x1 <= x0:
         return
@@ -278,9 +292,9 @@ def _draw_tab_span(
     label: str,
     color: tuple[float, float, float],
 ) -> None:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y = float(params.get("y", 0.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y = _as_float(params.get("y", 0.0))
     if x1 <= x0:
         return
 
@@ -300,11 +314,11 @@ def _draw_arc(
     page_h: float,
     params: dict[str, object],
 ) -> None:
-    x0 = float(params.get("x0", 0.0))
-    y0 = float(params.get("y0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y1 = float(params.get("y1", y0))
-    curvature = float(params.get("curvature", 8.0))
+    x0 = _as_float(params.get("x0", 0.0))
+    y0 = _as_float(params.get("y0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y1 = _as_float(params.get("y1", y0))
+    curvature = _as_float(params.get("curvature", 8.0))
     if x1 <= x0:
         return
 
@@ -334,10 +348,10 @@ def _draw_tuplet_bracket(
     params: dict[str, object],
     metadata: dict[str, object] | None,
 ) -> None:
-    x0 = float(params.get("x0", 0.0))
-    x1 = float(params.get("x1", x0))
-    y = float(params.get("y", 0.0))
-    number = int(params.get("number", 3))
+    x0 = _as_float(params.get("x0", 0.0))
+    x1 = _as_float(params.get("x1", x0))
+    y = _as_float(params.get("y", 0.0))
+    number = _as_int(params.get("number", 3))
     direction = str(params.get("direction", "up"))
     tuplet_style = str((metadata or {}).get("style") or params.get("style") or "standard")
 
@@ -411,8 +425,8 @@ def _draw_glyph(
         return
 
     if glyph_id == "time_signature":
-        numerator = int(metadata.get("numerator", 4))
-        denominator = int(metadata.get("denominator", 4))
+        numerator = _as_int(metadata.get("numerator", 4))
+        denominator = _as_int(metadata.get("denominator", 4))
         fs = max(9.0, size)
         canvas.setFont("Times-Roman", fs)
         canvas.drawCentredString(x, _to_pdf_y(page_h, y - 4.5), str(numerator))
@@ -449,10 +463,10 @@ def _draw_notehead_glyph(
     metadata: dict[str, object],
 ) -> None:
     filled = bool(metadata.get("filled", False))
-    rx = max(3.4, float(metadata.get("rx", size * 1.1)))
-    ry = max(2.4, float(metadata.get("ry", size * 0.78)))
-    rotation = float(metadata.get("rotation", -20.0))
-    stroke_width = max(0.6, float(metadata.get("stroke_width", 0.9)))
+    rx = max(3.4, _as_float(metadata.get("rx", size * 1.1)))
+    ry = max(2.4, _as_float(metadata.get("ry", size * 0.78)))
+    rotation = _as_float(metadata.get("rotation", -20.0))
+    stroke_width = max(0.6, _as_float(metadata.get("stroke_width", 0.9)))
     y_pdf = _to_pdf_y(page_h, y)
     canvas.saveState()
     canvas.translate(x, y_pdf)
@@ -460,10 +474,10 @@ def _draw_notehead_glyph(
     canvas.setLineWidth(stroke_width)
     canvas.ellipse(-rx, -ry, rx, ry, fill=1 if filled else 0, stroke=1)
     canvas.restoreState()
-    dot_count = int(metadata.get("dot_count", 0) or 0)
+    dot_count = _as_int(metadata.get("dot_count", 0) or 0)
     if dot_count <= 0:
         return
-    spacing = max(2.6, float(metadata.get("staff_spacing", 8.0)) * 0.33)
+    spacing = max(2.6, _as_float(metadata.get("staff_spacing", 8.0)) * 0.33)
     on_line = str(metadata.get("on_staff_line", "false")).lower() == "true"
     dot_y = y - spacing * 0.45 if on_line else y
     dot_r = max(1.0, ry * 0.32)
@@ -483,14 +497,14 @@ def _draw_rest_glyph(
     size: float,
     metadata: dict[str, object],
 ) -> None:
-    duration = float(metadata.get("duration", 0.5) or 0.5)
+    duration = _as_float(metadata.get("duration", 0.5) or 0.5)
     rest_kind = str(metadata.get("rest_kind") or _duration_class(duration))
     if str(metadata.get("is_measure_rest", "")).lower() == "true":
         rest_kind = "whole"
-    block_w = max(6.0, float(metadata.get("rest_block_width", 8.0)))
-    block_h = max(2.0, float(metadata.get("rest_block_height", 3.0)))
+    block_w = max(6.0, _as_float(metadata.get("rest_block_width", 8.0)))
+    block_h = max(2.0, _as_float(metadata.get("rest_block_height", 3.0)))
     half_w = block_w / 2.0
-    augmentation_dot_count = int(metadata.get("dot_count", 0) or 0)
+    augmentation_dot_count = _as_int(metadata.get("dot_count", 0) or 0)
     is_tab_rhythm = str(metadata.get("mode", "")).strip() == "tablature_rhythm"
     canvas.setStrokeColorRGB(0, 0, 0)
     canvas.setFillColorRGB(0, 0, 0)

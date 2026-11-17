@@ -27,6 +27,12 @@ from fretwise.partitions import paths
 from fretwise.partitions.console import ensure_printable_output
 
 
+def _unbold_label(value: str) -> str:
+    """Remove paired Markdown bold delimiters without altering literal names."""
+    value = value.strip()
+    return value[2:-2] if value.startswith("**") and value.endswith("**") else value
+
+
 def load_songs(root: Path, date: str) -> list[tuple[str, str]]:
     """Charge la liste (artist, title) depuis le cache temp ou le prompt du jour."""
     cached = Path(tempfile.gettempdir()) / "songs100.json"
@@ -38,9 +44,9 @@ def load_songs(root: Path, date: str) -> list[tuple[str, str]]:
         lines = f.read().split("\n")
     out = []
     for line in lines:
-        m = re.match(r"^>?\s*(\d+)\. (?:\*\*)?(.+?)(?:\*\*)? [—\-] (.+?)(?:\*\*)?$", line)
+        m = re.match(r"^>?\s*(\d+)\. (.+?) [—\-] (.+?)\s*$", line)
         if m:
-            out.append((m.group(2).strip().rstrip("*"), m.group(3).strip().rstrip("*")))
+            out.append((_unbold_label(m.group(2)), _unbold_label(m.group(3))))
     return out
 
 

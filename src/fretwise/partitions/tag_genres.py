@@ -401,7 +401,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     rows = []
     with open(tsv_path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f, delimiter="\t")
-        fieldnames = reader.fieldnames
+        fieldnames = reader.fieldnames or []
         rows = list(reader)
 
     tagged = 0

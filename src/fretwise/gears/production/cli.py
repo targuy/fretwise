@@ -3,6 +3,8 @@ import csv
 import json
 import os
 import sys
+from collections.abc import Callable, Iterator, Sequence
+from typing import Protocol, cast
 
 from .env import load_project_env
 from .llm import build_prompt, build_stage_prompt, generate_rig
@@ -17,8 +19,48 @@ from .skills import (
     resolve_data_path,
 )
 
+JsonObject = dict[str, object]
 
-def main(argv=None):
+
+class SongPageClient(Protocol):
+    def create_song_page(self, profile: JsonObject, payload: JsonObject) -> JsonObject: ...
+
+
+def _as_dict(value: object) -> JsonObject:
+    if not isinstance(value, dict):
+        return {}
+    return {key: cast(object, item) for key, item in value.items() if isinstance(key, str)}
+
+
+def _as_list(value: object) -> list[object]:
+    if not isinstance(value, list):
+        return []
+    return [cast(object, item) for item in value]
+
+
+def _load_json_object(path: str) -> JsonObject:
+    loader = cast(Callable[[str], object], load_json)
+    value = loader(path)
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected JSON object in {path}")
+    return _as_dict(value)
+
+
+def _load_environment(working_dir: str, base_dir: str) -> None:
+    loader = cast(Callable[[str, str], object], load_project_env)
+    loader(working_dir, base_dir)
+
+
+def _notion_client(config: JsonObject, run_dir: str) -> SongPageClient:
+    factory = cast(Callable[[JsonObject, str], SongPageClient], NotionClient)
+    return factory(config, run_dir)
+
+
+def _config_text(value: object, default: str) -> str:
+    return value if isinstance(value, str) and value else default
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate guitar rig Notion pages from songs.")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="Run a batch")
@@ -96,21 +138,30 @@ def main(argv=None):
     return 2
 
 
-def run_batch(args):
+def run_batch(args: argparse.Namespace) -> int:
     base_dir = os.path.dirname(os.path.abspath(args.config))
-    load_project_env(os.getcwd(), base_dir)
-    config = load_json(args.config)
-    provider = args.provider or config["llm"].get("provider", "mock")
-    model = args.model or config["llm"].get("model", "mock-song-v1")
-    limit = args.limit if args.limit is not None else config.get("batch", {}).get("limit")
-    run_dir = _abs(base_dir, config["paths"].get("run_dir", "sample_run"))
+    _load_environment(os.getcwd(), base_dir)
+    config = _load_json_object(args.config)
+    llm_config = _as_dict(config.get("llm"))
+    paths = _as_dict(config.get("paths"))
+    batch = _as_dict(config.get("batch"))
+    provider = _config_text(args.provider or llm_config.get("provider"), "mock")
+    model = _config_text(args.model or llm_config.get("model"), "mock-song-v1")
+    raw_limit = args.limit if args.limit is not None else batch.get("limit")
+    if raw_limit is not None and (not isinstance(raw_limit, int) or isinstance(raw_limit, bool)):
+        raise ValueError("batch.limit must be an integer")
+    limit: int | None = raw_limit
+    run_dir = _abs(base_dir, _config_text(paths.get("run_dir"), "sample_run"))
     os.makedirs(run_dir, exist_ok=True)
     _reset_file(os.path.join(run_dir, "notion_payloads.jsonl"))
     _reset_file(os.path.join(run_dir, "rigs.jsonl"))
     skill_prompt = load_skill_prompt(base_dir, config)
     allowed_catalog = load_gp180_allowed_catalog(base_dir, config)
-    schema = load_json(resolve_data_path(base_dir, config["paths"]["schema"]))
-    notion = NotionClient(config, run_dir)
+    schema_path = paths.get("schema")
+    if not isinstance(schema_path, str):
+        raise ValueError("paths.schema must be a string")
+    schema = _load_json_object(resolve_data_path(base_dir, schema_path))
+    notion = _notion_client(config, run_dir)
     rows = _load_rigs(args.input) if args.render_only else _load_songs(args.input)
     count = 0
     for row in rows:
@@ -124,7 +175,7 @@ def run_batch(args):
         payload = notion_payload(rig, config)
         result = notion.create_song_page(rig, payload)
         _append_jsonl(os.path.join(run_dir, "rigs.jsonl"), rig)
-        song = rig.get("song", {})
+        song = _as_dict(rig.get("song"))
         print(
             f"{song.get('artist')} - {song.get('title')} -> "
             f"{result.get('id')} {result.get('url', '')}"
@@ -134,18 +185,23 @@ def run_batch(args):
     return 0
 
 
-def recommend_rig(args):
+def recommend_rig(args: argparse.Namespace) -> int:
     base_dir = os.path.dirname(os.path.abspath(args.config))
-    load_project_env(os.getcwd(), base_dir)
-    config = load_json(args.config)
-    provider = args.provider or config["llm"].get("provider", "mock")
-    model = args.model or config["llm"].get("model", "mock-song-v1")
-    run_dir = _abs(base_dir, config["paths"].get("run_dir", "sample_run"))
+    _load_environment(os.getcwd(), base_dir)
+    config = _load_json_object(args.config)
+    llm_config = _as_dict(config.get("llm"))
+    paths = _as_dict(config.get("paths"))
+    provider = _config_text(args.provider or llm_config.get("provider"), "mock")
+    model = _config_text(args.model or llm_config.get("model"), "mock-song-v1")
+    run_dir = _abs(base_dir, _config_text(paths.get("run_dir"), "sample_run"))
     os.makedirs(run_dir, exist_ok=True)
     skill_prompt = load_skill_prompt(base_dir, config)
     allowed_catalog = load_gp180_allowed_catalog(base_dir, config)
-    schema = load_json(resolve_data_path(base_dir, config["paths"]["schema"]))
-    request = {
+    schema_path = paths.get("schema")
+    if not isinstance(schema_path, str):
+        raise ValueError("paths.schema must be a string")
+    schema = _load_json_object(resolve_data_path(base_dir, schema_path))
+    request: JsonObject = {
         "artist": args.artist,
         "title": args.song,
         "album": args.album,
@@ -158,7 +214,7 @@ def recommend_rig(args):
     rig = generate_rig(provider, model, request, skill_prompt, schema, config, allowed_catalog)
     _append_jsonl(os.path.join(run_dir, "rigs.jsonl"), rig)
     if args.write_notion:
-        notion = NotionClient(config, run_dir)
+        notion = _notion_client(config, run_dir)
         payload = notion_payload(rig, config)
         result = notion.create_song_page(rig, payload)
         print(f"Notion result: {result.get('id')} {result.get('url', '')}")
@@ -166,14 +222,18 @@ def recommend_rig(args):
     return 0
 
 
-def print_prompt(args):
+def print_prompt(args: argparse.Namespace) -> int:
     base_dir = os.path.dirname(os.path.abspath(args.config))
-    load_project_env(os.getcwd(), base_dir)
-    config = load_json(args.config)
+    _load_environment(os.getcwd(), base_dir)
+    config = _load_json_object(args.config)
     skill_prompt = load_skill_prompt(base_dir, config)
     allowed_catalog = load_gp180_allowed_catalog(base_dir, config)
-    schema = load_json(resolve_data_path(base_dir, config["paths"]["schema"]))
-    request = {
+    paths = _as_dict(config.get("paths"))
+    schema_path = paths.get("schema")
+    if not isinstance(schema_path, str):
+        raise ValueError("paths.schema must be a string")
+    schema = _load_json_object(resolve_data_path(base_dir, schema_path))
+    request: JsonObject = {
         "artist": args.artist,
         "title": args.song,
         "album": args.album,
@@ -197,10 +257,10 @@ def print_prompt(args):
     return 0
 
 
-def print_stage_prompt(args):
+def print_stage_prompt(args: argparse.Namespace) -> int:
     base_dir = os.path.dirname(os.path.abspath(args.config))
-    load_project_env(os.getcwd(), base_dir)
-    config = load_json(args.config)
+    _load_environment(os.getcwd(), base_dir)
+    config = _load_json_object(args.config)
     request = _request_from_args(args)
     stage_id = {
         "general": "general_rig",
@@ -212,31 +272,31 @@ def print_stage_prompt(args):
         if args.stage == "gp180"
         else load_skill_stage(base_dir, config, stage_id)
     )
-    previous = {}
+    previous: JsonObject = {}
     if args.stage in ("gp180", "improvements"):
         if not args.general_json:
             raise SystemExit("--general-json is required for gp180 and improvements stages")
-        previous["general_result"] = load_json(args.general_json)
+        previous["general_result"] = _load_json_object(args.general_json)
     if args.stage == "improvements":
         if not args.gp180_json:
             raise SystemExit("--gp180-json is required for improvements stage")
-        previous["gp180_result"] = load_json(args.gp180_json)
+        previous["gp180_result"] = _load_json_object(args.gp180_json)
     allowed_catalog = load_gp180_allowed_catalog(base_dir, config) if args.stage == "gp180" else ""
     prompt_text = build_stage_prompt(args.stage, request, reference, previous, allowed_catalog)
     _write_or_print(prompt_text, args.output)
     return 0
 
 
-def assemble_stages(args):
+def assemble_stages(args: argparse.Namespace) -> int:
     base_dir = os.path.dirname(os.path.abspath(args.config))
-    load_project_env(os.getcwd(), base_dir)
+    _load_environment(os.getcwd(), base_dir)
     request = _request_from_args(args)
-    general_result = load_json(args.general_json)
-    gp180_result = load_json(args.gp180_json)
-    improvements_result = load_json(args.improvements_json)
-    general = general_result.get("general", general_result)
-    gp180 = gp180_result.get("gp180", gp180_result)
-    improvements = improvements_result.get("improvements", improvements_result)
+    general_result = _load_json_object(args.general_json)
+    gp180_result = _load_json_object(args.gp180_json)
+    improvements_result = _load_json_object(args.improvements_json)
+    general = _as_dict(general_result.get("general", general_result))
+    gp180 = _as_dict(gp180_result.get("gp180", gp180_result))
+    improvements = _as_dict(improvements_result.get("improvements", improvements_result))
     confidence = _lowest_confidence(
         [
             general_result.get("confidence", "unknown"),
@@ -246,7 +306,7 @@ def assemble_stages(args):
     )
     rig = {
         "rigName": f"{request['artist']} - {request['title']} - "
-        f"{gp180.get('equipment', {}).get('model', request['equipment'])}",
+        f"{_as_dict(gp180.get('equipment')).get('model', request['equipment'])}",
         "song": {
             "artist": request["artist"],
             "title": request["title"],
@@ -265,7 +325,8 @@ def assemble_stages(args):
         "gp180": gp180,
         "improvements": improvements,
         "assumptions": general_result.get("assumptions", []),
-        "warnings": gp180_result.get("warnings", []) + improvements_result.get("warnings", []),
+        "warnings": _as_list(gp180_result.get("warnings"))
+        + _as_list(improvements_result.get("warnings")),
         "sources": general_result.get("sources", []),
         "createdFrom": "generated",
         "needsReview": any(
@@ -280,7 +341,7 @@ def assemble_stages(args):
     return 0
 
 
-def _request_from_args(args):
+def _request_from_args(args: argparse.Namespace) -> JsonObject:
     return {
         "artist": args.artist,
         "title": args.song,
@@ -293,7 +354,7 @@ def _request_from_args(args):
     }
 
 
-def _write_or_print(text, output):
+def _write_or_print(text: str, output: str | None) -> None:
     if output:
         output_dir = os.path.dirname(output)
         if output_dir:
@@ -306,7 +367,7 @@ def _write_or_print(text, output):
         print(text)
 
 
-def _load_songs(path):
+def _load_songs(path: str) -> Iterator[JsonObject]:
     with open(path, encoding="utf-8-sig", newline="") as f:
         sample = f.read(4096)
         f.seek(0)
@@ -316,37 +377,44 @@ def _load_songs(path):
                 "skip_existing"
             ):
                 continue
-            yield {key: _clean(value) for key, value in row.items()}
+            yield {
+                key: _clean(value)
+                for key, value in row.items()
+                if key is not None
+            }
 
 
-def _load_rigs(path):
+def _load_rigs(path: str) -> Iterator[JsonObject]:
     with open(path, encoding="utf-8") as f:
         for line in f:
             if line.strip():
-                yield json.loads(line)
+                value = json.loads(line)
+                if not isinstance(value, dict):
+                    raise ValueError(f"Expected a JSON object in {path}")
+                yield _as_dict(value)
 
 
-def _append_jsonl(path, item):
+def _append_jsonl(path: str, item: object) -> None:
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(item, ensure_ascii=False) + "\n")
 
 
-def _reset_file(path):
+def _reset_file(path: str) -> None:
     if os.path.exists(path):
         os.remove(path)
 
 
-def _abs(base_dir, path):
+def _abs(base_dir: str, path: str) -> str:
     return path if os.path.isabs(path) else os.path.join(base_dir, path)
 
 
-def _clean(value):
+def _clean(value: str | None) -> str:
     if value is None:
         return ""
     return value.strip()
 
 
-def _detect_delimiter(path, sample):
+def _detect_delimiter(path: str, sample: str) -> str:
     if path.lower().endswith(".tsv"):
         return "\t"
     try:
@@ -355,7 +423,7 @@ def _detect_delimiter(path, sample):
         return ","
 
 
-def _lowest_confidence(values):
+def _lowest_confidence(values: Sequence[object]) -> str:
     order = {"unknown": 0, "low": 1, "medium": 2, "medium/high": 3, "high": 4}
     normalized = [str(value).lower() for value in values if value]
     if not normalized:
@@ -363,12 +431,14 @@ def _lowest_confidence(values):
     return min(normalized, key=lambda value: order.get(value, 0))
 
 
-def _safe_int(value):
+def _safe_int(value: object) -> int | None:
     try:
-        if value in (None, ""):
+        if value is None or value == "":
             return None
-        return int(value)
-    except ValueError:
+        if isinstance(value, (str, int, float)):
+            return int(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 

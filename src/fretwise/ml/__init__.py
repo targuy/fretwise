@@ -29,7 +29,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 from fretwise.ml.phrase_window import (
     LearnedPhraseWindowFingerer,
@@ -334,10 +334,17 @@ def extract_chord_features(
     return feature_vectors
 
 
+class AssignmentValidation(TypedDict):
+    """Structured result of the physical fingering sanity check."""
+
+    valid: bool
+    violations: list[str]
+
+
 def validate_assignment(
     strings: list[int | None],
     fingers: list[int | None],
-) -> dict:
+) -> AssignmentValidation:
     """Physical playability sanity check on a per-string finger assignment.
 
     Mirrored from GuitarDataSet's ``validate_assignment.py`` (delivered in
@@ -360,8 +367,10 @@ def validate_assignment(
 
     fretted: list[tuple[int, int, int]] = []
     for i in range(6):
-        if strings[i] is not None and strings[i] > 0 and fingers[i] is not None:
-            fretted.append((i, strings[i], fingers[i]))
+        string = strings[i]
+        finger = fingers[i]
+        if string is not None and string > 0 and finger is not None:
+            fretted.append((i, string, finger))
 
     if not fretted:
         return {"valid": True, "violations": []}

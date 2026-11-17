@@ -818,7 +818,7 @@ def test_plan_never_emits_save_rig():
 def test_load_binding_rejects_a_foreign_document(tmp_path: Path):
     path = tmp_path / "x.json"
     path.write_text(json.dumps({"schemaVersion": "other.v1"}), encoding="utf-8")
-    with pytest.raises(PlanError, match="not a fretwise.device.binding"):
+    with pytest.raises(PlanError, match="not a binding document of a supported version"):
         load_binding(path)
 
 

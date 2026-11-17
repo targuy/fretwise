@@ -153,13 +153,13 @@ def _render_measure(results: list[FingeringResult]) -> list[str]:
                         impossible_strings.add(sn)
         col: dict[int, str] = {}
         for string_num in range(1, _NUM_STRINGS + 1):
-            r = slot.get(string_num)
-            if r is not None:
+            result = slot.get(string_num)
+            if result is not None:
                 if string_num in impossible_strings:
-                    col[string_num] = f"{r.state.fret}/!"
+                    col[string_num] = f"{result.state.fret}/!"
                 else:
-                    finger_char = _FINGER_CHAR.get(r.state.finger, "?")
-                    col[string_num] = f"{r.state.fret}/{finger_char}"
+                    finger_char = _FINGER_CHAR.get(result.state.finger, "?")
+                    col[string_num] = f"{result.state.fret}/{finger_char}"
             else:
                 col[string_num] = "-"
         columns.append(col)

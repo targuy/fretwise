@@ -6,6 +6,7 @@ Each piece becomes a sequence of (pitch, string, fret, finger, timing) tuples.
 
 import json
 from collections import Counter
+from typing import Any
 
 from fretwise.dataset.config import PROCESSED_DIR
 
@@ -27,7 +28,7 @@ def midi_to_string_fret(midi: int, max_fret: int = 19) -> list[tuple[int, int]]:
     return positions
 
 
-def process_gaps_piece(piece: dict) -> dict:
+def process_gaps_piece(piece: dict[str, Any]) -> dict[str, Any]:
     """Convert a GAPS piece to unified training format."""
     notes = []
     for note in piece["sequence"]:
@@ -61,7 +62,7 @@ def process_gaps_piece(piece: dict) -> dict:
     }
 
 
-def process_classclef_piece(piece: dict) -> dict:
+def process_classclef_piece(piece: dict[str, Any]) -> dict[str, Any]:
     """Convert a ClassClef piece to unified training format."""
     notes = []
     for note in piece["sequence"]:
@@ -106,13 +107,13 @@ def process_classclef_piece(piece: dict) -> dict:
     }
 
 
-def compute_stats(pieces: list[dict]) -> dict:
+def compute_stats(pieces: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute aggregate statistics."""
     total_notes = sum(p["notes_fingered"] for p in pieces)
-    finger_dist = Counter()
-    string_dist = Counter()
-    fret_dist = Counter()
-    transitions = Counter()
+    finger_dist: Counter[int] = Counter()
+    string_dist: Counter[int] = Counter()
+    fret_dist: Counter[int] = Counter()
+    transitions: Counter[tuple[int, int]] = Counter()
 
     for piece in pieces:
         seq = piece["sequence"]
@@ -143,7 +144,7 @@ def compute_stats(pieces: list[dict]) -> dict:
     }
 
 
-def main():
+def main() -> None:
     all_pieces = []
 
     # Load GAPS

@@ -15,7 +15,7 @@ ScaleDefinition(name='minor_pentatonic', intervals=frozenset({0, 3, 5, 7, 10}), 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +73,7 @@ _LIBRARY: dict[str, ScaleDefinition] | None = None
 def _load_library() -> dict[str, ScaleDefinition]:
     """Load scale definitions from YAML."""
     try:
-        import yaml  # type: ignore[import-untyped]
+        import yaml
     except ImportError:
         logger.warning("PyYAML not installed — scale library unavailable.")
         return {}
@@ -204,7 +204,11 @@ def scale_boxes_for_root(name: str, root: str) -> list[dict[str, Any]] | None:
     def coverage(start: int, width: int) -> int:
         """Fewest notes any single string contributes to this window."""
         return min(
-            sum(1 for f in range(start, start + width) if (_OPEN_PC_BY_STRING[s] + f) % 12 in in_scale)
+            sum(
+                1
+                for f in range(start, start + width)
+                if (_OPEN_PC_BY_STRING[s] + f) % 12 in in_scale
+            )
             for s in range(1, 7)
         )
 

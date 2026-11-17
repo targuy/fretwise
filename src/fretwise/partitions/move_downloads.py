@@ -117,7 +117,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     log(f"    [DRY] archiverait {best_file.name}, deplacerait {src.name}")
                 else:
                     safe_rename(best_file, archive / best_file.name)
-                    safe_rename(src, target / src.name)
+                    final_path = safe_rename(src, target / src.name)
+                    # Later downloads must compare against the replacement, not
+                    # the path just moved into the archive.
+                    existing[ident] = [entry for entry in existing[ident]
+                                       if entry[0] != best_file]
+                    existing[ident].append((final_path, st.st_size, st.st_mtime))
                     archived_existing += 1
                     moved += 1
             else:

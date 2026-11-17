@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from fretwise.biomechanics import (
     BiomechanicalReport,
@@ -39,6 +40,9 @@ from fretwise.scoring import (
     resolve_sedentary_fingers,
 )
 from fretwise.segmentation import Position, segment_into_positions
+
+if TYPE_CHECKING:
+    from fretwise.ml import ChordFingerClassifier
 
 _UNFINGERABLE_SOURCE_COST = 1_000_000.0
 _LOGGER = logging.getLogger(__name__)
@@ -142,7 +146,7 @@ def run_pipeline(
     generator: StateGenerator,
     optimizer: ViterbiOptimizer,
     pattern_matcher: PatternMatcher | None = None,
-    chord_finger_classifier: object | None = None,
+    chord_finger_classifier: ChordFingerClassifier | None = None,
     phrase_window_fingerer: object | None = None,
 ) -> tuple[list[FingeringResult], dict[str, int]]:
     """Run generate → pattern-match → Viterbi → post-process with per-voice separation.
@@ -306,6 +310,8 @@ def run_pipeline(
             "hand_plan_changed": planned.changed_notes,
             "hand_plan_expanded": planned.expanded_states,
             "hand_plan_search_failed": int(planned.status != "valid"),
+            "hand_plan_released_notes": planned.released_notes,
+            "hand_plan_unresolved_notes": len(planned.unresolved_note_ids),
         }
 
     # ML proposes fingers; M5 selects a complete per-voice path including
@@ -385,7 +391,7 @@ def run_pipeline_with_guard_report(
     generator: StateGenerator,
     optimizer: ViterbiOptimizer,
     pattern_matcher: PatternMatcher | None = None,
-    chord_finger_classifier: object | None = None,
+    chord_finger_classifier: ChordFingerClassifier | None = None,
     phrase_window_fingerer: object | None = None,
 ) -> PipelineResult:
     """Run the legacy pipeline and validate final biomechanical invariants.

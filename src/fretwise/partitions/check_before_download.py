@@ -54,11 +54,11 @@ def make_ident(artist: str, title: str) -> str:
 
 # ── Lecture songs_index.tsv ───────────────────────────────────────────────────
 
-def load_library(tsv_path: Path) -> tuple[set, Counter, Counter]:
+def load_library(tsv_path: Path) -> tuple[set[str], Counter[str], Counter[str]]:
     """Retourne (idents_set, artist_counter, genre_counter)."""
     idents: set[str] = set()
-    artists: Counter = Counter()
-    genres: Counter = Counter()
+    artists: Counter[str] = Counter()
+    genres: Counter[str] = Counter()
 
     if not tsv_path.exists():
         print(f"[WARN] {tsv_path} introuvable — vérification partielle uniquement",
@@ -138,7 +138,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     already_have: list[tuple[str, str, str]] = []
     to_download: list[tuple[str, str, str]] = []
-    artist_count_in_candidates: Counter = Counter()
+    artist_count_in_candidates: Counter[str] = Counter()
 
     for artist, title, orig_line in candidates:
         ident = make_ident(artist, title)

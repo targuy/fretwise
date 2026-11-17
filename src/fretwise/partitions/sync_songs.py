@@ -30,6 +30,7 @@ import sys
 import urllib.parse
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from fretwise.partitions import paths
 from fretwise.partitions.console import ensure_printable_output
@@ -73,7 +74,7 @@ def write_index(index_path: Path, rows: list[dict[str, str]]) -> None:
 
 def scan_local(gp_dir: Path) -> dict[str, dict[str, str]]:
     """Scanne les .gp locaux -> {file: base_row}."""
-    out = {}
+    out: dict[str, dict[str, str]] = {}
     if not gp_dir.is_dir():
         return out
     for p in gp_dir.iterdir():
@@ -105,7 +106,9 @@ def rebuild(root: Path) -> tuple[list[dict[str, str]], list[str]]:
     return merged, removed
 
 
-def diff_local_notion(root: Path, notion_rows: list[dict]) -> tuple[list[dict], list[dict]]:
+def diff_local_notion(
+    root: Path, notion_rows: list[dict[str, Any]]
+) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
     """notion_rows : list of dicts with at minimum {file, artist, title, notion_id}.
        Retourne (local_only, notion_only)."""
     local = scan_local(paths.gp_dir(root))
@@ -124,7 +127,7 @@ def songsterr_search(artist: str, title: str) -> str:
     return f"https://www.songsterr.com/?pattern={q}"
 
 
-def fetch_missing(notion_only: list[dict]) -> list[dict]:
+def fetch_missing(notion_only: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Pour chaque entrée Notion sans .gp local, génère l'URL Songsterr à télécharger.
        L'agent doit utiliser browser automation pour le téléchargement effectif."""
     todos = []
@@ -136,8 +139,14 @@ def fetch_missing(notion_only: list[dict]) -> list[dict]:
     return todos
 
 
-def make_todo_payload(action, artist, title, prompt_key,
-                      partition_file=None, notion_song_id=None) -> dict:
+def make_todo_payload(
+    action: str,
+    artist: str,
+    title: str,
+    prompt_key: str,
+    partition_file: str | None = None,
+    notion_song_id: str | None = None,
+) -> dict[str, Any]:
     """Crée le payload minimal pour une entrée Todo Notion.
        Référence le prompt par URL — N'inclut PAS son contenu (économie tokens)."""
     return {
@@ -152,7 +161,13 @@ def make_todo_payload(action, artist, title, prompt_key,
     }
 
 
-def make_partitions_row(artist, title, file, date_added, notion_song_id=None) -> dict:
+def make_partitions_row(
+    artist: str,
+    title: str,
+    file: str,
+    date_added: str,
+    notion_song_id: str | None = None,
+) -> dict[str, Any]:
     """Payload minimal pour création de ligne dans la base Partitions Notion."""
     return {
         "artist": artist,
@@ -163,7 +178,9 @@ def make_partitions_row(artist, title, file, date_added, notion_song_id=None) ->
     }
 
 
-def cmd_propose_writes(root: Path, notion_export: str | None = None) -> dict | None:
+def cmd_propose_writes(
+    root: Path, notion_export: str | None = None
+) -> dict[str, Any] | None:
     """Génère le plan de writes Notion (Partitions DB + Todo DB) à partir du diff.
        N'EXÉCUTE PAS — sort un JSON consommé par l'agent qui appellera notion-create-pages."""
     if not notion_export or not Path(notion_export).exists():
@@ -173,7 +190,9 @@ def cmd_propose_writes(root: Path, notion_export: str | None = None) -> dict | N
         notion_rows = json.load(f)
     local_only, notion_only = diff_local_notion(root, notion_rows)
 
-    plan: dict = {"partitions_to_add": [], "partitions_to_remove": [], "todos_to_create": []}
+    plan: dict[str, Any] = {
+        "partitions_to_add": [], "partitions_to_remove": [], "todos_to_create": []
+    }
 
     # .gp local sans entrée Notion → ajouter à Partitions DB + Todo "créer fiche Song"
     for r in local_only:

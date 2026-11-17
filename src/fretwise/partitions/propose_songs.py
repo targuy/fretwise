@@ -69,14 +69,16 @@ def _artist_key(s: str) -> str:
 
 # ── Chargement songs_index.tsv ────────────────────────────────────────────────
 
-def load_library_from_tsv(tsv_path: Path) -> tuple[set, Counter, Counter]:
+def load_library_from_tsv(
+    tsv_path: Path,
+) -> tuple[set[str], Counter[str], Counter[str]]:
     """
     Retourne (have_idents, artist_counts, genre_counts).
     Source de vérité principale.
     """
-    have = set()
-    artists: Counter = Counter()
-    genres: Counter = Counter()
+    have: set[str] = set()
+    artists: Counter[str] = Counter()
+    genres: Counter[str] = Counter()
 
     if not tsv_path.exists():
         print(f"[warn] songs_index.tsv introuvable : {tsv_path}", file=sys.stderr)
@@ -100,7 +102,7 @@ def load_library_from_tsv(tsv_path: Path) -> tuple[set, Counter, Counter]:
     return have, artists, genres
 
 
-def load_library_fallback(list_file: Path, have: set) -> None:
+def load_library_fallback(list_file: Path, have: set[str]) -> None:
     """Complète have avec liste_partitions.txt (fallback)."""
     if not list_file.exists():
         return
@@ -136,20 +138,20 @@ def parse_candidate(line: str) -> tuple[str, str, str | None] | None:
 
 def filter_and_balance(
     raw_candidates: list[tuple[str, str, str | None]],
-    have: set,
-    lib_artists: Counter,
-    lib_genres: Counter,
+    have: set[str],
+    lib_artists: Counter[str],
+    lib_genres: Counter[str],
     count: int,
     verbose: bool = True,
-) -> tuple[list, list]:
+) -> tuple[list[tuple[str, str, str | None]], list[str]]:
     """
     Applique les règles R2 (dedup) + R4 (équilibrage) dans l'ordre.
     Retourne (accepted, rejected_log).
     """
-    accepted = []
-    rejected_log = []
-    seen_idents = set()
-    artist_count_accepted: Counter = Counter()
+    accepted: list[tuple[str, str, str | None]] = []
+    rejected_log: list[str] = []
+    seen_idents: set[str] = set()
+    artist_count_accepted: Counter[str] = Counter()
 
     for artist, title, year in raw_candidates:
         ak = _artist_key(artist)
@@ -204,7 +206,7 @@ def filter_and_balance(
 
 # ── Rendu du prompt ───────────────────────────────────────────────────────────
 
-def render_prompt(date_iso: str, candidates: list) -> str:
+def render_prompt(date_iso: str, candidates: list[tuple[str, str, str | None]]) -> str:
     """Rend le prompt Songsterr markdown pour Claude in Chrome."""
     n = len(candidates)
     lines = [
@@ -292,8 +294,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"[wait] {cand_file} créé vide — compléter via web_search.")
         return 2
 
-    raw = [parse_candidate(line) for line in cand_file.read_text(encoding="utf-8").splitlines()]
-    raw = [c for c in raw if c is not None]
+    raw = [
+        candidate
+        for line in cand_file.read_text(encoding="utf-8").splitlines()
+        if (candidate := parse_candidate(line)) is not None
+    ]
     print(f"[info] {len(raw)} candidats lus depuis {cand_file.name}")
 
     # ── R2 + R4 : filtrage et équilibrage ────────────────────────────────────

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import bisect
+from collections.abc import Sequence
+from dataclasses import replace
 
 from fretwise.config import config as _config
-
 from fretwise.core.canonical import NoteEvent as CanonicalNoteEvent
 from fretwise.core.canonical import Score
 from fretwise.core.layout import PageLayout, canonical_to_page_layout
@@ -13,24 +14,15 @@ from fretwise.core.notation_mode import has_standard as _has_standard_mode
 from fretwise.core.notation_mode import has_tab as _has_tab_mode
 from fretwise.core.notation_utils import (
     diatonic_step_from_metadata as _diatonic_step_from_metadata,
-    is_x_notehead_drum as _is_x_notehead_drum,
-    percussion_note_y as _notation_percussion_note_y,
-    standard_note_y as _notation_standard_note_y,
 )
-from .render_helpers import (
-    base_duration as _base_duration,
-    boolish as _boolish,
-    dot_count as _dot_count,
-    duration_class as _duration_class,
-    duration_components as _duration_components,
-    flag_count as _flag_count,
-    is_filled_notehead as _is_filled_notehead,
-    is_measure_rest_event as _is_measure_rest_event,
-    notated_duration as _notated_duration,
-    rest_kind as _rest_kind,
-    safe_int as _safe_int,
-    stem_direction as _stem_direction,
-    stem_x_for_notehead as _stem_x_for_notehead,
+from fretwise.core.notation_utils import (
+    is_x_notehead_drum as _is_x_notehead_drum,
+)
+from fretwise.core.notation_utils import (
+    percussion_note_y as _notation_percussion_note_y,
+)
+from fretwise.core.notation_utils import (
+    standard_note_y as _notation_standard_note_y,
 )
 from fretwise.core.scene.models import (
     DocumentScene,
@@ -42,6 +34,52 @@ from fretwise.core.scene.models import (
     StaffScene,
     SystemScene,
     TextInstance,
+)
+
+from .render_helpers import (
+    base_duration as _base_duration,
+)
+from .render_helpers import (
+    boolish as _boolish,
+)
+from .render_helpers import (
+    dot_count as _dot_count,
+)
+from .render_helpers import (
+    duration_class as _duration_class,
+)
+from .render_helpers import (
+    flag_count as _flag_count,
+)
+from .render_helpers import (
+    is_filled_notehead as _is_filled_notehead,
+)
+from .render_helpers import (
+    is_measure_rest_event as _is_measure_rest_event,
+)
+from .render_helpers import (
+    notated_duration as _notated_duration,
+)
+from .render_helpers import (
+    rest_kind as _rest_kind,
+)
+from .render_helpers import (
+    safe_float as _safe_float,
+)
+from .render_helpers import (
+    safe_int as _safe_int,
+)
+from .render_helpers import (
+    safe_integer as _safe_integer,
+)
+from .render_helpers import (
+    stem_direction as _stem_direction,
+)
+from .render_helpers import (
+    stem_x_for_notehead as _stem_x_for_notehead,
+)
+from .render_helpers import (
+    string_set as _string_set,
 )
 
 # Tunable scene metrics are sourced from the centralized config
@@ -140,7 +178,7 @@ def _layout_float(page_layout: PageLayout, key: str, default: float) -> float:
     if raw is None:
         return default
     try:
-        return float(raw)
+        return _safe_float(raw)
     except (TypeError, ValueError):
         return default
 
@@ -209,16 +247,45 @@ def layout_to_render_scene(
     # Build tempo-change lookup: {measure_number: bpm} — only measures where tempo changes.
     _tempo_by_measure: dict[int, int] = _build_tempo_by_measure(score)
     page_systems: list[SystemScene] = []
+    tab_expansion = 0.0
     for system_index, system_layout in enumerate(page_layout.systems, start=1):
         staff_scenes: list[StaffScene] = []
+        system_extra_height = 0.0
         for staff_index, staff_layout in enumerate(system_layout.staves, start=1):
             staff_layer = LayerGroup(layer_id="staff")
             notes_layer = LayerGroup(layer_id="notes")
 
-            staff_std_y = staff_layout.y + 4.0
+            staff_std_y = staff_layout.y + tab_expansion + 4.0
             tab_y = staff_std_y + 4.0 * staff_spacing + standard_tab_gap
-            # Stem endpoints are bounded two staff-spaces outside the staff,
-            # matching the standard engraving rule for beam heights.
+            natural_tab_y = tab_y
+            if has_standard and has_tab:
+                for measure in staff_layout.measure_layouts:
+                    directions = _stem_direction_by_onset_voice(
+                        measure.event_layouts, staff_std_y=staff_std_y,
+                        staff_spacing=staff_spacing, clef=clef,
+                    )
+                    for event in measure.event_layouts:
+                        if event.metadata.get("event_type") == "RestEvent":
+                            continue
+                        voice = _safe_int(event.metadata.get("voice_number")) or 0
+                        if directions.get((round(event.onset, 6), voice)) != "down":
+                            continue
+                        if _base_duration(event.duration) >= 4.0:
+                            continue
+                        note_y = _standard_note_y(event.metadata, staff_std_y=staff_std_y,
+                                                  staff_spacing=staff_spacing, clef=clef)
+                        extension = max(
+                            _MIN_STEM_LENGTH, _STANDARD_STEM_LENGTH_SPACES * staff_spacing
+                        )
+                        if _base_duration(event.duration) < 1.0:
+                            extension = max(
+                                extension, _STANDARD_BEAMED_STEM_MIN_SPACES * staff_spacing
+                            )
+                            extension += _MAX_BEAM_VERTICAL_DELTA
+                        tab_y = max(tab_y, note_y + 3.0 + extension + 4.0)
+            staff_extra_height = tab_y - natural_tab_y
+            system_extra_height = max(system_extra_height, staff_extra_height)
+            # Preferred beam anchors; note clearance can extend beyond them.
             stem_top_y = staff_std_y - 2 * staff_spacing
             stem_bottom_y = staff_std_y + 6 * staff_spacing
             tab_rhythm_beam_y = tab_y + 5.0 * tab_spacing + 14.0
@@ -374,7 +441,7 @@ def layout_to_render_scene(
             # can be located by finding the next note on the same string across measures.
             all_tab_span_events: list[dict[str, object]] = []
             for measure_index, measure_layout in enumerate(staff_layout.measure_layouts):
-                standard_rhythm_events: list[tuple[float, float, float, float, str]] = []
+                standard_rhythm_events: list[tuple[float, float, float, float, str, int]] = []
                 tab_rhythm_events: list[tuple[float, float, float, float]] = []
                 tab_span_events: list[dict[str, object]] = []
                 standard_span_events: list[dict[str, object]] = []
@@ -647,7 +714,9 @@ def layout_to_render_scene(
                                 diatonic_step=diatonic_step,
                                 key_altered=key_altered,
                             )
-                            if "muted" in techniques:
+                            # GM percussion numbers identify instruments, not pitches.
+                            # Their chromatic remainders must not create accidentals.
+                            if is_percussion or "muted" in techniques:
                                 accidental = None
                             elif (
                                 accidental is None
@@ -785,6 +854,7 @@ def layout_to_render_scene(
                                     display_duration,
                                     note_y,
                                     stem_direction,
+                                    voice_number,
                                 )
                             )
                             standard_connection_events.append(
@@ -889,6 +959,8 @@ def layout_to_render_scene(
             # connected correctly.
             if has_standard and standard_connection_events:
                 _append_standard_connections(notes_layer, standard_connection_events)
+            if has_standard:
+                _clear_standard_annotations(notes_layer)
             # Draw slide diagonal lines after all measures using the full cross-measure
             # event list, so that slides at the end of a measure connect to the next
             # note even if it is in a different measure.
@@ -899,9 +971,9 @@ def layout_to_render_scene(
                 StaffScene(
                     staff_id=staff_layout.staff_id,
                     x=staff_layout.x,
-                    y=staff_layout.y,
+                    y=staff_layout.y + tab_expansion,
                     width=staff_layout.width,
-                    height=staff_layout.height,
+                    height=staff_layout.height + staff_extra_height,
                     layer_groups=[staff_layer, notes_layer],
                 )
             )
@@ -910,13 +982,16 @@ def layout_to_render_scene(
             SystemScene(
                 system_id=system_layout.system_id,
                 x=system_layout.x,
-                y=system_layout.y,
+                y=system_layout.y + tab_expansion,
                 width=system_layout.width,
-                height=system_layout.height,
+                height=system_layout.height + system_extra_height,
                 staves=staff_scenes,
             )
         )
+        tab_expansion += system_extra_height
 
+    if has_standard:
+        _reserve_standard_top_space(page_systems)
     page_width = page_layout.width or _PAGE_W
     page_height = page_layout.height or _PAGE_H
     if page_systems:
@@ -933,6 +1008,74 @@ def layout_to_render_scene(
     )
     document_scene = DocumentScene(title=score.title, pages=[page_scene])
     return RenderScene(document_scene=document_scene)
+
+
+def _clear_standard_annotations(layer: LayerGroup) -> None:
+    """Keep chord names and let-ring captions above the final stem/beam envelope."""
+    extents: list[tuple[float, float, float]] = [
+        (glyph.x - 6.0, glyph.x + 6.0, glyph.y - 5.0)
+        for glyph in layer.glyph_instances if glyph.glyph_id == "notehead"
+    ]
+    for recipe in layer.recipe_instances:
+        params = recipe.params
+        if recipe.recipe_id == "stem_line":
+            x = _safe_float(params["x"])
+            min_y = min(_safe_float(params["y0"]), _safe_float(params["y1"]))
+            extents.append((x - 1.0, x + 1.0, min_y))
+        elif recipe.recipe_id == "beam_group":
+            extents.append((_safe_float(params["x0"]), _safe_float(params["x1"]),
+                            min(_safe_float(params["y0"]), _safe_float(params["y1"])) - 3.0))
+        elif recipe.recipe_id == "flag_stack":
+            extents.append((_safe_float(params["x"]) - 1.0, _safe_float(params["x"]) + 8.0,
+                            _safe_float(params["y"]) - 4.0))
+    for recipe in layer.recipe_instances:
+        if recipe.recipe_id != "let_ring_line":
+            continue
+        x0, x1 = _safe_float(recipe.params["x0"]), _safe_float(recipe.params["x1"])
+        overlaps = [y for left, right, y in extents if left <= x1 and right >= x0]
+        if overlaps:
+            recipe.params["y"] = min(_safe_float(recipe.params["y"]), min(overlaps) - 10.0)
+        extents.append((x0, x1, _safe_float(recipe.params["y"]) - 9.0))
+    for index, text in enumerate(layer.text_instances):
+        if text.metadata.get("kind") != "chord_name":
+            continue
+        right = text.x + len(text.text) * text.font_size * 0.65
+        overlaps = [y for left, end, y in extents if left <= right and end >= text.x]
+        if overlaps:
+            layer.text_instances[index] = replace(text, y=min(text.y, min(overlaps) - 5.0))
+
+
+def _reserve_standard_top_space(systems: list[SystemScene]) -> None:
+    """Expand system spacing when full stems and annotations need more headroom."""
+    accumulated_shift = 0.0
+    for system in systems:
+        top = system.y
+        for staff in system.staves:
+            for layer in staff.layer_groups:
+                for glyph in layer.glyph_instances:
+                    top = min(top, glyph.y - glyph.size)
+                for text in layer.text_instances:
+                    top = min(top, text.y - text.font_size)
+                for recipe in layer.recipe_instances:
+                    for key in ("y", "y0", "y1", "cy"):
+                        if key in recipe.params:
+                            top = min(top, _safe_float(recipe.params[key]) - 10.0)
+        extra = max(0.0, system.y - 28.0 - top)
+        shift = accumulated_shift + extra
+        if shift:
+            system.y += shift
+            for staff in system.staves:
+                staff.y += shift
+                for layer in staff.layer_groups:
+                    layer.glyph_instances = [replace(g, y=g.y + shift)
+                                             for g in layer.glyph_instances]
+                    layer.text_instances = [replace(t, y=t.y + shift)
+                                            for t in layer.text_instances]
+                    for recipe in layer.recipe_instances:
+                        for key in ("y", "y0", "y1", "cy"):
+                            if key in recipe.params:
+                                recipe.params[key] = _safe_float(recipe.params[key]) + shift
+        accumulated_shift += extra
 
 
 def _append_note_text(
@@ -972,10 +1115,7 @@ def _standard_note_y(
     clef: str = "treble",
 ) -> float:
     pitch_raw = metadata.get("pitch_notated", "64")
-    try:
-        pitch = int(pitch_raw)
-    except ValueError:
-        pitch = 64
+    pitch = _safe_integer(pitch_raw, default=64)
 
     if clef == "percussion":
         return _notation_percussion_note_y(
@@ -986,11 +1126,7 @@ def _standard_note_y(
 
     step_raw = str(metadata.get("pitch_step", "")).strip().upper() or None
     octave_raw = str(metadata.get("pitch_octave", "")).strip()
-    octave: int | None
-    try:
-        octave = int(octave_raw) if octave_raw else None
-    except ValueError:
-        octave = None
+    octave = _safe_int(octave_raw) if octave_raw else None
 
     return _notation_standard_note_y(
         pitch,
@@ -1018,7 +1154,7 @@ def _append_ledger_lines(
     if note_y < top_line_y - half_step:
         # Notes in the first outer space (top_line - half_step) do not carry
         # a ledger line. Ledger starts on the first outer line.
-        count = int((top_line_y - note_y) // staff_spacing)
+        count = _safe_integer((top_line_y - note_y) // staff_spacing)
         for idx in range(1, count + 1):
             y = top_line_y - idx * staff_spacing
             layer.recipe_instances.append(
@@ -1035,7 +1171,7 @@ def _append_ledger_lines(
 
     if note_y > bottom_line_y + half_step:
         # Symmetric rule below the staff: first outer space has no ledger.
-        count = int((note_y - bottom_line_y) // staff_spacing)
+        count = _safe_integer((note_y - bottom_line_y) // staff_spacing)
         for idx in range(1, count + 1):
             y = bottom_line_y + idx * staff_spacing
             layer.recipe_instances.append(
@@ -1204,7 +1340,7 @@ def _build_tempo_by_measure(score: Score) -> dict[int, int]:
                     idx = max(0, idx)
                     bpm = tm_bpms[idx]
                     if prev_bpm is None or abs(bpm - prev_bpm) > 0.5:
-                        result[measure.number] = int(round(bpm))
+                        result[measure.number] = _safe_integer(round(bpm))
                         prev_bpm = bpm
                 return result  # Only process first track/staff
     return result
@@ -1323,7 +1459,7 @@ def _append_tab_left_labels(
 def _append_measure_barlines(
     layer: LayerGroup,
     *,
-    measure_layouts: list[object],
+    measure_layouts: Sequence[object],
     has_standard: bool,
     has_tab: bool,
     staff_std_y: float,
@@ -1336,7 +1472,9 @@ def _append_measure_barlines(
 
     boundaries: list[float] = []
     for measure_layout in measure_layouts:
-        x = float(getattr(measure_layout, "x", 0.0)) + float(getattr(measure_layout, "width", 0.0))
+        x = _safe_float(getattr(measure_layout, "x", 0.0)) + _safe_float(
+            getattr(measure_layout, "width", 0.0)
+        )
         if boundaries and abs(boundaries[-1] - x) < 1e-3:
             continue
         boundaries.append(x)
@@ -1444,15 +1582,17 @@ def _complete_tuplet_base_unit(notated_total: float, actual: int) -> float | Non
     return None
 
 
-def _rhythm_duration_by_onset_voice(events: list[object]) -> dict[tuple[float, int], float]:
+def _rhythm_duration_by_onset_voice(
+    events: Sequence[object],
+) -> dict[tuple[float, int], float]:
     duration_map: dict[tuple[float, int], float] = {}
     for event in events:
         event_type = str(getattr(event, "metadata", {}).get("event_type", ""))
         if event_type == "RestEvent":
             continue
-        onset = round(float(getattr(event, "onset", 0.0)), 6)
+        onset = round(_safe_float(getattr(event, "onset", 0.0)), 6)
         voice_number = _safe_int(getattr(event, "metadata", {}).get("voice_number")) or 0
-        duration = float(getattr(event, "duration", 1.0))
+        duration = _safe_float(getattr(event, "duration", 1.0))
         key = (onset, voice_number)
         if key in duration_map:
             duration_map[key] = min(duration_map[key], duration)
@@ -1462,26 +1602,26 @@ def _rhythm_duration_by_onset_voice(events: list[object]) -> dict[tuple[float, i
 
 
 def _stem_direction_by_onset_voice(
-    events: list[object],
+    events: Sequence[object],
     *,
     staff_std_y: float,
     staff_spacing: float,
     clef: str = "treble",
 ) -> dict[tuple[float, int], str]:
     grouped_note_ys: dict[tuple[float, int], list[float]] = {}
-    # Track which voices are active at each specific onset, not globally.
-    # A measure with sparse Voice-1 notes (e.g. Stairway accompaniment) should
-    # still use pitch-based direction at onsets where only Voice 0 is present.
-    voices_at_onset: dict[float, set[int]] = {}
+    # A sustained accompaniment remains a voice between its attacks. Keep
+    # outward directions throughout a multi-voice measure so one melodic
+    # beam group cannot change direction halfway through a held bass note.
+    active_voices: set[int] = set()
     middle_line_y = staff_std_y + 2.0 * staff_spacing
 
     for event in events:
         event_type = str(getattr(event, "metadata", {}).get("event_type", ""))
         if event_type == "RestEvent":
             continue
-        onset = round(float(getattr(event, "onset", 0.0)), 6)
+        onset = round(_safe_float(getattr(event, "onset", 0.0)), 6)
         voice_number = _safe_int(getattr(event, "metadata", {}).get("voice_number")) or 0
-        voices_at_onset.setdefault(onset, set()).add(voice_number)
+        active_voices.add(voice_number)
         note_y = _standard_note_y(
             getattr(event, "metadata", {}),
             staff_std_y=staff_std_y,
@@ -1493,8 +1633,7 @@ def _stem_direction_by_onset_voice(
     direction_by_key: dict[tuple[float, int], str] = {}
     for key, note_ys in grouped_note_ys.items():
         onset, voice_number = key
-        onset_is_polyphonic = len(voices_at_onset.get(onset, set())) > 1
-        if onset_is_polyphonic:
+        if len(active_voices) > 1:
             direction_by_key[key] = "down" if voice_number >= 1 else "up"
         else:
             direction_by_key[key] = _stem_direction_for_cluster(
@@ -1506,7 +1645,7 @@ def _stem_direction_by_onset_voice(
 
 
 def _min_note_y_by_onset(
-    events: list[object],
+    events: Sequence[object],
     *,
     staff_std_y: float,
     staff_spacing: float,
@@ -1524,7 +1663,7 @@ def _min_note_y_by_onset(
         metadata = getattr(event, "metadata", {})
         if str(metadata.get("event_type", "")) == "RestEvent":
             continue
-        onset = round(float(getattr(event, "onset", 0.0)), 6)
+        onset = round(_safe_float(getattr(event, "onset", 0.0)), 6)
         note_y = _standard_note_y(
             metadata,
             staff_std_y=staff_std_y,
@@ -1538,7 +1677,7 @@ def _min_note_y_by_onset(
 
 
 def _standard_notehead_offsets_by_event_id(
-    events: list[object],
+    events: Sequence[object],
     *,
     stem_direction_by_onset_voice: dict[tuple[float, int], str],
     staff_std_y: float,
@@ -1562,7 +1701,7 @@ def _standard_notehead_offsets_by_event_id(
             continue
         if visible_event_ids is not None and event_id not in visible_event_ids:
             continue
-        onset = round(float(getattr(event, "onset", 0.0)), 6)
+        onset = round(_safe_float(getattr(event, "onset", 0.0)), 6)
         voice_number = _safe_int(metadata.get("voice_number")) or 0
         note_y = _standard_note_y(
             metadata,
@@ -1610,7 +1749,7 @@ def _standard_notehead_offsets_by_event_id(
     return offsets_by_event_id
 
 
-def _standard_visible_event_ids(events: list[object]) -> set[str]:
+def _standard_visible_event_ids(events: Sequence[object]) -> set[str]:
     visible_ids: set[str] = set()
     seen_keys: set[tuple[float, int, tuple[str, str]]] = set()
     for event in events:
@@ -1621,7 +1760,7 @@ def _standard_visible_event_ids(events: list[object]) -> set[str]:
         if not event_id:
             continue
 
-        onset = round(float(getattr(event, "onset", 0.0)), 6)
+        onset = round(_safe_float(getattr(event, "onset", 0.0)), 6)
         voice_number = _safe_int(metadata.get("voice_number")) or 0
         step = str(metadata.get("pitch_step", "")).strip().upper()
         octave = str(metadata.get("pitch_octave", "")).strip()
@@ -1639,6 +1778,45 @@ def _standard_visible_event_ids(events: list[object]) -> set[str]:
 
 
 def _append_standard_rhythm(
+    layer: LayerGroup,
+    *,
+    measure_number: int,
+    beats_per_measure: int,
+    time_denominator: int = 4,
+    events: list[tuple[float, float, float, float, str, int]],
+    stem_top_y: float,
+    stem_bottom_y: float,
+    staff_spacing: float,
+    stem_offset: float,
+    tab_y: float | None = None,
+    tuplet_by_onset: dict[float, tuple[int, int]] | None = None,
+) -> None:
+    """Build stems and beams independently for each musical voice."""
+    events_by_voice: dict[int, list[tuple[float, float, float, float, str]]] = {}
+    for x, onset, duration, note_y, direction, voice_number in events:
+        events_by_voice.setdefault(voice_number, []).append(
+            (x, onset, duration, note_y, direction)
+        )
+    for voice_number, voice_events in sorted(events_by_voice.items()):
+        first_recipe = len(layer.recipe_instances)
+        _append_standard_voice_rhythm(
+            layer,
+            measure_number=measure_number,
+            beats_per_measure=beats_per_measure,
+            time_denominator=time_denominator,
+            events=voice_events,
+            stem_top_y=stem_top_y,
+            stem_bottom_y=stem_bottom_y,
+            staff_spacing=staff_spacing,
+            stem_offset=stem_offset,
+            tab_y=tab_y,
+            tuplet_by_onset=tuplet_by_onset,
+        )
+        for recipe in layer.recipe_instances[first_recipe:]:
+            recipe.metadata["voice_number"] = voice_number
+
+
+def _append_standard_voice_rhythm(
     layer: LayerGroup,
     *,
     measure_number: int,
@@ -1783,7 +1961,6 @@ def _append_standard_rhythm(
             required_len = max(stem_length, chord_reach)
             if chord_size > 1 and base_dur >= 1.0:
                 required_len = max(required_len, middle_line_y - stem_y0)
-            max_allowed = max(0.0, stem_bottom_y - stem_y0)
             if chord_size > 1:
                 # Chord stems may extend beyond the staff boundary to connect all notes.
                 max_cap = max(max_stem_length, chord_reach)
@@ -1792,17 +1969,11 @@ def _append_standard_rhythm(
             else:
                 max_cap = max_stem_length
                 current_len = min(required_len, max_cap)
-                if max_allowed > 0.0:
-                    current_len = min(current_len, max_allowed)
             if current_len <= 0.0:
                 continue
-            # For single notes below the staff boundary, let the stem go freely
-            # from the notehead (downward) rather than being clipped to an inverted
-            # result.  The 2-space boundary is a soft guideline, not a hard cap.
-            if chord_size > 1 or stem_y0 >= stem_bottom_y:
-                stem_y1 = stem_y0 + current_len
-            else:
-                stem_y1 = min(stem_bottom_y, stem_y0 + current_len)
+            # Staff boundaries do not cap stems: a high/low voice still needs
+            # a readable stem when its notes sit outside the five staff lines.
+            stem_y1 = stem_y0 + current_len
             # Hard cap: stems must never enter the TAB area (when displayed).
             if tab_y is not None:
                 tab_clearance = 4.0
@@ -1814,7 +1985,6 @@ def _append_standard_rhythm(
             required_len = max(stem_length, chord_reach)
             if chord_size > 1 and base_dur >= 1.0:
                 required_len = max(required_len, stem_y0 - middle_line_y)
-            max_allowed = max(0.0, stem_y0 - stem_top_y)
             if chord_size > 1:
                 # Chord stems may extend beyond the staff boundary to connect all notes.
                 max_cap = max(max_stem_length, chord_reach)
@@ -1823,17 +1993,9 @@ def _append_standard_rhythm(
             else:
                 max_cap = max_stem_length
                 current_len = min(required_len, max_cap)
-                if max_allowed > 0.0:
-                    current_len = min(current_len, max_allowed)
             if current_len <= 0.0:
                 continue
-            # For single notes above the staff boundary, let the stem go freely
-            # from the notehead (upward) rather than being clipped to an inverted
-            # result.  The 2-space boundary is a soft guideline, not a hard cap.
-            if chord_size > 1 or stem_y0 <= stem_top_y:
-                stem_y1 = stem_y0 - current_len
-            else:
-                stem_y1 = max(stem_top_y, stem_y0 - current_len)
+            stem_y1 = stem_y0 - current_len
         # Direction sanity: discard inverted stems (notehead beyond the staff boundary).
         if stem_direction == "down" and stem_y1 <= stem_y0:
             continue
@@ -1866,11 +2028,15 @@ def _append_standard_rhythm(
         directional_short = [
             entry
             for entry in stem_entries
-            if str(entry["direction"]) == direction and int(entry["flag_count"]) > 0
+            if str(entry["direction"]) == direction and _safe_integer(entry["flag_count"]) > 0
         ]
         beam_groups = _beam_groups(
             [
-                (float(entry["x"]), float(entry["onset"]), float(entry["duration"]))
+                (
+                    _safe_float(entry["x"]),
+                    _safe_float(entry["onset"]),
+                    _safe_float(entry["duration"]),
+                )
                 for entry in directional_short
             ],
             beats_per_measure=beats_per_measure,
@@ -1878,11 +2044,11 @@ def _append_standard_rhythm(
             time_denominator=time_denominator,
         )
         flag_by_onset: dict[float, int] = {
-            round(float(entry["onset"]), 6): int(entry["flag_count"])
+            round(_safe_float(entry["onset"]), 6): _safe_integer(entry["flag_count"])
             for entry in directional_short
         }
         short_by_onset: dict[float, dict[str, float | int | str]] = {
-            round(float(entry["onset"]), 6): entry for entry in directional_short
+            round(_safe_float(entry["onset"]), 6): entry for entry in directional_short
         }
         for group in beam_groups:
             group_entries = [
@@ -1953,22 +2119,26 @@ def _append_standard_rhythm(
                 entry
                 for entry in stem_entries
                 if str(entry["direction"]) == direction
-                and (round(float(entry["onset"]), 6), direction) not in beamed_keys
-                and tuplet_by_onset.get(round(float(entry["onset"]), 6)) is not None
+                and (round(_safe_float(entry["onset"]), 6), direction) not in beamed_keys
+                and tuplet_by_onset.get(round(_safe_float(entry["onset"]), 6)) is not None
             ]
             if len(standalone_entries) < 2:
                 continue
             standalone_stems = [
-                (float(entry["x"]), float(entry["onset"]), float(entry["duration"]))
-                for entry in sorted(standalone_entries, key=lambda item: float(item["onset"]))
+                (
+                    _safe_float(entry["x"]),
+                    _safe_float(entry["onset"]),
+                    _safe_float(entry["duration"]),
+                )
+                for entry in sorted(standalone_entries, key=lambda item: _safe_float(item["onset"]))
             ]
             if direction == "up":
                 bracket_y = max(
-                    min(float(entry["y1"]) for entry in standalone_entries) - 7.0,
+                    min(_safe_float(entry["y1"]) for entry in standalone_entries) - 7.0,
                     stem_top_y - 0.8 * staff_spacing,
                 )
             else:
-                bracket_y = max(float(entry["y1"]) for entry in standalone_entries) + 8.0
+                bracket_y = max(_safe_float(entry["y1"]) for entry in standalone_entries) + 8.0
             for x0, x1, number in _tuplet_bracket_runs(standalone_stems, tuplet_by_onset):
                 layer.recipe_instances.append(
                     RecipeInstance(
@@ -1986,16 +2156,16 @@ def _append_standard_rhythm(
                 )
 
     for entry in stem_entries:
-        onset = float(entry["onset"])
-        duration = float(entry["duration"])
+        onset = _safe_float(entry["onset"])
+        duration = _safe_float(entry["duration"])
         stem_direction = str(entry["direction"])
         layer.recipe_instances.append(
             RecipeInstance(
                 recipe_id="stem_line",
                 params={
-                    "x": float(entry["x"]),
-                    "y0": float(entry["y0"]),
-                    "y1": float(entry["y1"]),
+                    "x": _safe_float(entry["x"]),
+                    "y0": _safe_float(entry["y0"]),
+                    "y1": _safe_float(entry["y1"]),
                     "width": 0.8,
                 },
                 metadata={
@@ -2007,23 +2177,23 @@ def _append_standard_rhythm(
         )
 
     for entry in stem_entries:
-        onset_key = round(float(entry["onset"]), 6)
+        onset_key = round(_safe_float(entry["onset"]), 6)
         stem_direction = str(entry["direction"])
-        flag_count = int(entry["flag_count"])
+        flag_count = _safe_integer(entry["flag_count"])
         if (onset_key, stem_direction) in beamed_keys or flag_count <= 0:
             continue
         layer.recipe_instances.append(
             RecipeInstance(
                 recipe_id="flag_stack",
                 params={
-                    "x": float(entry["x"]),
-                    "y": float(entry["y1"]),
+                    "x": _safe_float(entry["x"]),
+                    "y": _safe_float(entry["y1"]),
                     "count": flag_count,
                     "spacing": _FLAG_STACK_SPACING,
                     "direction": stem_direction,
                     "width": 0.75,
                 },
-                metadata={"onset": float(entry["onset"]), "direction": stem_direction},
+                metadata={"onset": _safe_float(entry["onset"]), "direction": stem_direction},
             )
         )
 
@@ -2261,17 +2431,17 @@ def _resolve_beam_crossing(
         min_stem_length=stem_length,
         max_stem_length=max_stem_length,
     )
-    group_x0 = float(group[0][0])
-    group_x1 = float(group[-1][0])
+    group_x0 = _safe_float(group[0][0])
+    group_x1 = _safe_float(group[-1][0])
 
     # Find the first *interior* entry where the beam would sit inside the chord
     # extent rather than beyond it. Never split on the first/last stem; doing
     # so can discard valid 2-note groups entirely.
     split_idx: int | None = None
     for i, entry in enumerate(group_entries):
-        entry_x = float(entry["x"])
+        entry_x = _safe_float(entry["x"])
         beam_y = _beam_y_at_x(entry_x, x0=group_x0, x1=group_x1, y0=line_y0, y1=line_y1)
-        chord_tip_y = float(
+        chord_tip_y = _safe_float(
             entry.get("beam_clear_y", entry["y1"])
         )  # chord-aware beam clearance line
         is_interior = 0 < i < (len(group_entries) - 1)
@@ -2288,8 +2458,14 @@ def _resolve_beam_crossing(
     # Split at split_idx: left = [0 .. split_idx-1], right = [split_idx .. end]
     left_entries = group_entries[:split_idx]
     right_entries = group_entries[split_idx:]
-    left_group = [(float(e["x"]), float(e["onset"]), float(e["duration"])) for e in left_entries]
-    right_group = [(float(e["x"]), float(e["onset"]), float(e["duration"])) for e in right_entries]
+    left_group = [
+        (_safe_float(e["x"]), _safe_float(e["onset"]), _safe_float(e["duration"]))
+        for e in left_entries
+    ]
+    right_group = [
+        (_safe_float(e["x"]), _safe_float(e["onset"]), _safe_float(e["duration"]))
+        for e in right_entries
+    ]
 
     result: list[tuple[list[tuple[float, float, float]], list[dict[str, float | int | str]]]] = []
     if len(left_entries) >= 2:
@@ -2337,12 +2513,12 @@ def _draw_single_beam_group(
         min_stem_length=stem_length,
         max_stem_length=max_stem_length,
     )
-    group_x0 = float(group[0][0])
-    group_x1 = float(group[-1][0])
+    group_x0 = _safe_float(group[0][0])
+    group_x1 = _safe_float(group[-1][0])
     for entry in group_entries:
-        onset_key = round(float(entry["onset"]), 6)
+        onset_key = round(_safe_float(entry["onset"]), 6)
         beamed_keys.add((onset_key, direction))
-        entry_x = float(entry["x"])
+        entry_x = _safe_float(entry["x"])
         target_y1 = _beam_y_at_x(
             entry_x,
             x0=group_x0,
@@ -2350,7 +2526,7 @@ def _draw_single_beam_group(
             y0=line_y0,
             y1=line_y1,
         )
-        notehead_y = float(entry["y0"])
+        notehead_y = _safe_float(entry["y0"])
         if direction == "down" and target_y1 > notehead_y:
             entry["y1"] = target_y1
         elif direction == "up" and target_y1 < notehead_y:
@@ -2417,11 +2593,11 @@ def _beam_line_for_group(
         )
         return fallback, fallback
 
-    x0 = float(group_entries[0]["x"])
-    x1 = float(group_entries[-1]["x"])
+    x0 = _safe_float(group_entries[0]["x"])
+    x1 = _safe_float(group_entries[-1]["x"])
     span = max(1.0, x1 - x0)
-    y0 = float(group_entries[0]["y1"])
-    y1 = float(group_entries[-1]["y1"])
+    y0 = _safe_float(group_entries[0]["y1"])
+    y1 = _safe_float(group_entries[-1]["y1"])
 
     slope = (y1 - y0) / span
     slope = max(-_MAX_BEAM_SLOPE, min(_MAX_BEAM_SLOPE, slope))
@@ -2430,13 +2606,13 @@ def _beam_line_for_group(
     if abs(beam_delta) > _MAX_BEAM_VERTICAL_DELTA:
         y1 = y0 + (_MAX_BEAM_VERTICAL_DELTA if beam_delta > 0 else -_MAX_BEAM_VERTICAL_DELTA)
 
-    low_shift = float("-inf")
-    high_shift = float("inf")
+    low_shift = _safe_float("-inf")
+    high_shift = _safe_float("inf")
     for entry in group_entries:
-        note_side_y = float(entry["y0"])  # stem origin (top for down, bottom for up)
-        stem_extent_y = float(entry["y1"])  # pre-computed chord-aware stem tip
+        note_side_y = _safe_float(entry["y0"])  # stem origin (top for down, bottom for up)
+        stem_extent_y = _safe_float(entry["y1"])  # pre-computed chord-aware stem tip
         beam_y = _beam_y_at_x(
-            float(entry["x"]),
+            _safe_float(entry["x"]),
             x0=x0,
             x1=x1,
             y0=y0,
@@ -2446,14 +2622,14 @@ def _beam_line_for_group(
             # Beam must clear the ENTIRE chord extent (entry["y1"]), not just
             # stem_y0 + min_stem_length; the chord's lowest note may be much
             # further below the topmost notehead.
-            beam_clear_y = float(entry.get("beam_clear_y", stem_extent_y))
+            beam_clear_y = _safe_float(entry.get("beam_clear_y", stem_extent_y))
             required_y = max(note_side_y + min_stem_length, stem_extent_y, beam_clear_y)
             low_shift = max(low_shift, required_y - beam_y)
             far_limit_y = max(note_side_y + max_stem_length, stem_extent_y, beam_clear_y)
             high_shift = min(high_shift, far_limit_y - beam_y)
         else:
             # Symmetric for up-stems: beam must be above the topmost chord note.
-            beam_clear_y = float(entry.get("beam_clear_y", stem_extent_y))
+            beam_clear_y = _safe_float(entry.get("beam_clear_y", stem_extent_y))
             required_y = min(note_side_y - min_stem_length, stem_extent_y, beam_clear_y)
             far_limit_y = min(note_side_y - max_stem_length, stem_extent_y, beam_clear_y)
             low_shift = max(low_shift, far_limit_y - beam_y)
@@ -2462,17 +2638,14 @@ def _beam_line_for_group(
     if low_shift <= high_shift:
         shift = min(max(0.0, low_shift), high_shift)
     else:
-        shift = (low_shift + high_shift) / 2.0
+        # A wide pitch span can make the preferred maximum impossible.
+        # Preserve clearance and minimum length rather than averaging into
+        # a beam that cuts through a notehead or leaves a truncated stem.
+        shift = low_shift if direction == "down" else high_shift
     y0 += shift
     y1 += shift
-    # Hard-clamp: beam must NOT exceed 2 staff-spaces above/below the staff.
-    # stem_top_y and stem_bottom_y already encode that limit.
-    if direction == "down":
-        y0 = min(y0, stem_bottom_y)
-        y1 = min(y1, stem_bottom_y)
-    else:
-        y0 = max(y0, stem_top_y)
-        y1 = max(y1, stem_top_y)
+    # The noteheads and minimum stem length determine the beam envelope;
+    # clamping it back to the staff would undo those constraints.
     return y0, y1
 
 
@@ -2559,7 +2732,7 @@ def _append_standard_connections(
     for voice_number, voice_events in by_voice.items():
         ordered = sorted(
             voice_events,
-            key=lambda item: (float(item.get("onset", 0.0)), str(item.get("event_id", ""))),
+            key=lambda item: (_safe_float(item.get("onset", 0.0)), str(item.get("event_id", ""))),
         )
 
         # ── Tie arcs ────────────────────────────────────────────────────────
@@ -2568,24 +2741,26 @@ def _append_standard_connections(
         for curr in ordered:
             if not curr.get("is_tie_dest"):
                 continue
-            curr_onset = float(curr.get("onset", 0.0))
-            curr_pitch = int(curr.get("pitch", 64))
+            curr_onset = _safe_float(curr.get("onset", 0.0))
+            curr_pitch = _safe_integer(curr.get("pitch", 64))
             prev: dict[str, object] | None = None
             for candidate in reversed(ordered):
-                if float(candidate.get("onset", 0.0)) >= curr_onset:
+                if _safe_float(candidate.get("onset", 0.0)) >= curr_onset:
                     continue
-                cand_end = float(candidate.get("onset", 0.0)) + float(candidate.get("duration", 0.0))
+                cand_end = _safe_float(candidate.get("onset", 0.0)) + _safe_float(
+                    candidate.get("duration", 0.0)
+                )
                 if abs(cand_end - curr_onset) > _ARC_ONSET_TOLERANCE:
                     continue
-                if int(candidate.get("pitch", 64)) == curr_pitch:
+                if _safe_integer(candidate.get("pitch", 64)) == curr_pitch:
                     prev = candidate
                     break
             if prev is None:
                 continue
 
             stem_direction = str(curr.get("stem_direction", _stem_direction(voice_number)))
-            arc_x0 = float(prev.get("x", 0.0)) + 3.0
-            arc_x1 = float(curr.get("x", 0.0)) - 3.0
+            arc_x0 = _safe_float(prev.get("x", 0.0)) + 3.0
+            arc_x1 = _safe_float(curr.get("x", 0.0)) - 3.0
             if arc_x1 <= arc_x0 + 1.0:
                 # Cross-system tie — cannot draw a single arc that wraps
                 continue
@@ -2596,8 +2771,8 @@ def _append_standard_connections(
                 voice_number=voice_number,
                 is_slur=False,
             )
-            arc_y0 = float(prev.get("y", 0.0)) + arc_y_offset
-            arc_y1 = float(curr.get("y", 0.0)) + arc_y_offset
+            arc_y0 = _safe_float(prev.get("y", 0.0)) + arc_y_offset
+            arc_y1 = _safe_float(curr.get("y", 0.0)) + arc_y_offset
             layer.recipe_instances.append(
                 RecipeInstance(
                     recipe_id="tie_arc",
@@ -2618,23 +2793,23 @@ def _append_standard_connections(
 
         # ── Slur arcs (hammer-on / pull-off / slide) ─────────────────────────
         for prev_s, curr_s in zip(ordered, ordered[1:]):
-            prev_onset = float(prev_s.get("onset", 0.0))
-            prev_duration = float(prev_s.get("duration", 0.0))
-            curr_onset = float(curr_s.get("onset", 0.0))
+            prev_onset = _safe_float(prev_s.get("onset", 0.0))
+            prev_duration = _safe_float(prev_s.get("duration", 0.0))
+            curr_onset = _safe_float(curr_s.get("onset", 0.0))
             if abs(prev_onset + prev_duration - curr_onset) > _ARC_ONSET_TOLERANCE:
                 continue
-            prev_pitch = int(prev_s.get("pitch", 64))
-            curr_pitch = int(curr_s.get("pitch", 64))
+            prev_pitch = _safe_integer(prev_s.get("pitch", 64))
+            curr_pitch = _safe_integer(curr_s.get("pitch", 64))
             if prev_pitch == curr_pitch:
                 continue  # Same-pitch would be a tie, not a slur
-            prev_techniques = set(prev_s.get("techniques", set()))
+            prev_techniques = _string_set(prev_s.get("techniques", set()))
             is_slur = bool(prev_techniques.intersection(_SLUR_TECHNIQUES))
             if not is_slur:
                 continue
 
             stem_direction = str(prev_s.get("stem_direction", _stem_direction(voice_number)))
-            arc_x0 = float(prev_s.get("x", 0.0)) + 3.0
-            arc_x1 = float(curr_s.get("x", 0.0)) - 3.0
+            arc_x0 = _safe_float(prev_s.get("x", 0.0)) + 3.0
+            arc_x1 = _safe_float(curr_s.get("x", 0.0)) - 3.0
             if arc_x1 <= arc_x0 + 1.0:
                 continue
             arc_y_offset, arc_curvature = _arc_profile(
@@ -2644,8 +2819,8 @@ def _append_standard_connections(
                 voice_number=voice_number,
                 is_slur=True,
             )
-            arc_y0 = float(prev_s.get("y", 0.0)) + arc_y_offset
-            arc_y1 = float(curr_s.get("y", 0.0)) + arc_y_offset
+            arc_y0 = _safe_float(prev_s.get("y", 0.0)) + arc_y_offset
+            arc_y1 = _safe_float(curr_s.get("y", 0.0)) + arc_y_offset
             layer.recipe_instances.append(
                 RecipeInstance(
                     recipe_id="slur_arc",
@@ -2853,8 +3028,8 @@ def _merge_eighth_beam_groups(
             continue
         prev = merged[-1]
         same_unit = (
-            int((group[0][1] - measure_onset) // unit)
-            == int((prev[0][1] - measure_onset) // unit)
+            _safe_integer((group[0][1] - measure_onset) // unit)
+            == _safe_integer((prev[0][1] - measure_onset) // unit)
         )
         contiguous = not gap_before[idx]
         if (
@@ -3006,23 +3181,23 @@ def _append_tab_slide_connections(
     """
     by_string: dict[int, list[dict[str, object]]] = {}
     for event in events:
-        string_num = int(event.get("tab_string", 3))
+        string_num = _safe_integer(event.get("tab_string", 3))
         by_string.setdefault(string_num, []).append(event)
 
     for string_num, string_events in by_string.items():
-        sorted_events = sorted(string_events, key=lambda e: float(e.get("onset", 0.0)))
+        sorted_events = sorted(string_events, key=lambda e: _safe_float(e.get("onset", 0.0)))
         for idx, event in enumerate(sorted_events):
-            techs = set(event.get("techniques", set()))
+            techs = _string_set(event.get("techniques", set()))
             if "slide" not in techs:
                 continue
             if idx + 1 >= len(sorted_events):
                 continue
             next_event = sorted_events[idx + 1]
-            sl_x0 = float(event.get("x", 0.0)) + 5.0
-            sl_x1 = float(next_event.get("x", 0.0)) - 5.0
-            sl_y_mid = float(event.get("y", 0.0))
-            fret0 = int(event.get("fret_num", 0))
-            fret1 = int(next_event.get("fret_num", 0))
+            sl_x0 = _safe_float(event.get("x", 0.0)) + 5.0
+            sl_x1 = _safe_float(next_event.get("x", 0.0)) - 5.0
+            sl_y_mid = _safe_float(event.get("y", 0.0))
+            fret0 = _safe_integer(event.get("fret_num", 0))
+            fret1 = _safe_integer(next_event.get("fret_num", 0))
             if fret1 > fret0:
                 sl_y0, sl_y1 = sl_y_mid + 2.5, sl_y_mid - 2.5
             elif fret1 < fret0:
@@ -3051,7 +3226,7 @@ def _append_tab_technique_spans(
 ) -> None:
     by_string: dict[int, list[dict[str, object]]] = {}
     for event in events:
-        string_num = int(event.get("tab_string", 3))
+        string_num = _safe_integer(event.get("tab_string", 3))
         by_string.setdefault(string_num, []).append(event)
 
     # A single "L.R." caption is emitted for the whole measure; every string's
@@ -3062,7 +3237,7 @@ def _append_tab_technique_spans(
     let_ring_label_emitted = False
 
     for string_num, notes in by_string.items():
-        notes_sorted = sorted(notes, key=lambda item: float(item.get("onset", 0.0)))
+        notes_sorted = sorted(notes, key=lambda item: _safe_float(item.get("onset", 0.0)))
 
         # Accumulators for merged span runs: (x0, x1, y)
         pm_runs: list[tuple[float, float, float]] = []
@@ -3071,15 +3246,15 @@ def _append_tab_technique_spans(
         lr_run: tuple[float, float, float] | None = None
 
         for idx, event in enumerate(notes_sorted):
-            techs = set(event.get("techniques", set()))
+            techs = _string_set(event.get("techniques", set()))
 
             # H/P arcs (hammer-on, pull-off, legato)
             hp_tech = techs.intersection({"hammer_on", "pull_off", "legato"})
             if hp_tech and idx + 1 < len(notes_sorted):
                 next_event = notes_sorted[idx + 1]
-                arc_x0 = float(event.get("x", 0.0)) + 5.0
-                arc_x1 = float(next_event.get("x", 0.0)) - 5.0
-                arc_y = float(event.get("y", 0.0)) - 3.0
+                arc_x0 = _safe_float(event.get("x", 0.0)) + 5.0
+                arc_x1 = _safe_float(next_event.get("x", 0.0)) - 5.0
+                arc_y = _safe_float(event.get("y", 0.0)) - 3.0
                 if arc_x1 > arc_x0 + 2.0:
                     layer.recipe_instances.append(
                         RecipeInstance(
@@ -3110,10 +3285,10 @@ def _append_tab_technique_spans(
 
             # Slide diagonal lines are handled cross-measure by _append_tab_slide_connections.
 
-            x = float(event.get("x", 0.0))
-            y = float(event.get("y", 0.0))
+            x = _safe_float(event.get("x", 0.0))
+            y = _safe_float(event.get("y", 0.0))
             next_x = (
-                float(notes_sorted[idx + 1].get("x", x))
+                _safe_float(notes_sorted[idx + 1].get("x", x))
                 if idx + 1 < len(notes_sorted)
                 else measure_x + measure_width - 4.0
             )
@@ -3198,16 +3373,16 @@ def _append_standard_let_ring_spans(
     """
     by_onset: dict[float, dict[str, object]] = {}
     for event in events:
-        onset = round(float(event.get("onset", 0.0)), 6)
+        onset = round(_safe_float(event.get("onset", 0.0)), 6)
         # Keep the earliest x seen for the onset (chord notes share a column).
         existing = by_onset.get(onset)
-        techs = set(event.get("techniques", set()))
+        techs = _string_set(event.get("techniques", set()))
         rings = "let_ring" in techs
         if existing is None:
-            by_onset[onset] = {"x": float(event.get("x", 0.0)), "rings": rings}
+            by_onset[onset] = {"x": _safe_float(event.get("x", 0.0)), "rings": rings}
         else:
             existing["rings"] = bool(existing["rings"]) or rings
-            existing["x"] = min(float(existing["x"]), float(event.get("x", 0.0)))
+            existing["x"] = min(_safe_float(existing["x"]), _safe_float(event.get("x", 0.0)))
 
     onsets = sorted(by_onset)
     measure_end = measure_x + measure_width - 4.0
@@ -3217,11 +3392,11 @@ def _append_standard_let_ring_spans(
         entry = by_onset[onset]
         if entry["rings"]:
             if run_start_x is None:
-                run_start_x = float(entry["x"])
+                run_start_x = _safe_float(entry["x"])
         else:
             if run_start_x is not None:
                 # The current (non-ringing) note is the next strike: end here.
-                x1 = float(entry["x"]) - _TAB_SPAN_PAD
+                x1 = _safe_float(entry["x"]) - _TAB_SPAN_PAD
                 _emit_standard_let_ring(
                     layer, run_start_x, x1, staff_top_y,
                     label="" if label_emitted else "let ring",

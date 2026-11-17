@@ -1,5 +1,296 @@
 # HeadRush — suivi de réalisation et preuves
 
+## Réintégration de production et livraison web — 22 octobre 2026
+
+La branche isolée `codex/integrate-production-headrush-20261022` réintègre la
+production réelle `96629a27` dans le candidat `892a807e` par le merge `3b2b0f2d`.
+La révision produit finale, testée et déployée, est
+**`c3c12aca59ccc7e9cacba92f8e67504dc9d243ac`**. Le checkout initial et les données
+personnelles restent séparés. L'interface publique M5 ne change pas.
+
+Les cinq régressions bloquant la livraison sont corrigées : ligatures des
+croches polyphoniques au-dessus d'une basse tenue ; annotations dégagées des
+ligatures et des marges ; libération facultative du `let ring` respectant la
+durée écrite ; déplacement de paume après libération avec main opaque ;
+diagnostic de répétition sans transparence de la main. Leurs cinq fonctions
+de test couvrent huit cas paramétrés, tous réussis. Caméras, maintien des
+contacts, cordes ouvertes et absence de calcul des morceaux non sélectionnés
+restent également conservés.
+
+Le parcours navigateur a révélé trois lectures incompatibles avec les vrais
+objets PyGuitarPro 0.11 : `Duration.isDoubleDotted`, conversion anticipée de
+`NoteType` par `int`, et `NoteEffect.pullOff`. Le parseur principal est corrigé,
+puis un P1 musical a été reproduit et corrigé : les notes liées GP5 étaient
+supprimées sans prolonger la tenue. Les continuations sont maintenant des
+`NoteEvent` distincts avec `is_tie_dest=True` et leur propre durée écrite ;
+l'origine doit être contiguë sur la même voix et la même corde. Les liaisons
+orphelines ou interrompues produisent une `ParseError` explicite. Quinze tests
+sur de vrais GP5 synthétiques écrits puis relus couvrent rythmes, tuplets,
+liaisons entre mesures, unissons sur deux cordes et origines invalides. La tenue
+complète est vérifiée jusqu'à la biomécanique et au document `HandPerformance`.
+
+### Validation finale de la révision produit
+
+Exécution complète fraîche sous Pixi `dev`, sur le code figé : **5 472 identités
+uniques, 5 456 réussies, 16 ignorées, aucun échec ni erreur**. L'union des quatre
+lots correspond exactement aux 218 fichiers collectés, sans doublon ni omission.
+Les tests graphiques historiques passent. La matrice critique contient
+16 groupes et 30 cas, tous exécutés et réussis, dont les quinze GP5 réels.
+
+Couverture : **34 144 / 41 471 lignes, soit 82,332232 %**, sur **288 fichiers
+source**, avec `sustain.py` ajouté au périmètre mesuré de l'ancien candidat.
+Le seuil de 80 %, les 107 lignes exclues existantes et les configurations Pixi
+et pytest-cov restent inchangés. Les trois contrôles de combinaison et de
+rapport de couverture terminent à zéro. Durée : 1 264,438 s. Les 709 empreintes
+source/tests/configuration/Docker et les 16 actifs locaux avec leurs originaux
+restent identiques pendant la validation. Aucune tentative de socket extérieur
+dans cette suite. Les 16 cas ignorés concernent les fixtures/corpus absents,
+un paramétrage vide et le privilège de lien symbolique indisponible sur cet hôte.
+
+Comparaison statique globale contre les deux parents : **109 diagnostics Ruff,
+1 418 mypy, aucun nouveau par rapport à leur union**. Deux diagnostics mypy de
+`builders.py` proviennent de la production NAS ; ils étaient absents de l'ancien
+candidat. Cette dette antérieure n'est pas déclarée résolue. Les correctifs
+PyGuitarPro n'ajoutent aucun diagnostic.
+
+Neuf scénarios navigateur locaux passent sur données synthétiques : main
+visible et opaque, cinq caméras, contacts stationnaires, vibration et arrêt des
+cordes ouvertes, changement de morceau et lecture GP5 réelle. Aucun calcul
+pour les morceaux non sélectionnés, aucune erreur JavaScript ou WebGL non gérée.
+Les polices volontairement bloquées et un inventaire interdit par le harnais
+restent distingués des erreurs du produit. Serveur et navigateur locaux arrêtés.
+La relecture de sidecars de doigtés reste limitée au format moderne `.gp` dans
+l'API actuelle ; le succès de lecture GP5 ne prétend pas lever cette limite.
+
+### Build Linux et production observée
+
+Image **Linux/amd64** construite depuis `git archive` de la révision figée,
+avec Pixi `server --locked` et l'image de modèles existante
+`fretwise-models:20260820-181822`. Le canary utilise l'identifiant exact de l'image,
+un système de fichiers en lecture seule, `--network none`, `/tmp` temporaire et
+aucun montage NAS. Démarrage, modèles ONNX CPU obligatoires, authentification
+(inventaire anonyme 401 puis administrateur éphémère 200), vrais GP5 et liaisons
+passent. Aucun client HeadRush construit, même avec le drapeau d'écriture activé
+dans cet environnement isolé ; aucune connexion extérieure.
+
+Version promue : **`20261022-093251-c3c12aca`**, sous
+`/volume2/docker/fretwise/releases/20261022-093251-c3c12aca`.
+Image : `fretwise-web:20261022-093251-c3c12aca`, identifiant
+`sha256:1a3125c144a792ae5b0f0d6c5812ff21f7b1b25e53c9a0388fe1c3bfa03e16d2`.
+Les 464 fichiers source dans l'image puis dans le conteneur actif correspondent
+aux octets archivés du commit ; empreinte du manifeste :
+`d0850cc3d4eb5a7c3ea61fd393906dcd3e7fccc0ca643ed07ce9243f05874d79`.
+Conteneur `healthy`, `/health/ready` à 200 avec `onnxruntime-cpu` disponible,
+y compris depuis [l'URL LAN](https://fretwise.mblanche.direct.ug.link/health/ready).
+Quatre fichiers servis (`main.js`, `hand_v2.js`, `headrush.js`, `hand_viz.html`)
+correspondent exactement au commit. Sept montages persistants conservés avec
+leurs champs et leurs droits ; tunnel Cloudflare non recréé. `current` est
+promu atomiquement après ces contrôles, puis revérifié indépendamment.
+Le navigateur LAN observe aussi la santé et la page de connexion à 200,
+sans erreur JavaScript ni WebGL. Ce contrôle reste anonyme et en lecture seule :
+aucune ouverture de partition, aucun calcul ni appel appareil.
+
+La première tentative avait déclenché un retour arrière sain avant promotion :
+le contrôle comparait l'ordre non stable de la liste de montages Docker.
+Le helper compare désormais les listes triées sans retirer de champ ni de
+doublon. Dix simulations du contrôle des montages et six du retour arrière
+passent ; la seconde tentative utilise la même image et le même code produit.
+Les preuves de la première tentative sont conservées séparément.
+
+Retour arrière conservé :
+`/volume2/docker/fretwise/releases/20261020-200305-96629a27`.
+**Aucun accès ni aucune écriture HeadRush dans ces opérations.** Cette livraison
+web ne qualifie ni comportement au pied, ni persistance matérielle, ni son.
+
+Preuves locales : `output/production-integration-qa-20261022/`, notamment
+`final-execution.json`, `coverage-final.json`, `full-suite-final.xml`,
+`static-parent-comparison.json`, `browser-final.json`, `linux-build.log`,
+`linux-canary.log`, `production-final.json`, `production-runtime-final.json`,
+`lan-browser-final.json`, `mount-guard-simulation.json`, `rollback-simulation.json`
+et `deployment-attempt-1/`.
+
+## Suite de l'audit — rendu et couverture globale, 21 octobre 2026
+
+Branche `codex/fix-graphics-coverage-80`, issue de `cd13bb60`. Code et tests figés
+à `38b668dd` pour une nouvelle validation globale sous Pixi `dev`. Les seuils,
+les exclusions et le périmètre de mesure restent ceux de `pyproject.toml` ;
+aucune donnée de couverture de l'exécution précédente n'entre dans le résultat
+final de cette suite.
+
+### Corrections et nouveaux contrats vérifiés
+
+- Les deux échecs graphiques venaient d'oracles antérieurs au zoom central
+  ×1,25 : limite de percussion calculée avec 8 px fixes, référence multiline
+  à cinq systèmes au lieu de sept. Le zoom est déjà explicite dans
+  [defaults.yaml](../src/fretwise/config/defaults.yaml) (`standard_staff_spacing=10`),
+  introduit par `ccfb7753` ; cette configuration n'est pas modifiée. La borne
+  utilise maintenant l'espacement
+  réel de la portée. La référence multiline seule est actualisée après
+  comparaison visuelle : les vingt mesures restent présentes. De nouveaux
+  invariants vérifient positions relatives, absence de chevauchement et
+  conservation des notes/silences pour plusieurs espacements et largeurs.
+- Le rendu des percussions avait aussi un défaut réel : les identifiants GM
+  des cymbales produisaient des dièses chromatiques. Le correctif retire ces
+  accidentels uniquement en clé de percussion ; comparaison SVG avant/après :
+  deux glyphes retirés, notes, positions et durées conservées.
+- Les exports PDF sont ouverts et rasterisés dans les tests : dimensions et
+  pagination, silences, têtes ouvertes/pleines, points, articulations et
+  techniques guitare sont vérifiés sur de vrais documents locaux.
+- L'ingestion dataset GP3/4/5 évaluait `int(NoteType)` dans la valeur par défaut
+  de `getattr`, même lorsque `.value` existait. Suppression de cette évaluation
+  invalide ; des fichiers synthétiques réellement écrits puis relus vérifient
+  notes, accords et durées en GP3/4/5, ainsi que les doigtés en GP4/5. Le producteur
+  PyGuitarPro GP3 utilisé pour les tests ne sérialise pas ce dernier champ.
+  Autres formats et bridges sont couverts
+  par des invariants musicaux. La préservation PIMA depuis MusicXML n'est pas
+  annoncée : l'import music21 ne restitue pas ce texte dans les objets utilisés.
+- L'import de plusieurs versions d'une partition conservait en mémoire le
+  chemin déjà archivé après remplacement. L'index est maintenant actualisé ;
+  les deux ordres d'arrivée conservent la version la plus grande et archivent
+  les autres. L'import Markdown retire seulement les paires `**`, en préservant
+  les noms littéraux tels que `*NSYNC` et les astérisques terminaux.
+- Un pool de workers Ollama composé uniquement de séparateurs produisait des
+  chaînes au lieu de `OllamaWorkerSpec`. Cette entrée suit désormais la branche
+  par défaut typée. Les tests couvrent également décisions musicales, erreurs
+  fournisseur, reprise/checkpoints et artefacts persistés ; les fournisseurs
+  et Notion sont intégralement simulés, sans appel extérieur.
+
+**195 nouveaux cas de test** complètent le corpus. Les tests utilisent des
+partitions synthétiques, des répertoires temporaires et des frontières réseau
+factices. Les originaux personnels restent intacts. Aucun changement de
+l'interface M5, aucun accès HeadRush ni déploiement.
+
+Exemples de contrats : [géométrie du rendu](../tests/test_core_rendering_policy_regressions.py),
+[PDF vectoriel](../tests/test_core_pdf_contract_e2e.py),
+[export PDF guitare](../tests/test_export_pdf_performance_e2e.py),
+[round-trip Guitar Pro](../tests/test_dataset_guitarpro_coverage_contracts.py),
+[bibliothèque locale](../tests/test_partitions_workflow_contracts.py),
+[production avec fournisseurs factices](../tests/test_gears_production_workflows.py).
+
+### Validation globale de cette suite
+
+Préflight local sur application ASGI complète en profil serveur, modèles
+obligatoires : `/health/live`, `/health/ready` et `/api/runtime` répondent 200 ;
+ONNX Runtime CPU disponible, sorties MIDI désactivées, aucune connexion
+extérieure détectée. Dockerfile et Compose inspectés, aucun conteneur construit
+ou déployé. Ce contrôle local ne qualifie pas la configuration de production.
+
+**Suite et couverture globales conformes.** Exécution complète et indépendante
+sur `38b668dd` : **5 420 identités uniques, 5 404 réussis, 16 ignorés, aucun
+échec ni erreur**. Les résultats des quatre lots correspondent exactement au
+corpus collecté (214 fichiers), sans doublon ni omission. Les deux échecs
+graphiques historiques passent désormais dans cette suite complète.
+
+Couverture fraîche : **33 867 / 41 244 lignes, soit 82,113762 %**, sur les mêmes
+**287 fichiers source**. Le seuil de **80 % est conservé** ; combinaison, rapport
+JSON et contrôle du seuil terminent tous avec un code de sortie nul. Les
+configurations `pixi.toml`, `pixi.lock` et `pyproject.toml` sont identiques à
+`cd13bb60` : aucune exclusion ou réduction de périmètre ajoutée. Durée murale :
+1 032,281 s (environ 17 min 12 s).
+
+Les 699 fichiers d'entrée source/tests/configuration gardent leurs empreintes
+pendant l'exécution, ainsi que les 16 actifs locaux et leurs originaux. Aucune
+tentative de connexion extérieure détectée. Les 16 tests ignorés restent liés
+aux fixtures/corpus absents, au paramétrage vide et au privilège de lien
+symbolique indisponible ; ils ne sont pas présentés comme exécutés.
+
+Ruff conforme sur les nouveaux tests et correctifs vérifiés, mypy strict conforme
+sur les modules de bibliothèque modifiés. Comparaison statique globale avec
+`cd13bb60` : dette inchangée, **121 diagnostics Ruff et 1 416 diagnostics mypy**,
+aucun ajouté ni retiré. La conformité de la suite et de sa couverture ne signifie
+pas que cette dette statique globale est résolue.
+
+Preuves locales : `output/coverage-80-qa/final-execution.json`,
+`coverage-final.json`, `full-suite-final.xml`, `static-comparison.json` et
+`local-preflight.json`. Comparaisons visuelles :
+`output/graphics-fixes-20261021/`. Aucun accès au HeadRush, aucun déploiement.
+
+## Corrections de l'audit du 21 octobre 2026 — logiciel uniquement
+
+Branche isolée `codex/fix-headrush-scenes-and-files`. L'état de travail antérieur
+est conservé séparément ; aucune écriture HeadRush, aucun déploiement.
+
+- Sélecteurs NAM/IR interdits dans `params`, y compris binding v1 ; admission par
+  inventaire et chargement contrôlé exigés via `files`.
+- Scènes : couverture totale des blocs pilotés, `On` initial explicite, cohérence
+  avec la première scène ; omission ambiguë et second état refusés.
+- Assignations : contrôle de configuration native complète et des actions cachées,
+  puis comparaison au manifeste local avant toute mise à jour ou suppression.
+  Aucun transfert implicite de propriété d'une scène manuelle ou ancienne.
+- Relecture : différences hors plan refusées, dérivés et observations classés
+  explicitement ; acquittement de sauvegarde et état après rechargement exigés.
+- Archives : chaque état, résultat de correspondance et catalogue consommé est lu
+  depuis des octets authentifiés ; dépendance manquante ou altérée refusée.
+- Web : import local d'inventaire NAM/IR avec contrôle administrateur, puis même
+  liste utilisée par prompt, validation, génération et aperçu. Fichiers/scènes
+  visibles ; hypothèse Stomp et qualification physique absente restent explicites.
+
+Les validations et reproductions sont hors matériel, sur fixtures et transports
+factices. Elles ne qualifient ni comportement au pied, ni qualité sonore, ni
+persistance réelle sur le Core. Le pont complet des assets de performance (L3),
+les presets et le niveau de solo par scène restent hors de ce correctif.
+
+### Vérifications de l'audit
+
+Tests adverses : [admission des fichiers](../tests/test_headrush_plan_safety.py),
+[application et persistance des scènes](../tests/test_headrush_scene_application_regressions.py),
+[cycle CLI](../tests/test_headrush_scene_cli.py),
+[inventaire web](../tests/test_headrush_library_web.py),
+[archives authentifiées](../tests/test_headrush_campaign_admission.py).
+
+- Préflight local : `/health/live` et `/health/ready` répondent 200 en profil
+  serveur, avec modèles ML facultatifs absents et moteur de règles. Ce contrôle
+  ne qualifie pas la configuration de production.
+- Navigateur local sur données synthétiques : import JSON de bibliothèque,
+  affichage NAM/IR et scènes, écriture appareil désactivée. Aucun défaut JavaScript
+  observé ; images et favicon absents produisent des 404 attendus dans ce harnais.
+  À 390 px, largeur du document et fenêtre toutes deux de 390 px.
+- Archive réelle `foot-bank-20261020` relue sans appareil après correction :
+  147/147 empreintes conformes, 16 ressources reconstruites. Aucune admission
+  supplémentaire ni modification d'archive.
+- Ruff et mypy strict : périmètre corrigé conforme ; comparaison globale avec
+  `b83f2d5e` retrouve exactement les 121 diagnostics Ruff et 1 416 diagnostics
+  mypy préexistants, sans ajout ni retrait.
+- Les deux régressions de gravure déjà signalées ont été reproduites : bande de
+  percussion trop haute (`45 > 40`) et image standard/tab de dimensions différentes
+  de l'instantané (`1600×2078` contre `1600×1387`). Aucun instantané régénéré.
+
+### Bilan final de validation — 21 octobre 2026
+
+Code produit figé à `84b4ee61`, validé sous Pixi, environnement `dev`. Quatre lots
+ont exécuté les 5 217 tests initiaux ; huit compléments sur les frontières de
+persistance, les archives et l'inventaire concurrent ont ensuite été exécutés
+sans modification du produit. L'union des résultats correspond exactement au
+corpus final collecté : **5 225 identités uniques, aucun doublon ni cas omis**.
+
+- **5 207 réussis, 16 ignorés, 2 échecs, aucune erreur d'exécution.** Les seuls
+  échecs sont les deux défauts graphiques préexistants décrits ci-dessus ; aucun
+  nouvel échec fonctionnel observé. Quinze ignorés dépendent de fixtures/corpus
+  GP absents ou d'un paramétrage vide ; un dépend du privilège de lien symbolique
+  indisponible sur cet hôte Windows.
+- Couverture combinée : **29 311 / 41 241 lignes, soit 71,0725 %**. Le seuil
+  global de **80 % reste inchangé et échoue**. Les lignes exécutables ajoutées
+  par les correctifs sont couvertes à **426 / 467, soit 91,22 %** ; ce taux ne
+  remplace pas le critère global. La validation globale reste **non conforme**.
+- Ruff conforme sur les fichiers corrigés et nouveaux tests ; mypy strict
+  conforme sur les modules corrigés. La dette globale reste celle constatée
+  face à `b83f2d5e` : 121 diagnostics Ruff, 1 416 diagnostics mypy, aucun ajout.
+- Les 550 fichiers source/tests/configuration présents au début de la validation
+  gardent leur empreinte ; seuls trois nouveaux fichiers de tests s'ajoutent. Les 16 actifs
+  locaux nécessaires aux tests, hors Git, sont identiques aux originaux. Aucune
+  tentative de connexion extérieure détectée dans les cinq exécutions gardées.
+
+Compléments : [persistance et restauration du niveau](../tests/test_headrush_persistence_boundary_regressions.py),
+[inventaire remplacé pendant l'import manuel](../tests/test_headrush_manual_inventory_race.py),
+[ambiguïté et lecture impossible des archives](../tests/test_headrush_campaign_boundary_regressions.py).
+Preuves locales conservées dans `output/headrush-audit-qa/` :
+`suite-summary-final.json`, `full-suite-final.xml`, `coverage-final.json`,
+`changed-line-coverage.json` et `final-execution.json`.
+
+Aucune écriture ni lecture en direct du Core, aucun appel de fournisseur IA,
+aucun déploiement. Les essais matériels et l'écoute restent à autoriser et
+réaliser séparément ; ces tests logiciels ne les remplacent pas.
+
 > État initial audité le 13 octobre 2026, checkout `9bef4c41`.
 > P0 / jalon 1 : réalisé et validé localement le 13 octobre 2026.
 > Branche d'intégration : `codex/headrush-performance-p0`, issue de `9bef4c41`.
@@ -1746,3 +2037,198 @@ les marqueurs d'appui et les seuls deltas admis. Journal SHA256
 `84e1f01359c30107436bae0599bba9ea9c6b82fb871789a0cb15d8b685968d3d`.
 Le bilan utilisateur est `scene6-observation/result.md` ; aucun test logiciel
 n'est présenté comme preuve audio ou matérielle universelle.
+
+## 9. Reprise du 21 octobre 2026
+
+### L1 — campagne du 20 octobre admise par ses octets
+
+Le journal s'arrêtait au 19 octobre alors qu'une campagne d'écriture réelle a eu
+lieu le 20. Ses artefacts vivent dans `output/headrush-foot-bank-20261020/`,
+répertoire **non versionné** : rien dans le dépôt n'en prouvait le contenu.
+Le lot L1 du [plan de création de rigs](headrush_rig_creation_plan.md) ferme cet
+écart sans rien revendiquer de plus.
+
+Ce que l'archive montre, désormais citable :
+**16 rigs `#foot …` créés, réglés, sauvegardés et vérifiés après rechargement**,
+dont **15 avec un NAM et un IR choisis parmi les fichiers déjà présents sur le
+Core**, Program Change 33–48 relus dans un M-Wave Chocolate (4 banques × 4 boutons).
+Appareil `HeadRush Core_3570`, produit `HV01`, firmware **5.2.0.2a405ee**.
+Fenêtre du 20 octobre 2026, 14:15:11 à 14:45:58 UTC. CPU ponctuelle de **20 % à
+70 %** selon le rig. `physicalFootswitchTested=false`, `audioQualified=false`
+dans le rapport de la campagne elle-même.
+
+Nouveau module [campaign_admission.py](../src/fretwise/rig_research/campaign_admission.py)
+et commandes `rig-workbench campaign-record` / `campaign-verify`, décrites dans le
+[guide de l'atelier](headrush_workbench.md#admission-dune-campagne-décriture-archivée).
+Descripteur : `data/devices/headrush-core/campaigns/foot-bank-20261020.json`,
+**147 fichiers** listés avec taille et SHA256, empreinte de fichier
+`2eeb361fde12e9b3005e73f4ea9242bf2fa2f3cca3fd14ba7dbbb240825448a1`, admise le
+21 octobre dans `campaign_admissions.json`. Vérification exécutée le même jour :
+**147/147 octets concordants**, zéro fichier manquant, modifié ou non listé.
+
+L'archive ne s'admet pas elle-même : son descripteur est épinglé dans une source
+revue, donc un octet modifié produit un descripteur qui n'est plus admis. Une
+réécriture équivalente mais réindentée est refusée au même titre.
+
+Les 16 états rechargés sont rejoués derrière le contrat lecture seule
+`DeviceTransport`, donc `capture_rig` les reconstruit avec le code déjà testé :
+**16 ressources `rigs` de capture `complete`**, provenance `device_read`,
+horodatées par le `completedAt` de la campagne et non par la date du jour.
+Exemple relu : `#foot Clean`, GUID `b5ee8593-08d6-4fbd-9254-62ac6695b2b2`, PC 33,
+chaîne `DynIII Comp` / `Neural Amp Modeler` / `IR` / `Spring Reverb`, CPU 61 %.
+Un état absent de l'admission, ou modifié depuis, est refusé avant tout usage.
+
+Les 16 rigs **ne sont pas** injectés dans `bindings.json` : ils ne viennent pas du
+chemin binding et leur nom n'a pas le préfixe `#FW - `, que `pusher` exige.
+Ils restent des ressources d'inventaire portant leur GUID.
+
+Validation : **37 tests** du module, Ruff et mypy strict conformes, **233 tests**
+avec les suites atelier/ressources/appareil adjacentes. Aucun accès réseau, aucune
+écriture, aucun chargement : les quatre drapeaux restent faux et le descripteur
+refuse de les lever. Admettre des archives ne qualifie rien — ni le pied, ni
+l'écoute, ni la persistance après redémarrage, ni l'origine des captures.
+
+La recette d'écriture que portent ces scripts jetables est reproduite au §1.1 du
+plan ; son portage dans `src/` est le lot L2, pas un acquis de cette admission.
+
+### L2 — sélecteurs NAM/IR dans le chemin de production
+
+Le lot L2 porte la recette admise au §9 précédent dans `src/`, sans l'élargir.
+**Logiciel livré, étape matérielle non autorisée et non exécutée.**
+
+Contrat de détection, pas de devinette de nom : un sélecteur est un paramètre
+`object-meta` de `type: "string"` portant `x-options.fileType` et
+`x-options.startPath`. `ParamSchema` les conserve (`file_type`, `start_path`,
+`is_file`) et le catalogue les sérialise ; un catalogue généré avant cette lecture
+n'expose donc aucun sélecteur et le plan le dit explicitement, en nommant
+`device_catalog_dump` comme correction.
+
+Chemin d'écriture :
+
+| Étape | Mécanisme livré |
+| --- | --- |
+| Déclaration | `fretwise.device.binding.v2`, nouveau champ `blocks[].files` ; v1 reste lisible mais refuse `files` plutôt que de les ignorer |
+| Valeur | `params.file_value` : seule porte par laquelle une chaîne devient écrivable ; racine du sélecteur obligatoire, segments vides/relatifs, `\`, `%`, `?`, `#`, caractères de contrôle et dépassement de 400 caractères refusés |
+| Présence | `plan.file_inventory_index` : le chemin doit figurer dans un inventaire `headrush.file-inventory.v1` **du même firmware**, sous le `fileType` du sélecteur ; sans inventaire, aucune sélection n'est planifiée |
+| Ordre | `Step(kind="file")` émis avant le PUT des paramètres du même bloc |
+| Confirmation | `pusher` écrit le sélecteur puis attend `FileMissing == ""` (10 s, sondage 0,5 s) ; un délai dépassé lève `FileNotLoaded` et déclare l'état incertain, sans réessai |
+| Sécurité d'écoute | `Output.RigVolume` mis à 0 avant la séquence et rétabli à sa valeur exacte dans un `finally`, y compris sur échec |
+| Relecture | chaque sélecteur est relu avec son indicateur ; `catalog_compatibility_errors` couvre désormais les pas `file` et compare `fileType`/`startPath` avant toute écriture |
+
+Côté prompt, `library_section` n'offre que les fichiers réellement listés par
+l'inventaire fourni, groupés par filtre, avec le nom exact de chaque sélecteur.
+Sans inventaire, le prompt interdit explicitement le champ `files`. Au-delà de
+500 chemins l'offre est **retirée** plutôt que tronquée : une liste coupée se lit
+comme une permission de deviner un nom. Les listes ne disent rien du rôle, de la
+qualité, de la calibration ni du coût de calcul d'une capture.
+
+Portée initiale : `device_plan`, `device_push`, `device_provision` et `device_prompt`
+acceptent `--file-inventory`. Depuis la correction de l'audit décrite en tête de
+ce journal, l'interface web permet aussi l'import local d'un inventaire JSON,
+puis partage cet inventaire entre prompt, génération, validation, aperçu et
+application. Le pont complet des assets de performance L3 reste distinct.
+
+Validation : **63 tests** du lot, **208** avec la suite appareil, Ruff et mypy
+
+strict conformes. Deux attentes de tests existants ont été corrigées par le
+changement de version (message de refus de `load_binding`, `sheet_schema` du
+sélecteur d'appareil, désormais lié à la constante). Les documents v1 des suites
+web/API restent valides tels quels et prouvent la compatibilité descendante.
+
+Rien de ce lot n'a touché un appareil. L'étape matérielle de sortie reste à
+autoriser séparément : régénérer le catalogue 5.2 par `device_catalog_dump`
+(lecture seule), relever un inventaire, puis créer un rig `#FW - ` avec une
+capture et une IR du Core, sauvegarder, recharger et mesurer la CPU.
+
+### Manuel v5.2.0 lu page par page — 21 octobre 2026
+
+Le musicien a fourni la [fiche Notion du manuel](https://app.notion.com/p/Manuel-headrush-3c6d399a325b81d68931ef179bd6a8df),
+qui pointe le guide officiel v5.2.0 et archive le 5.1.0. Le PDF est désormais
+versionné : `docs/HeadRush_Core_User_Guide_v5.2.0.pdf`, 12 468 324 octets,
+SHA256 `15ef7bcb8a5c60485c5fc63db6eb5db51536d748022cd2d6960225356fa0d206`,
+81 pages. Les citations des spécifications deviennent vérifiables hors ligne.
+Relevé complet : [faits et pages](headrush_manual_5_2.md).
+
+Ce que la lecture change, par ordre d'importance pour les lots restants :
+
+| Fait, avec sa page | Effet |
+| --- | --- |
+| Queues indisponibles au changement de rig dès qu'un bloc NAM est présent, quel qu'en soit le type (p. 24) | Les 15 rigs `#foot` à NAM coupent leurs queues à chaque appui du Chocolate. Rester dans le rig devient l'argument central des scènes |
+| Scènes 1–10 adressables en CC 21–30, banque A/B en CC 20 (pp. 71–72) | Le Chocolate peut rappeler des scènes sans changer de rig. L5 n'est plus « PC seulement » |
+| Une scène porte aussi un preset par bloc, `Doubling Switch`, `Path Switch`, 5 messages MIDI Out, couleur et nom (p. 33) | La surface réelle dépasse le bypass ; le schéma L4 doit nommer ces champs comme non compilés plutôt qu'inexistants |
+| Les dix cases d'assignation sont les **deux banques** de cinq boutons (p. 32) | Ancre l'adressage `N = 1..10` au couple (banque, bouton) ; cohérent avec SCENE 6 relevée en banque B |
+| Second état : fonction officielle, bouton « + » à côté de `Switch State 1` (p. 33) | La bascule à deux états cesse d'être une hypothèse ; son initialisation par l'API reste inconnue |
+| `Doubling: A <Switch> B` et `Both: A-B-C-D` en round-robin (p. 12) | Règle l'inconnue « portée du Doubling avec plusieurs blocs » de la spécification |
+| Budget NAM : 2 A2 Full, 4 A2 Lite par Doubling sur 2 blocs, 1 A1 ; bascule Lite forcée au-delà de 2 captures ou si un effet stéréo précède 2 blocs NAM séparés (p. 24) | Le contrôle L3 compte les captures chargées, pas les blocs, et doit regarder l'ordre de la chaîne |
+| Chaque bloc expose `Output Gain` −12 à +12 dB sur sa seconde page (p. 28) | Donne au « solo plus fort » son levier documenté, distinct du drive |
+| Les cinq appuis simples sont libres ; ce sont les maintiens et les paires qui sont réservés (pp. 29, 32) | La réservation du bouton 5 par `design.py` n'est pas une contrainte matérielle |
+| Hardware Assign fait partie du rig et exige une sauvegarde (p. 31) | Confirme le `scope: "rig"` du compilateur |
+| Blocs 1–14 en CC 75–88 (pp. 71–72) | Confirme `CC_BYPASS_BASE = 74` sur le firmware courant, et non plus seulement sur le 5.1 |
+
+Ce que la lecture ne change pas : le manuel décrit l'écran tactile, pas l'API
+HTTP locale. `createNewSceneState`, le rappel direct de l'état 2, la mémoire de
+l'alternance, la correspondance exacte des index 1..10 avec les banques, la
+charge DSP et les transitions audio restent à qualifier sur l'appareil. Aucune
+capacité n'est déclarée acquise par cette lecture, et les quatre drapeaux restent
+faux. Aucun appareil n'a été contacté : un téléchargement et une lecture locale.
+
+### Correction : l'API HTTP n'est pas une inconnue — 21 octobre 2026
+
+Le musicien a relevé que l'API HTTP est déjà utilisée par le code. Exploration
+faite, et elle corrige une prudence excessive de la section précédente. Carte
+complète : [surface HTTP exercée](headrush_http_api.md).
+
+Ce qui est **réellement exercé**, journaux d'opérations à l'appui :
+
+- six points d'entrée : `subtree`, `object-meta`, `object-properties` en GET et en
+  **PUT**, `object-method` en POST, et `/files/` ; aucune authentification, aucun
+  WebSocket dans le code ;
+- méthodes acquittées : `loadRigConfirm`, `saveRig`, `saveRigAs`,
+  **`makeNewRigConfirm(-1)`**, `setModuleTypeInternal`,
+  **`loadBlockPreset(["Amp", "+64 Black Lux Vib", 0])`** et `FileAccess.ls` ;
+- **902 mutations réelles** sur les trois campagnes d'opérateur
+  (344 + 333 + 225), chacune suivie d'une relecture des clés écrites.
+
+Le point décisif pour le lot L4 : **les écritures `/Evil/Engine/FootSwitch` sont
+déjà faites, des deux manières.**
+
+1. **102 écritures Latch vérifiées** le 20 octobre, campagne `mam-bank` :
+   `Module{N}` par nom de bloc, `Operation{N}`, `ModeNew{N}=0`, pour 34 assignations
+   sur 11 rigs. 102 intentions, 102 retours, zéro échec.
+2. **Une écriture de scènes réussie** le 14 octobre, essai v2. Le diff des deux
+   relectures qui l'encadrent montre `ModeNew1/2 = 2` (mode `Scene`),
+   `Scene1_3_Mode = 2`, `Scene2_3_Mode = 1`, et les deux libellés `FW QA OFF` /
+   `FW QA ON` posés sur les assignations **1 et 2**.
+
+L'essai v2 a pourtant conclu `configuration_or_readback_failed` et `unknown`. La
+cause est son **contrat de relecture**, pas l'appareil : l'état attendu ignorait
+ce que l'appareil dérive seul — `FootSwitchText{N}` recopié depuis
+`UserFootSwitchText{N}`, la couleur passée de `-1` à `1`, plus `dirty` et la CPU
+(33 → 38 %). `core_ops.put`, qui ne compare que les clés écrites, a réussi 102 fois
+là où le moteur strict s'est arrêté. `native_application.py` encode déjà la leçon.
+
+Conséquences portées dans le plan : L4 devient un travail de contrat de relecture
+et non une expérience d'écriture à inventer ; L6 se réduit, le chargement de
+preset étant acquis et seul `Scene{N}Slot{M}Preset` restant inconnu ; L1 gagne un
+prolongement, l'admission des archives `mam-bank-20261020` et `nam-bank-20261019`,
+d'où viennent ces preuves et qui ne sont **pas encore scellées**.
+
+Restent inconnus, et la liste est maintenant courte : `createNewSceneState`,
+`Scene{N}Slot{M}Preset`, le Doubling et le Path d'une scène, le rappel direct de
+l'état 2, la mémoire de l'alternance, la correspondance exacte des index 1..10
+avec les banques, la charge DSP soutenue et les transitions audio mesurées.
+
+## Dette Ruff/mypy et validation complète — 22 octobre 2026
+
+La dette statique a été corrigée sans modifier les seuils ni les règles de
+configuration. `ruff check src/ tests/` passe; `mypy src/fretwise` passe en
+strict sur 289 fichiers. Les seuils `coverage.fail_under = 80` et mypy strict
+restent inchangés.
+
+La suite complète collecte 5 480 cas après suppression de trois tests
+strictement dupliqués de reconnaissance d'accord, déjà exercés dans
+`test_patterns.py`. Résultat : 5 464 réussis, 16 ignorés, couverture 82,40 %.
+Build Docker Linux/amd64 réussi sur `mblanche`, puis release `20261022-115731-90066998`
+promue. `/health/ready` répond `ready` en local et sur le LAN; rollback conservé
+sur `/volume2/docker/fretwise/releases/20261022-093251-c3c12aca`. Aucun write
+HeadRush n'a eu lieu.

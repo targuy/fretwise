@@ -131,6 +131,7 @@ def test_parent_sends_open_string_guitar_and_preserves_non_guitar_empty_state() 
     ]
     script = """
 let guitar=true;
+let _handVizLoadState='';
 const _isCurrentTrackGuitar=()=>guitar;
 const playback=null,currentTracks=[],currentTrackId=1;
 const hp={notes:[{occurrenceId:'open'}]};
@@ -146,7 +147,9 @@ guitar=true;renderer.data.fingered=false;
 const unFingered=_buildHandVizPayload();
 renderer.data.fingered=true;renderer.data.results=[];
 const empty=_buildHandVizPayload();
-console.log(JSON.stringify({open,capo,nonGuitar,unFingered,empty}));
+_handVizLoadState='loading';const loading=_buildHandVizPayload();
+_handVizLoadState='load-failed';const failed=_buildHandVizPayload();
+console.log(JSON.stringify({open,capo,nonGuitar,unFingered,empty,loading,failed}));
 """
     result = subprocess.run(
         [shutil.which("node") or "node", "--input-type=module", "-e", script],
@@ -162,6 +165,7 @@ console.log(JSON.stringify({open,capo,nonGuitar,unFingered,empty}));
         assert data[label]["fretboard"]["capo"] == fret
     for label, reason in (
         ("nonGuitar", "staff-only"), ("unFingered", "staff-only"), ("empty", "empty-track"),
+        ("loading", "loading"), ("failed", "load-failed"),
     ):
         assert data[label]["frames"] == []
         assert data[label]["meta"]["fingered"] is False

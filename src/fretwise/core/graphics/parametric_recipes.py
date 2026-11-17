@@ -105,7 +105,10 @@ def default_recipe_catalog() -> dict[str, RecipeDefinition]:
             recipe_id="tab_slide_line",
             required_params=("x0", "y0", "x1", "y1"),
             optional_params=(),
-            notes="Diagonal line from slide source to target fret. y0>y1 = descending, y0<y1 = ascending.",
+            notes=(
+                "Diagonal line from slide source to target fret. "
+                "y0>y1 = descending, y0<y1 = ascending."
+            ),
             tags=("tab", "technique", "slide"),
         ),
     }

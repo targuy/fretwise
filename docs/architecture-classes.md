@@ -219,7 +219,9 @@ de chaque changement de mode. `playback.usesSvgCursor = !!_svgDriver` arbitre le
 - [`hand_v2.js`](../src/fretwise/web/static/js/hand_v2.js) — moteur unique de la main
   de référence : HandPerformance 1.1, Worker de compilation, DQS et contacts.
   Caméras perspective doigts/pouce/paume/profil plus caméra orthographique `top`,
-  normale exacte à la touche pour la projection du dessus à 90°.
+  normale exacte à la touche pour la projection du dessus à 90°. Le cadrage reste
+  fixe tant que les articulations sont visibles ; un dépassement déclenche un
+  panoramique amorti, sans changer l'angle ni le zoom.
 
 ### 9.4 Lecture & audio
 
@@ -266,7 +268,11 @@ ci-dessous restent disponibles pour les fiches et API de compatibilité.
 Voir [contrat, limites et validation](rigstudio_fretwise.md).
 
 [`headrush.js`](../src/fretwise/web/static/js/headrush.js) partage réglages et génération
-entre FretWise web et HeadRush Studio. Le binding reste `fretwise.device.binding.v1`.
+entre FretWise web et HeadRush Studio. Les nouveaux documents utilisent
+`fretwise.device.binding.v2` (`blocks[].files` et scènes de bypass compilées).
+La lecture v1 reste acceptée pour la chaîne seule et refuse ces extensions.
+Le manifeste `sceneProperties` de `BindingStore` autorise la réconciliation des
+seules assignations précédemment écrites et vérifiées par FretWise.
 
 | Module | Responsabilité |
 |---|---|

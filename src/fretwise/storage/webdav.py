@@ -34,7 +34,7 @@ _PROPFIND_BODY = (
 def _build_client(base_url: str, auth: tuple[str, str] | None) -> Any:
     """Create an httpx client, raising a clear error if httpx is missing."""
     try:
-        import httpx  # type: ignore[import-untyped]
+        import httpx
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise StorageBackendUnavailable(
             "WebDAV storage requires httpx. Install it with: pip install 'fretwise[cloud]'"
@@ -82,7 +82,7 @@ class WebDavStorageBackend(RemoteStorageBackend):
 
     @staticmethod
     def _parse_multistatus(xml_text: str) -> list[StorageObject]:
-        from defusedxml.ElementTree import fromstring  # type: ignore[import-untyped]
+        from defusedxml.ElementTree import fromstring
 
         root = fromstring(xml_text)
         objects: list[StorageObject] = []

@@ -9,9 +9,14 @@ Fret span is computed over *fretted* notes only (open strings excluded) since
 only fretted notes constrain hand reach.
 """
 
+from typing import Any
+
+# Input rows come from heterogeneous external JSON datasets. This alias marks
+# the intentionally dynamic boundary; feature construction narrows values.
+_ChordRecord = dict[str, Any]
 
 
-def extract_chord_features(chord: dict) -> dict:
+def extract_chord_features(chord: _ChordRecord) -> _ChordRecord:
     """Extract ML features from a chord dict.
 
     Args:
@@ -124,7 +129,7 @@ def extract_chord_features(chord: dict) -> dict:
     }
 
 
-def extract_flat_features(chord: dict) -> dict:
+def extract_flat_features(chord: _ChordRecord) -> _ChordRecord:
     """Extract a flat feature vector suitable for tabular ML.
 
     Returns a single dict with all features at the top level, with

@@ -51,7 +51,7 @@ def get_cipher(secret_key: str | None = None) -> Cipher:
             "FRETWISE_SECRET_KEY is not set — cannot encrypt user credentials."
         )
     try:
-        from cryptography.fernet import Fernet  # type: ignore[import-untyped]
+        from cryptography.fernet import Fernet
     except ImportError as exc:  # pragma: no cover - depends on optional dep
         raise CipherUnavailable(
             "The 'cryptography' package is required to store user credentials."

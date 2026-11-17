@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any
+from typing import cast
 
 
 @dataclass
@@ -17,7 +17,7 @@ class RigBlock:
     module: str
     model: str
     active: bool = True
-    settings: dict[str, Any] = field(default_factory=dict)
+    settings: dict[str, object] = field(default_factory=dict)
     purpose: str = ""
     alternatives: list[str] = field(default_factory=list)
 
@@ -54,10 +54,16 @@ def confidence_needs_review(confidence: str) -> bool:
     return CONFIDENCE_ORDER.get(confidence.lower(), 0) < CONFIDENCE_ORDER["high"]
 
 
-def normalize_rig(raw: dict[str, Any]) -> dict[str, Any]:
+def _object_dict(value: object) -> dict[str, object]:
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return cast(dict[str, object], value)
+    return {}
+
+
+def normalize_rig(raw: dict[str, object]) -> dict[str, object]:
     rig = dict(raw)
-    general = rig.get("general") if isinstance(rig.get("general"), dict) else {}
-    gp180 = rig.get("gp180") if isinstance(rig.get("gp180"), dict) else {}
+    general = _object_dict(rig.get("general"))
+    gp180 = _object_dict(rig.get("gp180"))
     if "rigName" not in rig and "rig_name" in rig:
         rig["rigName"] = rig["rig_name"]
     if "general" not in rig:
@@ -68,7 +74,7 @@ def normalize_rig(raw: dict[str, Any]) -> dict[str, Any]:
             "bestPossibleEquipment": [],
             "productionNotes": [],
         }
-        general = rig["general"]
+        general = _object_dict(rig["general"])
     if "gp180" not in rig:
         rig["gp180"] = {
             "equipment": rig.get("equipment", {}),
@@ -78,7 +84,7 @@ def normalize_rig(raw: dict[str, Any]) -> dict[str, Any]:
             "bestMatchSummary": rig.get("signalChainSummary", ""),
             "blocks": rig.get("blocks", []),
         }
-        gp180 = rig["gp180"]
+        gp180 = _object_dict(rig["gp180"])
     if "improvements" not in rig:
         rig["improvements"] = {
             "summary": "No structured improvements were provided.",

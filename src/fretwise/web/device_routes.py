@@ -45,7 +45,12 @@ from fretwise.devices.headrush_core.client import (
 )
 from fretwise.devices.headrush_core.compatibility import catalog_compatibility_errors
 from fretwise.devices.headrush_core.images import ImageCache, image_relpath, image_variant
-from fretwise.devices.headrush_core.plan import GENERATED_PREFIX, Plan, build_plan
+from fretwise.devices.headrush_core.plan import (
+    GENERATED_PREFIX,
+    Plan,
+    build_plan,
+    file_inventory_index,
+)
 from fretwise.devices.headrush_core.prompt import (
     PromptError,
     build_rig_prompt,
@@ -78,6 +83,18 @@ _BUNDLED_DIR = _ROOT / "data" / "devices" / "headrush-core"
 _CATALOG_DIR = _BUNDLED_DIR / "catalog"
 
 _catalog_cache: dict[str, Catalog] = {}
+_INVENTORY_UNSET = object()
+_MAX_INVENTORY_BYTES = 4 * 1024 * 1024
+
+
+async def _inventory_body(request: Request) -> bytes:
+    """Stop reading an inventory as soon as its advertised bound is exceeded."""
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > _MAX_INVENTORY_BYTES:
+            raise HTTPException(413, "inventaire supérieur à 4 Mio")
+        raw.extend(chunk)
+    return bytes(raw)
 
 
 def _load_headrush_catalog() -> Catalog:
@@ -134,6 +151,28 @@ def _rig_file(artist: str, title: str) -> Path:
     name — no separator or ``..`` can reach the path from the request.
     """
     return _store_dir() / "rigs" / f"{gears_key(artist, title)}.json"
+
+
+def _load_file_inventory(catalog: Catalog | None = None) -> dict[str, Any] | None:
+    """Read the locally imported library listing without contacting the Core."""
+    path = _store_dir() / "file-inventory.json"
+    if not path.exists():
+        return None
+    try:
+        if path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError("inventaire supérieur à 4 Mio")
+        document = decode_binding_json(path.read_text(encoding="utf-8-sig"))
+        _, errors = file_inventory_index(document, catalog or _load_headrush_catalog())
+        if errors:
+            raise ValueError(" · ".join(errors))
+        if not isinstance(document, dict):
+            raise ValueError("objet JSON requis")
+        return document
+    except (OSError, ValueError) as exc:
+        raise HTTPException(
+            422,
+            {"code": "file_inventory_invalid", "detail": str(exc)},
+        ) from exc
 
 
 def _read_rig(artist: str, title: str) -> tuple[dict[str, Any] | None, str]:
@@ -226,9 +265,16 @@ def _image_url(module: str, params: dict[str, Any]) -> str:
     return "/api/devices/headrush/block-image?" + urllib.parse.urlencode(query)
 
 
-def _rig_view(binding: dict[str, Any], catalog: Catalog) -> dict[str, Any]:
+def _rig_view(
+    binding: dict[str, Any], catalog: Catalog, *, file_inventory: object = _INVENTORY_UNSET
+) -> dict[str, Any]:
     """Lay a binding out the way the device will: one entry per slot, with its CC."""
-    plan = build_plan(binding, catalog)
+    inventory = (
+        _load_file_inventory(catalog) if file_inventory is _INVENTORY_UNSET else file_inventory
+    )
+    if inventory is not None and not isinstance(inventory, dict):
+        raise ValueError("l'inventaire doit être un objet JSON")
+    plan = build_plan(binding, catalog, file_inventory=inventory)
     params_by_module: dict[str, dict[str, Any]] = {}
     why_by_module: dict[str, str] = {}
     for block in binding.get("blocks") or []:
@@ -255,11 +301,16 @@ def _rig_view(binding: dict[str, Any], catalog: Catalog) -> dict[str, Any]:
                 "module": placement.module,
                 "category": placement.category,
                 "params": params_by_module.get(placement.module, {}),
+                "files": next(
+                    (block.get("files", {}) for block in binding.get("blocks", [])
+                     if block.get("module") == placement.module), {}
+                ),
                 "why": why_by_module.get(placement.module, ""),
                 "image": _image_url(placement.module, params_by_module.get(placement.module, {})),
             }
             for placement in plan.placements
         ],
+        "scenes": [scene.describe(plan.placements) for scene in plan.scenes],
     }
 
 
@@ -539,7 +590,10 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
             raise HTTPException(400, "artist ou title requis")
         catalog = _load_headrush_catalog()
         existing, _ = _read_rig(artist, title)
-        text = build_rig_prompt(artist, title, catalog, existing=existing, guidance=guidance)
+        text = build_rig_prompt(
+            artist, title, catalog, existing=existing, guidance=guidance,
+            file_inventory=_load_file_inventory(catalog),
+        )
         return Response(
             content=text,
             media_type="text/markdown; charset=utf-8",
@@ -551,6 +605,42 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
                 "Cache-Control": "no-store",
             },
         )
+
+    @app.get("/api/devices/headrush/file-inventory")
+    async def headrush_file_inventory() -> JSONResponse:
+        """Describe the imported listing; no hardware discovery is performed."""
+        inventory = _load_file_inventory()
+        return JSONResponse({
+            "available": inventory is not None,
+            "files": sum(
+                isinstance(entry, dict) and entry.get("kind") == "file"
+                for entry in inventory.get("entries", [])
+            ) if inventory else 0,
+            "capturedAt": inventory.get("capturedAt") if inventory else None,
+            "device": inventory.get("device") if inventory else None,
+        })
+
+    @app.post("/api/devices/headrush/file-inventory")
+    async def headrush_import_file_inventory(request: Request) -> JSONResponse:
+        """Import a bounded JSON listing locally, with administrator authorization."""
+        require_admin(app)
+        raw = await _inventory_body(request)
+        try:
+            inventory = decode_binding_json(raw.decode("utf-8-sig"))
+            _, errors = file_inventory_index(inventory, _load_headrush_catalog())
+            if errors or not isinstance(inventory, dict):
+                raise ValueError(" · ".join(errors) or "objet JSON requis")
+            with _rig_store_lock:
+                _atomic_json(_store_dir() / "file-inventory.json", inventory)
+        except (ValueError, UnicodeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return JSONResponse({
+            "available": True,
+            "files": sum(
+                isinstance(entry, dict) and entry.get("kind") == "file"
+                for entry in inventory["entries"]
+            ),
+        })
 
     @app.get("/api/devices/headrush/rig")
     async def headrush_rig(artist: str = "", title: str = "") -> JSONResponse:
@@ -621,10 +711,14 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
             )
         catalog = _load_headrush_catalog()
         document = _song_document(stored, artist, title)
-        plan = build_plan(document, catalog)
         program_change = _program_change(body.get("programChange"))
         stores = _binding_stores()
         known = find_known(stores, artist, title)
+        inventory = _load_file_inventory(catalog)
+        plan = build_plan(
+            document, catalog, file_inventory=inventory,
+            previous_scenes=known.scene_properties if known else None,
+        )
         host = _core_host()
         enabled = _write_enabled()
 
@@ -693,6 +787,7 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
                     confirm_token=token,
                     program_change=program_change,
                     write_enabled=enabled,
+                    file_inventory=inventory,
                 )
             )
         except (WriteRefused, DeviceBusy) as exc:
@@ -879,8 +974,12 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
         title = str(body.get("title") or "")
 
         catalog = _load_headrush_catalog()
+        inventory = _load_file_inventory(catalog)
         try:
-            binding, warnings = parse_rig_response(raw, catalog, artist=artist, title=title)
+            binding, warnings = parse_rig_response(
+                raw, catalog, artist=artist, title=title,
+                file_inventory=inventory,
+            )
         except PromptError as exc:
             return JSONResponse(
                 status_code=422,
@@ -897,6 +996,8 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
             target = _rig_file(artist, title)
             try:
                 with _rig_store_lock:
+                    if _load_file_inventory(catalog) != inventory:
+                        raise HTTPException(409, "Bibliothèque modifiée pendant la validation")
                     _atomic_json(target, binding)
             except OSError as exc:
                 raise HTTPException(500, f"écriture du rig impossible : {exc}") from exc
@@ -910,7 +1011,7 @@ def register_device_routes(app: FastAPI, require_admin: Any) -> None:
                 "blocks": len(binding.get("blocks", [])),
                 "suggestedFilename": _suggested_filename(binding),
                 "saved": saved,
-                "view": _rig_view(binding, catalog),
+                "view": _rig_view(binding, catalog, file_inventory=inventory),
             }
         )
 

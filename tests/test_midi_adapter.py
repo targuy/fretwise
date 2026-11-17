@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -15,7 +14,6 @@ from fretwise.parser.midi_adapter import (
     _tempo_at_time,
     _velocity_to_dynamic,
 )
-
 
 # ---------------------------------------------------------------------------
 # MidiAdapter.supports()

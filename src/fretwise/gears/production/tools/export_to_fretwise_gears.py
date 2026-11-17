@@ -24,9 +24,9 @@ from fretwise.gears.naming import gears_filename_for_rig
 from fretwise.gears.production.paths import default_gears_dir
 
 
-def _load_rigs(pattern: str) -> list[dict]:
+def _load_rigs(pattern: str) -> list[dict[str, object]]:
     path = Path(pattern)
-    rigs: list[dict] = []
+    rigs: list[dict[str, object]] = []
     if path.is_file() and path.suffix == ".jsonl":
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.strip():

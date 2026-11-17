@@ -16,7 +16,10 @@ from dataclasses import replace
 from datetime import date as _date
 from math import isfinite
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from fretwise.ml import ChordFingerClassifier, PlayerCostModel
 
 from fastapi import (
     Body,
@@ -700,15 +703,19 @@ def _register_routes(app: FastAPI) -> None:
                 resolution = _resolve_rig_bank_request(app, body)
                 if resolution is None:
                     raise RigBankError("No matching rig profile")
-                profile = resolution.profile
+                resolved_profile = resolution.profile
+                if resolved_profile is None:
+                    raise RigBankError("No matching rig profile")
+                profile = resolved_profile
                 source = resolution.source
             else:
                 profile_id = profile_id_for_surface_action(action, bank)
                 if profile_id is None:
                     raise RigBankError(f"action has no activatable profile: {action_id}")
-                profile = bank.get_profile(profile_id)
-                if profile is None:
+                explicit_profile = bank.get_profile(profile_id)
+                if explicit_profile is None:
                     raise RigBankError(f"unknown rig profile id: {profile_id}")
+                profile = explicit_profile
                 source = "explicit"
             dry_run = bool(body.get("dry_run", True))
             messages = profile.midi_bytes()
@@ -830,7 +837,8 @@ def _register_routes(app: FastAPI) -> None:
         if not result["ok"]:
             raise HTTPException(400, "Invalid gear.v2 document: " + "; ".join(result["errors"]))
 
-        song = gear.get("song") if isinstance(gear.get("song"), dict) else {}
+        song_value = gear.get("song")
+        song = song_value if isinstance(song_value, dict) else {}
         artist = str(song.get("artist") or "").strip()
         title = str(song.get("title") or "").strip()
 
@@ -1340,6 +1348,8 @@ def _register_routes(app: FastAPI) -> None:
                                 or "This track has no complete saved fingering")
         if body.range is not None and body.range != performance["range"]:
             raise HTTPException(422, "Only the complete score range is supported")
+        if not isinstance(performance, dict):
+            raise HTTPException(500, "Stored hand performance has invalid shape")
         return performance
 
     @app.get("/api/export/pdf/{filename}")
@@ -1446,7 +1456,7 @@ def _register_routes(app: FastAPI) -> None:
 
         # Refuse to start a second batch on top of a running one — two pools
         # would contend for CPU and double-write the same _fingered.gp outputs.
-        if app.state._batch_running:  # type: ignore[attr-defined]
+        if app.state._batch_running:
             raise HTTPException(409, "A refresh batch is already running")
 
         fixtures_dir: Path = storage.local_root
@@ -2394,7 +2404,7 @@ def _register_routes(app: FastAPI) -> None:
         cfg = _settings.load()
         # Always reflect the runtime-active directory (may differ from config.json
         # when the server was launched with --dir).
-        cfg["partitions_dir"] = str(app.state.fixtures_dir)  # type: ignore[attr-defined]
+        cfg["partitions_dir"] = str(app.state.fixtures_dir)
         return JSONResponse(cfg)
 
     @app.post("/api/settings")
@@ -2947,7 +2957,7 @@ def _current_storage(app: FastAPI) -> StorageBackend:
     other users, and never the on-server local backend.
     """
     if not getattr(app.state, "multiuser", False):
-        return app.state.storage
+        return cast(StorageBackend, app.state.storage)
     user = current_request_user()
     if user is None:
         raise HTTPException(401, "Authentication required")
@@ -3044,7 +3054,14 @@ def _build_review_hand_performance(
     the shared HandPerformance builder validates source occurrences and emits the
     canonical contract.
     """
-    alternative_by_id = {int(row["note_id"]): row for row in alternative}
+    def required_int(value: object) -> int:
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            return int(value)
+        raise ValueError("Review alternative integer field has invalid type")
+
+    alternative_by_id = {required_int(row["note_id"]): row for row in alternative}
     selected = [
         result for result in results
         if result.note_event.measure_index == measure_index
@@ -3066,10 +3083,10 @@ def _build_review_hand_performance(
         row["onset"] = shifted_event.onset
         decision = alternative_by_id[result.note_id]
         row.update({
-            "string": int(decision["string"]),
-            "fret": int(decision["fret"]),
+            "string": required_int(decision["string"]),
+            "fret": required_int(decision["fret"]),
             "finger": str(decision["finger"]),
-            "hand_position": int(decision["hand_position"]),
+            "hand_position": required_int(decision["hand_position"]),
             # Holds from the current solution may be invalid for another variant.
             # The canonical builder derives note lifetimes from the shifted events.
             "planted_fingers": {},
@@ -3283,19 +3300,20 @@ def _gears_resolve_path(filename: str) -> Path | None:
     return candidate
 
 
-def _gears_raw_doc_for(filename: str) -> dict | None:
+def _gears_raw_doc_for(filename: str) -> dict[str, Any] | None:
     """Load the raw JSON gears document for a score filename, or None if absent."""
 
     candidate = _gears_resolve_path(filename)
     if candidate is None:
         return None
     try:
-        return _json.loads(candidate.read_text(encoding="utf-8"))
+        document = _json.loads(candidate.read_text(encoding="utf-8"))
+        return document if isinstance(document, dict) else None
     except (OSError, _json.JSONDecodeError):
         return None
 
 
-def _gears_view_for(filename: str) -> dict | None:
+def _gears_view_for(filename: str) -> dict[str, Any] | None:
     """Load the new-format gears sheet for a score filename, or None if absent."""
 
     doc = _gears_raw_doc_for(filename)
@@ -3664,9 +3682,9 @@ def _parse_representation_mode(value: str | None) -> RepresentationMode:
     raise HTTPException(400, f"Unknown representation_mode: {value!r}")
 
 
-_CHORD_FINGER_CLASSIFIER: object | None = None
+_CHORD_FINGER_CLASSIFIER: ChordFingerClassifier | None = None
 _CHORD_FINGER_CLASSIFIER_LOADED: bool = False
-_PLAYER_COST_MODEL: object | None = None
+_PLAYER_COST_MODEL: PlayerCostModel | None = None
 _PLAYER_COST_MODEL_LOADED: bool = False
 _PHRASE_WINDOW_FINGERER: object | None = None
 _PHRASE_WINDOW_FINGERER_LOADED: bool = False
@@ -3674,7 +3692,7 @@ _PHRASE_WINDOW_FINGERER_LOADED: bool = False
 # Current fingering algorithm version — bump this when the pipeline changes
 # significantly enough that existing saved fingerings should be recalculated.
 # "2.1" = preserve source-tab notes with no valid generated state as red review items.
-FINGERING_ALGO_VERSION = "2.3"
+FINGERING_ALGO_VERSION = "2.4"
 
 _SAVE_HEARTBEAT_SECONDS = 10.0
 _SAVE_TASKS: set[asyncio.Task[dict[str, object]]] = set()
@@ -3743,7 +3761,7 @@ from collections import OrderedDict as _OrderedDict  # noqa: E402
 # popitem race raises "OrderedDict mutated during iteration" or KeyError.
 _CACHE_LOCK = threading.Lock()
 
-_SOLVE_CACHE: _OrderedDict[tuple, dict[str, Any]] = _OrderedDict()
+_SOLVE_CACHE: _OrderedDict[tuple[Any, ...], dict[str, Any]] = _OrderedDict()
 # 128 entries ≈ 64–128 MB max (4 modes × ~32 tracks). Bumped from 32 so that
 # the background prefetch (frontend fires N × M solves on file open) doesn't
 # evict its own freshly-stored entries.
@@ -3756,7 +3774,7 @@ _SOLVE_CACHE_MAX = int(_fw_config().web.solve_cache_max_entries)
 # view (= same legacy results, different SVG) becomes a 100ms operation
 # instead of a 2s one. The per-mode _SOLVE_CACHE stays on top to keep
 # repeat-click hits at ~50ms (no SVG re-build, no JSON re-serialise).
-_LEGACY_CACHE: _OrderedDict[tuple, dict[str, Any]] = _OrderedDict()
+_LEGACY_CACHE: _OrderedDict[tuple[Any, ...], dict[str, Any]] = _OrderedDict()
 _LEGACY_CACHE_MAX = int(_fw_config().web.legacy_cache_max_entries)
 
 
@@ -3767,7 +3785,7 @@ def _solve_cache_key(
     same_finger_motion_penalty: bool,
     infer_implicit_legato: bool,
     svg_width: int | None = None,
-) -> tuple:
+) -> tuple[Any, ...]:
     try:
         mtime = filepath.stat().st_mtime_ns
     except OSError:
@@ -3796,7 +3814,7 @@ def _solve_cache_key(
     )
 
 
-def _solve_cache_get(key: tuple) -> dict[str, Any] | None:
+def _solve_cache_get(key: tuple[Any, ...]) -> dict[str, Any] | None:
     with _CACHE_LOCK:
         payload = _SOLVE_CACHE.get(key)
         if payload is None:
@@ -3805,7 +3823,7 @@ def _solve_cache_get(key: tuple) -> dict[str, Any] | None:
         return payload
 
 
-def _solve_cache_put(key: tuple, payload: dict[str, Any]) -> None:
+def _solve_cache_put(key: tuple[Any, ...], payload: dict[str, Any]) -> None:
     with _CACHE_LOCK:
         _SOLVE_CACHE[key] = payload
         _SOLVE_CACHE.move_to_end(key)
@@ -3823,7 +3841,7 @@ def _solve_cache_clear() -> None:
 def _legacy_cache_key(
     filepath: Path,
     track_id: int | None,
-) -> tuple:
+) -> tuple[Any, ...]:
     """Cache key for the parse-only (adapter + events + metadata) layer.
 
     Prefs (same_finger_motion_penalty, infer_implicit_legato) are omitted here
@@ -3837,7 +3855,7 @@ def _legacy_cache_key(
     return (str(filepath), mtime, track_id)
 
 
-def _legacy_cache_get(key: tuple) -> dict[str, Any] | None:
+def _legacy_cache_get(key: tuple[Any, ...]) -> dict[str, Any] | None:
     with _CACHE_LOCK:
         entry = _LEGACY_CACHE.get(key)
         if entry is None:
@@ -3846,7 +3864,7 @@ def _legacy_cache_get(key: tuple) -> dict[str, Any] | None:
         return entry
 
 
-def _legacy_cache_put(key: tuple, entry: dict[str, Any]) -> None:
+def _legacy_cache_put(key: tuple[Any, ...], entry: dict[str, Any]) -> None:
     with _CACHE_LOCK:
         _LEGACY_CACHE[key] = entry
         _LEGACY_CACHE.move_to_end(key)
@@ -3854,7 +3872,7 @@ def _legacy_cache_put(key: tuple, entry: dict[str, Any]) -> None:
             _LEGACY_CACHE.popitem(last=False)
 
 
-def _get_chord_finger_classifier() -> object | None:
+def _get_chord_finger_classifier() -> ChordFingerClassifier | None:
     """Lazy-load the optional ChordFingerClassifier (Phase 2 ONNX model).
 
     Loaded once per process; returns None when the model file or
@@ -3881,7 +3899,7 @@ def _get_chord_finger_classifier() -> object | None:
     return _CHORD_FINGER_CLASSIFIER
 
 
-def _get_player_cost_model() -> object | None:
+def _get_player_cost_model() -> PlayerCostModel | None:
     """Lazy-load the optional PlayerCostModel (Phase 3 ONNX transition cost).
 
     Same defensive pattern as ``_get_chord_finger_classifier``. Only takes
@@ -3960,7 +3978,7 @@ def _biased_generator_and_cost(
     weights = CostWeights.performance()
     base_pcm = _get_player_cost_model() if weights.gamma > 0 else None
     generator: StateGenerator = StateGenerator()
-    player_cost_model: object | None = base_pcm
+    player_cost_model: PlayerCostModel | None = base_pcm
     if feedback:
         from fretwise.ml import FixedPlayerCost
         from fretwise.review import ConstrainedStateGenerator, FeedbackBiasedPlayerCost
@@ -4098,6 +4116,8 @@ def _saved_fingering_validation(
                         string_num=int(row["string"]), fret=int(row["fret"]),
                         finger=Finger(row["finger"]), hand_position=int(row["hand_position"]),
                     ), cost=float(row.get("cost", 0)),
+                    let_ring_end=(float(row["let_ring_end"])
+                                  if row.get("let_ring_end") is not None else None),
                 ))
             return _fingering_validation_summary(validate_fingering_results(results))
         except (KeyError, IndexError, TypeError, ValueError):
@@ -4177,7 +4197,11 @@ def _annotate_serialized_review_status(
     annotated: list[dict[str, Any]] = []
     for row in rows:
         try:
-            note_id = int(row.get("note_id"))  # type: ignore[union-attr]
+            raw_note_id = row.get("note_id")
+            if not isinstance(raw_note_id, (int, str)):
+                annotated.append(row)
+                continue
+            note_id = int(raw_note_id)
         except (AttributeError, TypeError, ValueError):
             annotated.append(row)
             continue
@@ -4262,7 +4286,7 @@ def _process_single_gp(path_str: str) -> dict[str, Any]:
         t0 = _time.monotonic()
         total_annotated = 0
         total_fatal = 0
-        merged_mapping: dict = {}
+        merged_mapping: dict[str, Any] = {}
         sidecar_ok = True
 
         for track_id, _track_name in guitar_tracks:
@@ -4560,6 +4584,8 @@ def _serialize_result(r: FingeringResult) -> dict[str, Any]:
         },
         # Notation fields
         "let_ring": ne.let_ring,
+        "let_ring_end": r.let_ring_end,
+        "is_tie_dest": ne.is_tie_dest,
         "bend_value": ne.bend_value,
         "bend_type": ne.bend_type,
         "bend_points": [list(point) for point in ne.bend_points],
@@ -4897,14 +4923,17 @@ def _write_fingering_sidecar(
         # Merge into any existing data sidecar so OTHER tracks survive this save.
         existing: dict[str, Any] = {}
         try:
-            existing = _json.loads(
+            loaded_existing: object = _json.loads(
                 _fingering_data_path(filepath).read_text(encoding="utf-8")
             )
+            if isinstance(loaded_existing, dict):
+                existing.update(
+                    {str(key): value for key, value in loaded_existing.items()}
+                )
         except Exception:  # noqa: BLE001
             existing = {}
-        tracks: dict[str, Any] = (
-            existing.get("tracks") if isinstance(existing.get("tracks"), dict) else {}
-        )
+        tracks_value = existing.get("tracks")
+        tracks: dict[str, Any] = tracks_value if isinstance(tracks_value, dict) else {}
         # A legacy primary can predate the tracks map. Preserve it when its
         # explicit track identity is known before replacing the primary mirror.
         previous_track_id = previous_meta.get("track_id")

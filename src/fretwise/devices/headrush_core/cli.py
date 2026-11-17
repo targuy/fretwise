@@ -11,9 +11,12 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from fretwise.devices.headrush_core.bindings import (
     BindingStore,
+    RigBinding,
+    binding_hash,
     default_store_path,
 )
 from fretwise.devices.headrush_core.catalog import (
@@ -38,6 +41,7 @@ from fretwise.devices.headrush_core.provision import (
     provision_rig,
 )
 from fretwise.devices.headrush_core.pusher import (
+    WriteRefused,
     apply_plan,
     plan_token,
     summarize_state,
@@ -68,6 +72,42 @@ def _configure_stdout() -> None:
             reconfigure(encoding="utf-8", errors="replace")
         except (ValueError, OSError):  # already detached, or not a real console
             pass
+
+
+def _add_inventory_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--file-inventory",
+        type=Path,
+        default=None,
+        metavar="FICHIER",
+        help=(
+            "inventaire headrush.file-inventory.v1 de cet appareil ; exige des que "
+            "des blocs selectionnent une capture NAM, un clone ou une IR"
+        ),
+    )
+
+
+def _load_inventory(path: Path | None) -> dict[str, Any] | None:
+    """Read a file inventory, or return None when the caller supplied none."""
+    if path is None:
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"{path} ne contient pas un objet JSON")
+    return payload
+
+
+def _load_scene_owner(
+    document: dict[str, Any], data_root: Path,
+) -> tuple[BindingStore, RigBinding | None, str, str]:
+    """Resolve persisted ownership by song key, never by an editable rig name."""
+    song = document.get("song")
+    song = song if isinstance(song, dict) else {}
+    artist = str(song.get("artist") or "")
+    title = str(song.get("title") or "")
+    store = BindingStore.load(default_store_path(data_root))
+    known = store.get(artist, title) if artist or title else None
+    return store, known, artist, title
 
 
 def _add_host_argument(parser: argparse.ArgumentParser) -> None:
@@ -337,11 +377,16 @@ def plan_main(argv: list[str] | None = None) -> int:
         help="catalogue à utiliser (défaut : le plus récent sous data/devices/headrush-core)",
     )
     parser.add_argument("--json", action="store_true", help="émettre le plan en JSON")
+    parser.add_argument(
+        "--data-root", type=Path, default=_REPO_ROOT / "data",
+        help="racine data contenant catalogue et table GUID/propriété des scènes",
+    )
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
     if catalog_file is None:
-        folder = _REPO_ROOT / "data" / "devices" / "headrush-core" / "catalog"
+        folder = args.data_root / "devices" / "headrush-core" / "catalog"
         candidates = sorted(folder.glob("*.json"))
         if not candidates:
             print(f"erreur : aucun catalogue dans {folder} — lancer device_catalog_dump.py")
@@ -351,11 +396,21 @@ def plan_main(argv: list[str] | None = None) -> int:
     catalog = load_catalog(catalog_file)
     try:
         binding = load_binding(args.binding)
+        inventory = _load_inventory(args.file_inventory)
+        _, known, _, _ = _load_scene_owner(binding, args.data_root)
     except (PlanError, OSError, ValueError) as exc:
         print(f"erreur : {exc}")
         return 1
 
-    plan = build_plan(binding, catalog)
+    plan = build_plan(
+        binding, catalog, file_inventory=inventory,
+        previous_scenes=known.scene_properties if known else None,
+    )
+    if plan.scenes and (known is None or not known.scene_properties):
+        plan.warnings.append(
+            "note: création des scènes sans manifeste de propriété : utiliser "
+            "device_provision pour une sauvegarde nommée avec GUID et relecture"
+        )
     if args.json:
         print(
             json.dumps(
@@ -405,15 +460,26 @@ def push_main(argv: list[str] | None = None) -> int:
     parser.add_argument("binding", type=Path, help="document fretwise.device.binding.v1")
     _add_host_argument(parser)
     parser.add_argument("--catalog", type=Path, default=None, help="catalogue a utiliser")
+    parser.add_argument(
+        "--data-root", type=Path, default=_REPO_ROOT / "data",
+        help="racine data contenant catalogue et table GUID/propriété des scènes",
+    )
     parser.add_argument("--apply", action="store_true", help="ecrire reellement (verrou 3/3)")
     parser.add_argument("--confirm", action="store_true", help="confirmation explicite (2/3)")
     parser.add_argument("--token", default=None, help="jeton du plan relu (verrou anti-course)")
-    parser.add_argument("--save", action="store_true", help="appeler saveRig apres verification")
+    parser.add_argument(
+        "--save", action="store_true",
+        help=(
+            "sauvegarder et recharger ; scènes déjà possédées seulement. "
+            "Pour créer leur propriété persistante, utiliser device_provision"
+        ),
+    )
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
     if catalog_file is None:
-        folder = _REPO_ROOT / "data" / "devices" / "headrush-core" / "catalog"
+        folder = args.data_root / "devices" / "headrush-core" / "catalog"
         candidates = sorted(folder.glob("*.json"))
         if not candidates:
             print(f"erreur : aucun catalogue dans {folder}")
@@ -422,7 +488,13 @@ def push_main(argv: list[str] | None = None) -> int:
 
     catalog = load_catalog(catalog_file)
     try:
-        plan = build_plan(load_binding(args.binding), catalog)
+        document = load_binding(args.binding)
+        store, known, artist, title = _load_scene_owner(document, args.data_root)
+        plan = build_plan(
+            document, catalog,
+            file_inventory=_load_inventory(args.file_inventory),
+            previous_scenes=known.scene_properties if known else None,
+        )
     except (PlanError, OSError, ValueError) as exc:
         print(f"erreur : {exc}")
         return 1
@@ -431,8 +503,25 @@ def push_main(argv: list[str] | None = None) -> int:
         print(plan.render())
         return 2
 
+    if args.save and plan.scenes and (
+        known is None or not known.rig_id or not known.scene_properties
+    ):
+        print(
+            "refuse : sauvegarde des scènes sans GUID et manifeste de propriété. "
+            "Utiliser device_provision pour leur création nommée et leur relecture ; "
+            "un nom de rig ne prouve aucune propriété"
+        )
+        return 1
+
     client = CoreWriteClient(args.host, timeout=30.0)
     try:
+        if args.apply and known is not None:
+            loaded = client.properties("/Evil/API/Rigs").get("loadedID")
+            if not known.rig_id or loaded != known.rig_id:
+                raise WriteRefused(
+                    f"le rig chargé ({loaded!r}) n'est pas le GUID possédé "
+                    f"({known.rig_id!r}) ; charger ce rig ou utiliser device_provision"
+                )
         before = summarize_state(client)
         report = apply_plan(
             plan,
@@ -442,12 +531,32 @@ def push_main(argv: list[str] | None = None) -> int:
             confirm=args.confirm,
             confirm_token=args.token,
             save=args.save,
+            expected_rig_id=known.rig_id if known else None,
         )
     except DeviceError as exc:
         print(f"refuse : {exc}")
         return 1
 
     print(report.render())
+    if args.apply and args.save and report.ok and report.saved and known is not None:
+        try:
+            loaded = client.properties("/Evil/API/Rigs")
+            if loaded.get("loadedID") != known.rig_id:
+                raise WriteRefused("GUID chargé différent après relecture ; table locale conservée")
+            app_version = str(
+                client.properties("/Evil/Gui").get("AppVersion") or plan.app_version
+            )
+            store.record(
+                artist, title, rig_id=known.rig_id,
+                rig_name=str(loaded.get("loadedName") or plan.rig_name),
+                binding_hash=binding_hash(document), app_version=app_version,
+                program_change=plan.program_change,
+                scene_properties=report.scene_properties,
+            )
+            store.save()
+        except (DeviceError, OSError, ValueError) as exc:
+            print(f"erreur : rig relu mais table locale non enregistrée : {exc}")
+            return 1
     print()
     print(f"  jeton du plan : {plan_token(plan)}")
     if not args.apply:
@@ -494,6 +603,7 @@ def prompt_main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--existing", type=Path, default=None, help="binding a corriger plutot qu'a recreer"
     )
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
@@ -512,7 +622,8 @@ def prompt_main(argv: list[str] | None = None) -> int:
             existing = json.loads(args.existing.read_text(encoding="utf-8"))
         print(
             build_rig_prompt(
-                args.artist, args.title, catalog, existing=existing, guidance=args.guidance
+                args.artist, args.title, catalog, existing=existing, guidance=args.guidance,
+                file_inventory=_load_inventory(args.file_inventory),
             )
         )
         return 0
@@ -520,7 +631,8 @@ def prompt_main(argv: list[str] | None = None) -> int:
     raw = sys.stdin.read() if str(args.ingest) == "-" else args.ingest.read_text(encoding="utf-8")
     try:
         binding, warnings = parse_rig_response(
-            raw, catalog, artist=args.artist, title=args.title
+            raw, catalog, artist=args.artist, title=args.title,
+            file_inventory=_load_inventory(args.file_inventory),
         )
     except PromptError as exc:
         print(f"refuse : {exc}")
@@ -576,6 +688,7 @@ def provision_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--confirm", action="store_true", help="confirmation explicite")
     parser.add_argument("--pc", type=int, default=None, help="Program Change a assigner")
     parser.add_argument("--colour", type=int, default=-1, help="couleur du rig sur l'ecran")
+    _add_inventory_argument(parser)
     args = parser.parse_args(argv)
 
     catalog_file = args.catalog
@@ -590,14 +703,10 @@ def provision_main(argv: list[str] | None = None) -> int:
 
     try:
         document = load_binding(args.binding)
+        inventory = _load_inventory(args.file_inventory)
     except (PlanError, OSError, ValueError) as exc:
         print(f"erreur : {exc}")
         return 1
-    plan = build_plan(document, catalog)
-    if not plan.is_applicable:
-        print(plan.render())
-        return 2
-
     song = document.get("song") or {}
     artist = str(song.get("artist") or "")
     title = str(song.get("title") or "")
@@ -607,6 +716,13 @@ def provision_main(argv: list[str] | None = None) -> int:
 
     store = BindingStore.load(default_store_path(args.data_root))
     known = store.get(artist, title)
+    plan = build_plan(
+        document, catalog, file_inventory=inventory,
+        previous_scenes=known.scene_properties if known else None,
+    )
+    if not plan.is_applicable:
+        print(plan.render())
+        return 2
     mode = provision_mode(document, known, args.pc)
     labels = {
         "create": "creation (depuis " + SANDBOX_NAME + ")",
@@ -639,6 +755,7 @@ def provision_main(argv: list[str] | None = None) -> int:
             confirm=args.confirm,
             program_change=args.pc,
             colour=args.colour,
+            file_inventory=inventory,
         )
     except DeviceError as exc:
         print(f"refuse : {exc}")

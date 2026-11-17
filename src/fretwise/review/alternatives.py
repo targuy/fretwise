@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from fretwise.biomechanics import validate_fingering_results
 from fretwise.config import ConfigNode, config
@@ -23,6 +24,9 @@ from fretwise.review.bias import ConstrainedStateGenerator
 from fretwise.scoring import CostFunction, CostWeights, RulePreferences
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from fretwise.ml import ChordFingerClassifier, PlayerCostModel
 
 # In-window banned signature: (onset, string, fret, finger).
 _BanSig = tuple[float, int, int, str]
@@ -53,7 +57,7 @@ class DiversityCostFunction(CostFunction):
         self,
         *,
         weights: CostWeights | None,
-        player_cost_model: object | None,
+        player_cost_model: PlayerCostModel | None,
         rule_preferences: RulePreferences | None,
         target_measures: set[int],
         banned: set[_BanSig],
@@ -175,8 +179,8 @@ def measure_alternatives(
     measure_index: int,
     *,
     weights: CostWeights | None = None,
-    player_cost_model: object | None = None,
-    chord_finger_classifier: object | None = None,
+    player_cost_model: PlayerCostModel | None = None,
+    chord_finger_classifier: ChordFingerClassifier | None = None,
     rule_preferences: RulePreferences | None = None,
     cfg: ConfigNode | None = None,
 ) -> list[MeasureAlternative]:

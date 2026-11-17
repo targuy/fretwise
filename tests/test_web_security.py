@@ -212,6 +212,7 @@ def test_local_admin_login_lockout(monkeypatch: Any, tmp_path: Path) -> None:
     """After repeated failed passwords, login must return 429 with Retry-After."""
     pytest.importorskip("itsdangerous")
     from starlette.testclient import TestClient
+
     from fretwise.auth.passwords import hash_password
 
     _clear_auth_env(monkeypatch)

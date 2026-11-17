@@ -121,12 +121,39 @@ def boolish(value: object) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
-def safe_int(value: str | None) -> int | None:
-    """Parse an optional string to int; return None on failure."""
+def safe_int(value: object) -> int | None:
+    """Parse an optional integer-like metadata value; return None on failure."""
     try:
-        return int(value) if value is not None else None
-    except ValueError:
+        return int(value) if isinstance(value, (str, int, float)) else None
+    except (OverflowError, ValueError):
         return None
+
+
+def safe_float(value: object, default: float = 0.0) -> float:
+    """Return numeric metadata as a float, falling back for invalid values."""
+    if isinstance(value, bool | int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
+def safe_integer(value: object, default: int = 0) -> int:
+    """Return integer-like metadata, falling back for invalid values."""
+    parsed = safe_int(value)
+    return parsed if parsed is not None else default
+
+
+def string_set(value: object) -> set[str]:
+    """Return string values from optional iterable metadata."""
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return {item for item in value if isinstance(item, str)}
+    return set()
 
 
 # ---------------------------------------------------------------------------

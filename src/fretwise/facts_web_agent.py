@@ -19,6 +19,7 @@ import re
 import urllib.parse
 import urllib.request
 from collections.abc import Sequence
+from typing import cast
 
 from fretwise.rig_pipeline import SongFacts
 
@@ -83,7 +84,14 @@ def _http_get(url: str, timeout: int = 12) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read()
-    return raw.decode("utf-8", errors="replace")
+    return bytes(raw).decode("utf-8", errors="replace")
+
+
+def _json_object(value: object) -> dict[str, object]:
+    """Return decoded JSON object when input has object shape."""
+    if not isinstance(value, dict):
+        return {}
+    return cast(dict[str, object], value)
 
 
 def searxng_search(query: str, base_url: str, *, limit: int = 6, timeout: int = 12) -> list[str]:
@@ -103,11 +111,14 @@ def searxng_search(query: str, base_url: str, *, limit: int = 6, timeout: int = 
     )
     try:
         body = _http_get(url, timeout=timeout)
-        data = json.loads(body)
+        data = _json_object(json.loads(body))
     except Exception as exc:  # noqa: BLE001 - search is best-effort
         raise WebAgentError(f"searxng search failed: {exc}") from exc
     urls: list[str] = []
-    for item in data.get("results", []):
+    raw_results = data.get("results", [])
+    results = raw_results if isinstance(raw_results, list) else []
+    for raw_item in results:
+        item = _json_object(raw_item)
         u = item.get("url")
         if isinstance(u, str) and u not in urls:
             urls.append(u)
@@ -128,9 +139,12 @@ def wikipedia_extract(title: str, *, timeout: int = 12) -> str:
         "format": "json", "titles": title,
     })
     try:
-        data = json.loads(_http_get(api, timeout=timeout))
-        pages = data["query"]["pages"]
-        return next(iter(pages.values())).get("extract", "")[:2600]
+        data = _json_object(json.loads(_http_get(api, timeout=timeout)))
+        query = _json_object(data.get("query"))
+        pages = _json_object(query.get("pages"))
+        first_page = _json_object(next(iter(pages.values()), {}))
+        extract = first_page.get("extract", "")
+        return extract[:2600] if isinstance(extract, str) else ""
     except Exception:  # noqa: BLE001
         return ""
 
@@ -178,7 +192,7 @@ def _html_to_text(page: str, *, max_chars: int = 2600) -> str:
 
 
 def _ollama_extract(model: str, base_url: str, artist: str, title: str,
-                    sources_text: str, timeout: int) -> dict:
+                    sources_text: str, timeout: int) -> dict[str, object]:
     payload = {
         "model": model, "stream": False, "think": False, "format": _FACTS_SCHEMA,
         "options": {"temperature": 0},
@@ -198,11 +212,13 @@ def _ollama_extract(model: str, base_url: str, artist: str, title: str,
         headers={"Content-Type": "application/json"}, method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    return json.loads(body.get("message", {}).get("content", "{}"))
+        body = _json_object(json.loads(resp.read().decode("utf-8")))
+    message = _json_object(body.get("message"))
+    result = json.loads(str(message.get("content", "{}")))
+    return _json_object(result)
 
 
-def _grade(data: dict, n_sources: int) -> str:
+def _grade(data: dict[str, object], n_sources: int) -> str:
     """Honest reliability grade from completeness + source coverage."""
     tuning_ok = bool(data.get("tuning")) and "inconnu" not in str(data.get("tuning")).lower()
     amp_ok = str(data.get("amp", "Off")).lower() != "off"

@@ -57,12 +57,13 @@ def gears_filename(artist: str, title: str) -> str:
     return f"{gears_key(artist, title)}.json"
 
 
-def gears_filename_for_rig(rig: dict) -> str:
+def gears_filename_for_rig(rig: dict[str, object]) -> str:
     """Return the canonical filename for an assembled rig document.
 
     Reads ``rig['song']['artist']`` / ``['title']`` (the SongsGears schema shape).
     """
-    song = rig.get("song") if isinstance(rig.get("song"), dict) else {}
+    raw_song = rig.get("song")
+    song = raw_song if isinstance(raw_song, dict) else {}
     return gears_filename(str(song.get("artist") or ""), str(song.get("title") or ""))
 
 

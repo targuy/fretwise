@@ -13,6 +13,7 @@ Usage:
 
 from enum import IntEnum
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 
@@ -22,6 +23,13 @@ class Finger(IntEnum):
     MIDDLE = 1
     RING = 2
     PINKY = 3
+
+
+class AssignmentValidation(TypedDict):
+    """Validation outcome for one six-string chord assignment."""
+
+    valid: bool
+    violations: list[str]
 
 
 FINGER_NAMES = ["INDEX", "MIDDLE", "RING", "PINKY"]
@@ -51,10 +59,11 @@ class ChordFingerClassifier:
             6-element list of finger assignments (1-4) for fretted notes,
             None for muted/open strings.
         """
-        fretted_notes = []
+        fretted_notes: list[tuple[int, int]] = []
         for i in range(6):
-            if strings[i] is not None and strings[i] > 0:
-                fretted_notes.append((i, strings[i]))
+            fret = strings[i]
+            if fret is not None and fret > 0:
+                fretted_notes.append((i, fret))
 
         if not fretted_notes:
             return [None] * 6
@@ -63,7 +72,7 @@ class ChordFingerClassifier:
         raw_predictions = self._infer(features)
         constrained = self._apply_constraints(fretted_notes, raw_predictions)
 
-        result = [None] * 6
+        result: list[int | None] = [None] * 6
         for idx, (string_idx, _) in enumerate(fretted_notes):
             result[string_idx] = constrained[idx] + 1  # 0-based -> 1-based (INDEX=1)
         return result
@@ -77,10 +86,11 @@ class ChordFingerClassifier:
 
         Returns (raw_fingers, constrained_fingers) as 6-element lists.
         """
-        fretted_notes = []
+        fretted_notes: list[tuple[int, int]] = []
         for i in range(6):
-            if strings[i] is not None and strings[i] > 0:
-                fretted_notes.append((i, strings[i]))
+            fret = strings[i]
+            if fret is not None and fret > 0:
+                fretted_notes.append((i, fret))
 
         if not fretted_notes:
             return [None] * 6, [None] * 6
@@ -89,8 +99,8 @@ class ChordFingerClassifier:
         raw_predictions = self._infer(features)
         constrained = self._apply_constraints(fretted_notes, raw_predictions)
 
-        raw_result = [None] * 6
-        con_result = [None] * 6
+        raw_result: list[int | None] = [None] * 6
+        con_result: list[int | None] = [None] * 6
         for idx, (string_idx, _) in enumerate(fretted_notes):
             raw_result[string_idx] = raw_predictions[idx] + 1
             con_result[string_idx] = constrained[idx] + 1
@@ -160,8 +170,10 @@ class ChordFingerClassifier:
 
     def _infer(self, features: np.ndarray) -> list[int]:
         """Run ONNX inference, return predicted class indices."""
-        predictions = self.session.run(None, {self.input_name: features})[0]
-        return predictions.tolist()
+        predictions = np.asarray(self.session.run(None, {self.input_name: features})[0])
+        if not np.issubdtype(predictions.dtype, np.integer):
+            raise TypeError("Finger classifier ONNX output must contain integer class indices")
+        return [int(prediction) for prediction in predictions.reshape(-1).tolist()]
 
     def _apply_constraints(
         self,
@@ -205,7 +217,7 @@ class ChordFingerClassifier:
         as a partial barre technique.
         """
         result = list(predictions)
-        finger_frets: dict[int, list[int]] = {}
+        finger_frets: dict[int, list[tuple[int, int]]] = {}
 
         for idx, (_, fret) in enumerate(fretted_notes):
             finger = result[idx]
@@ -226,10 +238,10 @@ class ChordFingerClassifier:
 
             # Keep the assignment with the most notes at that fret (likely barre)
             # Reassign others to nearest available finger
-            fret_counts = {}
+            fret_counts: dict[int, int] = {}
             for idx, fret in assignments:
                 fret_counts[fret] = fret_counts.get(fret, 0) + 1
-            dominant_fret = max(fret_counts, key=fret_counts.get)
+            dominant_fret = max(fret_counts, key=lambda fret: fret_counts[fret])
 
             for idx, fret in assignments:
                 if fret != dominant_fret:
@@ -342,24 +354,26 @@ class ChordFingerClassifier:
 def validate_assignment(
     strings: list[int | None],
     fingers: list[int | None],
-) -> dict:
+) -> AssignmentValidation:
     """Validate a finger assignment for physical playability.
 
     Returns dict with 'valid' bool and 'violations' list.
     """
-    violations = []
+    violations: list[str] = []
 
-    fretted = []
+    fretted: list[tuple[int, int, int]] = []
     for i in range(6):
-        if strings[i] is not None and strings[i] > 0 and fingers[i] is not None:
-            fretted.append((i, strings[i], fingers[i]))
+        fret = strings[i]
+        finger = fingers[i]
+        if fret is not None and fret > 0 and finger is not None:
+            fretted.append((i, fret, finger))
 
     if not fretted:
         return {"valid": True, "violations": []}
 
     # Check 1: Duplicate fingers on different frets
     # Exception: INDEX on adjacent frets is a valid partial barre technique
-    finger_frets: dict[int, set] = {}
+    finger_frets: dict[int, set[int]] = {}
     for _, fret, finger in fretted:
         if finger not in finger_frets:
             finger_frets[finger] = set()
@@ -394,7 +408,7 @@ def validate_assignment(
             )
 
     # Check 3: Maximum stretch (5 frets between index and pinky)
-    finger_min_max = {}
+    finger_min_max: dict[int, tuple[int, int]] = {}
     for _, fret, finger in fretted:
         if finger not in finger_min_max:
             finger_min_max[finger] = (fret, fret)

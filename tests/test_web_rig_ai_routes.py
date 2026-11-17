@@ -173,11 +173,13 @@ def test_generation_checks_concurrent_edit_after_view_preparation(
     original_view = device_routes._rig_view
     monkeypatch.setattr(rig_ai_routes, "generate", lambda prompt: provider_result(binding()))
 
-    def view(document: dict[str, object], catalog: Catalog) -> dict[str, object]:
+    def view(
+        document: dict[str, object], catalog: Catalog, *, file_inventory: object = None
+    ) -> dict[str, object]:
         target.parent.mkdir(parents=True, exist_ok=True)
         with device_routes._rig_store_lock:
             rig_ai_routes._atomic_json(target, {"newer": "manual"})
-        return original_view(document, catalog)
+        return original_view(document, catalog, file_inventory=file_inventory)
 
     monkeypatch.setattr(device_routes, "_rig_view", view)
     response = rig_client.post("/api/devices/headrush/generate", json={

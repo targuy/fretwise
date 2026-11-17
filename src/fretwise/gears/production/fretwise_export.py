@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 
 SCHEMA_VERSION = "songsgear.fretwise.rig.v1"
 
@@ -101,6 +101,11 @@ ALLOWED_MODULES = {
 ALLOWED_MATCH_QUALITIES = {"exact", "close", "acceptable", "fallback"}
 
 
+def _mapping(value: object) -> dict[str, Any]:
+    """Return a mapping-shaped value from external JSON data."""
+    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+
+
 def build_fretwise_export(record: dict[str, Any]) -> dict[str, Any]:
     rig = _find_rig(record)
     if not rig:
@@ -108,11 +113,7 @@ def build_fretwise_export(record: dict[str, Any]) -> dict[str, Any]:
 
     canonical_rig = build_canonical_rig(rig)
     song = normalize_song(record.get("song") or canonical_rig.get("song") or {})
-    classification = (
-        record.get("genreClassification")
-        if isinstance(record.get("genreClassification"), dict)
-        else {}
-    )
+    classification = _mapping(record.get("genreClassification"))
     if not song.get("genre") and classification.get("genre"):
         song["genre"] = str(classification["genre"])
     export = {
@@ -144,16 +145,11 @@ def normalize_song(value: dict[str, Any]) -> dict[str, Any]:
 def build_musical_context(
     record: dict[str, Any], rig: dict[str, Any], song: dict[str, Any]
 ) -> dict[str, Any]:
-    verdict = record.get("finalVerdict") if isinstance(record.get("finalVerdict"), dict) else {}
-    classification = (
-        record.get("genreClassification")
-        if isinstance(record.get("genreClassification"), dict)
-        else {}
-    )
+    verdict = _mapping(record.get("finalVerdict"))
+    classification = _mapping(record.get("genreClassification"))
     target_tone = str(verdict.get("targetTone") or rig.get("toneProfile") or "")
-    classifier_tags = (
-        classification.get("subgenres") if isinstance(classification.get("subgenres"), list) else []
-    )
+    classifier_value = classification.get("subgenres")
+    classifier_tags = classifier_value if isinstance(classifier_value, list) else []
     tags = [str(tag) for tag in classifier_tags if str(tag).strip()]
     if not tags:
         tags = infer_style_tags(
@@ -298,7 +294,7 @@ def normalize_improvements(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_source(record: dict[str, Any]) -> dict[str, Any]:
-    metadata = record.get("metadata") if isinstance(record.get("metadata"), dict) else {}
+    metadata = _mapping(record.get("metadata"))
     return {
         "workflow": metadata.get("workflow"),
         "sourceIndex": metadata.get("sourceIndex"),
@@ -313,8 +309,9 @@ def build_source(record: dict[str, Any]) -> dict[str, Any]:
 def validate_fretwise_export(export: dict[str, Any]) -> dict[str, Any]:
     errors = []
     warnings = []
-    rig = export.get("rig") if isinstance(export.get("rig"), dict) else {}
-    blocks = rig.get("blocks") if isinstance(rig.get("blocks"), list) else []
+    rig = _mapping(export.get("rig"))
+    blocks_value = rig.get("blocks")
+    blocks = blocks_value if isinstance(blocks_value, list) else []
     if export.get("schemaVersion") != SCHEMA_VERSION:
         errors.append("Wrong schemaVersion.")
     if not export.get("song", {}).get("artist") or not export.get("song", {}).get("title"):
@@ -342,13 +339,13 @@ def attach_fretwise_export(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _find_rig(record: dict[str, Any]) -> dict[str, Any] | None:
-    generated = record.get("generated") if isinstance(record.get("generated"), dict) else {}
-    ollama = generated.get("Ollama") if isinstance(generated.get("Ollama"), dict) else {}
+    generated = _mapping(record.get("generated"))
+    ollama = _mapping(generated.get("Ollama"))
     rig = ollama.get("rig")
     if isinstance(rig, dict):
         return rig
     if isinstance(record.get("rig"), dict):
-        return record["rig"]
+        return cast(dict[str, Any], record["rig"])
     return None
 
 

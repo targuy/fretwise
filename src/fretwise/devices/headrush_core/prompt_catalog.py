@@ -24,6 +24,10 @@ _PLUMBING = frozenset({
 })
 _PRINTF_NUMBER = re.compile(r"%(?!%)[-+ #0]*\d*(?:\.\d+)?[fFeEgGdi]")
 
+#: Most library paths one prompt may enumerate. Beyond this the offer is dropped
+#: rather than truncated: a cut list reads as permission to guess a name.
+MAX_PROMPT_FILES = 500
+
 
 def offered_modules(catalog: Catalog) -> tuple[str, ...]:
     """Return selectable guitar modules in stable category order."""
@@ -49,10 +53,12 @@ def _visible(block: BlockSchema, param: ParamSchema) -> bool:
 def _unsupported_reason(param: ParamSchema) -> str:
     if not param.is_writable_safely:
         return "conversion non prise en charge"
+    if param.is_file:
+        return "sélecteur de fichier : à déclarer dans `files`, pas dans `params`"
     if param.type == "boolean" or param.options:
         return ""
     if param.type not in {"number", "integer"}:
-        return "chaîne/fichier non pris en charge par le binding"
+        return "chaîne non prise en charge par le binding"
     if param.minimum is None or param.maximum is None:
         return "bornes absentes du catalogue"
     if param.minimum > param.maximum:
@@ -66,6 +72,107 @@ def writable_params(block: BlockSchema) -> tuple[ParamSchema, ...]:
         param for param in block.params
         if _visible(block, param) and not _unsupported_reason(param)
     )
+
+
+def file_selectors(block: BlockSchema) -> tuple[ParamSchema, ...]:
+    """Return the library selectors of a block, in catalog order."""
+    return tuple(param for param in block.params if param.is_file and not param.read_only)
+
+
+def library_section(catalog: Catalog, inventory: dict[str, object] | None) -> str:
+    """Render the selectable library files, or say plainly that none is offered.
+
+    Only files the inventory listed are offered, and the whole list is rendered:
+    a truncated list is an invitation to invent a name, so an inventory too large
+    for one prompt disables the offer instead of being cut.
+    """
+    selectors: dict[int, list[str]] = {}
+    roots: dict[int, set[str]] = {}
+    for module in offered_modules(catalog):
+        block = catalog.block(module)
+        assert block is not None
+        for param in file_selectors(block):
+            assert param.file_type is not None
+            selectors.setdefault(param.file_type, []).append(f"{module}.{param.name}")
+            roots.setdefault(param.file_type, set()).add(str(param.start_path))
+    head = ["### Fichiers de la bibliothèque de l'appareil", ""]
+    if not selectors:
+        return "\n".join(
+            head
+            + [
+                "Aucun sélecteur de fichier n'est décrit par ce catalogue : il a été "
+                "généré avant la lecture de `fileType`/`startPath`, ou aucun bloc proposé "
+                "n'en possède. Ne déclare pas de champ `files`. N'ajoute pas un bloc "
+                "dépendant d'un fichier sans confirmation de son chargement dans le rig "
+                "de départ ; propose un modèle interne et explique la substitution dans `why`."
+            ]
+        )
+    listed: dict[int, list[str]] = {}
+    captured = ""
+    if isinstance(inventory, dict):
+        captured = str(inventory.get("capturedAt", ""))
+        entries = inventory.get("entries")
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or entry.get("kind") != "file":
+                continue
+            file_type, path = entry.get("fileType"), entry.get("path")
+            if (
+                isinstance(file_type, int)
+                and not isinstance(file_type, bool)
+                and file_type in selectors
+                and isinstance(path, str)
+            ):
+                listed.setdefault(file_type, []).append(path)
+    if not listed:
+        return "\n".join(
+            head
+            + [
+                "Aucun inventaire de fichiers n'accompagne ce prompt : la sélection d'une "
+                "capture ou d'une IR n'est pas proposée. Ne déclare pas de champ `files`. "
+                "Un bloc qui dépend d'un fichier arriverait vide ; propose un modèle interne "
+                "et explique la substitution dans `why`."
+            ]
+        )
+    total = sum(len(paths) for paths in listed.values())
+    if total > MAX_PROMPT_FILES:
+        return "\n".join(
+            head
+            + [
+                f"L'inventaire fourni liste {total} fichiers, au-delà des "
+                f"{MAX_PROMPT_FILES} que ce prompt peut énumérer sans le tronquer. "
+                "La sélection de fichier n'est donc pas proposée : restreindre les racines "
+                "relevées, puis régénérer ce prompt. Ne déclare pas de champ `files`."
+            ]
+        )
+    lines = head + [
+        "Une capture ou une IR se déclare dans `files`, à côté de `params`, par le nom "
+        "exact de son sélecteur :",
+        "",
+        '`"files": {"<sélecteur>": "<chemin listé ci-dessous>"}`',
+        "",
+        "Ces chemins sont ceux relevés sur l'appareil. Un chemin absent de ces listes fait "
+        "refuser le document entier : aucune bibliothèque extérieure n'est accessible, et "
+        "aucun nom ne se devine. Un sélecteur n'est jamais écrit dans `params`.",
+        "",
+    ]
+    if captured:
+        lines += [f"Inventaire relevé le {captured}.", ""]
+    for file_type in sorted(listed):
+        paths = sorted(listed[file_type])
+        where = ", ".join(sorted(roots.get(file_type, set())))
+        lines.append(
+            f"**Filtre {file_type}** — racine `{where}` — sélecteurs "
+            f"{', '.join(sorted(selectors[file_type]))} — {len(paths)} fichiers :"
+        )
+        lines += [f"- `{path}`" for path in paths]
+        lines.append("")
+    lines += [
+        "Ces listes ne disent rien du rôle d'une capture (ampli seul ou chaîne complète), "
+        "de sa qualité, de sa calibration ni de son coût de calcul. Choisis d'après le nom "
+        "et explique ce choix dans `why` ; ne présente pas une capture comme celle de "
+        "l'ampli d'origine.",
+    ]
+    return "\n".join(lines)
 
 
 def _enum_references(catalog: Catalog) -> dict[tuple[str, ...], str]:
@@ -139,11 +246,6 @@ def block_parameters(catalog: Catalog) -> str:
         lines += ["", "### Paramètres non proposés à l'import", "",
                   "; ".join(unsupported) + "."]
     lines += [
-        "",
-        "Les fichiers NAM, IR, clones et convolutions disponibles sur votre appareil ne sont "
-        "pas inventoriés ici. Le binding actuel ne charge pas de chemin de fichier. "
-        "N'ajoute pas un bloc dépendant d'un fichier sans confirmation de son chargement "
-        "dans le rig de départ; propose un modèle interne et explique la substitution dans `why`.",
         "",
         "Un paramètre omis n'est pas remis à zéro : la création part de `#FW - SCRATCH`, "
         "la correction du rig existant, et seules les valeurs demandées sont écrites. "

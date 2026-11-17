@@ -197,7 +197,7 @@ def setup_auth(
     # email/password-only deployments don't need it.
     oauth = None
     if config.providers:
-        from authlib.integrations.starlette_client import OAuth  # type: ignore[import-untyped]
+        from authlib.integrations.starlette_client import OAuth
 
         oauth = OAuth()
         for p in config.providers:
@@ -368,7 +368,8 @@ def setup_auth(
         extra: dict[str, str] = {}
         if provider == "google":
             extra = {
-                "access_type": "offline", "prompt": "consent",
+                "access_type": "offline",
+                "prompt": "consent",
                 "include_granted_scopes": "true",
             }
         return await client.authorize_redirect(
@@ -377,6 +378,8 @@ def setup_auth(
 
     @router.get("/auth/callback/{provider}", name="auth_callback")
     async def auth_callback(request: Request, provider: str) -> Any:
+        if oauth is None:
+            raise HTTPException(404, f"Unknown auth provider: {provider}")
         client = oauth.create_client(provider)
         if client is None:
             raise HTTPException(404, f"Unknown auth provider: {provider}")

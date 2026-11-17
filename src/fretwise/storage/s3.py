@@ -34,7 +34,7 @@ def _build_client(
             the process-wide env / secrets-file chain is used (single-user mode).
     """
     try:
-        import boto3  # type: ignore[import-untyped]
+        import boto3
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise StorageBackendUnavailable(
             "S3 storage requires boto3. Install it with: pip install 'fretwise[cloud]'"
@@ -108,9 +108,9 @@ class S3StorageBackend(RemoteStorageBackend):
 
     def stat(self, name: str) -> StorageObject | None:
         try:
-            from botocore.exceptions import ClientError  # type: ignore[import-untyped]
+            from botocore.exceptions import ClientError
         except ImportError:  # pragma: no cover
-            ClientError = Exception  # type: ignore[assignment,misc]
+            ClientError = Exception
         try:
             head = self._client.head_object(Bucket=self._bucket, Key=self._key(name))
         except ClientError:

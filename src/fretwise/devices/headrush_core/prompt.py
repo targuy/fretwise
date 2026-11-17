@@ -30,6 +30,7 @@ from copy import deepcopy
 from typing import Any
 
 from fretwise.devices.headrush_core.binding_contract import (
+    MAX_SCENES,
     BindingContractError,
     decode_binding_json,
     unsupported_binding_fields,
@@ -42,8 +43,10 @@ from fretwise.devices.headrush_core.prompt_catalog import (
     block_parameters,
     catalog_vocabulary,
     example_params,
+    library_section,
     offered_modules,
 )
+from fretwise.devices.headrush_core.scenes import MAX_LABEL
 
 
 class PromptError(ValueError):
@@ -80,6 +83,71 @@ Deux amplis ou deux réverbes se disputent leur slot figé, même si l'appareil
 possède leurs types d'instances. N'ajoute aucun effet pour remplir un slot."""
 
 
+def _scene_rules() -> str:
+    """Describe what a scene is on this device and what FretWise compiles of it."""
+    return f"""### Scènes au pied
+
+Une scène décrit **l'état visé de plusieurs blocs pour un rappel au pied**. Elle
+sert à tenir un couplet, un refrain et un solo dans le même rig. Le rappel
+physique répété reste à qualifier sur l'appareil. La continuité des
+queues de delay et de réverbération reste à qualifier à l'écoute sur l'appareil ;
+ne promets aucune transition sans coupure sur la seule base de ces états.
+
+Déclare-les dans `scenes`, à la racine du document :
+
+```text
+"scenes": [
+  {{"name": "Couplet", "why": "son de base du morceau", "on": [], "off": ["BBD Delay"]}},
+  {{"name": "Solo", "why": "ressortir : niveau et espace", "on": ["BBD Delay"], "off": []}}
+]
+```
+
+Règles de compilation :
+
+1. `on` et `off` ne contiennent que des **noms de modules déjà présents dans
+   `blocks`**. Un module absent de la chaîne fait rejeter le document. N'écris
+   jamais un numéro de slot : le placement est décidé par FretWise.
+2. **Un module non listé n'est pas touché** par la scène : c'est le `No Change` de
+   l'appareil. Conséquence à ne pas rater — **tout module qu'une scène modifie doit
+   apparaître dans toutes les autres**, sinon le retour au couplet laisse traîner le
+   delay du solo. Une omission de ce type fait rejeter le document : aucun état
+   n'est complété silencieusement. Inutile en revanche de lister les blocs
+   qu'aucune scène ne touche (ampli, baffle, réverbération de fond).
+3. Un même module ne peut pas être à la fois dans `on` et dans `off`.
+4. Une scène doit changer au moins un bloc.
+5. `name` est le texte lu sur la bande de boutons : au plus {MAX_LABEL} caractères,
+   et viser court (« Couplet », « Solo », « Clean »).
+6. Au plus {MAX_SCENES} scènes. La proposition de disposition suppose **Stomp** :
+   cinq accès par banque, maintien du bouton 1 pour changer de banque. L'ordre
+   exact assignation/banque/bouton reste **non qualifié**, pas une consigne d'appui.
+   En **Hybrid**, seuls les trois boutons centraux sont disponibles : ne présente
+   pas cette disposition Stomp comme directement jouable en Hybrid. FretWise ne
+   vérifie ni ne change le mode global. **Reste à cinq** sauf raison musicale.
+7. Déclare un booléen `params.On` **explicite pour chaque module piloté par les
+   scènes**. La première scène doit correspondre exactement à ces états de
+   départ : toute omission ou contradiction fait rejeter le document. Les
+   paramètres omis conservent leur état courant ; aucun défaut catalogue n'est
+   supposé pour inventer le son de base.
+
+Conception musicale attendue :
+
+- Nomme par **fonction musicale**, pas par numéro de mesure : « Couplet »,
+  « Refrain », « Solo », « Pont », « Clean ».
+- **Réutilise** une scène quand un passage revient. Un deuxième couplet ne mérite
+  pas une nouvelle scène ; un pont identique au couplet non plus.
+- Si les parties du morceau ne sont pas documentées, propose les **variations
+  habituelles** pour ce genre de rig — par exemple un son de base, un solo avec
+  plus de niveau et d'espace, un son clair — et dis-le dans `why` comme ADAPTATION.
+- Un « solo plus fort » se règle par le niveau, pas par plus de saturation.
+  Ce réglage de niveau n'est pas compilé par les scènes : signale-le dans `why`
+  comme À TESTER plutôt que de forcer du gain.
+
+Ce que les scènes **ne compilent pas**, et qu'il ne faut donc pas demander :
+rappel de preset par scène, bascule Doubling ou Path, messages MIDI de scène,
+second état sur un même bouton, couleur, et mode momentané. Ces fonctions
+existent sur l'appareil mais ne sont pas écrites par FretWise."""
+
+
 def build_rig_prompt(
     artist: str,
     title: str,
@@ -87,6 +155,7 @@ def build_rig_prompt(
     *,
     existing: dict[str, Any] | None = None,
     guidance: str = "",
+    file_inventory: dict[str, Any] | None = None,
 ) -> str:
     """Build the prompt the user pastes into their own LLM.
 
@@ -98,6 +167,9 @@ def build_rig_prompt(
         existing: A previous binding to correct rather than start from scratch.
         guidance: Free-text target version, part, guitar/pickups, input level,
             listening system and tonal preferences supplied by the user.
+        file_inventory: ``headrush.file-inventory.v1`` document of the device.
+            Supplying it is what offers the NAM, clone and IR files it listed;
+            without it the prompt tells the model not to select a file at all.
 
     Returns:
         A Markdown prompt.
@@ -146,10 +218,13 @@ def build_rig_prompt(
         "2. **Valeurs en unités d'affichage**, pas en 0-1 : `62` pour 62 %, `300` "
         "pour 300 ms, `-3` pour −3 dB. FretWise convertit.",
         "3. Respecte le profil de placement ci-dessous et les limites de l'importeur. "
-        "La disponibilité de fichiers, les scènes et le routage parallèle ne sont "
-        "pas décrits par ce binding. Scènes, passages, groupes, footswitches, presets, "
-        "assets, routage et slots explicites ne sont pas compilés : n'ajoute aucun "
-        "champ pour les demander. Tout champ inconnu, même vide, fait refuser le document.",
+        "Les captures NAM et les IR se déclarent dans `files`, et uniquement parmi les "
+        "chemins énumérés plus bas : sans cet inventaire, aucun fichier ne peut être choisi. "
+        "Les scènes de bypass sont compilées uniquement via `scenes`, selon les règles "
+        "ci-dessous. Passages, groupes, footswitches libres, presets, routage parallèle "
+        "et slots explicites ne sont pas compilés : n'ajoute aucun champ pour les "
+        "demander. Tout champ inconnu, "
+        "même vide, fait refuser le document.",
         "4. Garde uniquement les blocs utiles, sans minimum. Vise au plus 9 blocs "
         "par sobriété, pas comme limite matérielle. Le CPU doit être mesuré sur le "
         "rig réel : le nombre de blocs ne permet pas de le prédire.",
@@ -157,8 +232,12 @@ def build_rig_prompt(
         "",
         _layout_rules(),
         "",
+        _scene_rules(),
+        "",
         catalog_vocabulary(catalog),
         block_parameters(catalog),
+        library_section(catalog, file_inventory),
+        "",
         "## Format de sortie",
         "",
         "```json",
@@ -180,7 +259,15 @@ def build_rig_prompt(
                         "module": example_module,
                         "why": "FAIT SOURCÉ : à documenter; ADAPTATION : à expliquer; "
                         "À TESTER : réglages initiaux à comparer à niveau égal",
-                        "params": example_params(catalog, example_module),
+                        "params": {**example_params(catalog, example_module), "On": True},
+                    }
+                ],
+                "scenes": [
+                    {
+                        "name": "Base",
+                        "why": "son de départ du rig; ADAPTATION à expliquer",
+                        "on": [example_module],
+                        "off": [],
                     }
                 ],
             },
@@ -220,6 +307,7 @@ def parse_rig_response(
     *,
     artist: str = "",
     title: str = "",
+    file_inventory: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Validate a pasted LLM response and return a usable binding.
 
@@ -229,6 +317,9 @@ def parse_rig_response(
         catalog: Catalog of the target device.
         artist: Expected artist, used to repair a missing rig name.
         title: Expected title.
+        file_inventory: The same ``headrush.file-inventory.v1`` document the
+            prompt offered. Without it a response that selects a file is refused,
+            since presence cannot be checked.
 
     Returns:
         ``(binding, warnings)``.
@@ -254,7 +345,7 @@ def parse_rig_response(
     if not name.startswith(GENERATED_PREFIX):
         rig["name"] = f"{GENERATED_PREFIX}{name.lstrip('#').strip()}"
 
-    plan = build_plan(document, catalog)
+    plan = build_plan(document, catalog, file_inventory=file_inventory)
     if not plan.is_applicable:
         raise PromptError(
             "le document proposé serait rejeté par l'appareil :\n  - "

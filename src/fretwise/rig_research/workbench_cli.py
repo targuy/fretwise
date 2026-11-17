@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import cast
@@ -381,6 +382,74 @@ def apply_application(plan: Path, authorization: Path, journal_root: Path, host:
     click.echo(json.dumps(result, ensure_ascii=False, allow_nan=False))
     if result["state"] == "unknown":
         raise click.ClickException("Application arrêtée ; résultat inconnu, aucune répétition.")
+
+
+@rig_workbench.command("campaign-record")
+@click.option(
+    "--archive", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Répertoire d'archive de la campagne ; lu seulement.",
+)
+@click.option("--id", "campaign_id", required=True, help="Identifiant de campagne à admettre.")
+@click.option("--output", required=True, type=click.Path(dir_okay=False, path_type=Path))
+def build_campaign(archive: Path, campaign_id: str, output: Path) -> None:
+    """Derive the admissible record of an archived write campaign; no device access."""
+    from fretwise.rig_research.campaign_admission import build_campaign_record, campaign_summary
+
+    try:
+        _output_guard(output, archive)
+        if output.resolve().is_relative_to(archive.resolve()):
+            raise ValueError("Choisir une sortie hors de l'archive décrite")
+        record = build_campaign_record(archive, campaign_id=campaign_id)
+        write_document(output, record)
+        summary = campaign_summary(record)
+        # The admission pins the file as written, not a recomputed canonical form:
+        # a later hand edit must change the pin even when the content is equivalent.
+        digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(json.dumps(summary, ensure_ascii=False, indent=1, allow_nan=False))
+    click.echo(
+        f"Descripteur écrit : {output}. Empreinte de fichier à inscrire dans "
+        f"campaign_admissions.json après revue : {digest}"
+    )
+
+
+@rig_workbench.command("campaign-verify")
+@click.option(
+    "--record", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
+)
+@click.option(
+    "--archive", type=click.Path(file_okay=False, path_type=Path),
+    help="Archive à relire ; absente, la vérification des octets reste impossible.",
+)
+def verify_campaign(record: Path, archive: Path | None) -> None:
+    """Load an admitted campaign record and rehash its archive when still present."""
+    from fretwise.rig_research.campaign_admission import (
+        campaign_summary,
+        load_campaign,
+        verify_campaign_archive,
+    )
+
+    try:
+        document = load_campaign(record)
+        report = (
+            verify_campaign_archive(document, archive)
+            if archive is not None
+            else {"status": "absent", "campaignId": document["id"]}
+        )
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(
+        json.dumps(
+            {"summary": campaign_summary(document), "archive": report},
+            ensure_ascii=False, indent=1, allow_nan=False,
+        )
+    )
+    if report["status"] != "verified":
+        click.echo(
+            f"Octets non vérifiés ({report['status']}) : le descripteur reste admis, "
+            "l'archive n'est pas relue."
+        )
 
 
 def _output_guard(output: Path, *sources: Path, store: Path | None = None) -> None:

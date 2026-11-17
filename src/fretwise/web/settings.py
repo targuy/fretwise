@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fretwise.config import config as _fw_config
+from fretwise.devices.headrush_core.binding_contract import BINDING_SCHEMA_VERSION
 
 _CONFIG_DIR = Path(os.environ.get("FRETWISE_CONFIG_DIR", str(Path.home() / ".fretwise")))
 _CONFIG_FILE = _CONFIG_DIR / "config.json"
@@ -39,7 +40,7 @@ _DEFAULTS: dict[str, Any] = {
     # GP-180 is addressed by MIDI Program Change from the PC and its sheets are
     # `songsgear.fretwise.gear.v2`; the HeadRush Core has no MIDI input from the
     # PC at all (verified: no USB-MIDI endpoint) and is driven over HTTP with
-    # `fretwise.device.binding.v1` documents. Showing both at once would offer
+    # `fretwise.device.binding.v2` documents. Showing both at once would offer
     # controls that cannot work for the selected hardware.
     "gear_device": "valeton_gp180",   # valeton_gp180 | headrush_core
     # IP literal rather than headrushcore.local: mDNS does not cross into a Docker
@@ -61,7 +62,7 @@ GEAR_DEVICES: dict[str, dict[str, str]] = {
     "headrush_core": {
         "label": "HeadRush Core",
         "transport": "http",
-        "sheet_schema": "fretwise.device.binding.v1",
+        "sheet_schema": BINDING_SCHEMA_VERSION,
     },
 }
 
