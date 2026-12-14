@@ -84,16 +84,68 @@ test('unknown model, tier, missing tool count and invalid numeric partitions nev
   }
 });
 
-test('timeout, redacted receipt and Anthropic remain explicit unknown costs', () => {
+test('timeout and redacted receipt remain explicit unknown costs', () => {
   for (const trace of [receipt({raw: ''}), receipt({usage: null}), {...receipt(), response: {...receipt().response, redacted: true}}]) {
     const attempt = usageAttemptFromTrace(trace);
     assert.equal(attempt.estimatedUsd, null); assert.equal(summarizeAIUsage([attempt]).costStatus, 'unknown');
   }
-  const trace = receipt({model: 'claude-sonnet-4-6', usage: {input_tokens: 100, cache_read_input_tokens: 200, cache_creation_input_tokens: 300, output_tokens: 50}});
-  trace.provider = 'anthropic';
-  const attempt = usageAttemptFromTrace(trace);
-  assert.equal(attempt.usage.inputTokens, 600); assert.equal(attempt.usage.ordinaryInputTokens, 100);
-  assert.equal(attempt.usage.cacheWrite30mTokens, null); assert.equal(attempt.estimatedUsd, null);
+});
+
+/** A Messages API envelope: Anthropic reports tier, region and server tools inside usage. */
+function claudeReceipt(usage: Record<string, unknown>, options: {model?: string; payload?: Record<string, unknown>; content?: unknown[]} = {}): GenerationTrace {
+  const model = options.model ?? 'claude-sonnet-4-6', trace = receipt({model, payload: options.payload});
+  return {...trace, provider: 'anthropic', response: {...trace.response,
+    raw: JSON.stringify({id: 'msg_01', type: 'message', model, content: options.content ?? [], stop_reason: 'end_turn', usage})}} as GenerationTrace;
+}
+const CACHED_RESEARCH = {input_tokens: 7880, cache_creation_input_tokens: 156787, cache_read_input_tokens: 136504,
+  cache_creation: {ephemeral_5m_input_tokens: 156787, ephemeral_1h_input_tokens: 0}, output_tokens: 3448,
+  service_tier: 'standard', inference_geo: 'global', speed: 'standard', server_tool_use: {web_search_requests: 2, web_fetch_requests: 0}};
+
+test('Claude receipts price uncached input, cache writes and reads, output and searches separately', () => {
+  // Usage of two real reference generations, before and after prompt caching.
+  const cached = usageAttemptFromTrace(claudeReceipt(CACHED_RESEARCH));
+  assert.equal(cached.usage.inputTokens, 301171); assert.equal(cached.usage.ordinaryInputTokens, 7880);
+  assert.equal(cached.usage.cacheWrite30mTokens, null, 'Claude writes are never labelled with OpenAI lifetimes');
+  assert.equal(cached.estimatedUsd, .72426245);
+  assert.deepEqual(cached.unknownReasons, []);
+  const uncached = usageAttemptFromTrace(claudeReceipt({...CACHED_RESEARCH, input_tokens: 303072, cache_creation_input_tokens: 0,
+    cache_read_input_tokens: 0, cache_creation: {ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0}, output_tokens: 3275,
+    server_tool_use: {web_search_requests: 1, web_fetch_requests: 0}}));
+  assert.equal(uncached.estimatedUsd, .968341);
+  assert.equal(summarizeAIUsage([cached, uncached]).knownEstimatedUsd, 1.69260345);
+});
+
+test('Claude one-hour writes, US residency and dated snapshots use their published rates', () => {
+  const usage = {input_tokens: 1000, cache_creation_input_tokens: 3000, cache_read_input_tokens: 0,
+    cache_creation: {ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 2000}, output_tokens: 100};
+  // 1000*3 + 1000*3.75 + 2000*6 + 100*15 = 20250 per million.
+  assert.equal(usageAttemptFromTrace(claudeReceipt(usage)).estimatedUsd, .02025);
+  // Residency multiplies tokens (1.1x) but never the search fee.
+  assert.equal(usageAttemptFromTrace(claudeReceipt({...usage, inference_geo: 'us', server_tool_use: {web_search_requests: 1}})).estimatedUsd, .032275);
+  assert.equal(usageAttemptFromTrace(claudeReceipt(usage, {model: 'claude-sonnet-4-5-20250929'})).estimatedUsd, .02025);
+  const plain = usageAttemptFromTrace(claudeReceipt({input_tokens: 100, cache_read_input_tokens: 200, cache_creation_input_tokens: 300, output_tokens: 50}));
+  assert.equal(plain.usage.searchCalls, 0, 'No search tool requested or observed');
+  assert.equal(plain.estimatedUsd, .002235);
+  assert.ok(plain.assumptions.includes('cache_write_5m_from_request_default'));
+  assert.ok(plain.assumptions.includes('service_tier_assumed_standard'));
+});
+
+test('Claude receipts outside the published standard rates never become free calls', () => {
+  const unknown = (trace: GenerationTrace, reason: string): void => {
+    const attempt = usageAttemptFromTrace(trace);
+    assert.equal(attempt.estimatedUsd, null, reason); assert.ok(attempt.unknownReasons.includes(reason), reason);
+  };
+  unknown(claudeReceipt(CACHED_RESEARCH, {model: 'claude-haiku-5-5'}), 'model_price_unavailable');
+  unknown(claudeReceipt({...CACHED_RESEARCH, service_tier: 'priority'}), 'service_tier_price_unavailable');
+  unknown(claudeReceipt({...CACHED_RESEARCH, speed: 'fast'}), 'speed_price_unavailable');
+  unknown(claudeReceipt({...CACHED_RESEARCH, inference_geo: 'eu'}), 'inference_geo_price_unavailable');
+  unknown(claudeReceipt({...CACHED_RESEARCH, server_tool_use: {web_search_requests: 1, code_execution_requests: 1}}), 'unpriced_tool_usage');
+  unknown(claudeReceipt({...CACHED_RESEARCH, cache_creation: {ephemeral_5m_input_tokens: 1, ephemeral_1h_input_tokens: 1}}), 'usage_invalid');
+  const {server_tool_use: _searches, cache_creation: _writes, ...bare} = CACHED_RESEARCH;
+  unknown(claudeReceipt(bare, {payload: {tools: [{type: 'web_search_20250305', name: 'web_search'}]}}), 'cost_usage_incomplete');
+  unknown(claudeReceipt(bare, {content: [{type: 'web_search_tool_result'}]}), 'cost_usage_incomplete');
+  unknown(claudeReceipt({...bare, server_tool_use: {web_search_requests: 0}}, {payload: {system: [{type: 'text', text: 'rules',
+    cache_control: {type: 'ephemeral', ttl: '1h'}}]}}), 'cache_write_lifetime_unreported');
 });
 
 test('action is durable before work, contains all variants/corrections and no prompt or raw response', async () => fixture(async directory => {

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import type { GenerationTrace } from './generation-trace.js';
 import type { AIUsageAction, AIUsageActionInput, AIUsageAttempt, AIUsageCounts, AIUsageTotals } from '../src/ai-usage-domain.js';
 
-export const AI_USAGE_PRICING_VERSION = 'openai-2026-10-25-v1';
+export const AI_USAGE_PRICING_VERSION = 'openai-2026-10-25.anthropic-2026-12-14';
 // USD per million tokens. Sources: developers.openai.com/api/docs/models/<model>
 // and developers.openai.com/api/docs/{pricing,guides/prompt-caching}, checked 2026-10-25.
 const PRICES: Record<string, { input: number; cached: number; output: number }> = {
@@ -15,6 +15,34 @@ const PRICES: Record<string, { input: number; cached: number; output: number }> 
   'gpt-6.1-sol': { input: 2, cached: .1, output: 10 },
   'gpt-6-astra': { input: 10, cached: 1, output: 50 },
 };
+// USD per million tokens: base input, 5-minute and 1-hour cache writes, cache reads, output.
+// Source: platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-14. Claude Haiku 5.5
+// is left out on purpose: its rates change above 100k input tokens per request, which a
+// multi-pass web search usage total cannot locate.
+const SONNET_4 = { input: 3, write5m: 3.75, write1h: 6, read: .3, output: 15 };
+const OPUS_4_5 = { input: 5, write5m: 6.25, write1h: 10, read: .5, output: 25 };
+const FABLE_5 = { input: 10, write5m: 12.5, write1h: 20, read: 1, output: 50 };
+const ANTHROPIC_PRICES: Record<string, { input: number; write5m: number; write1h: number; read: number; output: number }> = {
+  'claude-fable-5-2': { input: 8, write5m: 10, write1h: 16, read: .2, output: 40 },
+  'claude-fable-5-1': { ...FABLE_5, read: .25 },
+  'claude-fable-5': FABLE_5,
+  'claude-opus-5-5': { input: 4, write5m: 5, write1h: 8, read: .2, output: 20 },
+  'claude-opus-5': OPUS_4_5,
+  'claude-opus-4-8': OPUS_4_5, 'claude-opus-4-7': OPUS_4_5, 'claude-opus-4-6': OPUS_4_5, 'claude-opus-4-5': OPUS_4_5,
+  'claude-sonnet-5-5': { input: 2, write5m: 2.5, write1h: 4, read: .1, output: 10 },
+  'claude-sonnet-5': { input: 2, write5m: 2.5, write1h: 4, read: .2, output: 10 },
+  'claude-sonnet-4-6': SONNET_4, 'claude-sonnet-4-5': SONNET_4,
+  'claude-haiku-4-5': { input: 1, write5m: 1.25, write1h: 2, read: .1, output: 5 },
+};
+/** Data residency multiplies every token category, never the per-search fee. */
+const ANTHROPIC_GEO: Record<string, number> = { global: 1, us: 1.1 };
+/** Every cache_control in the request, wherever Anthropic accepts one. */
+function cacheControls(payload: Record<string, unknown>): Record<string, unknown>[] {
+  const blocks = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+  const content = blocks(payload.messages).flatMap(message => blocks(record(message).content));
+  return [...blocks(payload.system), ...blocks(payload.tools), ...content]
+    .map(block => record(block).cache_control).filter(control => control !== undefined).map(record);
+}
 const COUNT_KEYS = ['inputTokens', 'ordinaryInputTokens', 'cachedInputTokens', 'cacheWriteTokens',
   'cacheWrite30mTokens', 'cacheWrite12hTokens', 'outputTokens', 'reasoningTokens', 'searchCalls'] as const;
 const TARGETS = ['reference', 'headrush', 'valeton', 'tone3000'];
@@ -45,8 +73,10 @@ export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
   const usage = emptyCounts();
   const provider = trace.provider === 'openai' || trace.provider === 'anthropic' ? trace.provider : 'unknown';
   const requestedModel = identifier(trace.model), model = identifier(envelope.model ?? trace.model);
-  const serviceTier = identifier(envelope.service_tier ?? payload.service_tier ?? 'default');
-  let invalid = false;
+  // Anthropic reports the tier inside usage; its request service_tier ('auto') is not a price tier.
+  const serviceTier = identifier(provider === 'anthropic' ? raw.service_tier ?? 'standard'
+    : envelope.service_tier ?? payload.service_tier ?? 'default');
+  let invalid = false, cacheWrite5mTokens: number | null = null, cacheWrite1hTokens: number | null = null;
   const number = (value: unknown): number | null => {
     const result = count(value); if (value !== undefined && result === null) invalid = true; return result;
   };
@@ -93,8 +123,33 @@ export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
       usage.cacheWriteTokens = raw.cache_creation_input_tokens === undefined ? 0 : number(raw.cache_creation_input_tokens);
       if (usage.ordinaryInputTokens !== null && usage.cachedInputTokens !== null && usage.cacheWriteTokens !== null)
         usage.inputTokens = usage.ordinaryInputTokens + usage.cachedInputTokens + usage.cacheWriteTokens;
-      usage.searchCalls = number(record(raw.server_tool_use).web_search_requests);
       // Anthropic TTLs have different semantics; never label their writes as OpenAI 30m/12h.
+      const writes = record(raw.cache_creation);
+      if (Object.keys(writes).length) {
+        cacheWrite5mTokens = writes.ephemeral_5m_input_tokens === undefined ? 0 : number(writes.ephemeral_5m_input_tokens);
+        cacheWrite1hTokens = writes.ephemeral_1h_input_tokens === undefined ? 0 : number(writes.ephemeral_1h_input_tokens);
+        if (cacheWrite5mTokens !== null && cacheWrite1hTokens !== null &&
+            usage.cacheWriteTokens !== cacheWrite5mTokens + cacheWrite1hTokens) invalid = true;
+      } else if (usage.cacheWriteTokens === 0) cacheWrite5mTokens = cacheWrite1hTokens = 0;
+      else if (usage.cacheWriteTokens !== null) {
+        // A cache_control without ttl writes for five minutes.
+        if (cacheControls(payload).every(control => control.ttl === undefined || control.ttl === '5m')) {
+          cacheWrite5mTokens = usage.cacheWriteTokens; cacheWrite1hTokens = 0;
+          assumptions.push('cache_write_5m_from_request_default');
+        } else unknownReasons.push('cache_write_lifetime_unreported');
+      }
+      const tools = record(raw.server_tool_use);
+      if (raw.server_tool_use !== undefined) {
+        usage.searchCalls = tools.web_search_requests === undefined ? 0 : number(tools.web_search_requests);
+        // Web fetch costs tokens only; any other server tool has its own unpriced fee.
+        if (Object.entries(tools).some(([key, value]) => !['web_search_requests', 'web_fetch_requests'].includes(key) &&
+          hasPositiveNumber(value))) unknownReasons.push('unpriced_tool_usage');
+      } else {
+        const requestedSearch = Array.isArray(payload.tools) && payload.tools.some(tool => String(record(tool).type).startsWith('web_search'));
+        const observedSearch = Array.isArray(envelope.content) && envelope.content.some(block =>
+          ['server_tool_use', 'web_search_tool_result'].includes(String(record(block).type)));
+        if (!requestedSearch && !observedSearch) usage.searchCalls = 0;
+      }
     }
     if (usage.outputTokens !== null && usage.reasoningTokens !== null && usage.reasoningTokens > usage.outputTokens) invalid = true;
   } else unknownReasons.push('usage_unreported');
@@ -105,11 +160,20 @@ export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
   const price = Object.hasOwn(PRICES, model) ? PRICES[model] : undefined;
   const tiers: Record<string, number> = { default: 1, standard: 1, fast: 2, priority: 2, flex: .5, batch: .5 };
   const tier = Object.hasOwn(tiers, serviceTier) ? tiers[serviceTier] : undefined;
-  if (provider !== 'openai') unknownReasons.push('provider_price_unavailable');
+  // Dated snapshots (claude-sonnet-4-5-20250929) are priced like their alias.
+  const claudeModel = model.replace(/-\d{8}$/, ''), geo = identifier(raw.inference_geo ?? 'global');
+  const claude = provider === 'anthropic' && Object.hasOwn(ANTHROPIC_PRICES, claudeModel) ? ANTHROPIC_PRICES[claudeModel] : undefined;
+  if (provider === 'anthropic') {
+    if (!claude) unknownReasons.push('model_price_unavailable');
+    // Batch, priority and fast mode have their own rates; the application never requests them.
+    if (serviceTier !== 'standard') unknownReasons.push('service_tier_price_unavailable');
+    if (raw.speed !== undefined && raw.speed !== 'standard') unknownReasons.push('speed_price_unavailable');
+    if (!Object.hasOwn(ANTHROPIC_GEO, geo)) unknownReasons.push('inference_geo_price_unavailable');
+  } else if (provider !== 'openai') unknownReasons.push('provider_price_unavailable');
   else if (!price) unknownReasons.push('model_price_unavailable');
   else if (tier === undefined) unknownReasons.push('service_tier_price_unavailable');
-  const priced = [usage.inputTokens, usage.ordinaryInputTokens, usage.cachedInputTokens,
-    usage.cacheWrite30mTokens, usage.cacheWrite12hTokens, usage.outputTokens, usage.searchCalls];
+  const priced = [usage.inputTokens, usage.ordinaryInputTokens, usage.cachedInputTokens, usage.outputTokens, usage.searchCalls,
+    ...(provider === 'anthropic' ? [cacheWrite5mTokens, cacheWrite1hTokens] : [usage.cacheWrite30mTokens, usage.cacheWrite12hTokens])];
   if (priced.some(value => value === null)) unknownReasons.push('cost_usage_incomplete');
   if (provider === 'openai' && price && tier !== undefined && !unknownReasons.length) {
     const long = usage.inputTokens! > 272000;
@@ -119,6 +183,15 @@ export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
     assumptions.push('public_usd_rates_exclude_tax_and_account_adjustments');
     if (long) assumptions.push('long_context_over_272k');
     if (envelope.service_tier === undefined) assumptions.push('service_tier_from_request_default');
+    if (envelope.model === undefined) assumptions.push('model_from_request');
+  }
+  if (claude && !unknownReasons.length) {
+    // input_tokens is already the uncached remainder: no partition overlaps another.
+    const tokens = usage.ordinaryInputTokens! * claude.input + usage.cachedInputTokens! * claude.read +
+      cacheWrite5mTokens! * claude.write5m + cacheWrite1hTokens! * claude.write1h + usage.outputTokens! * claude.output;
+    estimatedUsd = round(tokens * ANTHROPIC_GEO[geo] / 1e6 + usage.searchCalls! * .01);
+    assumptions.push('public_usd_rates_exclude_tax_and_account_adjustments');
+    if (raw.service_tier === undefined) assumptions.push('service_tier_assumed_standard');
     if (envelope.model === undefined) assumptions.push('model_from_request');
   }
   return {
