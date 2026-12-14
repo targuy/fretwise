@@ -23,9 +23,11 @@ test('OpenAI and Anthropic mock requests use local preferences and all seven des
         assert.equal(url,isOpenAI?'https://api.openai.com/v1/responses':'https://api.anthropic.com/v1/messages');
         assert.equal(payload.model,isOpenAI?'chosen-openai-model':'chosen-anthropic-model');
         assert.equal(payload.tools,undefined);
-        const prompt=JSON.parse(isOpenAI?payload.input[0].content:payload.messages[0].content);
+        // Anthropic splits the cached catalogue, the request rules and the request context.
+        const parts=isOpenAI?undefined:payload.messages[0].content as Array<{text:string}>;
+        const prompt=isOpenAI?JSON.parse(payload.input[0].content):{...JSON.parse(parts![0].text),...JSON.parse(parts![2].text)};
         assert.equal(prompt.language,language);assert.ok(!JSON.stringify(prompt).includes(key));
-        assert.match(isOpenAI?payload.instructions:payload.system,new RegExp(`in ${languages[language][0]}`));
+        assert.match(isOpenAI?payload.instructions:parts![1].text,new RegExp(`in ${languages[language][0]}`));
         assert.ok(prompt.equipment.some((item:{id:string})=>item.id===model.id));
         const result=withDecisions({name:'TEST',description:languages[language][1],tags:[],notes:languages[language][1],blocks:[block]});
         return new Response(JSON.stringify(isOpenAI?{status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(result)}]}]}:

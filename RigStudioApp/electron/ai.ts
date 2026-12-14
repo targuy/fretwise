@@ -309,7 +309,9 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   const languageInstructions=stageInstructions+CONTEXT_INSTRUCTIONS+variantInstructions+(correction?.valetonModules?'\nCorrection GP-150 unique : parameterCorrection.previousCandidate contient la proposition rejetée. Les modules dans parameterCorrection.valetonModules sont dupliqués, matériellement impossible. Conserve les blocs hors conflit, leur ordre, activation et captures. Pour chaque module en conflit, choisis un unique modèle disponible qui préserve au mieux les rôles musicaux demandés. Cherche en priorité un effet équivalent dans un autre module libre (par exemple overdrive DST plutôt que PRE si PRE sert au compresseur), avant de sacrifier un rôle. Retourne moduleResolutions:[{module:"numéro",reason:"explication précise des rôles combinés ou sacrifiés et du compromis sonore"}] pour chaque conflit. Ne cache aucune omission. Mets aussi le compromis dans notes et actualise blockDecisions. Retourne le JSON complet sans recherche web.':correction?'\nCorrection unique : parameterCorrection contient ta proposition rejetée et les erreurs vérifiées. Reprends la même intention musicale, les blocs et leurs alternatives avec les réglages natifs exacts du catalogue. Ne supprime pas un effet pour cacher son erreur. Ne recopie pas les noms de contrôles invalides ; justifie tes choix et valeurs corrigés. Retourne le JSON complet, sans nouvelle recherche web.':'')+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
   const isOpenAI = config.provider === 'openai';
   const explicitCache=isOpenAI&&supportsExplicitPromptCaching(config.model);
-  if(explicitCache&&Buffer.byteLength(context.stablePrompt)+Buffer.byteLength(dynamicPrompt)>MAX_AI_PROMPT_BYTES)
+  // Every Claude model accepts cache_control; a prefix under its minimum simply is not cached.
+  const splitContext=explicitCache||!isOpenAI;
+  if(splitContext&&Buffer.byteLength(context.stablePrompt)+Buffer.byteLength(dynamicPrompt)>MAX_AI_PROMPT_BYTES)
     throw new Error('Contexte IA partagé trop volumineux. Aucun choix n’a été supprimé. Réduisez la demande ou les descriptions de la bibliothèque.');
   const reusedResearchInstructions=(reusedResearch&&!correction?'\nresearchEvidence est une recherche antérieure du même sujet, datée et accompagnée de ses sources complètes. Aucune nouvelle recherche web n’a été réalisée pour cet appel. Réutilise uniquement ses faits musicaux et incertitudes pertinents. Sa responseText contient aussi une proposition de chaîne antérieure : ses blocs, réglages, ressources, variante et préférences ne sont JAMAIS des contraintes ni une référence supérieure. Conçois indépendamment la variante actuelle à partir de la demande et du catalogue éligible. Ne transforme pas une approximation antérieure en fait documenté.':'')+
     (target!=='reference'&&!search&&!correction?'\nCette adaptation traduit la conception fournie vers le catalogue local complet, sans nouvelle enquête musicale. Préserve ses intentions, nuances et réglages pertinents. Les sources éventuellement présentes dans les notes restent un contexte non vérifié ; seules celles de researchEvidence ont une provenance de recherche archivée. Sans preuve, signale une approximation au lieu d’inventer un fait ou une consultation Internet. Une limite de modèle ou de capture se résout à partir du catalogue et des installations confirmées, jamais par une recherche web implicite.':'');
@@ -317,15 +319,27 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   const resourceInstructions=resourceAliases.entries.length?'\nLes resourceId sont des alias courts NAM_001 / IR_001, valables uniquement pour cette requête. Choisis exactement un alias fourni par resources et autorisé pour le lecteur ; aucun identifiant technique deviné, aucun rapprochement de nom. Les alias des excludedResources ne sont pas des choix autorisés. RigStudio résout les identifiants exacts localement.':'';
   const outputInstructions=structuredResources?'\nLe schéma de réponse impose settings sous forme [{key:"clé native",value:valeur native}] pour chaque bloc et alternative, sans doublon de clé. resourceId vaut un alias autorisé ou null pour un effet sans capture. unavailableReason et noAlternativeReason valent null si inutiles. resourceDecisions, blockDecisions et moduleResolutions sont des tableaux (vides si inapplicables). Conserve tous les réglages et choix requis par le catalogue.':'';
   const completeInstructions=instructions+toneInstructions+languageInstructions+reusedResearchInstructions+resourceInstructions+outputInstructions;
+  // Same text as completeInstructions, split at the cache boundary: only the
+  // target-independent rules precede the catalogue, every request-specific rule follows it.
+  const stableInstructions=INSTRUCTIONS+CONTEXT_INSTRUCTIONS;
+  const variableInstructions=instructions.slice(INSTRUCTIONS.length)+toneInstructions+languageInstructions.replace(CONTEXT_INSTRUCTIONS,'')+reusedResearchInstructions+resourceInstructions+outputInstructions;
   let tracePrompt=prompt,traceInstructions=completeInstructions;
   const payload: Record<string, unknown> = isOpenAI
-    ? { model: config.model, instructions:explicitCache?INSTRUCTIONS+CONTEXT_INSTRUCTIONS:completeInstructions,
+    ? { model: config.model, instructions:explicitCache?stableInstructions:completeInstructions,
       input:explicitCache?[
         {role:'developer',content:[{type:'input_text',text:context.stablePrompt,prompt_cache_breakpoint:{mode:'explicit'}}]},
-        {role:'developer',content:instructions.slice(INSTRUCTIONS.length)+toneInstructions+languageInstructions.replace(CONTEXT_INSTRUCTIONS,'')+reusedResearchInstructions+resourceInstructions+outputInstructions},
+        {role:'developer',content:variableInstructions},
         {role:'user',content:dynamicPrompt}]:[{role:'user',content:prompt}],
       ...(explicitCache?{prompt_cache_options:{mode:'explicit',ttl:'30m'}}:{}),max_output_tokens: 10000, store: false }
-    : { model: config.model, system: completeInstructions, messages: [{ role: 'user', content: prompt }], max_tokens: 10000 };
+    // Anthropic renders tools, system, then messages. Breakpoints close the shared rules and
+    // the target catalogue (byte-identical across variants and corrections); a web search
+    // reuses that prefix for its second sampling pass instead of paying it twice.
+    : { model: config.model, system:[{type:'text',text:stableInstructions,cache_control:{type:'ephemeral'}}],
+      messages:[{role:'user',content:[
+        {type:'text',text:context.stablePrompt,cache_control:{type:'ephemeral'}},
+        {type:'text',text:variableInstructions},
+        {type:'text',text:dynamicPrompt}]}],
+      max_tokens: 10000 };
   if (search||explicitCache&&config.webSearch) {
     if (isOpenAI) Object.assign(payload, { tools: [{ type: 'web_search', search_context_size: 'low' }], tool_choice: search?'required':'none', max_tool_calls: 3, include: ['web_search_call.action.sources'] });
     else payload.tools = [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }];

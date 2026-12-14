@@ -124,6 +124,68 @@ test('two adaptations use full source design without buying research and preserv
   assert.deepEqual(original.blocks,source().blocks.map((block,index)=>({...block,id:original.blocks[index].id})));
 }));
 
+interface AnthropicBlock {type:string;text:string;cache_control?:{type:string}}
+interface AnthropicPayload {model:string;max_tokens:number;tools?:unknown[];system:AnthropicBlock[];messages:Array<{role:string;content:AnthropicBlock[]}>}
+function anthropicEnvelope(candidate:unknown,sources:string[]=[]):Response {
+  return new Response(JSON.stringify({stop_reason:'end_turn',content:[
+    ...(sources.length?[{type:'server_tool_use',id:'srvtoolu_fixture',name:'web_search',input:{query:'fixture'}},
+      {type:'web_search_tool_result',tool_use_id:'srvtoolu_fixture',content:sources.map(url=>({type:'web_search_result',url,title:'Fixture'}))}]:[]),
+    {type:'text',text:JSON.stringify(withDecisions(candidate))}]}));
+}
+const cacheMarkers=(payload:AnthropicPayload)=>JSON.stringify(payload).split('"cache_control"').length-1;
+
+test('Anthropic caches shared rules and target catalogue once for both variants; request rules and data follow the breakpoint',()=>withProvider(async settings=>{
+  settings.ai.provider='anthropic';settings.ai.anthropicModel='claude-sonnet-4-6';
+  const requests:AnthropicPayload[]=[],original=source();let providerAssertion:unknown;
+  globalThis.fetch=(async(_url,options)=>{
+    try {
+      const payload=JSON.parse(String(options?.body)) as AnthropicPayload;requests.push(payload);
+      assert.equal(payload.tools,undefined);assert.equal(payload.max_tokens,10000);
+      assert.equal(payload.messages.length,1);assert.equal(payload.messages[0].content.length,3);
+      const [catalogue,rules,request]=payload.messages[0].content;
+      assert.deepEqual(catalogue.cache_control,{type:'ephemeral'});
+      assert.equal(rules.cache_control,undefined);assert.equal(request.cache_control,undefined);
+      assert.ok((JSON.parse(catalogue.text).equipment as Array<{id:string}>).some(item=>item.id==='headrush:Neural Amp Modeler'),
+        'Shared catalogue keeps capture readers even for the internal variant');
+      assert.doesNotMatch(catalogue.text,/Adapt the same researched song|Cost fixture song/);
+      const context=JSON.parse(request.text) as Record<string,unknown>;
+      if(context.variant==='internal'){
+        assert.match(rules.text,/Modèles internes/);
+        assert.ok(!(context.allowedEquipmentIds as string[]).includes('headrush:Neural Amp Modeler'));
+        return anthropicEnvelope({...original,blocks:internalBlocks()});
+      }
+      const alias=(context.resources as Array<{id:string}>)[0].id;
+      const nam={...makeBlock(native.find(item=>item.id==='headrush:Neural Amp Modeler')!),settings:{Doubling:false},resourceId:alias};
+      return anthropicEnvelope({...original,blocks:[nam]});
+    }catch(error){providerAssertion=error;throw error;}
+  }) as typeof fetch;
+  const result=await generateRigVariants({description:'Adapt the same researched song',kind:'song',target:'headrush',rig:original},[capture],[...REFERENCE_CATALOG,...headrushEquipment()]);
+  if(providerAssertion)throw providerAssertion;
+  assert.deepEqual(result.unavailable,[]);assert.equal(result.rigs.length,2);assert.equal(requests.length,2);
+  const prefix=(payload:AnthropicPayload)=>JSON.stringify([payload.model,payload.tools,payload.system,payload.messages[0].content[0]]);
+  assert.equal(prefix(requests[0]),prefix(requests[1]),'Both variants render byte-identical tools, rules and catalogue');
+  assert.deepEqual(requests[0].system.map(block=>block.cache_control),[{type:'ephemeral'}]);
+  assert.notEqual(requests[0].messages[0].content[1].text,requests[1].messages[0].content[1].text);
+  for(const payload of requests)assert.equal(cacheMarkers(payload),2,'Two of the four allowed breakpoints');
+}));
+
+test('Anthropic research request keeps both breakpoints behind the web search tool',()=>withProvider(async settings=>{
+  settings.ai.provider='anthropic';settings.ai.anthropicModel='claude-sonnet-4-6';
+  const requests:AnthropicPayload[]=[];
+  globalThis.fetch=(async(_url,options)=>{
+    requests.push(JSON.parse(String(options?.body)) as AnthropicPayload);
+    return anthropicEnvelope(source(),['https://example.org/musical-evidence']);
+  }) as typeof fetch;
+  await generateRig({description:'Research a documented song',kind:'song',target:'reference'},[],REFERENCE_CATALOG);
+  assert.equal(requests.length,1);
+  const [payload]=requests;
+  assert.deepEqual(payload.tools,[{type:'web_search_20250305',name:'web_search',max_uses:3}]);
+  assert.deepEqual(payload.system[0].cache_control,{type:'ephemeral'});
+  assert.deepEqual(payload.messages[0].content[0].cache_control,{type:'ephemeral'});
+  assert.match(payload.messages[0].content[1].text,/recherche web réelle/);
+  assert.equal(cacheMarkers(payload),2);
+}));
+
 test('same request and musical identity reuse research after setting edits; changed topic searches again',()=>withProvider(async()=>{
   const requests:Payload[]=[],original=source();
   globalThis.fetch=(async(_url,options)=>{
@@ -201,8 +263,9 @@ test('manual source adaptations disable web for both providers and do not promot
     }) as typeof fetch;
     const result=await generateRig({description:'Adapt existing manual design',kind:'song',target:'headrush',variant:'internal',rig:original},[],[...REFERENCE_CATALOG,...headrushEquipment()]);
     assert.ok(request);
-    const context=provider==='openai'?dynamic(request as unknown as Payload):JSON.parse((request.messages as Array<{content:string}>)[0].content) as Record<string,unknown>;
-    const instructions=provider==='openai'?String((request as unknown as Payload).input[1].content):String(request.system);
+    const parts=provider==='openai'?[]:(request.messages as Array<{content:Array<{text:string}>}>)[0].content;
+    const context=provider==='openai'?dynamic(request as unknown as Payload):JSON.parse(parts[2].text) as Record<string,unknown>;
+    const instructions=provider==='openai'?String((request as unknown as Payload).input[1].content):parts[1].text;
     if(provider==='openai')assert.equal(request.tool_choice,'none');
     else {assert.equal(request.tools,undefined);assert.equal(request.max_tokens,10000);}
     assert.deepEqual(context.researchPolicy,{mode:'source-design'});assert.equal(context.researchEvidence,undefined);
