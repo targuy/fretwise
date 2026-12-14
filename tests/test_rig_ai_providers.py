@@ -389,6 +389,60 @@ def test_anthropic_preamble_before_search_is_not_part_of_final_json(
     assert generate("Catalogue").text == CANDIDATE
 
 
+def test_anthropic_cited_prose_before_json_fence_returns_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        providers,
+        "generation_settings",
+        lambda: ("anthropic", "test-model", FAKE_KEY, True),
+    )
+    install_transport(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            json={
+                "stop_reason": "end_turn",
+                "content": [
+                    {"type": "server_tool_use", "name": "web_search"},
+                    {
+                        "type": "web_search_tool_result",
+                        "content": [{"url": "https://example.com/amp"}],
+                    },
+                    {
+                        "type": "text",
+                        "text": "**Conception musicale** Le son est documenté.",
+                        "citations": [{"url": "https://example.com/amp"}],
+                    },
+                    {"type": "text", "text": "Proposition :\n\n```json\n" + CANDIDATE + "\n```"},
+                ],
+            },
+        ),
+    )
+    assert json.loads(generate("Catalogue").text) == json.loads(CANDIDATE)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('{"name":"A"}', {"name": "A"}),
+        ('```json\n{"name":"A"}\n```', {"name": "A"}),
+        ('Voici : {"name":"B"} fin.', {"name": "B"}),
+    ],
+)
+def test_json_candidate_accepts_known_shapes_returns_object(
+    text: str, expected: dict[str, str]
+) -> None:
+    assert json.loads(providers._json_candidate(text)) == expected
+
+
+@pytest.mark.parametrize("text", ["Aucun rig.", "```json\n[1, 2]\n```"])
+def test_json_candidate_without_object_raises(text: str) -> None:
+    with pytest.raises(RigAIError) as error:
+        providers._json_candidate(text)
+    assert error.value.code == "provider_invalid_response"
+
+
 def test_escaped_credential_reflection_is_also_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     encoded = "".join(f"\\u{ord(character):04x}" for character in FAKE_KEY)
     response = openai_response('{"reflected":"' + encoded + '"}')

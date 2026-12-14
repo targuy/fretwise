@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Equipment, Rig, ToneResource } from '../src/domain.js';
 import { Store, validateResource, validateRig } from '../electron/store.js';
-import { aiStatus, generateRig, parseProviderResponse, readBoundedResponse } from '../electron/ai.js';
+import { aiStatus, extractCandidateJson, generateRig, parseProviderResponse, readBoundedResponse } from '../electron/ai.js';
 import { canonicalToneUrl, importTone, parseToneHtml } from '../electron/tone3000.js';
 import { importLegacyResources } from '../electron/legacy-resources.js';
 
@@ -174,6 +174,23 @@ test('Provider parsers refuse incomplete output, missing research and preserve r
   const researched = { status: 'completed', output: [{ type: 'web_search_call', status: 'completed', action: { sources: [{ url: 'https://example.com/source' }, { url: 'javascript:evil' }] } }, ...envelope.output] };
   assert.deepEqual(parseProviderResponse('openai', researched, true).sources, ['https://example.com/source']);
   assert.throws(() => parseProviderResponse('anthropic', { stop_reason: 'max_tokens', content: [] }, false), /incomplète/);
+});
+
+test('Claude web-search answer with cited prose before the JSON fence yields the rig', () => {
+  const envelope = { stop_reason: 'end_turn', content: [
+    { type: 'text', text: 'Je lance la recherche.' },
+    { type: 'server_tool_use', id: 's', name: 'web_search', input: {} },
+    { type: 'web_search_tool_result', tool_use_id: 's', content: [{ type: 'web_search_result', url: 'https://example.com/a', title: 'A' }] },
+    { type: 'text', text: '**Conception musicale** Le son est documenté.', citations: [{ url: 'https://example.com/a' }] },
+    { type: 'text', text: ' Approximation proposée.\n\n```json\n{"name":"Rev","blocks":[{"equipmentId":"x"}]}\n```' },
+  ] };
+  const parsed = parseProviderResponse('anthropic', envelope, true);
+  assert.deepEqual(extractCandidateJson(parsed.text), { name: 'Rev', blocks: [{ equipmentId: 'x' }] });
+  assert.deepEqual(extractCandidateJson('```json\n{"name":"A"}\n```'), { name: 'A' });
+  assert.deepEqual(extractCandidateJson(' {"name":"B"} '), { name: 'B' });
+  assert.deepEqual(extractCandidateJson('Voici le rig : {"name":"C"} fin.'), { name: 'C' });
+  assert.throws(() => extractCandidateJson('Aucun rig.'), /rig JSON valide/);
+  assert.throws(() => extractCandidateJson('```json\n[1,2]\n```'), /rig JSON valide/);
 });
 
 test('Streaming response is bounded even without Content-Length', async () => {

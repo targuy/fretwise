@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -410,21 +411,38 @@ def _anthropic_result(response: dict[str, Any]) -> tuple[str, list[dict[str, str
     return "\n".join(texts), sources, searched
 
 
+_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+
+
 def _json_candidate(text: str) -> str:
+    """Return the JSON object text of a provider answer.
+
+    With web search, Claude usually writes cited prose before a closing ```json
+    fence. Tries the whole text, then the last fenced block, then the outermost
+    braces; the first shape that parses as a JSON object wins.
+    """
     text = text.strip()
-    if text.startswith("```json\n") and text.endswith("```"):
-        text = text[8:-3].strip()
     if not text or len(text.encode("utf-8")) > MAX_TEXT_BYTES:
         raise RigAIError("provider_invalid_response", "Réponse JSON vide ou trop longue.", 502)
-    try:
-        value = json.loads(text)
-    except (ValueError, RecursionError):
-        raise RigAIError(
-            "provider_invalid_response", "Réponse JSON invalide ou tronquée.", 502
-        ) from None
-    if not isinstance(value, dict):
+    candidates = [text]
+    fences = _FENCE.findall(text)
+    if fences:
+        candidates.append(fences[-1].strip())
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start : end + 1])
+    parsed_any = False
+    for candidate in candidates:
+        try:
+            value = json.loads(candidate)
+        except (ValueError, RecursionError):
+            continue
+        parsed_any = True
+        if isinstance(value, dict):
+            return candidate
+    if parsed_any:
         raise RigAIError("provider_invalid_response", "Un objet JSON de rig est attendu.", 502)
-    return text
+    raise RigAIError("provider_invalid_response", "Réponse JSON invalide ou tronquée.", 502)
 
 
 def _settings_signature(provider: str, model: str, key: str, search: bool) -> str:

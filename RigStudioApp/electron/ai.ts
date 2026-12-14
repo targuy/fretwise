@@ -176,6 +176,25 @@ export function parseProviderResponse(provider: string, response: unknown, searc
   return { text: texts.join('\n'), sources: sourcesFrom(sources) };
 }
 
+/**
+ * Extracts the rig object from the final provider text. With web search, Claude
+ * usually writes cited prose (several text blocks) before a closing ```json fence,
+ * so a whole-text parse alone rejects valid answers. Tries, in order: the whole
+ * text, the last fenced block, then the outermost braces.
+ */
+export function extractCandidateJson(text: string): Record<string, unknown> {
+  const trimmed = text.trim();
+  const candidates = [trimmed];
+  const fences = [...trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)```/g)];
+  if (fences.length) candidates.push(fences[fences.length - 1][1]);
+  const start = trimmed.indexOf('{'), end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) candidates.push(trimmed.slice(start, end + 1));
+  for (const candidate of candidates) {
+    try { return object(JSON.parse(candidate.trim())); } catch { /* Try the next shape. */ }
+  }
+  throw new Error('Le fournisseur n’a pas retourné un rig JSON valide.');
+}
+
 export async function generateRig(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], _allowedEquipmentIds: string[] = [], toneTemplate?: Rig, valetonDonors: ValetonDonor[] = [], validateCandidate?: (rig:Rig)=>Promise<void>): Promise<Rig> {
   if(generatingVariants)throw new Error('Une génération IA est déjà en cours.');
   return generateWithResearch(input,resources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate);
@@ -369,8 +388,7 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
     result.sources=[...new Set([...(correction?.previousSources??[]),...(reusedResearch?.sources??[]),...(search?result.sources:[])])];
     responseSources=result.sources;
     let candidate: Record<string, unknown>;
-    try { candidate = object(JSON.parse(result.text.trim().replace(/^```json\s*([\s\S]*?)\s*```$/, '$1'))); }
-    catch { throw new Error('Le fournisseur n’a pas retourné un rig JSON valide.'); }
+    candidate = extractCandidateJson(result.text);
     if (JSON.stringify(candidate).includes(config.key)) throw new Error('Réponse IA refusée.');
     if(resourceRepair)candidate=applyResourceFixes(correction!.previousCandidate,candidate,correction!.resourceIssues!);
     candidate=normalizeResourceCandidate(candidate);
