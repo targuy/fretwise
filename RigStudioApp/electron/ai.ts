@@ -96,7 +96,7 @@ Les settings utilisent exclusivement les key natives du modèle choisi, jamais s
 Le contexte peut être compacté sans suppression de choix : equipment[].parameterSet indexe catalogueDefinitions.parameterSets,
 dont les nombres indexent catalogueDefinitions.parameters. Chaque paramètre est un tableau dont les colonnes sont catalogueDefinitions.parameterColumns ; null ou une colonne absente signifie champ non défini.
 equipment[].profileRef indexe catalogueDefinitions.profiles (catégorie, fabricant, description et modèles). Un paramètre enumRef indexe catalogueDefinitions.enums : tous ses choix restent disponibles.
-descriptionText et sourceText indexent catalogueDefinitions.texts. modelDescriptions associe une clé de sélecteur à un index dans catalogueDefinitions.optionDescriptions.
+descriptionText et sourceText indexent catalogueDefinitions.texts. Chaque ligne de profiles[].referenceSources est un tableau dont les colonnes sont catalogueDefinitions.referenceSourceColumns ; une colonne absente signifie champ non défini (selectorKey/selectorValue forment le sélecteur du modèle source). modelDescriptions associe une clé de sélecteur à un index dans catalogueDefinitions.optionDescriptions.
 Pour les ressources, detailRef indexe resourceDefinitions (type, rôle, description, preuves, bindings et URL) ; exclusionRef y indexe les raisons d'exclusion, rôle et provenance.
 Chaque ligne resourceDefinitions est [shape,...values] : shape>=0 utilise les clés de resourceObjectKeys[shape], -1 représente un tableau, -2 une valeur simple.
 Dans ces values, ['r',n] renvoie à resourceDefinitions[n] ; ['t',a,b,...] concatène exactement resourceTextFragments[a], resourceTextFragments[b], etc.

@@ -190,11 +190,18 @@ test('packed musical AI context retains the full union with the same models and 
     assert.ok(row, equipment.id);
     assert.deepEqual(row.parameterKeys, equipment.parameters.map(parameter => parameter.key));
     if (equipment.referenceSources) {
-      const profile = packed.catalogueDefinitions.profiles[row.profileRef];
-      const sources = profile.referenceSources as (Omit<ReferenceModelSource, 'source'> & { sourceText: number })[];
-      assert.deepEqual(sources.map(({ sourceText, ...entry }) =>
-        ({ ...entry, source: packed.catalogueDefinitions.texts[sourceText] })), equipment.referenceSources,
-      `All source evidence is restored from the shared text table for ${equipment.id}`);
+      const definitions = packed.catalogueDefinitions;
+      const profile = definitions.profiles[row.profileRef];
+      const columns = definitions.referenceSourceColumns!;
+      // Decode positional rows by column name only: the model reads them the same way.
+      const sources = (profile.referenceSources as (string | number)[][]).map(values => {
+        const cell = Object.fromEntries(columns.map((column, index) => [column, values[index]]));
+        return { target: cell.target, equipmentId: cell.equipmentId, name: cell.name,
+          ...(cell.selectorKey === undefined ? {} : { selector: { key: cell.selectorKey, value: cell.selectorValue } }),
+          source: definitions.texts[cell.sourceText as number] } as ReferenceModelSource;
+      });
+      assert.deepEqual(sources, equipment.referenceSources,
+        `All source evidence is restored from the shared text table for ${equipment.id}`);
     }
   }
 });

@@ -77,6 +77,14 @@ export function resourceManifest(resources:ToneResource[],equipment:Equipment[],
   });
 }
 
+/** Column order of a packed reference source; the optional selector comes last so it can be trimmed. */
+export const REFERENCE_SOURCE_COLUMNS=['target','equipmentId','name','sourceText','selectorKey','selectorValue'] as const;
+type ReferenceSource=NonNullable<Equipment['referenceSources']>[number];
+/** Reference provenance as positional rows: the repeated object keys were about half its size. */
+function referenceSourceRow({target,equipmentId,name,source,selector}:ReferenceSource,text:(value:string)=>number):(string|number)[] {
+  return [target,equipmentId,name,text(source),...(selector?[selector.key,selector.value]:[])];
+}
+
 /** Shared parameter definitions retain every enum and conditional/display annotation. */
 export function packEquipment(equipment:Equipment[]) {
   const enums:string[][]=[],parameters:Record<string,unknown>[]=[],parameterSets:number[][]=[],texts:string[]=[],optionDescriptions:Record<string,unknown>[]=[];
@@ -94,7 +102,7 @@ export function packEquipment(equipment:Equipment[]) {
     });
     const {id,name,parameters:_parameters,description,modelDescriptions,referenceSources,...rest}=model;
     const profile={...rest,descriptionText:text(description),
-      ...(referenceSources?{referenceSources:referenceSources.map(({source,...entry})=>({...entry,sourceText:text(source)}))}:{}),
+      ...(referenceSources?{referenceSources:referenceSources.map(entry=>referenceSourceRow(entry,text))}:{}),
       ...(modelDescriptions?{modelDescriptions:Object.fromEntries(Object.entries(modelDescriptions).map(([key,values])=>[key,
         intern(Object.fromEntries(Object.entries(values).map(([value,entry])=>[value,{confidence:entry.confidence,descriptionText:text(entry.description),...(entry.source?{sourceText:text(entry.source)}:{})}])),optionDescriptions,optionMap)]))}:{})};
     // Keep exact writable keys beside the model. Resolving multiple shared tables
@@ -105,7 +113,8 @@ export function packEquipment(equipment:Equipment[]) {
   const parameterColumns=['key','label','default','min','max','step','unit','enumRef','required','visibleWhen','booleanLabels','description'];
   for(const parameter of parameters)for(const key of Object.keys(parameter))if(!parameterColumns.includes(key))parameterColumns.push(key);
   const tuples=parameters.map(parameter=>{const values=parameterColumns.map(key=>parameter[key]??null);while(values.at(-1)===null)values.pop();return values;});
-  return {equipment:models,catalogueDefinitions:{enums,parameterColumns,parameters:tuples,parameterSets,texts,optionDescriptions,profiles}};
+  return {equipment:models,catalogueDefinitions:{enums,parameterColumns,parameters:tuples,parameterSets,texts,optionDescriptions,
+    ...(equipment.some(model=>model.referenceSources)?{referenceSourceColumns:[...REFERENCE_SOURCE_COLUMNS]}:{}),profiles}};
 }
 
 export interface ContextInput {
