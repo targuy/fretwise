@@ -88,7 +88,7 @@ test('alternative captures keep their effective amp or cabinet role and duplicat
   assert.equal(validateBlockDecisions([{...decision,alternatives:[{...alt,equipmentId:'headrush:Neural Amp Modeler 2',resourceId:duplicate.id}]}],selectedCaptureRig,equipment,[capture,duplicate],'headrush')[0].alternatives.length,0);
 });
 
-test('structured decisions reject missing blocks, unknown alternatives and invalid enum alternatives while disclosing identical comparisons',()=>{
+test('structured decisions reject missing blocks and unknown alternatives while disclosing identical comparisons and dropped alternative settings',()=>{
   const selected=REFERENCE_CATALOG.find(item=>item.id==='marshall-jcm800')!,rig={...newRig(),blocks:[makeBlock(selected)]};
   const other=REFERENCE_CATALOG.find(item=>item.id!==selected.id&&item.category===selected.category)!;
   const decision={blockIndex:0,reason:'This amp retains the required dry British attack.',alternatives:[{equipmentId:other.id,reason:'The cleaner response is less suitable for this requested crunch.'}]};
@@ -105,5 +105,12 @@ test('structured decisions reject missing blocks, unknown alternatives and inval
   const mixed=validateBlockDecisions([{...decision,alternatives:[redundant,...decision.alternatives]}],rig,REFERENCE_CATALOG,[],'reference')[0];
   assert.equal(mixed.alternatives.length,1);assert.equal(mixed.alternatives[0].equipmentId,other.id);
   assert.equal(mixed.noAlternativeReason,undefined);
-  assert.throws(()=>validateBlockDecisions([{...decision,alternatives:[{...decision.alternatives[0],settings:{invented:42}}]}],rig,REFERENCE_CATALOG,[],'reference'),/invalide|absente/);
+  // Real Claude slips: a sibling model's key and a label for a numeric knob. The valid
+  // setting survives; the two others are dropped and disclosed, and the rig is not rejected.
+  const [kept,labelled]=other.parameters.filter(parameter=>typeof parameter.default==='number');
+  const partial=validateBlockDecisions([{...decision,alternatives:[{...decision.alternatives[0],
+    settings:{invented:42,[kept.key]:kept.default,[labelled.key]:'Low'}}]}],rig,REFERENCE_CATALOG,[],'reference')[0];
+  assert.equal(partial.alternatives.length,1);
+  assert.deepEqual(partial.alternatives[0].settings,{[kept.key]:kept.default});
+  assert.match(partial.reason,/2 réglage\(s\) d’alternative hors catalogue écarté\(s\)/);
 });

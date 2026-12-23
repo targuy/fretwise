@@ -15,6 +15,43 @@ const MAX_DOCUMENT = 512 * 1024;
 const MAX_DATABASE = 64 * 1024 * 1024;
 export type VersionedResource = ToneResource & { revision?: number };
 
+export interface RigSettingIssue {
+  equipmentId: string; model: string; key: string; label: string;
+  problem: 'unknown-key' | 'type' | 'range' | 'choice';
+  expectedType?: 'number' | 'string' | 'boolean';
+  got?: string; min?: number; max?: number; unit?: string;
+  allowedValues?: string[]; allowedKeys?: string[];
+}
+
+function describeSettingIssue(issue: RigSettingIssue): string {
+  if (issue.problem === 'unknown-key') {
+    return `Paramètre inconnu : ${issue.key} pour ${issue.model}. Réglages autorisés : ${(issue.allowedKeys ?? []).join(', ')}.`;
+  }
+  const where = `${issue.model} (${issue.equipmentId}), réglage ${issue.key}`;
+  const bounds = issue.min !== undefined && issue.max !== undefined
+    ? ` entre ${issue.min} et ${issue.max}${issue.unit ? ' ' + issue.unit : ''}` : '';
+  const choices = (issue.allowedValues ?? []).join(' / ');
+  if (issue.problem === 'range') return `Réglage hors limites : ${issue.label}. ${where} attend un nombre${bounds}, reçu ${issue.got}.`;
+  if (issue.problem === 'choice') return `Choix invalide : ${issue.label}. ${where} attend une de ces valeurs : ${choices}, reçu ${issue.got}.`;
+  const expected = issue.expectedType === 'number' ? `un nombre${bounds}`
+    : issue.expectedType === 'boolean' ? 'true ou false' : `une de ces valeurs : ${choices}`;
+  return `Type invalide : ${issue.label}. ${where} attend ${expected}, reçu ${issue.got}.`;
+}
+
+/**
+ * Every rejected setting of a document, with what the catalogue expects for it.
+ * A generator that misreads one control — a named position written into a knob
+ * exposed as a number — is told which control and what it takes, so a single
+ * bounded correction can replace the value. Nothing is coerced here: an
+ * out-of-range or mistyped value never becomes a different sound silently.
+ */
+export class RigSettingError extends Error {
+  constructor(readonly issues: RigSettingIssue[]) {
+    super(issues.map(describeSettingIssue).join('\n'));
+    this.name = 'RigSettingError';
+  }
+}
+
 export function object(value: unknown, label = 'Objet'): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} invalide.`);
   return value as Record<string, unknown>;
@@ -94,6 +131,7 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
   const row = object(value, 'Rig');
   if (!['sound', 'genre', 'song'].includes(String(row.kind))) throw new Error('Type de rig invalide.');
   const ids = new Set<string>();
+  const settingIssues: RigSettingIssue[] = [];
   const blocks = array(row.blocks, 'Chaîne', 40).map((item): Block => {
     const block = object(item, 'Bloc');
     const id = identity(block.id, 'Identifiant de bloc');
@@ -105,20 +143,41 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     if (typeof block.enabled !== 'boolean') throw new Error('Activation de bloc invalide.');
     const source = object(block.settings, 'Réglages');
     const settings: Block['settings'] = {};
+    // Report every rejected setting of the document rather than the first one:
+    // a generator correcting its proposal needs the whole list, and a musician
+    // reading the message needs the control named, not just its label.
+    const describe = (value: unknown): string => {
+      const shown = typeof value === 'string' ? JSON.stringify(value) : String(value);
+      return shown.length > 80 ? shown.slice(0, 77) + '…' : shown;
+    };
+    const site = (parameter: { key: string; label: string; min?: number; max?: number; unit?: string; options?: string[] }) =>
+      ({ equipmentId, model: model.name, key: parameter.key, label: parameter.label,
+         min: parameter.min, max: parameter.max, unit: parameter.unit, allowedValues: parameter.options });
     for (const key of Object.keys(source)) {
-      if (!model.parameters.some(parameter => parameter.key === key)) throw new Error(`Paramètre inconnu : ${key.slice(0, 80)} pour ${model.name}. Réglages autorisés : ${model.parameters.map(parameter=>parameter.key).join(', ')}.`);
+      if (!model.parameters.some(parameter => parameter.key === key)) {
+        settingIssues.push({ equipmentId, model: model.name, key: key.slice(0, 80), label: key.slice(0, 80),
+          problem: 'unknown-key', allowedKeys: model.parameters.map(parameter => parameter.key) });
+      }
     }
     for (const parameter of model.parameters) {
       // Native omissions represent opaque/synchronized values kept in the source file.
       // Injecting a catalogue default here would change sound during a save/reopen/export.
       if (/^(?:valeton|headrush|tone3000):/.test(equipmentId) && !Object.hasOwn(source, parameter.key)) continue;
       const current = Object.hasOwn(source, parameter.key) ? source[parameter.key] : parameter.default;
-      if (typeof current !== typeof parameter.default) throw new Error(`Type invalide : ${parameter.label}.`);
-      if (typeof current === 'number' && (!Number.isFinite(current) || (parameter.min !== undefined && current < parameter.min) || (parameter.max !== undefined && current > parameter.max))) {
-        throw new Error(`Réglage hors limites : ${parameter.label}.`);
+      if (typeof current !== typeof parameter.default) {
+        settingIssues.push({ ...site(parameter), problem: 'type',
+          expectedType: typeof parameter.default as 'number' | 'string' | 'boolean', got: describe(current) });
+      } else if (typeof current === 'number' && (!Number.isFinite(current) || (parameter.min !== undefined && current < parameter.min) || (parameter.max !== undefined && current > parameter.max))) {
+        settingIssues.push({ ...site(parameter), problem: 'range', expectedType: 'number', got: describe(current) });
+      } else if (typeof current === 'string' && (current.length > 300 || (parameter.options && !parameter.options.includes(current)))) {
+        settingIssues.push({ ...site(parameter), problem: 'choice', expectedType: 'string', got: describe(current) });
+      } else {
+        settings[parameter.key] = current as number | string | boolean;
+        continue;
       }
-      if (typeof current === 'string' && (current.length > 300 || (parameter.options && !parameter.options.includes(current)))) throw new Error(`Choix invalide : ${parameter.label}.`);
-      settings[parameter.key] = current as number | string | boolean;
+      // The document is rejected below; keep the catalogue value so the rest of
+      // the block still validates and reports its own faults in the same pass.
+      settings[parameter.key] = parameter.default;
     }
     const result: Block = { id, equipmentId, name: text(block.name, 'Nom du bloc', 160), enabled: block.enabled, settings };
     if (block.toneOrderGroup !== undefined && equipmentId.startsWith('tone3000:')) {
@@ -144,6 +203,7 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     if (block.namCalibration !== undefined) result.namCalibration = namCalibrationApplication(block.namCalibration, model);
     return result;
   });
+  if (settingIssues.length) throw new RigSettingError(settingIssues);
   const result: Rig = {
     id: identity(row.id, 'Identifiant de rig'), name: text(row.name, 'Nom', 160),
     description: text(row.description, 'Description', 20000, true), kind: row.kind as Rig['kind'],

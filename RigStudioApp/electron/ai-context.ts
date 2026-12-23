@@ -159,7 +159,12 @@ export function buildAIContext(input:ContextInput):{prompt:string;stablePrompt:s
   const reference=input.target==='reference';
   if(reference) {
     const equipment=input.equipment.filter(model=>model.targets.length===0&&!equipmentResourceKind(model));
-    input={...input,equipment,cacheEquipment:equipment,resources:[],previous:undefined,additional:undefined,
+    // Stage 1 sees no device, inventory or variant policy. A correction of its own
+    // rejected proposal is not device context: without it the model is told to repair
+    // settings it can no longer see, and loses the whole design over one value.
+    const correction=input.additional?.parameterCorrection;
+    input={...input,equipment,cacheEquipment:equipment,resources:[],previous:undefined,
+      additional:correction?{parameterCorrection:correction}:undefined,
       rig:referenceRigContext(input.rig,equipment)};
   }
   if(input.variant==='internal')input={...input,resources:[],previous:undefined,

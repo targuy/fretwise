@@ -82,6 +82,7 @@ export function validateBlockDecisions(value:unknown,rig:Rig,equipment:Equipment
     if(!Array.isArray(row.alternatives)||row.alternatives.length>5)throw new Error('Liste d’alternatives IA invalide.');
     let duplicateCount=0;
     let incompatibleRoleCount=0;
+    let invalidSettingCount=0;
     const alternatives=row.alternatives.flatMap(item=>{
       const alternative=record(item),model=equipment.find(model=>model.id===alternative.equipmentId);
       if(!model)throw new Error('Alternative IA absente du catalogue.');
@@ -96,7 +97,12 @@ export function validateBlockDecisions(value:unknown,rig:Rig,equipment:Equipment
         answer.settings={};
         for(const [key,value] of Object.entries(record(alternative.settings))){
           const parameter=model.parameters.find(parameter=>parameter.key===key);
-          if(!parameter||typeof value!==typeof parameter.default||typeof value==='number'&&(!Number.isFinite(value)||parameter.min!==undefined&&value<parameter.min||parameter.max!==undefined&&value>parameter.max)||typeof value==='string'&&parameter.options&&!parameter.options.includes(value))throw new Error('Réglage d’alternative IA invalide.');
+          // An alternative is a suggestion beside a valid chosen block: a setting outside the
+          // catalogue (a sibling model's key, a label for a numeric knob) is dropped and disclosed,
+          // never applied, instead of discarding the whole validated rig.
+          if(!parameter||typeof value!==typeof parameter.default||typeof value==='number'&&(!Number.isFinite(value)||parameter.min!==undefined&&value<parameter.min||parameter.max!==undefined&&value>parameter.max)||typeof value==='string'&&parameter.options&&!parameter.options.includes(value)) {
+            invalidSettingCount++;continue;
+          }
           answer.settings[key]=value as Setting;
         }
       }
@@ -116,6 +122,7 @@ export function validateBlockDecisions(value:unknown,rig:Rig,equipment:Equipment
     // answer in the trace and explicitly disclose its lack of a distinct proposal.
     if(duplicateCount)decision.reason+=` Comparaison IA corrigée : ${duplicateCount} proposition(s) identique(s) au choix retenu écartée(s).`;
     if(incompatibleRoleCount)decision.reason+=` Comparaison IA corrigée : ${incompatibleRoleCount} proposition(s) de rôle musical incompatible écartée(s) ; aucun remplacement automatique.`;
+    if(invalidSettingCount)decision.reason+=` Comparaison IA corrigée : ${invalidSettingCount} réglage(s) d’alternative hors catalogue écarté(s).`;
     if(!alternatives.length)decision.noAlternativeReason=duplicateCount||incompatibleRoleCount
       ? 'Les comparaisons IA étaient identiques ou de rôle incompatible ; aucune alternative distincte validée dans cette réponse.'
       : reason(row.noAlternativeReason);
