@@ -51,6 +51,10 @@ from fretwise.rig_research.file_inventory import (
 
 MAX_REQUEST = 1024 * 1024
 MAX_RESPONSE = 4 * 1024 * 1024
+# A write request can make the Core rebuild its chain or load a rig before answering;
+# round trips up to 2.86 s are measured and one placement after a rig load exceeded 5 s.
+# A timed-out write leaves the device uncertain, so writes get the native engine's budget.
+WRITE_TIMEOUT_S = 20.0
 PREVIEW_SECONDS = 300
 RIGS = "/Evil/API/Rigs"
 CHAIN = "/Evil/Engine/Patch/Chain"
@@ -181,8 +185,9 @@ class BoundedReadClient(CoreClient):
 class BoundedWriteClient(BoundedReadClient):
     """Write transport created only after all application gates pass."""
 
-    def __init__(self, host: str, on_effect: Callable[[], None]) -> None:
-        super().__init__(host)
+    def __init__(self, host: str, on_effect: Callable[[], None],
+                 timeout: float = WRITE_TIMEOUT_S) -> None:
+        super().__init__(host, timeout=timeout)
         self._on_effect = on_effect
         self.effects_started = False
         self.effect_phase = "not-started"

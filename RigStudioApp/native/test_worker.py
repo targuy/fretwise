@@ -506,6 +506,13 @@ class WorkerTests(unittest.TestCase):
         with self.assertRaises(worker.UnsafeMethodError):
             transport.set_properties("/Evil/Settings", {"factoryReset": True})
 
+    def test_write_transport_waits_for_a_chain_rebuild_that_reads_never_wait_for(self):
+        # A placement right after a rig load once answered after more than 5 s; the
+        # timed-out write left the Core uncertain although every module was placed.
+        writer = worker.BoundedWriteClient("localhost", lambda: None)
+        self.assertGreaterEqual(writer.timeout, 20.0)
+        self.assertEqual(worker.BoundedReadClient("localhost").timeout, 5.0)
+
     def transport_fixture(self):
         events = []
         transport = worker.BoundedWriteClient("localhost", lambda: events.append(("journal", transport.effect_phase)))
