@@ -739,6 +739,24 @@ class WorkerTests(unittest.TestCase):
         self.assertTrue(marker.exists())
         self.assertEqual(self.write_clients, 0)
 
+    def test_status_reports_what_the_blocked_send_failed_on(self):
+        state = self.worker._state(self.client, self.request["host"], True)
+        _, _, marker = self.worker._paths(Path(self.directory.name), state)
+        worker.atomic_json(marker, {"device": self.worker._identity(state), "state": "uncertain",
+                                    "phase": "restore-output",
+                                    "error": "Relecture ou sauvegarde finale non confirmée : "
+                                             "Amp.Gain : écrit 5.0, relu 4.8"})
+        status = self.worker.dispatch({**self.request, "action": "status"})
+        self.assertTrue(status["uncertainWrite"])
+        self.assertIn("Amp.Gain", status["uncertainCause"])
+        self.assertIn("restore-output", status["uncertainCause"])
+
+    def test_status_tolerates_a_blocked_send_journal_without_a_cause(self):
+        state = self.worker._state(self.client, self.request["host"], True)
+        _, _, marker = self.worker._paths(Path(self.directory.name), state)
+        worker.atomic_json(marker, {"device": self.worker._identity(state), "state": "uncertain"})
+        self.assertEqual(self.worker.dispatch({**self.request, "action": "status"})["uncertainCause"], "")
+
     def test_bindings_and_lock_paths_survive_ipv4_mdns_alias(self):
         state = self.worker._state(self.client, self.request["host"], True)
         paths = self.worker._paths(Path(self.directory.name), state)

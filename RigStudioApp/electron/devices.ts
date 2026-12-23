@@ -429,7 +429,7 @@ export async function probeDevices(locale: Locale = 'fr'): Promise<Capability[]>
       export: true, recoveryRequired:status.uncertainWrite === true,
       status: t(status.uncertainWrite === true ? 'Résultat précédent à vérifier' : status.reachable === true ? 'Connexion directe au Core' : 'Core indisponible'),
       detail: status.uncertainWrite === true
-        ? `${t('Un envoi précédent a un résultat incertain. Vérifiez le rig sur le Core avant de lever le blocage.')} ${translateMessage(locale,String(status.detail ?? ''))}`
+        ? `${t('Un envoi précédent a un résultat incertain. Vérifiez le rig sur le Core avant de lever le blocage.')} ${translateMessage(locale,String(status.detail ?? ''))} ${translateMessage(locale,String(status.uncertainCause ?? ''))}`.trimEnd()
         : status.reachable === true
           ? `${t('Core {name} à {host}. Firmware {version}.',{name:String(status.deviceName??''),host:String(status.host??''),version:String(status.appVersion??t('non fourni'))})} ${t(status.catalogCompatible === true && status.firmwareMatches === true ? 'Catalogue compatible.' : 'Compatibilité non confirmée : transfert refusé.')} ${t(status.writeEnabled === true ? 'Envoi après aperçu et confirmation.' : 'Lecture seule : écriture désactivée.')}`
           : `${t('Connexion directe non établie.')} ${translateMessage(locale,String(status.detail ?? 'Vérifiez l’adresse du Core et sa connexion au réseau.'))} ${t('La fiche de transfert et la conception restent disponibles.')}` },

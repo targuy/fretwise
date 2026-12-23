@@ -624,6 +624,25 @@ class Worker:
         return directory / "bindings.json", directory / "writer.lock", directory / "uncertain.json"
 
     @staticmethod
+    def _marker_cause(marker: Path) -> str:
+        """Return what the blocked send reported, so the block can be explained."""
+        try:
+            if marker.stat().st_size > MAX_REQUEST:
+                return ""
+            payload = json.loads(marker.read_text(encoding="utf-8"),
+                                 object_pairs_hook=unique_json)
+        except (OSError, ValueError):
+            return ""
+        if not isinstance(payload, dict):
+            return ""
+        phase = payload.get("phase")
+        error = payload.get("error")
+        parts = [str(error)[:1600]] if isinstance(error, str) and error else []
+        if isinstance(phase, str) and phase:
+            parts.append("dernière étape matérielle : " + phase[:80])
+        return " · ".join(parts)
+
+    @staticmethod
     def _store(path: Path) -> AtomicBindingStore:
         if path.exists() and path.stat().st_size > 4 * 1024 * 1024:
             raise WorkerError("Table des rigs HeadRush trop volumineuse.")
@@ -653,10 +672,12 @@ class Worker:
                 state["uncertainWrite"] = marker.exists()
                 if marker.exists():
                     state["uncertainDetail"] = "Un envoi précédent reste non confirmé. Vérifier le Core puis confirmer la levée du blocage."
+                    state["uncertainCause"] = self._marker_cause(marker)
                 return state
             except Exception as exc:
                 return {"reachable": False, "host": host, "writeEnabled": request["allowWrite"],
                         "loadedDirty": None, "saveDialogOpen": None, "uncertainWrite": marker.exists(),
+                        "uncertainCause": self._marker_cause(marker) if marker.exists() else "",
                         "error": str(exc)[:1600]}
         if action == "readCurrentRig":
             return capture_rig(client).to_json()
@@ -779,7 +800,26 @@ class Worker:
                          and actual.get("dirty") is False
                          and writer.properties("/Evil/API/RigSaveDialog").get("displayDialog") is False)
                 if not saved:
-                    raise WorkerError("Relecture ou sauvegarde finale non confirmée.")
+                    # Name what diverged. Without this the musician only learns that
+                    # "the save is not confirmed" and cannot tell a readback mismatch
+                    # from a rig that was never promoted.
+                    reasons = [str(value)[:300] for value in report["mismatches"][:8]]
+                    reasons += [str(note)[:300] for note in report["notes"][:4]]
+                    if actual.get("loadedID") != result.rig_id:
+                        reasons.append("GUID chargé " + repr(actual.get("loadedID"))
+                                       + ", attendu " + repr(result.rig_id))
+                    if actual.get("loadedName") != result.rig_name:
+                        reasons.append("rig chargé " + repr(actual.get("loadedName"))
+                                       + ", attendu " + repr(result.rig_name))
+                    if actual.get("dirty") is not False:
+                        reasons.append("rig encore modifié (dirty="
+                                       + repr(actual.get("dirty")) + ")")
+                    dialog_shown = writer.properties("/Evil/API/RigSaveDialog").get("displayDialog")
+                    if dialog_shown is not False:
+                        reasons.append("dialogue de sauvegarde ouvert sur l’appareil")
+                    raise WorkerError("Relecture ou sauvegarde finale non confirmée : "
+                                      + (" · ".join(reasons)
+                                         or "aucun écart rapporté, mode " + str(report["mode"])))
                 # FretWise create uses saveRigAs after ApplyReport(save=False).
                 # Promotion verifies a new GUID; expose that confirmed save accurately.
                 report["saved"] = True
@@ -790,7 +830,18 @@ class Worker:
                 return report
             except Exception as exc:
                 if getattr(writer, "effects_started", False) or uncertain.exists():
-                    raise WorkerError("Résultat d’écriture HeadRush non confirmé. Ne pas relancer : vérifier l’appareil. " + str(exc)) from exc
+                    detail = str(exc)[:1600]
+                    # The dialog that carries this text is dismissed; the journal is
+                    # what is still here on the next launch. Keep the cause in it.
+                    if uncertain.exists() and uncertain.stat().st_size <= MAX_REQUEST:
+                        try:
+                            previous = json.loads(uncertain.read_text(encoding="utf-8"),
+                                                  object_pairs_hook=unique_json)
+                        except (OSError, ValueError):
+                            previous = None
+                        if isinstance(previous, dict):
+                            atomic_json(uncertain, {**previous, "error": detail})
+                    raise WorkerError("Résultat d’écriture HeadRush non confirmé. Ne pas relancer : vérifier l’appareil. " + detail) from exc
                 raise
 
 
