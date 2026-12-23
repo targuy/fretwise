@@ -52,6 +52,7 @@ from fretwise.devices.headrush_core.scene_ownership import (
     SceneManifest,
     assignment_keys,
     assignment_properties,
+    device_maintained_change,
     neutral_assignment,
     observational_properties,
     safe_assignment_errors,
@@ -526,7 +527,8 @@ def _verify_footswitch_preserved(
     return [
         f"FootSwitch.{key} modifié hors plan : {before.get(key)!r} -> {after.get(key)!r}"
         for key in sorted((set(before) | set(after)) - allowed)
-        if (key in before) != (key in after) or before.get(key) != after.get(key)
+        if ((key in before) != (key in after) or before.get(key) != after.get(key))
+        and not device_maintained_change(key, before.get(key), after.get(key))
     ]
 
 

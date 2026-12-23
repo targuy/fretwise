@@ -42,6 +42,28 @@ def assignment_keys(index: int, values: Mapping[str, object]) -> set[str]:
     return {key for key in values if pattern.fullmatch(key)}
 
 
+# The device fills an empty block-preset label with its own default and tracks
+# which scene is engaged. Both move without anyone configuring anything, so a
+# write must not be condemned for them. Documented in docs/headrush_core.md.
+EMPTY_PRESET_LABELS = frozenset({"", "No Preset"})
+RUNTIME_SCENE_PROPERTIES = frozenset({"LastScene", "LastSceneState"})
+_PRESET_PROPERTY = re.compile(r"(?:State2)?Scene\d+Slot\d+Preset")
+
+
+def device_maintained_change(key: str, before: object, after: object) -> bool:
+    """Tell a device-side normalisation from a real configuration change.
+
+    A block-preset label that was already empty may be rewritten to the device
+    default and back; a label that held a name must never change silently.
+    """
+    if key in RUNTIME_SCENE_PROPERTIES:
+        return True
+    if _PRESET_PROPERTY.fullmatch(key):
+        empty = (None, *EMPTY_PRESET_LABELS)
+        return before in empty and after in empty
+    return False
+
+
 def observational_properties(index: int) -> frozenset[str]:
     """Return chain/display derivatives and transient runtime observations."""
     return derived_properties(index) | frozenset(

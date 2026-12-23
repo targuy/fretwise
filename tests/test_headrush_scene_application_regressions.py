@@ -257,6 +257,49 @@ def test_unplanned_footswitch_changes_prevent_save(damage: str) -> None:
     assert not any(method == "saveRig" for _, method, _ in transport.calls)
 
 
+def test_device_maintained_scene_properties_do_not_block_the_save() -> None:
+    """The Core fills empty preset labels and moves LastScene on its own.
+
+    Observed on HeadRush Core_3570, firmware 5.2.0.2a405ee: writing scenes left
+    '' -> 'No Preset' on several Scene{i}Slot{j}Preset and LastScene 6 -> -1.
+    Treating those as divergence abandoned a fully written rig in the sandbox.
+    """
+
+    class Normalising(WriteTransport):
+        def set_properties(self, path: str, values: dict[str, Any]) -> None:
+            super().set_properties(path, values)
+            if path == FOOTSWITCH_PATH:
+                state = self._values[path]
+                state["LastScene"] = -1
+                for index in (1, 2, 10):
+                    for slot in (1, 2, 5):
+                        state[f"Scene{index}Slot{slot}Preset"] = "No Preset"
+
+    transport = Normalising()
+    transport._values[FOOTSWITCH_PATH]["LastScene"] = 6
+
+    report = _apply(build_plan(_document(), _catalog()), transport, save=True)
+
+    assert report.ok and report.saved
+    assert not any("hors plan" in mismatch for mismatch in report.mismatches)
+
+
+def test_a_named_block_preset_lost_outside_the_plan_still_prevents_the_save() -> None:
+    class Erasing(WriteTransport):
+        def set_properties(self, path: str, values: dict[str, Any]) -> None:
+            super().set_properties(path, values)
+            if path == FOOTSWITCH_PATH:
+                self._values[path]["Scene7Slot3Preset"] = "No Preset"
+
+    transport = Erasing()
+    transport._values[FOOTSWITCH_PATH]["Scene7Slot3Preset"] = "Fender twin rver"
+
+    report = _apply(build_plan(_document(), _catalog()), transport, save=True)
+
+    assert not report.ok and not report.saved
+    assert any("Scene7Slot3Preset" in mismatch for mismatch in report.mismatches)
+
+
 def test_scene_assignment_race_is_detected_before_first_write() -> None:
     class Racing(WriteTransport):
         reads = 0
