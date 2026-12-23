@@ -111,6 +111,22 @@ Variables d'environnement : `FRETWISE_DATASET_ROOT`, `FRETWISE_HANDOFF_DIR`.
 
 ---
 
+## Rig Studio (application Electron)
+
+| Script | Rôle |
+|---|---|
+| `rigstudio.ps1` | Lance Rig Studio depuis le dépôt en **recompilant seulement ce qui est périmé**. Le moteur HeadRush embarqué (`RigStudioApp/native-dist/headrush-worker/`) est celui qu'Electron exécute **même en dev**, donc une modification de `native/worker.py` ou de `src/fretwise` reste invisible tant qu'il n'est pas recompilé : c'est ce piège que le script ferme. La péremption se décide sur le contenu (sha256 de chaque source dans `build-manifest.json` + arbre `src/fretwise`), pas sur les dates. `-Force` recompile tout, `-SkipBuild` lance tel quel en signalant la péremption, `-NoLaunch` construit sans lancer, `-Installed` démarre Rig Studio installé |
+
+```powershell
+pixi run rigstudio                 # chemin normal
+pixi run rigstudio -- -Force       # tout recompiler
+```
+
+Rig Studio installé et la version du dépôt partagent `%APPDATA%\RigStudio` :
+table des rigs, connexion et journal d'incertitude sont les mêmes des deux côtés.
+
+---
+
 ## Matériel — `device_*` (→ `fretwise.devices`)
 
 Pilotage des multi-effets physiques sur le réseau local. Conception, carte des

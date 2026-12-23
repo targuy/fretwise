@@ -14,6 +14,7 @@ server = []
 [tasks]
 web = { cmd = "fretwise web --port 8080", description = "Lance l'interface web FretWise" }
 test = { cmd = "pytest -v", description = "Lancer les tests" }
+rigstudio = { cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/rigstudio.ps1", description = "Lance RigStudio en recompilant ce qui est périmé (moteur HeadRush embarqué compris)" }
 # --- Bibliothèque de partitions (fretwise.partitions) ---
 partitions-daily = { cmd = "python scripts/partitions_daily_sync.py", description = "Pipeline quotidien : move → rebuild → enrich → propose → archive" }
 partitions-rebuild = { cmd = "python scripts/partitions_rebuild.py", description = "Régénère songs_index.tsv + liste_partitions.txt" }
