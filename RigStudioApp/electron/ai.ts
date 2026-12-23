@@ -129,6 +129,18 @@ function sourcesFrom(items: unknown[]): string[] {
   return [...result].slice(0, 20);
 }
 
+/**
+ * The provider answered from memory although the web search tool was offered.
+ * No API can force a server-side tool, so the design is re-asked once with the
+ * call named explicitly rather than discarded.
+ */
+export class MissingWebSearchError extends Error {
+  constructor() {
+    super('Le fournisseur n’a pas effectué la recherche web demandée.');
+    this.name = 'MissingWebSearchError';
+  }
+}
+
 export function parseProviderResponse(provider: string, response: unknown, searchRequired: boolean): { text: string; sources: string[] } {
   const envelope = object(response);
   let texts: string[] = [];
@@ -172,7 +184,7 @@ export function parseProviderResponse(provider: string, response: unknown, searc
       }
     }
   }
-  if (searchRequired && !searched) throw new Error('Le fournisseur n’a pas effectué la recherche web demandée.');
+  if (searchRequired && !searched) throw new MissingWebSearchError();
   return { text: texts.join('\n'), sources: sourcesFrom(sources) };
 }
 
@@ -215,7 +227,7 @@ class ValetonModuleConflict extends Error {
   constructor(readonly modules:string[]) {super(`La proposition GP-150 doit utiliser au maximum une occurrence de chacun des 12 modules. Conflits : ${modules.join(', ')}.`);}
 }
 /** One bounded provider correction. Only exact resource aliases resolve; validation stays strict. */
-async function generateRigAttempt(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], _allowedEquipmentIds: string[], toneTemplate:Rig|undefined, valetonDonors:ValetonDonor[], validateCandidate:((rig:Rig)=>Promise<void>)|undefined, correction?:ParameterCorrection, resourceSnapshot?:ResourceRequestSnapshot, sourceResearch?:ResearchReceipt):Promise<Rig> {
+async function generateRigAttempt(input: GenerationInput, resources: ToneResource[], equipment: Equipment[], _allowedEquipmentIds: string[], toneTemplate:Rig|undefined, valetonDonors:ValetonDonor[], validateCandidate:((rig:Rig)=>Promise<void>)|undefined, correction?:ParameterCorrection, resourceSnapshot?:ResourceRequestSnapshot, sourceResearch?:ResearchReceipt, searchRetry=false):Promise<Rig> {
   const retryResources=resources;
   const request = object(input);
   if (typeof request.description !== 'string' || !request.description.trim() || request.description.length > 12000 || !['sound', 'genre', 'song'].includes(String(request.kind))) throw new Error('Description ou type de demande invalide.');
@@ -287,7 +299,9 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   let completedResearch=reusedResearch;
   // Adaptation translates an existing design against the complete local catalogue.
   // Missing/old research is never a reason to buy another search silently.
-  const search=config.webSearch&&!correction&&!reusedResearch&&(target==='reference'||input.refreshResearch===true);
+  // A retry exists only because the demanded search never happened: it must ask
+  // for exactly the same thing, search included, not silently fall back to memory.
+  const search=config.webSearch&&(searchRetry||!correction&&!reusedResearch&&(target==='reference'||input.refreshResearch===true));
   const context=buildAIContext({description:input.description,kind:input.kind,target,variant,language:config.language,rig:existingRig,previous:input.rig,equipment:catalogue,cacheEquipment,resources,
     ...(!correction&&reusedResearch?{researchEvidence:reusedResearch}:{}),additional:{
     researchPolicy:{mode:search?(input.refreshResearch?'refresh':'new-research'):reusedResearch?'reuse':target!=='reference'?'source-design':'disabled'},
@@ -301,7 +315,9 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   const prompt=JSON.stringify({...object(resourceAliases.encode(JSON.parse(context.prompt))),...resourceChoices});
   const dynamicPrompt=JSON.stringify({...object(resourceAliases.encode(JSON.parse(context.dynamicPrompt))),...resourceChoices});
   if(Buffer.byteLength(prompt)>MAX_AI_PROMPT_BYTES)throw new Error('Contexte IA complet trop volumineux. Aucun choix supprimé.');
-  const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum ' + HEADRUSH_MAX_BLOCKS + ' blocs. Respecte placementPolicy : l’ordre de blocks est exactement l’ordre du signal en série, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Chaque module exige une identité native distincte proposée dans le catalogue ; ne crée pas de doublon de module. La position du fuzz et de l’égaliseur avant ou après ampli doit suivre l’intention sonore. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Un compresseur COMP/COMP4 et un overdrive doivent coexister quand demandés : choisis le compresseur dans PRE (module 0) et le drive dans DST (module 2), notamment Blues OD existe dans les deux modules. Ne supprime pas le compresseur pour résoudre une collision avec un drive PRE. Identifiants et disponibilité du catalogue restent la référence. Le catalogue equipment est vérifié dans les vrais PRST source et donneurs : choisis les modèles sonores disponibles adaptés au son demandé, avec au moins un bloc sonore enabled:true. Aucun modèle None, emplacement vide ou chaîne entièrement désactivée. Les blocs absents sont bypassés automatiquement : ne représente pas les emplacements vides dans blocks. Les anciens blocs et notes de rig sont un contexte musical, pas la liste des modèles disponibles ; leurs affirmations de catalogue vide ou limité ne remplacent jamais equipment. Les défauts des paramètres viennent du PRST qui sera effectivement utilisé : pars de ces valeurs puis ajuste. Ne réintroduis jamais de réglage absent des paramètres autorisés. Pour remplacer une sélection NAM/IR, associe un resourceId compatible avec slot Valeton confirmé. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.' : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
+  const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum ' + HEADRUSH_MAX_BLOCKS + ' blocs. Respecte placementPolicy : l’ordre de blocks est exactement l’ordre du signal en série, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Chaque module exige une identité native distincte proposée dans le catalogue ; ne crée pas de doublon de module. La position du fuzz et de l’égaliseur avant ou après ampli doit suivre l’intention sonore. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Un compresseur COMP/COMP4 et un overdrive doivent coexister quand demandés : choisis le compresseur dans PRE (module 0) et le drive dans DST (module 2), notamment Blues OD existe dans les deux modules. Ne supprime pas le compresseur pour résoudre une collision avec un drive PRE. Identifiants et disponibilité du catalogue restent la référence. Le catalogue equipment est vérifié dans les vrais PRST source et donneurs : choisis les modèles sonores disponibles adaptés au son demandé, avec au moins un bloc sonore enabled:true. Aucun modèle None, emplacement vide ou chaîne entièrement désactivée. Les blocs absents sont bypassés automatiquement : ne représente pas les emplacements vides dans blocks. Les anciens blocs et notes de rig sont un contexte musical, pas la liste des modèles disponibles ; leurs affirmations de catalogue vide ou limité ne remplacent jamais equipment. Les défauts des paramètres viennent du PRST qui sera effectivement utilisé : pars de ces valeurs puis ajuste. Ne réintroduis jamais de réglage absent des paramètres autorisés. Pour remplacer une sélection NAM/IR, associe un resourceId compatible avec slot Valeton confirmé. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.'
+      + (searchRetry ? '\nTentative précédente refusée : tu as répondu sans appeler l’outil web_search. Appelle web_search au moins une fois avant d’écrire le JSON, même si tu penses déjà connaître cet équipement. Une réponse sans appel d’outil sera refusée de nouveau.' : '')
+      : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
   const toneInstructions = toneNative ? '\nLa cible est un preset TONE3000 issu de fixedSourceChain. Garde exactement tous ses blocs, leurs id, equipmentId et resourceId. Les captures NAM/IR et le routage sont fixes. Ne modifie que enabled et les clés settings présentes dans chaque bloc source, selon les limites du catalogue. Ne crée, supprime ni remplace aucun bloc/capture. Tu peux réordonner les blocs partageant le même toneOrderGroup, sans changer de chaîne ni franchir les inserts. Le contrôle master reste premier. Retourne les id de fixedSourceChain dans chaque bloc. Propose un nouveau nom distinct de sourcePresetName. Si la demande musicale nécessite des effets ou captures absents, indique cette limite dans notes au lieu de prétendre les créer. Les autres appareils dans rig sont un contexte musical, pas une chaîne à copier.' : '';
   const outputLanguages:Record<Locale,string>={fr:'French',en:'English',zh:'Simplified Chinese',ja:'Japanese',es:'Spanish',pt:'Portuguese',de:'German'};
   const stageInstructions=target==='reference' ? '\nÉtape 1 : conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus. Choisis exclusivement des équipements de référence, leurs rôles et leurs réglages selon le son demandé. Aucun resourceId ni lecteur NAM/IR, même dans les alternatives. Aucune priorité aux captures, aucune justification resourceDecisions requise. La sélection des fichiers installés appartient uniquement à une adaptation ultérieure. Ne limite pas les choix à un appareil. Pour une chanson, distingue équipement documenté et approximation disponible dans le catalogue.' : '';
@@ -536,12 +552,19 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
       return await generateRigAttempt(input,retryResources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate,
         {previousTraceId:traceId,previousCandidate:parsedCandidate,previousSources:responseSources,issues:[],settingIssues:error.issues},nextResourceSnapshot,completedResearch);
     }
+    // Claude answers from memory now and then although the tool is offered, and the
+    // Messages API cannot force a server tool. One explicit re-ask is cheaper than
+    // losing a complete design, and keeps the provenance rule intact.
+    if(error instanceof MissingWebSearchError&&!correction&&!searchRetry) {
+      return await generateRigAttempt(input,retryResources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate,
+        undefined,nextResourceSnapshot,completedResearch,true);
+    }
     if(error instanceof ValetonModuleConflict&&!correction&&parsedCandidate) {
       return await generateRigAttempt(input,retryResources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate,
         {previousTraceId:traceId,previousCandidate:parsedCandidate,previousSources:responseSources,issues:[],valetonModules:error.modules},nextResourceSnapshot,completedResearch);
     }
     throw error;
-  } finally { if(!correction)generating = false; }
+  } finally { if(!correction&&!searchRetry)generating = false; }
 }
 
 /** Generate independent device documents. A failed variant never becomes an empty saved rig. */
