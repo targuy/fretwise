@@ -54,6 +54,19 @@ test('IPC error strips only the Electron rigstudio wrapper and preserves the bus
   } finally {if(previous)Object.defineProperty(globalThis,'window',previous);else Reflect.deleteProperty(globalThis,'window');}
 });
 
+// Lifting an uncertain send is as guarded as the send itself: the main process
+// refuses it without an explicit confirmation, so the client must carry one.
+test('lifting the HeadRush block carries the explicit confirmation the main process demands',async()=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'window');
+  const calls:Array<{action:string;payload?:unknown}>=[];
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{rigStudio:{
+    call:async(action:string,payload?:unknown)=>{calls.push({action,payload});return {message:'ok'};}}}});
+  try {
+    await client.acknowledgeHeadrush();
+    assert.deepEqual(calls,[{action:'acknowledgeHeadrush',payload:{confirm:true}}]);
+  } finally {if(previous)Object.defineProperty(globalThis,'window',previous);else Reflect.deleteProperty(globalThis,'window');}
+});
+
 test('AI keeps PRST across reference and HeadRush designs, then recovers source models for GP-150 export',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'rigstudio-source-cycle-'));
   const previous={fetch:globalThis.fetch,config:process.env.FRETWISE_CONFIG_DIR,secrets:process.env.FRETWISE_RIG_AI_SECRETS_FILE,key:process.env.OPENAI_API_KEY};

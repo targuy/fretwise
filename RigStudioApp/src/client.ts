@@ -153,7 +153,9 @@ export const client = {
   applyHeadrush: (rig: Rig, previewId: string, name?:string) => call<HeadRushApplyResult>('applyHeadrush', { rig, previewId, name, confirm: true }),
   probeDevices: () => call<Capability[]>('probeDevices'),
   saveHeadrushConnection: (value: HeadRushConnection) => call<HeadRushConnection>('saveHeadrushConnection', value),
-  acknowledgeHeadrush: () => call<{ message?: string }>('acknowledgeHeadrush'),
+  // The main process guards the lift with the same explicit confirmation as a send;
+  // calling without it only raises « Confirmation de vérification du Core requise. ».
+  acknowledgeHeadrush: () => call<{ message?: string }>('acknowledgeHeadrush', { confirm: true }),
   valetonBleScan: () => call<ValetonBleScanResult>('valetonBleScan'),
   valetonBleInventory: (address: string) => call<ValetonBleInventorySyncResult>('valetonBleInventory', { address }),
   valetonBleReadPreset: (address: string, slot: number) => call<ValetonBleReadResult>('valetonBleReadPreset', { address, slot }),
