@@ -13,6 +13,7 @@ export const DEFAULT_UI_FILES=['src/App.tsx','src/ResourceAuditPanel.tsx','src/A
 
 DEFAULT_UI_FILES.push('electron/resource-audit.ts','electron/resource-audit-headrush.ts',
   'electron/resource-audit-tone.ts','electron/resource-audit-valeton.ts');
+DEFAULT_UI_FILES.push('src/ManualAIPanel.tsx','electron/ai-manual-session.ts');
 
 export function messageText(node:ts.Node):string|undefined {
   if(ts.isStringLiteral(node)||ts.isNoSubstitutionTemplateLiteral(node))return node.text;

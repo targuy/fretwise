@@ -34,6 +34,10 @@ export interface AIKeyAction { provider: AIKeyProvider; action: 'save' | 'remove
 export type IdeaKind = 'sound' | 'genre' | 'song';
 export type DesignTarget = 'reference' | 'headrush' | 'valeton' | 'tone3000';
 export type AdaptationVariant = 'internal' | 'nam' | 'source';
+/** One step of a copy-paste AI session: a prompt to copy, or the created rig. */
+export type ManualStep =
+  | { status: 'prompt'; sessionId: string; stage: 'design' | 'correction'; prompt: string; chars: number; round: number; problems?: string[]; repairs?: string[]; rejected?: string }
+  | { status: 'done'; sessionId: string; value: Rig };
 export interface GeneratedVariants { rigs: Rig[]; unavailable: {variant: AdaptationVariant; error: string}[] }
 export type Setting = number | string | boolean;
 export type ResourceRole = 'amp' | 'cab' | 'amp_cab' | 'unknown';
@@ -118,7 +122,7 @@ export interface Bootstrap {
   aiUsage?: AIUsageAction[];
   aiUsageError?: string;
   rigs: Rig[]; resources: ToneResource[]; equipment: Equipment[];
-  capabilities: Capability[]; ai: { provider: string; configured: boolean };
+  capabilities: Capability[]; ai: { provider: string; configured: boolean; manual?: boolean };
   valetonDonors?: ValetonDonors;
   valetonInventory?: ValetonBleInventory;
   headrushConnection: HeadRushConnection;

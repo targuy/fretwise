@@ -1,4 +1,4 @@
-import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, Bootstrap, Capability, DesignTarget, ExportResult, FretWiseAssociationReceipt, FretWiseLinkStatus, FretWisePushInput, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
+import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, ManualStep, Bootstrap, Capability, DesignTarget, ExportResult, FretWiseAssociationReceipt, FretWiseLinkStatus, FretWisePushInput, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
 import type { AIUsageAction } from './ai-usage-domain';
 import { applicationErrorMessage } from './rig-workflow';
@@ -133,6 +133,10 @@ export const client = {
   saveResource: (resource: ToneResource) => call<ToneResource>('saveResource', resource),
   generate: (description: string, kind: IdeaKind, rig?: Rig, target?: DesignTarget, variant?: AdaptationVariant) => call<Rig>('generate', { description, kind, rig, target, variant }),
   generateVariants: (description: string, kind: IdeaKind, rig: Rig, target: Target, refreshResearch?: boolean) => call<GeneratedVariants>('generateVariants', { description, kind, rig, target, refreshResearch }),
+  manualStart: (description: string, kind: IdeaKind, rig: Rig | undefined, target: DesignTarget, variant?: AdaptationVariant) => call<ManualStep>('manualStart', { description, kind, rig, target, variant }),
+  manualAnswer: (sessionId: string, response: string) => call<ManualStep>('manualAnswer', { sessionId, response }),
+  manualRepair: (sessionId: string) => call<ManualStep>('manualRepair', { sessionId }),
+  manualCancel: (sessionId: string) => call<void>('manualCancel', { sessionId }),
   setPreferredRig: (id: string) => call<Rig[]>('setPreferredRig', { id }),
   exportPdf: (rig: Rig) => call<{ path: string; message?: string } | null>('exportPdf', { rig }),
   exportJson: (rig: Rig) => call<{ path: string; message?: string } | null>('exportJson', { rig }),

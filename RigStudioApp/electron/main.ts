@@ -5,7 +5,8 @@ import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } 
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validateRig, validateResource, object } from './store.js';
-import { generateRig, generateRigVariants, aiStatus, configureAISettings, parseProviderResponse, type GenerationInput } from './ai.js';
+import { generateRig, generateRigVariants, generateRigManually, adaptationDraft, extractCandidateJson, aiStatus, configureAISettings, parseProviderResponse, type GenerationInput } from './ai.js';
+import { ManualSessions } from './ai-manual-session.js';
 import { recoverResearchEvidence } from './research-provenance.js';
 import { configureGenerationTracing } from './ai.js';
 import { GenerationTraceVault } from './generation-trace.js';
@@ -117,6 +118,8 @@ let headrushResourceUploader: HeadRushResourceUploader;
 let resourceTargetTransfers: ResourceTargetTransfers;
 let generationTraces: GenerationTraceVault;
 let aiUsage: AIUsageLedger;
+// Copy-paste generations: one parked session at a time, like provider generations.
+const manualSessions = new ManualSessions<Rig>(text => { extractCandidateJson(text); });
 let exportHistory: ExportHistoryVault;
 const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
   coverage:valetonReferences.coverage,referenceCount:valetonReferences.donors.length,
@@ -464,6 +467,10 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       const existing = store.listResources().find(item=>item.id===tone.id);
       return store.saveResource(enrichResources([mergeToneRefresh(tone,existing)]).resources[0]);
     }
+    case 'manualAnswer': return manualSessions.answer(String(input.sessionId ?? ''), String(input.response ?? ''));
+    case 'manualRepair': return manualSessions.acceptRepair(String(input.sessionId ?? ''));
+    case 'manualCancel': return manualSessions.cancel(String(input.sessionId ?? ''));
+    case 'manualStart':
     case 'generate':
     case 'generateVariants': {
       // Reference regeneration validates a musical projection in generateRig;
@@ -489,6 +496,21 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
           composeTonePresetRig(generated,toneBytes??await toneSources.read(generated.toneNative),{name:generated.name});
         }
       };
+      if(action==='manualStart') {
+        if(destination==='reference')return manualSessions.start(transport=>
+          generateRigManually(input as unknown as GenerationInput,store.listResources(),equipment,toneTemplate,donors,validateCandidate,transport));
+        if(!candidate||!['headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Choisissez une conception et un appareil pour créer son adaptation.');
+        const variant=destination==='tone3000'?'source':input.variant;
+        if(variant!=='internal'&&variant!=='nam'&&variant!=='source')throw new Error('Choisissez la variante : modèles internes ou captures NAM.');
+        const source=candidate,target=destination as Target;
+        return manualSessions.start(async transport=>{
+          const generated=await generateRigManually({...input,rig:adaptationDraft(source,target,variant),target,variant} as unknown as GenerationInput,
+            store.listResources(),equipment,toneTemplate,donors,validateCandidate,transport,source);
+          return store.saveRig(applyNamRigCalibration(generated,store.listResources(),equipment).rig);
+        });
+      }
+      // A copy-paste exchange left open must not block a provider for hours.
+      await manualSessions.cancelCurrent();
       if(action==='generateVariants') {
         if(!candidate||!['headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Choisissez une conception et un appareil pour créer ses adaptations.');
         return aiUsage.runAction({kind:'adaptation',target:destination as Target},()=>
@@ -748,6 +770,8 @@ async function start(): Promise<void> {
     // Account for a paid attempt even when its larger evidence archive cannot be written.
     let archiveError:unknown;
     try { await generationTraces.save(trace); } catch(error) { archiveError=error; }
+    // A pasted answer costs nothing here and runs outside any usage action: archive only.
+    if(trace.provider==='manual') { if(archiveError)throw archiveError; return; }
     try { await aiUsage.recordTrace(trace); }
     catch(error) { aiUsage.markIncomplete(); throw error; }
     if(archiveError)throw archiveError;

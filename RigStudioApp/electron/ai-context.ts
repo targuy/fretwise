@@ -117,6 +117,54 @@ export function packEquipment(equipment:Equipment[]) {
     ...(equipment.some(model=>model.referenceSources)?{referenceSourceColumns:[...REFERENCE_SOURCE_COLUMNS]}:{}),profiles}};
 }
 
+/** Range shared by most numeric controls is stated once; the others carry their own. */
+function numberRange(parameter:Parameter):string|undefined {
+  if(typeof parameter.default!=='number')return undefined;
+  const {min,max,step,unit}=parameter;
+  return `${min??'…'}..${max??'…'}${step!==undefined?` pas ${step}`:''}${unit?` ${unit}`:''}`;
+}
+/** One control as text, e.g. `mictype=Dyn 57 [E3]`: key, catalogue default, then what differs from `common`. */
+function settingText(parameter:Parameter,common:string,listRef:(options:string[])=>string):string {
+  const {key,label,options,required,visibleWhen,booleanLabels}=parameter,range=numberRange(parameter);
+  const plain=(value:string)=>value.toLowerCase().replace(/[^a-z0-9]/g,'');
+  const details:string[]=[];
+  if(options){
+    const inline=options.join(' | ');
+    details.push(options.length<=6&&inline.length<=60&&!/[;,[\]]/.test(inline)?inline:listRef(options));
+  }else if(range&&range!==common)details.push(range);
+  if(booleanLabels)details.push(`false ${booleanLabels[0]} | true ${booleanLabels[1]}`);
+  if(visibleWhen)details.push(`si ${visibleWhen.key}=${visibleWhen.values.join(' | ')}`);
+  if(plain(label)!==plain(key))details.push(`« ${label} »`);
+  return `${key}${required?'*':''}=${parameter.default}${details.length?` [${details.join(', ')}]`:''}`;
+}
+/** Copy-paste projection: every model, writable key, bound and choice, without prose.
+ * The controls are written beside each model: a chat model asked to follow lookup tables
+ * finds the identifiers but invents the controls. */
+export function packEquipmentCompact(equipment:Equipment[]) {
+  const counts=new Map<string,number>();
+  for(const model of equipment)for(const parameter of model.parameters){
+    const range=numberRange(parameter);if(range)counts.set(range,(counts.get(range)??0)+1);
+  }
+  const common=[...counts].sort((left,right)=>right[1]-left[1])[0]?.[0]??'';
+  const choiceLists:Record<string,string[]>={},references=new Map<string,string>();
+  const listRef=(options:string[])=>{
+    const key=canonicalJSON(options),found=references.get(key);if(found)return found;
+    const name=`E${references.size+1}`;references.set(key,name);choiceLists[name]=options;return name;
+  };
+  // Grouped by category: hundreds of models would otherwise repeat the same field names.
+  const byCategory:Record<string,Record<string,[name:string,settings:string]>>={};
+  for(const model of equipment)
+    (byCategory[model.category||'Autre']??={})[model.id]=[model.name,model.parameters.map(parameter=>settingText(parameter,common,listRef)).join('; ')];
+  return {equipment:{byCategory},catalogueDefinitions:{defaultRange:common,choiceLists}};
+}
+/** Enough for a pasted conversation to choose a capture by its role and musical description. */
+function compactResourceProjection(resource:ToneResource,target:DesignTarget) {
+  const description=resource.description.trim();
+  return {id:resource.id,name:resource.name,kind:resource.kind,role:resourceRole(resource),
+    ...(description?{description:description.length>400?`${description.slice(0,397)}...`:description}:{}),
+    installedForTarget:resourceInstalledForTarget(resource,target)};
+}
+
 export interface ContextInput {
   description:string;kind:Rig['kind'];target:DesignTarget;language:Locale;rig?:unknown;previous?:Rig;
   variant?:AdaptationVariant;
@@ -124,6 +172,8 @@ export interface ContextInput {
   /** Complete target catalogue shared across variants; eligibility remains in equipment. */
   cacheEquipment?:Equipment[];
   researchEvidence?:{researchedAt:string;responseText:string;sources:string[]};
+  /** Copy-paste mode: a catalogue without prose, small enough for a chat window. */
+  compact?:boolean;
 }
 /** Only musical reference blocks enter first-stage design, including when editing an old adaptation. */
 function referenceRigContext(value:unknown,equipment:Equipment[]):unknown {
@@ -173,13 +223,15 @@ export function buildAIContext(input:ContextInput):{prompt:string;stablePrompt:s
   const manifestResources=resourceManifest(input.resources,input.equipment,input.target,input.previous);
   const policy=generationResourcePolicy(input.resources,input.equipment,input.target);
   const admitted=new Set(manifestResources.filter(item=>item.eligible).map(item=>item.id));
-  const packed=Buffer.byteLength(JSON.stringify(input.equipment))>64*1024;
+  const compact=input.compact===true,packed=compact||Buffer.byteLength(JSON.stringify(input.equipment))>64*1024;
+  const project=compact?compactResourceProjection:resourceProjection;
   const payload:Record<string,unknown>={schemaVersion:AI_CONTEXT_VERSION,stage:reference?'musical-design':'device-adaptation',description:input.description,kind:input.kind,target:input.target,...(input.variant?{variant:input.variant}:{}),
-    language:input.language,rig:input.rig,...(packed?packEquipment(input.equipment):{equipment:input.equipment}),
-    requiredEquipmentChoices:requiredEquipmentChoices(input.equipment),
-    resources:input.resources.filter(resource=>admitted.has(resource.id)).map(resource=>resourceProjection(resource,input.target)),
-    excludedResources:manifestResources.filter(resource=>!admitted.has(resource.id)).map(({id,name,kind,role,reasons,source,confidence})=>({id,name,kind,role,excludedReasons:reasons,source,confidence})),
-    retainedResources:input.resources.filter(resource=>input.previous?.blocks.some(block=>block.resourceId===resource.id)).map(resource=>resourceProjection(resource,input.target)),
+    language:input.language,rig:input.rig,...(compact?packEquipmentCompact(input.equipment):packed?packEquipment(input.equipment):{equipment:input.equipment}),
+    // The compact catalogue marks required controls itself.
+    ...(compact?{}:{requiredEquipmentChoices:requiredEquipmentChoices(input.equipment)}),
+    resources:input.resources.filter(resource=>admitted.has(resource.id)).map(resource=>project(resource,input.target)),
+    excludedResources:compact?[]:manifestResources.filter(resource=>!admitted.has(resource.id)).map(({id,name,kind,role,reasons,source,confidence})=>({id,name,kind,role,excludedReasons:reasons,source,confidence})),
+    retainedResources:input.resources.filter(resource=>input.previous?.blocks.some(block=>block.resourceId===resource.id)).map(resource=>project(resource,input.target)),
     resourcePolicy:{ampCandidateIds:policy.ampCandidates.map(resource=>resource.id),cabCandidateIds:policy.cabCandidates.map(resource=>resource.id),
       preference:reference?'Conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus.':input.variant==='internal'?'Variante modèles internes exclusivement : aucun NAM/IR ni priorité aux captures.':
         'Modèles internes et captures NAM sont deux versions de même importance ; aucune priorité automatique. Respecter la variante demandée puis laisser l’utilisateur choisir.',
@@ -189,7 +241,7 @@ export function buildAIContext(input:ContextInput):{prompt:string;stablePrompt:s
   let prompt=JSON.stringify(payload),resourceTextPacked=false;
   // A large equipment catalogue alone is not a reason to encode tiny resource
   // lists through several lookup tables. Pack only a materially large inventory.
-  if(Buffer.byteLength(prompt)>192*1024 && Buffer.byteLength(JSON.stringify([payload.resources,payload.retainedResources,payload.excludedResources]))>32*1024) {
+  if(!compact && Buffer.byteLength(prompt)>192*1024 && Buffer.byteLength(JSON.stringify([payload.resources,payload.retainedResources,payload.excludedResources]))>32*1024) {
     const definitions:unknown[]=[],map=new Map<string,number>(),fragments:string[]=[],fragmentMap=new Map<string,number>();
     const shapes:string[][]=[],shapeMap=new Map<string,number>();
     const fragment=(value:string)=>{const found=fragmentMap.get(value);if(found!==undefined)return found;const id=fragments.length;fragments.push(value);fragmentMap.set(value,id);return id;};

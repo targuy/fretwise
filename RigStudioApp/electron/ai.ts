@@ -15,6 +15,7 @@ import { ResearchCache, type ResearchSubject, type ResearchReceipt } from './res
 import { createResourceAliases, ResourceReferenceError, type ResourceReferenceIssue, type ResourceAliases } from './ai-resource-aliases.js';
 import { buildResourceOutputFormat, normalizeResourceCandidate } from './ai-resource-output.js';
 import { applyResourceFixes, resourceRepairFormat } from './ai-resource-repair.js';
+import { type ProposalRepair, assertPastedProposal, dropUnknownAlternatives, normalizePastedProposal, PastedProposalError } from './ai-manual-proposal.js';
 export { readPrivateJson } from './settings.js';
 
 interface Configuration { provider: string; model: string; key: string; webSearch: boolean; language:Locale }
@@ -38,17 +39,17 @@ export function supportsExplicitPromptCaching(model:string):boolean {
 
 function configuration(): Configuration {
   const settings=runtime?.settings()??legacyPreferences(),provider=settings.ai.provider;
-  const model=provider==='openai'?settings.ai.openaiModel:settings.ai.anthropicModel;
+  const model=provider==='manual'?'LLM externe (copier-coller)':provider==='openai'?settings.ai.openaiModel:settings.ai.anthropicModel;
   const key=provider==='manual'?'':runtime?runtime.key(provider):legacyCredential(provider).key;
   return {provider,model,key,webSearch:settings.ai.webSearch,language:settings.language};
 }
 
-export function aiStatus(): { provider: string; configured: boolean; model?: string; detail?: string } {
+export function aiStatus(): { provider: string; configured: boolean; manual: boolean; model?: string; detail?: string } {
   try {
     const config = configuration();
-    return { provider: config.provider, configured: config.provider !== 'manual' && Boolean(config.key), model: config.model };
+    return { provider: config.provider, configured: config.provider !== 'manual' && Boolean(config.key), manual: config.provider === 'manual', model: config.model };
   } catch {
-    return { provider: 'manual', configured: false, detail: 'Configuration IA de RigStudio indisponible.' };
+    return { provider: 'manual', configured: false, manual: false, detail: 'Configuration IA de RigStudio indisponible.' };
   }
 }
 
@@ -90,7 +91,7 @@ Lors de l'édition, conserve l'intention du rig initial et ses équipements sauf
 Pour un rig natif, ne réintroduis pas de paramètre absent du catalogue fourni : il peut représenter une valeur opaque/synchronisée.
 Les exports natifs sont vérifiés séparément, aucune promesse d'équivalence sonore.`;
 
-const CONTEXT_INSTRUCTIONS=`
+const CONTEXT_FORMAT=`
 Le catalogue peut être transmis dans un premier message JSON stable, suivi d'un contexte JSON variable. Réunis leurs champs sans ignorer aucun paramètre, choix, description ou provenance. Lorsque allowedEquipmentIds existe, seuls ces equipmentId sont éligibles pour les blocs ET alternatives ; les autres modèles du catalogue partagé ne sont pas autorisés pour cette variante.
 Les settings utilisent exclusivement les key natives du modèle choisi, jamais ses label d’affichage ni les contrôles d’un autre modèle. equipment[].parameterKeys expose directement toutes les clés autorisées lorsque le catalogue est compacté ; les plages et choix restent dans parameterSet. Cette règle couvre aussi les alternatives.
 Le contexte peut être compacté sans suppression de choix : equipment[].parameterSet indexe catalogueDefinitions.parameterSets,
@@ -101,7 +102,9 @@ Pour les ressources, detailRef indexe resourceDefinitions (type, rôle, descript
 Chaque ligne resourceDefinitions est [shape,...values] : shape>=0 utilise les clés de resourceObjectKeys[shape], -1 représente un tableau, -2 une valeur simple.
 Dans ces values, ['r',n] renvoie à resourceDefinitions[n] ; ['t',a,b,...] concatène exactement resourceTextFragments[a], resourceTextFragments[b], etc.
 resourcePolicy.ampCandidateIndices/cabCandidateIndices désignent les indices dans resources ; pour sélectionner, utiliser toujours resources[index].id. Ces tables dédupliquent les textes et preuves sans supprimer de choix.
-Les chemins locaux ne sont pas nécessaires à la conception : resourceId conserve la liaison exacte, contrôlée séparément avant transfert.
+`;
+/** Catalogue rules that hold whatever the transport and packing. */
+const CATALOGUE_RULES=`Les chemins locaux ne sont pas nécessaires à la conception : resourceId conserve la liaison exacte, contrôlée séparément avant transfert.
 Les paramètres required:true sont obligatoires quand visibleWhen est absent ou satisfait. Sélectionne explicitement Type/CabType/MicType requis ; un nom libre de bloc ne sélectionne jamais le modèle natif.
 La carte directe requiredEquipmentChoices[equipmentId] récapitule les réglages obligatoires sans aucune valeur par défaut implicite. Chaque clé de requiredSettings doit apparaître dans settings avec le valueType et une allowedValues indiqués, sauf si visibleWhen n'est pas satisfait. Ces exigences s'appliquent aussi intégralement aux settings de chaque alternative dans blockDecisions.
 Pour chaque lecteur HeadRush NAM ou IR choisi ET chaque alternative NAM/IR, écris explicitement settings.Doubling:false et resourceId installé/éligible. Exemple de forme obligatoire : {equipmentId:"headrush:Neural Amp Modeler",settings:{Doubling:false},resourceId:"identifiant réel de resources"}. Complète ensuite les autres contrôles utiles ; le mot « simple », le resourceId ou l'absence de deuxième capture ne remplace jamais Doubling:false.
@@ -114,6 +117,8 @@ Une alternative identique au choix retenu n’est pas une comparaison : ne la pr
 Si aucune alternative pertinente ou remplaçable n'existe, explique précisément cette limite dans noAlternativeReason et mets alternatives:[] ; le routage TONE3000 fixe est une telle limite.
 Les raisons ont au moins 20 caractères et ne doivent pas répéter simplement « meilleur choix ». Les alternatives doivent venir du catalogue et des ressources éligibles, jamais d'un modèle absent.
 Pour un NAM/IR retenu, explique ce que ses métadonnées permettent ou ne permettent pas d'affirmer ; les poids et l'audio ne sont pas analysés.`;
+
+const CONTEXT_INSTRUCTIONS=CONTEXT_FORMAT+CATALOGUE_RULES;
 
 function sourcesFrom(items: unknown[]): string[] {
   const result = new Set<string>();
@@ -212,6 +217,62 @@ export async function generateRig(input: GenerationInput, resources: ToneResourc
   return generateWithResearch(input,resources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate);
 }
 
+export type ManualStage='design'|'correction';
+/** Hands one prompt to the user and resolves with the answer pasted back from their own LLM. */
+export type ManualTransport=(request:{instructions:string;prompt:string;stage:ManualStage;problems?:string[];repair?:ProposalRepair})=>Promise<string>;
+let manualTransport:ManualTransport|undefined;
+const MANUAL_OUTPUT=`
+Mode copier-coller : cette demande est collée dans une conversation externe. Réponds par un seul bloc \`\`\`json contenant l’objet complet, sans texte avant ni après. Structure exacte, où chaque <…> est à remplacer :
+{"name":"<nom>","description":"<texte>","tags":["<tag>"],"notes":"<texte>",
+"blocks":[{"equipmentId":"<id du catalogue>","name":"<nom>","enabled":true,"settings":{"<clé de ce modèle>":<valeur>}}],
+"blockDecisions":[{"blockIndex":0,"reason":"<au moins 20 caractères>","alternatives":[{"equipmentId":"<autre id du catalogue>","settings":{"<clé de ce modèle>":<valeur>},"reason":"<au moins 20 caractères>"}]}],
+"sources":[]}
+blockDecisions est un tableau à la racine, à côté de blocks, jamais à l’intérieur d’un bloc. resourceId ne figure que sur un bloc ou une alternative qui charge une ressource fournie.
+Dernière vérification avant de répondre : recherche chaque equipmentId dans equipment.byCategory et recopie-le caractère par caractère, puis compare chaque clé de settings à la liste écrite à côté de ce modèle. Un identifiant ou une clé introuvable fait refuser la réponse.`;
+/** Describes packEquipmentCompact; the automatic tables (profiles, texts, resourceDefinitions) are absent from a pasted prompt. */
+const MANUAL_FORMAT=`
+equipment.byCategory liste les modèles autorisés par catégorie, sous la forme "id":["nom","réglages"]. equipmentId reprend exactement id : certains commencent par ref-, d’autres non, n’ajoute ni ne retire rien.
+Les réglages sont séparés par « ; », chacun écrit clé=valeur par défaut [précisions]. Seules les clés listées pour un modèle existent dans ses settings, y compris dans les alternatives : ni celles d’un autre modèle, ni un contrôle supposé du matériel réel.
+Un nombre sans précision suit la plage catalogueDefinitions.defaultRange ; sinon sa plage est indiquée. Une valeur true ou false est un booléen JSON. « A | B | C » énumère les seuls choix possibles, et E1, E2… renvoient à la liste du même nom dans catalogueDefinitions.choiceLists : recopie le choix à l’identique. Un texte entre « » est le libellé affiché, jamais la clé.
+Une clé suivie de * est obligatoire : écris-la dans settings (la clé sans l’astérisque), dans chaque bloc et chaque alternative. La mention « si X=valeur » limite un réglage, obligatoire ou non, à ce cas.
+Exemple : "exemple-od":["Example OD","drive=5; tone=5; mode*=Soft [Soft | Hard]"] donne "equipmentId":"exemple-od","settings":{"drive":6.5,"tone":4,"mode":"Hard"}.
+`;
+/** The compact catalogue replaces these fields with its own marks. */
+const MANUAL_RULES=CATALOGUE_RULES.split('\n').filter(line=>!/requiredEquipmentChoices|modelDescriptions|excludedResources/.test(line)).join('\n');
+const MANUAL_CORRECTION='\nCorrection : ta réponse précédente, reprise dans parameterCorrection.previousCandidate, a été refusée. parameterCorrection.manualProblems liste tout ce qui doit changer. Corrige chaque point et garde le reste de ta proposition : autres blocs, ordre, activation, captures, réglages valides et intention musicale. Un réglage refusé parce qu’il n’existe pas se traduit avec les clés réelles du modèle. Le catalogue ci-dessous ne contient que les modèles de ta proposition et les remplaçants proches ; celui du premier message de cette conversation reste entièrement valable. Actualise blockDecisions et notes, puis renvoie le JSON complet, pas seulement les modifications.';
+const MANUAL_RESEARCH='\nSi tu disposes d’une recherche web, utilise-la pour documenter la chanson ou le son demandé, et liste les URL https réellement consultées dans un champ sources:["https://..."] du JSON. Sans recherche, mets sources:[] et signale les approximations dans notes ; n’invente aucune source ni consultation.';
+/** URLs a pasted answer lists itself. Unverifiable, so they get the same https-only filter as provider citations. */
+function pastedSources(value:unknown):string[] {
+  return sourcesFrom((Array.isArray(value)?value:[]).map(item=>typeof item==='string'?{url:item}:item));
+}
+function equipmentIdsIn(value:unknown,found=new Set<string>()):Set<string> {
+  if(Array.isArray(value))for(const item of value)equipmentIdsIn(item,found);
+  else if(value&&typeof value==='object')for(const [key,item] of Object.entries(value)){
+    if(key==='equipmentId'&&typeof item==='string')found.add(item);else equipmentIdsIn(item,found);
+  }
+  return found;
+}
+/** A new adaptation document of a saved design; the design itself is never modified. */
+export function adaptationDraft(source:Rig,target:Target,variant:AdaptationVariant):Rig {
+  const now=new Date().toISOString();
+  return {...structuredClone(source),id:randomUUID(),revision:0,createdAt:now,updatedAt:now,generationTrace:undefined,
+    adaptation:{sourceRigId:source.id,sourceName:source.name,sourceRevision:source.revision,target,adaptedAt:now,variant,preferred:false}};
+}
+/**
+ * Copy-paste generation for the « manuel » provider. Each request the automatic flow
+ * would send, corrections included, goes through the transport instead; validation,
+ * native compilation and tracing stay exactly the same.
+ */
+export async function generateRigManually(input:GenerationInput,resources:ToneResource[],equipment:Equipment[],toneTemplate:Rig|undefined,valetonDonors:ValetonDonor[],validateCandidate:((rig:Rig)=>Promise<void>)|undefined,transport:ManualTransport,sourceRig?:Rig):Promise<Rig> {
+  if(configuration().provider!=='manual')throw new Error('Le mode copier-coller exige le fournisseur « manuel » dans Paramètres → Configuration IA.');
+  if(generatingVariants||generating)throw new Error('Une génération IA est déjà en cours.');
+  manualTransport=transport;
+  try {
+    const sourceResearch=sourceRig?await runtime?.research?.(sourceRig):undefined;
+    return await generateWithResearch(input,resources,equipment,[],toneTemplate,valetonDonors,validateCandidate,sourceResearch);
+  } finally {manualTransport=undefined;}
+}
+
 /** Archived evidence is supplied by main, never accepted from renderer requests. */
 async function generateWithResearch(input:GenerationInput,resources:ToneResource[],equipment:Equipment[],allowedEquipmentIds:string[],toneTemplate:Rig|undefined,valetonDonors:ValetonDonor[],validateCandidate:((rig:Rig)=>Promise<void>)|undefined,sourceResearch?:ResearchReceipt):Promise<Rig> {
   if (generating) throw new Error('Une génération IA est déjà en cours.');
@@ -221,7 +282,7 @@ async function generateWithResearch(input:GenerationInput,resources:ToneResource
   } finally {generating=false;}
 }
 
-interface ParameterCorrection { previousTraceId:string; previousCandidate:Record<string,unknown>; previousSources:string[]; issues:HeadRushParameterIssue[]; valetonModules?:string[]; resourceIssues?:ResourceReferenceIssue[]; settingIssues?:RigSettingIssue[] }
+interface ParameterCorrection { previousTraceId:string; previousCandidate:Record<string,unknown>; previousSources:string[]; issues:HeadRushParameterIssue[]; valetonModules?:string[]; resourceIssues?:ResourceReferenceIssue[]; settingIssues?:RigSettingIssue[]; manualProblems?:string[]; manualRepair?:ProposalRepair; suggestedEquipmentIds?:string[] }
 interface ResourceRequestSnapshot { references:ResourceAliases; formatAliases:string[] }
 class ValetonModuleConflict extends Error {
   constructor(readonly modules:string[]) {super(`La proposition GP-150 doit utiliser au maximum une occurrence de chacun des 12 modules. Conflits : ${modules.join(', ')}.`);}
@@ -244,8 +305,11 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   }
   const config = configuration();
   if(input.refreshResearch!==undefined&&typeof input.refreshResearch!=='boolean')throw new Error('Préférence de recherche invalide.');
-  if (config.provider === 'manual') throw new Error('Sélectionnez OpenAI ou Anthropic dans Paramètres → Configuration IA.');
-  if (!config.key) throw new Error('Aucune clé disponible pour ce fournisseur. Ouvrez les paramètres IA de RigStudio.');
+  const manual=Boolean(manualTransport);
+  // An empty key must never count as present in a text: ''.includes('') is always true.
+  const leaks=(text:string)=>Boolean(config.key)&&text.includes(config.key);
+  if (config.provider === 'manual' && !manual) throw new Error('Sélectionnez OpenAI ou Anthropic dans Paramètres → Configuration IA.');
+  if (!manual && !config.key) throw new Error('Aucune clé disponible pour ce fournisseur. Ouvrez les paramètres IA de RigStudio.');
   if(traceRequired&&!traceSink)throw new Error('Stockage de la trace IA indisponible. Aucune génération lancée.');
   const inferred = input.rig ? inferDesignTarget(input.rig) : 'reference';
   const target = input.target ?? inferred;
@@ -301,11 +365,14 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   // Missing/old research is never a reason to buy another search silently.
   // A retry exists only because the demanded search never happened: it must ask
   // for exactly the same thing, search included, not silently fall back to memory.
-  const search=config.webSearch&&(searchRetry||!correction&&!reusedResearch&&(target==='reference'||input.refreshResearch===true));
-  const context=buildAIContext({description:input.description,kind:input.kind,target,variant,language:config.language,rig:existingRig,previous:input.rig,equipment:catalogue,cacheEquipment,resources,
+  const search=!manual&&config.webSearch&&(searchRetry||!correction&&!reusedResearch&&(target==='reference'||input.refreshResearch===true));
+  // A pasted correction needs the models of the rejected proposal and the real ones close to its invented identifiers.
+  const correctionIds=manual&&correction?equipmentIdsIn(correction.previousCandidate,new Set(correction.suggestedEquipmentIds)):undefined;
+  const contextCatalogue=correctionIds?catalogue.filter(model=>correctionIds.has(model.id)):catalogue;
+  const context=buildAIContext({description:input.description,kind:input.kind,target,variant,language:config.language,rig:existingRig,previous:input.rig,equipment:contextCatalogue,cacheEquipment:manual?contextCatalogue:cacheEquipment,resources,compact:manual,
     ...(!correction&&reusedResearch?{researchEvidence:reusedResearch}:{}),additional:{
     researchPolicy:{mode:search?(input.refreshResearch?'refresh':'new-research'):reusedResearch?'reuse':target!=='reference'?'source-design':'disabled'},
-    ...(correction&&!resourceRepair?{parameterCorrection:correction}:{}),
+    ...(correction&&!resourceRepair?{parameterCorrection:manual?{previousCandidate:correction.previousCandidate,manualProblems:correction.manualProblems}:correction}:{}),
     ...(nativeTemplate?{modulePolicy:{maximumBlocks:12,uniqueModule:true,moduleId:'Second segment of valeton:<module>:<model>',conflictResolution:'Select one model per module. Explain combined or omitted musical roles in notes; never duplicate a module, even bypassed.'}}:{}),
     ...(headrushNative?{excludedEquipment:HEADRUSH_UNAVAILABLE_MODELS.map(item=>({equipmentId:`headrush:${item.module}`,reason:item.reason})),placementPolicy:HEADRUSH_PLACEMENT_POLICY}:{}),
     ...(nativeTemplate ? {sourcePreset:{name:sourceRig!.name,blocks:sourceRig!.blocks.filter(block=>isValetonPlayableEquipment(block.equipmentId)&&(variant!=='internal'||!equipmentResourceKind({id:block.equipmentId})))}} : {}),
@@ -315,18 +382,18 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   const prompt=JSON.stringify({...object(resourceAliases.encode(JSON.parse(context.prompt))),...resourceChoices});
   const dynamicPrompt=JSON.stringify({...object(resourceAliases.encode(JSON.parse(context.dynamicPrompt))),...resourceChoices});
   if(Buffer.byteLength(prompt)>MAX_AI_PROMPT_BYTES)throw new Error('Contexte IA complet trop volumineux. Aucun choix supprimé.');
-  const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum ' + HEADRUSH_MAX_BLOCKS + ' blocs. Respecte placementPolicy : l’ordre de blocks est exactement l’ordre du signal en série, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Chaque module exige une identité native distincte proposée dans le catalogue ; ne crée pas de doublon de module. La position du fuzz et de l’égaliseur avant ou après ampli doit suivre l’intention sonore. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Un compresseur COMP/COMP4 et un overdrive doivent coexister quand demandés : choisis le compresseur dans PRE (module 0) et le drive dans DST (module 2), notamment Blues OD existe dans les deux modules. Ne supprime pas le compresseur pour résoudre une collision avec un drive PRE. Identifiants et disponibilité du catalogue restent la référence. Le catalogue equipment est vérifié dans les vrais PRST source et donneurs : choisis les modèles sonores disponibles adaptés au son demandé, avec au moins un bloc sonore enabled:true. Aucun modèle None, emplacement vide ou chaîne entièrement désactivée. Les blocs absents sont bypassés automatiquement : ne représente pas les emplacements vides dans blocks. Les anciens blocs et notes de rig sont un contexte musical, pas la liste des modèles disponibles ; leurs affirmations de catalogue vide ou limité ne remplacent jamais equipment. Les défauts des paramètres viennent du PRST qui sera effectivement utilisé : pars de ces valeurs puis ajuste. Ne réintroduis jamais de réglage absent des paramètres autorisés. Pour remplacer une sélection NAM/IR, associe un resourceId compatible avec slot Valeton confirmé. Les références du monde réel sont à expliquer dans notes.' : '') + (search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.'
+  const instructions = INSTRUCTIONS + (headrushNative ? '\nLa cible est HeadRush natif : utilise exclusivement les equipmentId headrush: du catalogue. Tu peux ajouter, supprimer ou réordonner les blocs selon la demande. Au maximum ' + HEADRUSH_MAX_BLOCKS + ' blocs. Respecte placementPolicy : l’ordre de blocks est exactement l’ordre du signal en série, dans les emplacements 1 à 14. Aucune famille ne possède de place imposée. Chaque module exige une identité native distincte proposée dans le catalogue ; ne crée pas de doublon de module. La position du fuzz et de l’égaliseur avant ou après ampli doit suivre l’intention sonore. Les références du monde réel et équivalences musicales sont à expliquer dans notes, jamais des equipmentId inventés. La validation et la confirmation du transfert restent séparées.' : '') + (nativeTemplate ? '\nLa cible est Valeton GP-150 natif : nom 1 à 8 caractères ASCII imprimables. Au maximum 12 blocs, une seule occurrence par module (nombre après valeton: dans equipmentId). Un compresseur COMP/COMP4 et un overdrive doivent coexister quand demandés : choisis le compresseur dans PRE (module 0) et le drive dans DST (module 2), notamment Blues OD existe dans les deux modules. Ne supprime pas le compresseur pour résoudre une collision avec un drive PRE. Identifiants et disponibilité du catalogue restent la référence. Le catalogue equipment est vérifié dans les vrais PRST source et donneurs : choisis les modèles sonores disponibles adaptés au son demandé, avec au moins un bloc sonore enabled:true. Aucun modèle None, emplacement vide ou chaîne entièrement désactivée. Les blocs absents sont bypassés automatiquement : ne représente pas les emplacements vides dans blocks. Les anciens blocs et notes de rig sont un contexte musical, pas la liste des modèles disponibles ; leurs affirmations de catalogue vide ou limité ne remplacent jamais equipment. Les défauts des paramètres viennent du PRST qui sera effectivement utilisé : pars de ces valeurs puis ajuste. Ne réintroduis jamais de réglage absent des paramètres autorisés. Pour remplacer une sélection NAM/IR, associe un resourceId compatible avec slot Valeton confirmé. Les références du monde réel sont à expliquer dans notes.' : '') + (manual ? MANUAL_RESEARCH : search ? '\nEffectue une recherche web réelle, maximum 3 appels. Mets les incertitudes en notes.'
       + (searchRetry ? '\nTentative précédente refusée : tu as répondu sans appeler l’outil web_search. Appelle web_search au moins une fois avant d’écrire le JSON, même si tu penses déjà connaître cet équipement. Une réponse sans appel d’outil sera refusée de nouveau.' : '')
       : '\nRecherche web désactivée : aucune affirmation de consultation Internet.');
   const toneInstructions = toneNative ? '\nLa cible est un preset TONE3000 issu de fixedSourceChain. Garde exactement tous ses blocs, leurs id, equipmentId et resourceId. Les captures NAM/IR et le routage sont fixes. Ne modifie que enabled et les clés settings présentes dans chaque bloc source, selon les limites du catalogue. Ne crée, supprime ni remplace aucun bloc/capture. Tu peux réordonner les blocs partageant le même toneOrderGroup, sans changer de chaîne ni franchir les inserts. Le contrôle master reste premier. Retourne les id de fixedSourceChain dans chaque bloc. Propose un nouveau nom distinct de sourcePresetName. Si la demande musicale nécessite des effets ou captures absents, indique cette limite dans notes au lieu de prétendre les créer. Les autres appareils dans rig sont un contexte musical, pas une chaîne à copier.' : '';
   const outputLanguages:Record<Locale,string>={fr:'French',en:'English',zh:'Simplified Chinese',ja:'Japanese',es:'Spanish',pt:'Portuguese',de:'German'};
   const stageInstructions=target==='reference' ? '\nÉtape 1 : conception musicale indépendante de la bibliothèque NAM/IR et des appareils détenus. Choisis exclusivement des équipements de référence, leurs rôles et leurs réglages selon le son demandé. Aucun resourceId ni lecteur NAM/IR, même dans les alternatives. Aucune priorité aux captures, aucune justification resourceDecisions requise. La sélection des fichiers installés appartient uniquement à une adaptation ultérieure. Ne limite pas les choix à un appareil. Pour une chanson, distingue équipement documenté et approximation disponible dans le catalogue.' : '';
   const variantInstructions=variant==='internal'?'\nVariante « Modèles internes » : utilise exclusivement ampli, cabinet et pédales internes disponibles. Aucun lecteur NAM/IR, aucun resourceId, même désactivé ou dans une alternative. Les règles de priorité aux captures et resourceDecisions ne s’appliquent pas à cette variante. Conserve la même intention musicale que la conception d’origine.':variant==='nam'?'\nVariante « Captures NAM » : au moins une capture NAM ampli ou ampli + baffle installée, qualifiée et active est obligatoire. Choisis la capture pertinente à partir des métadonnées, sans prétendre avoir écouté le fichier. N’ajoute aucun ampli interne actif. Pour un NAM ampli + baffle, aucun cabinet/IR supplémentaire actif. Pour un NAM ampli seul, choisis le baffle/IR pertinent. Complète avec les pédales internes nécessaires. Si aucune capture ne correspond raisonnablement au son demandé, retourne JSON {unavailableReason:"explication musicale précise"} plutôt que fabriquer une équivalence.':'';
-  const languageInstructions=stageInstructions+CONTEXT_INSTRUCTIONS+variantInstructions+(correction?.valetonModules?'\nCorrection GP-150 unique : parameterCorrection.previousCandidate contient la proposition rejetée. Les modules dans parameterCorrection.valetonModules sont dupliqués, matériellement impossible. Conserve les blocs hors conflit, leur ordre, activation et captures. Pour chaque module en conflit, choisis un unique modèle disponible qui préserve au mieux les rôles musicaux demandés. Cherche en priorité un effet équivalent dans un autre module libre (par exemple overdrive DST plutôt que PRE si PRE sert au compresseur), avant de sacrifier un rôle. Retourne moduleResolutions:[{module:"numéro",reason:"explication précise des rôles combinés ou sacrifiés et du compromis sonore"}] pour chaque conflit. Ne cache aucune omission. Mets aussi le compromis dans notes et actualise blockDecisions. Retourne le JSON complet sans recherche web.':correction?.settingIssues?.length?'\nCorrection unique de réglages : parameterCorrection.settingIssues liste chaque réglage refusé avec le bloc concerné, le type attendu, ses bornes et ses valeurs autorisées. Reprends exactement ta proposition — mêmes blocs, même ordre, mêmes activations, mêmes captures, mêmes autres réglages — et corrige uniquement ces réglages. Un paramètre numérique attend un nombre dans ses bornes, jamais le nom d’une position ; un paramètre à choix attend exactement une de ses valeurs autorisées. Ne supprime ni ne remplace un bloc pour éviter un réglage. Retourne le JSON complet, sans nouvelle recherche web.':correction?'\nCorrection unique : parameterCorrection contient ta proposition rejetée et les erreurs vérifiées. Reprends la même intention musicale, les blocs et leurs alternatives avec les réglages natifs exacts du catalogue. Ne supprime pas un effet pour cacher son erreur. Ne recopie pas les noms de contrôles invalides ; justifie tes choix et valeurs corrigés. Retourne le JSON complet, sans nouvelle recherche web.':'')+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
+  const languageInstructions=stageInstructions+(manual?MANUAL_FORMAT+MANUAL_RULES:CONTEXT_INSTRUCTIONS)+variantInstructions+(manual&&correction?MANUAL_CORRECTION:correction?.valetonModules?'\nCorrection GP-150 unique : parameterCorrection.previousCandidate contient la proposition rejetée. Les modules dans parameterCorrection.valetonModules sont dupliqués, matériellement impossible. Conserve les blocs hors conflit, leur ordre, activation et captures. Pour chaque module en conflit, choisis un unique modèle disponible qui préserve au mieux les rôles musicaux demandés. Cherche en priorité un effet équivalent dans un autre module libre (par exemple overdrive DST plutôt que PRE si PRE sert au compresseur), avant de sacrifier un rôle. Retourne moduleResolutions:[{module:"numéro",reason:"explication précise des rôles combinés ou sacrifiés et du compromis sonore"}] pour chaque conflit. Ne cache aucune omission. Mets aussi le compromis dans notes et actualise blockDecisions. Retourne le JSON complet sans recherche web.':correction?.settingIssues?.length?'\nCorrection unique de réglages : parameterCorrection.settingIssues liste chaque réglage refusé avec le bloc concerné, le type attendu, ses bornes et ses valeurs autorisées. Reprends exactement ta proposition — mêmes blocs, même ordre, mêmes activations, mêmes captures, mêmes autres réglages — et corrige uniquement ces réglages. Un paramètre numérique attend un nombre dans ses bornes, jamais le nom d’une position ; un paramètre à choix attend exactement une de ses valeurs autorisées. Ne supprime ni ne remplace un bloc pour éviter un réglage. Retourne le JSON complet, sans nouvelle recherche web.':correction?'\nCorrection unique : parameterCorrection contient ta proposition rejetée et les erreurs vérifiées. Reprends la même intention musicale, les blocs et leurs alternatives avec les réglages natifs exacts du catalogue. Ne supprime pas un effet pour cacher son erreur. Ne recopie pas les noms de contrôles invalides ; justifie tes choix et valeurs corrigés. Retourne le JSON complet, sans nouvelle recherche web.':'')+`\nWrite all user-facing descriptions, notes, tags, block names and resource-decision reasons in ${outputLanguages[config.language]}. Keep equipmentId, resourceId, parameter keys, model identifiers, settings enum values and catalogue labels unchanged. Device naming restrictions above remain mandatory.`;
   const isOpenAI = config.provider === 'openai';
   const explicitCache=isOpenAI&&supportsExplicitPromptCaching(config.model);
   // Every Claude model accepts cache_control; a prefix under its minimum simply is not cached.
-  const splitContext=explicitCache||!isOpenAI;
+  const splitContext=!manual&&(explicitCache||!isOpenAI);
   if(splitContext&&Buffer.byteLength(context.stablePrompt)+Buffer.byteLength(dynamicPrompt)>MAX_AI_PROMPT_BYTES)
     throw new Error('Contexte IA partagé trop volumineux. Aucun choix n’a été supprimé. Réduisez la demande ou les descriptions de la bibliothèque.');
   const reusedResearchInstructions=(reusedResearch&&!correction?'\nresearchEvidence est une recherche antérieure du même sujet, datée et accompagnée de ses sources complètes. Aucune nouvelle recherche web n’a été réalisée pour cet appel. Réutilise uniquement ses faits musicaux et incertitudes pertinents. Sa responseText contient aussi une proposition de chaîne antérieure : ses blocs, réglages, ressources, variante et préférences ne sont JAMAIS des contraintes ni une référence supérieure. Conçois indépendamment la variante actuelle à partir de la demande et du catalogue éligible. Ne transforme pas une approximation antérieure en fait documenté.':'')+
@@ -334,13 +401,13 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   const structuredResources=explicitCache&&resourceFormatAliases.length>0&&!resourceRepair;
   const resourceInstructions=resourceAliases.entries.length?'\nLes resourceId sont des alias courts NAM_001 / IR_001, valables uniquement pour cette requête. Choisis exactement un alias fourni par resources et autorisé pour le lecteur ; aucun identifiant technique deviné, aucun rapprochement de nom. Les alias des excludedResources ne sont pas des choix autorisés. RigStudio résout les identifiants exacts localement.':'';
   const outputInstructions=structuredResources?'\nLe schéma de réponse impose settings sous forme [{key:"clé native",value:valeur native}] pour chaque bloc et alternative, sans doublon de clé. resourceId vaut un alias autorisé ou null pour un effet sans capture. unavailableReason et noAlternativeReason valent null si inutiles. resourceDecisions, blockDecisions et moduleResolutions sont des tableaux (vides si inapplicables). Conserve tous les réglages et choix requis par le catalogue.':'';
-  const completeInstructions=instructions+toneInstructions+languageInstructions+reusedResearchInstructions+resourceInstructions+outputInstructions;
+  const completeInstructions=instructions+toneInstructions+languageInstructions+reusedResearchInstructions+resourceInstructions+outputInstructions+(manual?MANUAL_OUTPUT:'');
   // Same text as completeInstructions, split at the cache boundary: only the
   // target-independent rules precede the catalogue, every request-specific rule follows it.
   const stableInstructions=INSTRUCTIONS+CONTEXT_INSTRUCTIONS;
   const variableInstructions=instructions.slice(INSTRUCTIONS.length)+toneInstructions+languageInstructions.replace(CONTEXT_INSTRUCTIONS,'')+reusedResearchInstructions+resourceInstructions+outputInstructions;
   let tracePrompt=prompt,traceInstructions=completeInstructions;
-  const payload: Record<string, unknown> = isOpenAI
+  const payload: Record<string, unknown> = manual ? { mode: 'manual-copy-paste', model: config.model } : isOpenAI
     ? { model: config.model, instructions:explicitCache?stableInstructions:completeInstructions,
       input:explicitCache?[
         {role:'developer',content:[{type:'input_text',text:context.stablePrompt,prompt_cache_breakpoint:{mode:'explicit'}}]},
@@ -385,12 +452,21 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   const traceId=randomUUID(),traceCreatedAt=new Date().toISOString(),traceRigId=input.rig?.id??randomUUID();
   let responseRaw='',responseSources:string[]=[],responseStatus:number|undefined,archiveAttempted=false;
   let parsedCandidate:Record<string,unknown>|undefined;
+  // Once an answer is pasted, its faults are for its author to fix, never a reason to end the exchange.
+  let pasteCorrectable=false;
   const traceRequest={instructions:traceInstructions,prompt:tracePrompt,payload};
   const traceSnapshots=generationContextSnapshots(catalogue,resources);
-  if(JSON.stringify(traceRequest).includes(config.key)||JSON.stringify(traceSnapshots).includes(config.key))throw new Error('Contexte IA refusé : donnée confidentielle détectée.');
+  if(leaks(JSON.stringify(traceRequest))||leaks(JSON.stringify(traceSnapshots)))throw new Error('Contexte IA refusé : donnée confidentielle détectée.');
   assertTraceBudget({request:traceRequest,snapshots:traceSnapshots,manifest:context.manifest});
   generating = true;
   try {
+    let raw: string, result: { text: string; sources: string[] };
+    if (manualTransport) {
+      raw = await manualTransport({ instructions: traceInstructions, prompt: tracePrompt, stage: correction ? 'correction' : 'design', problems: correction?.manualProblems, repair: correction?.manualRepair });
+      responseRaw = raw;pasteCorrectable=true;
+      if (Buffer.byteLength(raw) > 2 * 1024 * 1024) throw new Error('Réponse collée trop volumineuse.');
+      result = { text: raw, sources: [] };
+    } else {
     let response: Response;
     try {
       response = await fetch(isOpenAI ? 'https://api.openai.com/v1/responses' : 'https://api.anthropic.com/v1/messages', {
@@ -406,26 +482,42 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
       if ([402, 429].includes(response.status)) throw new Error('Quota IA ou limite de requêtes atteint.');
       throw new Error(`Fournisseur IA indisponible (HTTP ${response.status}).`);
     }
-    let raw: string;
     try { raw = await readBoundedResponse(response, 2 * 1024 * 1024);responseRaw=raw; }
     catch { throw new Error('Réponse IA incomplète, trop longue ou délai dépassé.'); }
-    if (raw.includes(config.key)) throw new Error('Réponse IA refusée.');
+    if (leaks(raw)) throw new Error('Réponse IA refusée.');
     let envelope: unknown;
     try { envelope = JSON.parse(raw); } catch { throw new Error('Réponse IA non JSON.'); }
-    if (JSON.stringify(envelope).includes(config.key)) throw new Error('Réponse IA refusée.');
-    const result = parseProviderResponse(config.provider, envelope, search);
+    if (leaks(JSON.stringify(envelope))) throw new Error('Réponse IA refusée.');
+    result = parseProviderResponse(config.provider, envelope, search);
+    }
     if(search)completedResearch=researchCache.put(researchSubject,result.text,result.sources);
     result.sources=[...new Set([...(correction?.previousSources??[]),...(reusedResearch?.sources??[]),...(search?result.sources:[])])];
     responseSources=result.sources;
     let candidate: Record<string, unknown>;
     candidate = extractCandidateJson(result.text);
-    if (JSON.stringify(candidate).includes(config.key)) throw new Error('Réponse IA refusée.');
+    if (leaks(JSON.stringify(candidate))) throw new Error('Réponse IA refusée.');
+    if (manual) {
+      result.sources=[...new Set([...result.sources,...pastedSources(candidate.sources)])];
+      responseSources=result.sources;delete candidate.sources;
+      candidate=normalizePastedProposal(candidate);
+    }
     if(resourceRepair)candidate=applyResourceFixes(correction!.previousCandidate,candidate,correction!.resourceIssues!);
     candidate=normalizeResourceCandidate(candidate);
-    if(variant&&typeof candidate.unavailableReason==='string'&&candidate.unavailableReason.trim().length>=20)
+    if(variant&&typeof candidate.unavailableReason==='string'&&candidate.unavailableReason.trim().length>=20) {
+      pasteCorrectable=false;
       throw new Error(`Variante indisponible : ${candidate.unavailableReason.trim().slice(0,1600)}`);
+    }
     if (!Array.isArray(candidate.blocks) || !candidate.blocks.length) throw new Error('Rig IA sans chaîne d’effets.');
     parsedCandidate=candidate;
+    if(manual) {
+      dropUnknownAlternatives(candidate,catalogue);
+      const referenceProblems:string[]=[];
+      try {resourceAliases.decodeCandidate(candidate);} catch(error) {
+        if(!(error instanceof ResourceReferenceError))throw error;
+        referenceProblems.push(...error.issues.map(issue=>`${issue.path} : référence NAM/IR refusée (${JSON.stringify(issue.value)??'absente'}). ${issue.allowedAliases.length?`Références autorisées : ${issue.allowedAliases.join(', ')}.`:'Aucune ressource autorisée ici : retire resourceId ou change de modèle.'}`));
+      }
+      assertPastedProposal(candidate,catalogue,referenceProblems);
+    }
     if(correction?.valetonModules) {
       const conflicts=new Set(correction.valetonModules);
       const retained=(blocks:unknown[])=>blocks.map(value=>object(resourceAliases.encode(value))).filter(block=>!conflicts.has(String(block.equipmentId).split(':')[1])).map(block=>({equipmentId:block.equipmentId,enabled:block.enabled,resourceId:block.resourceId}));
@@ -447,7 +539,7 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
         if(typeof reason!=='string'||reason.trim().length<30)throw new Error(`Correction GP-150 : expliquer le compromis musical du module ${module}.`);
       }
       candidate.notes=(typeof candidate.notes==='string'?candidate.notes:'')+'\n\n'+resolutions.filter(item=>conflicts.has(String(item.module))).map(item=>`GP-150 [${item.module}] : ${item.reason}`).join('\n');
-    } else if(correction&&!resourceRepair) {
+    } else if(correction&&!resourceRepair&&!manual) {
       const topology=(blocks:unknown[])=>blocks.map(value=>{
         const block=object(resourceAliases.encode(value));
         return {equipmentId:block.equipmentId,enabled:block.enabled,resourceId:block.resourceId};
@@ -510,6 +602,7 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
     const blockDecisions=validateBlockDecisions(candidate.blockDecisions,validated,catalogue,resources,target);
     const finalRig=validateRig(validated,catalogue,resources);
     if(validateCandidate)await validateCandidate(finalRig);
+    pasteCorrectable=false;
     const trace:GenerationTrace={schemaVersion:'rigstudio.generation.v1',id:traceId,createdAt:traceCreatedAt,provider:config.provider,model:config.model,target,...(variant?{variant}:{}),
       status:'accepted',rigId:finalRig.id,rigSha256:rigGenerationHash(finalRig),
       validation:{schema:true,native:target!=='reference'&&!!validateCandidate},
@@ -528,14 +621,22 @@ async function generateRigAttempt(input: GenerationInput, resources: ToneResourc
   } catch(error) {
     if(traceSink&&!archiveAttempted){
       let decoded=responseRaw;try{decoded=JSON.stringify(JSON.parse(responseRaw));}catch { /* Keep malformed provider text for diagnostics. */ }
-      const secretPresent=responseRaw.includes(config.key)||decoded.includes(config.key);
-      const message=(error instanceof Error?error.message:'Génération IA rejetée.').split(config.key).join('[REDACTED]').slice(0,2000);
+      const secretPresent=leaks(responseRaw)||leaks(decoded);
+      const rawMessage=error instanceof Error?error.message:'Génération IA rejetée.';
+      const message=(config.key?rawMessage.split(config.key).join('[REDACTED]'):rawMessage).slice(0,2000);
       const trace:GenerationTrace={schemaVersion:'rigstudio.generation.v1',id:traceId,createdAt:traceCreatedAt,provider:config.provider,model:config.model,target,...(variant?{variant}:{}),
         status:'rejected',rigId:traceRigId,rigSha256:'',errors:[message],request:traceRequest,
         response:{raw:secretPresent?'[Réponse masquée : donnée confidentielle détectée.]':responseRaw,sources:secretPresent?[]:responseSources,
           httpStatus:responseStatus,redacted:secretPresent,sha256:contentHash(responseRaw)},manifest:context.manifest,snapshots:traceSnapshots,
         selection:{blocks:[],blockDecisions:[],resourceDecisions:[]}};
       assertTraceSafe(trace,[config.key]);archiveAttempted=true;await traceSink(trace);
+    }
+    if(manual) {
+      if(!pasteCorrectable)throw error;
+      const problems=error instanceof PastedProposalError?error.problems:(error instanceof Error?error.message:'Proposition refusée.').split('\n');
+      return await generateRigAttempt(input,retryResources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate,
+        {previousTraceId:traceId,previousCandidate:parsedCandidate??correction?.previousCandidate??{},previousSources:responseSources,issues:[],manualProblems:problems,manualRepair:error instanceof PastedProposalError?error.repair:undefined,
+          suggestedEquipmentIds:error instanceof PastedProposalError?error.suggestedEquipmentIds:[]},nextResourceSnapshot,completedResearch);
     }
     if(error instanceof ResourceReferenceError&&!correction&&parsedCandidate&&error.issues.every(issue=>issue.allowedAliases.length)) {
       return await generateRigAttempt(input,retryResources,equipment,_allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate,
@@ -577,9 +678,7 @@ export async function generateRigVariants(input:GenerationInput & {rig:Rig;targe
   try {
     const sourceResearch=!input.refreshResearch?await runtime?.research?.(source):undefined;
     for(const variant of variants){
-      const now=new Date().toISOString();
-      const draft:Rig={...structuredClone(source),id:randomUUID(),revision:0,createdAt:now,updatedAt:now,generationTrace:undefined,
-        adaptation:{sourceRigId:source.id,sourceName:source.name,sourceRevision:source.revision,target:input.target,adaptedAt:now,variant,preferred:false}};
+      const draft=adaptationDraft(source,input.target,variant);
       try {
         const generated=await generateWithResearch({...input,rig:draft,variant,refreshResearch:input.refreshResearch&&variant===variants[0]},resources,equipment,allowedEquipmentIds,toneTemplate,valetonDonors,validateCandidate,sourceResearch);
         result.rigs.push(saveCandidate?saveCandidate(generated):generated);
