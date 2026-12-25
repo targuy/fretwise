@@ -27,6 +27,7 @@ import { RESOURCE_AUDIT_ROWS } from './locales/resource-audit';
 import { FRETWISE_LAUNCH_ROWS } from './locales/fretwise-launch';
 import { FRETWISE_LINK_ROWS } from './locales/fretwise-link';
 import { MANUAL_AI_ROWS } from './locales/manual-ai';
+import { AI_JOURNEY_ROWS } from './locales/ai-journey';
 
 export type { Locale } from './domain';
 export const LANGUAGES: ReadonlyArray<{code:Locale; nativeName:string; label:string; flag:string}> = [
@@ -42,7 +43,7 @@ export const LOCALES = LANGUAGES.map(item=>item.code);
 export function isLocale(value:unknown):value is Locale { return LOCALES.includes(value as Locale); }
 export type TranslationParams = Record<string,string|number>;
 export const MESSAGES:Record<Locale,Record<string,string>> = Object.fromEntries(LOCALES.map((locale,index)=>[
-  locale, {...SYSTEM_MESSAGES[locale], ...ROOT_MESSAGES[locale], ...BACKEND_MESSAGES[locale], ...SETTINGS_ERROR_MESSAGES[locale], ...NATIVE_MESSAGES[locale], ...TONE_MESSAGES[locale], ...HEADRUSH_FAMILY_MESSAGES[locale], ...Object.fromEntries([...UI_ROWS,...AUDIT_ROWS,...WORKBENCH_ROWS,...EXPORT_HISTORY_ROWS,...LIBRARY_ROWS,...VALETON_BLUETOOTH_ROWS,...REAPER_ROWS,...HEADRUSH_CATALOGUE_ROWS,...AI_USAGE_ROWS,...AI_RESOURCE_ERROR_ROWS,...HARDWARE_WORKSPACE_ROWS,...TONE_AUTH_ROWS,...RESOURCE_TRANSFER_ROWS,...RESOURCE_TRANSFER_ERROR_ROWS,...TONE_SESSION_ROWS,...TONE_SESSION_ERROR_ROWS,...NAM_CALIBRATION_ROWS,...RESOURCE_AUDIT_ROWS,...FRETWISE_LAUNCH_ROWS,...FRETWISE_LINK_ROWS,...MANUAL_AI_ROWS].map(row=>[row[0],row[index]]))},
+  locale, {...SYSTEM_MESSAGES[locale], ...ROOT_MESSAGES[locale], ...BACKEND_MESSAGES[locale], ...SETTINGS_ERROR_MESSAGES[locale], ...NATIVE_MESSAGES[locale], ...TONE_MESSAGES[locale], ...HEADRUSH_FAMILY_MESSAGES[locale], ...Object.fromEntries([...UI_ROWS,...AUDIT_ROWS,...WORKBENCH_ROWS,...EXPORT_HISTORY_ROWS,...LIBRARY_ROWS,...VALETON_BLUETOOTH_ROWS,...REAPER_ROWS,...HEADRUSH_CATALOGUE_ROWS,...AI_USAGE_ROWS,...AI_RESOURCE_ERROR_ROWS,...HARDWARE_WORKSPACE_ROWS,...TONE_AUTH_ROWS,...RESOURCE_TRANSFER_ROWS,...RESOURCE_TRANSFER_ERROR_ROWS,...TONE_SESSION_ROWS,...TONE_SESSION_ERROR_ROWS,...NAM_CALIBRATION_ROWS,...RESOURCE_AUDIT_ROWS,...FRETWISE_LAUNCH_ROWS,...FRETWISE_LINK_ROWS,...MANUAL_AI_ROWS,...AI_JOURNEY_ROWS].map(row=>[row[0],row[index]]))},
 ])) as Record<Locale,Record<string,string>>;
 
 function interpolate(text:string, params:TranslationParams):string {

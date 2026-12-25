@@ -367,7 +367,7 @@ Les noms des rigs chargés, importés, dupliqués ou générés ne sont jamais r
 
 ## Paramètres et langues — 0.3.6
 
-**Paramètres** centralise le fournisseur IA (OpenAI, Anthropic ou manuel), ses modèles,
+**Paramètres** centralise les services IA (voir « IA et clés »), leurs modèles,
 la recherche web et les clés, ainsi que les appareils possédés et la connexion HeadRush.
 Les clés déjà configurées restent réutilisables ; leur contenu n'est jamais affiché.
 Une nouvelle clé est conservée dans les données de l'application avec le chiffrement
@@ -596,11 +596,38 @@ avant transfert ; aucun lien TONE3000 n'est inventé depuis un nom de fichier.
 
 ### IA et clés
 
-Le processus principal lit, sans les copier ni les envoyer à l'interface :
-`~/.fretwise/rig-ai.json` et `~/.fretwise/rig-ai-secrets.json`.
-Les variables FretWise de configuration et les variables `OPENAI_API_KEY` /
-`ANTHROPIC_API_KEY` restent prises en charge. Mode manuel respecté.
-Le choix de fournisseur et modèle se fait pour cette version dans le Studio existant.
+**Paramètres → Conception par intelligence artificielle** présente une fiche par service,
+en trois étapes : se connecter, choisir un modèle dans la liste publiée par le service
+(ou saisir son nom), l'utiliser. Chaque service garde sa clé, son modèle et, pour les
+serveurs personnels, son adresse.
+
+| Où | Services | Clé | Recherche web |
+| --- | --- | --- | --- |
+| Sur l'ordinateur | Ollama, LM Studio | non | non |
+| En ligne | Claude, OpenAI, Gemini, Grok, OpenRouter | oui | oui |
+| En ligne | Mistral, DeepSeek, Groq | oui | non |
+| Autre | serveur compatible avec l'API OpenAI | facultative | non |
+
+À chaque étape IA (conception, adaptation), deux boutons : **Mode manuel** (copier le
+texte, le coller dans l'IA de son choix, rapporter la réponse) et le **nom du modèle**
+choisi. Sans service prêt, ce second bouton est grisé et s'appelle **API**. Les deux modes
+coexistent : un échange manuel ouvert n'est pas perdu quand l'API travaille.
+
+Pendant une génération automatique, quatre pédales s'allument : préparer, imaginer,
+vérifier, rig prêt. Une phrase décrit l'étape, les corrections demandées et le texte reçu.
+**Arrêter** interrompt la demande sans modifier le rig ouvert. L'atelier reste verrouillé
+pendant ce temps, car le résultat remplace le rig affiché.
+
+Un modèle local peut demander plusieurs minutes et fait davantage d'erreurs : RigStudio
+contrôle sa réponse, lui demande deux corrections au plus, puis répare ce qui peut l'être.
+Si un modèle Ollama épuise sa réponse à réfléchir, RigStudio la redemande une fois sans
+réflexion.
+Un modèle qui ne peut pas lire toute la demande est refusé avant l'appel.
+
+Les clés sont chiffrées par le système et ne reviennent jamais dans l'interface. Une
+adresse `http` n'est acceptée que sur le réseau local. Les anciens fichiers
+`~/.fretwise/rig-ai.json`, `~/.fretwise/rig-ai-secrets.json` et les variables
+`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` restent pris en charge.
 
 La génération effectue un appel borné au fournisseur sélectionné, avec les références
 et ressources de la bibliothèque. Les réglages sont validés contre le catalogue.

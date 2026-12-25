@@ -1,10 +1,17 @@
 import type { AIUsageAction } from './ai-usage-domain';
 export type Target = 'headrush' | 'valeton' | 'tone3000';
 export type Locale = 'fr' | 'en' | 'zh' | 'ja' | 'es' | 'pt' | 'de';
-export type AIKeyProvider = 'openai' | 'anthropic';
+export type AIProviderId = 'openai' | 'anthropic' | 'gemini' | 'xai' | 'mistral' | 'deepseek' | 'groq' | 'openrouter' | 'ollama' | 'lmstudio' | 'custom';
+/** Every provider may hold a key; local servers accept one without requiring it. */
+export type AIKeyProvider = AIProviderId;
 export interface AppSettings {
   language: Locale; ownedDevices: Target[];
-  ai: { provider: 'manual' | AIKeyProvider; openaiModel: string; anthropicModel: string; webSearch: boolean };
+  /** 'manual' means that no API is selected: only the copy-paste mode is available. */
+  ai: {
+    provider: 'manual' | AIProviderId; openaiModel: string; anthropicModel: string; webSearch: boolean;
+    models?: Partial<Record<AIProviderId, string>>;
+    baseUrls?: Partial<Record<AIProviderId, string>>;
+  };
   revision: number;
 }
 export interface FretWiseLinkStatus {
@@ -31,6 +38,33 @@ export interface FretWiseAssociationReceipt {
 }
 export type AICredentialStatus = Record<AIKeyProvider, {configured: boolean; source: 'local' | 'legacy' | 'environment' | 'none' | 'disabled'}>;
 export interface AIKeyAction { provider: AIKeyProvider; action: 'save' | 'remove' | 'reuse'; key?: string }
+/** A model as listed by its own service. */
+export interface AIModelInfo {
+  id: string; name?: string;
+  /** Size or quantisation, as reported by a local server. */
+  size?: string;
+  contextTokens?: number;
+  /** USD per million tokens, only when the service publishes it in its list. */
+  inputPrice?: number; outputPrice?: number;
+  loaded?: boolean;
+}
+export type AIProgressStage = 'prepare' | 'ask' | 'read' | 'check' | 'fix' | 'save';
+/** What the running generation is doing, polled by the interface. */
+export interface AIProgress {
+  id: string; startedAt: number; stageStartedAt: number; now: number;
+  stage: AIProgressStage;
+  provider: string; model: string; target: DesignTarget;
+  /** Adaptations run one after the other: 1-based position and total. */
+  part: number; parts: number; variant?: AdaptationVariant;
+  webSearch: boolean; local: boolean;
+  /** Corrections already asked for the current part. */
+  fixes: number;
+  /** Characters received so far; local servers stream their answer. */
+  received: number; thinking: boolean;
+  /** Faults the current correction must repair. */
+  problems: string[];
+  cancelling: boolean;
+}
 export type IdeaKind = 'sound' | 'genre' | 'song';
 export type DesignTarget = 'reference' | 'headrush' | 'valeton' | 'tone3000';
 export type AdaptationVariant = 'internal' | 'nam' | 'source';
@@ -122,7 +156,7 @@ export interface Bootstrap {
   aiUsage?: AIUsageAction[];
   aiUsageError?: string;
   rigs: Rig[]; resources: ToneResource[]; equipment: Equipment[];
-  capabilities: Capability[]; ai: { provider: string; configured: boolean; manual?: boolean };
+  capabilities: Capability[]; ai: { provider: string; configured: boolean; manual?: boolean; model?: string };
   valetonDonors?: ValetonDonors;
   valetonInventory?: ValetonBleInventory;
   headrushConnection: HeadRushConnection;

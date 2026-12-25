@@ -1,5 +1,6 @@
-import type { AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, ManualStep, Bootstrap, Capability, DesignTarget, ExportResult, FretWiseAssociationReceipt, FretWiseLinkStatus, FretWisePushInput, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
+import type { AIModelInfo, AIProgress, AIProviderId, AICredentialStatus, AIKeyAction, AdaptationVariant, AppSettings, ManualStep, Bootstrap, Capability, DesignTarget, ExportResult, FretWiseAssociationReceipt, FretWiseLinkStatus, FretWisePushInput, GeneratedVariants, GenerationReview, HeadRushApplyResult, HeadRushConnection, HeadRushPreview, IdeaKind, Locale, Rig, Target, ToneResource, ValetonDonors } from './domain';
 import { REFERENCE_CATALOG } from './catalog';
+import { AI_PROVIDER_IDS } from './ai-providers';
 import type { AIUsageAction } from './ai-usage-domain';
 import { applicationErrorMessage } from './rig-workflow';
 import type { RigExportRecord } from './export-history';
@@ -16,6 +17,8 @@ declare global {
 }
 
 let demo = false;
+const noCredentials = (): AICredentialStatus =>
+  Object.fromEntries(AI_PROVIDER_IDS.map(id => [id, { configured: false, source: 'none' }])) as unknown as AICredentialStatus;
 const DEMO_KEY = 'rigstudio-explicit-demo-v1';
 interface DemoData { rigs: Rig[]; resources: ToneResource[]; settings?:AppSettings }
 const demoSettings=():AppSettings=>({language:'fr',ownedDevices:['headrush','valeton','tone3000'],revision:0,
@@ -30,7 +33,7 @@ async function call<T>(action: string, payload?: unknown): Promise<T> {
   if (demo) {
     const data = demoData();
     let result: unknown;
-    if (action === 'bootstrap') result = { ...data, settings:data.settings??demoSettings(),aiCredentials:{openai:{configured:false,source:'none'},anthropic:{configured:false,source:'none'}}, equipment: REFERENCE_CATALOG, capabilities: [], ai: { provider: 'Démonstration locale', configured: false }, headrushConnection: { host: '', allowWrite: false, revision: 0 } } satisfies Bootstrap;
+    if (action === 'bootstrap') result = { ...data, settings:data.settings??demoSettings(),aiCredentials:noCredentials(), equipment: REFERENCE_CATALOG, capabilities: [], ai: { provider: 'manual', configured: false, manual: true }, headrushConnection: { host: '', allowWrite: false, revision: 0 } } satisfies Bootstrap;
     else if(action==='aiUsage') result=[];
     else if(action==='saveSettings'||action==='setLanguage') {
       const current=data.settings??demoSettings(),input=payload as AppSettings;
@@ -121,6 +124,10 @@ export const client = {
   aiUsage: () => call<AIUsageAction[]>('aiUsage'),
   saveSettings: (settings:AppSettings) => call<AppSettings>('saveSettings',settings),
   setLanguage: (language:Locale,revision:number) => call<AppSettings>('setLanguage',{language,revision}),
+  /** Reads the list published by the service: no generation, nothing billed. */
+  aiModels: (provider: AIProviderId, baseUrl?: string) => call<AIModelInfo[]>('aiModels', { provider, baseUrl }),
+  aiProgress: () => call<AIProgress | null>('aiProgress'),
+  aiCancel: () => call<boolean>('aiCancel'),
   setAIKey: (action:AIKeyAction) => call<AICredentialStatus>('setAIKey',action),
   fretwiseLinkStatus: () => call<FretWiseLinkStatus>('fretwiseLinkStatus'),
   fretwiseConnect: (origin:string, code:string) => call<FretWiseLinkStatus>('fretwiseConnect',{origin,code}),
@@ -132,7 +139,7 @@ export const client = {
   importTone: (url: string) => call<ToneResource>('importTone', { url }),
   saveResource: (resource: ToneResource) => call<ToneResource>('saveResource', resource),
   generate: (description: string, kind: IdeaKind, rig?: Rig, target?: DesignTarget, variant?: AdaptationVariant) => call<Rig>('generate', { description, kind, rig, target, variant }),
-  generateVariants: (description: string, kind: IdeaKind, rig: Rig, target: Target, refreshResearch?: boolean) => call<GeneratedVariants>('generateVariants', { description, kind, rig, target, refreshResearch }),
+  generateVariants: (description: string, kind: IdeaKind, rig: Rig, target: Target, refreshResearch?: boolean, variant?: 'internal' | 'nam') => call<GeneratedVariants>('generateVariants', { description, kind, rig, target, refreshResearch, variant }),
   manualStart: (description: string, kind: IdeaKind, rig: Rig | undefined, target: DesignTarget, variant?: AdaptationVariant) => call<ManualStep>('manualStart', { description, kind, rig, target, variant }),
   manualAnswer: (sessionId: string, response: string) => call<ManualStep>('manualAnswer', { sessionId, response }),
   manualRepair: (sessionId: string) => call<ManualStep>('manualRepair', { sessionId }),

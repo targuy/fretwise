@@ -1,4 +1,5 @@
 /** Isolated renderer integration test. IPC is simulated; REAPER/audio are never started. */
+import { AI_PROVIDER_IDS } from '../src/ai-providers.js';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -18,7 +19,7 @@ const toneRig: Rig = { ...newRig(), id: 'qa-native-tone', name: 'Native Tone QA'
 const bootstrap: Bootstrap = { rigs: [], resources: [], equipment: [...REFERENCE_CATALOG, ...tonePresetEquipment()], capabilities: [],
   ai: { provider: 'manual', configured: false }, headrushConnection: { host: '', allowWrite: false, revision: 0 },
   settings: { language: 'fr', revision: 0, ownedDevices: ['headrush', 'valeton', 'tone3000'], ai: { provider: 'manual', openaiModel: 'test', anthropicModel: 'test', webSearch: false } },
-  aiCredentials: { openai: { configured: false, source: 'none' }, anthropic: { configured: false, source: 'none' } } };
+  aiCredentials: Object.fromEntries(AI_PROVIDER_IDS.map(id => [id, { configured: false, source: 'none' }])) as unknown as Bootstrap['aiCredentials'] };
 let snapshot: ReaperSnapshot = { protocol: 1, version: 'QA simulated host', projectId: 'qa-one', name: 'PC Studio QA',
   projectPath: join(output, 'qa-one.rpp'), trackGuid: '{QA-TRACK}', dirty: false, monitoring: false, input: -1,
   audioInputs: ['QA Guitar Hi-Z'], midiInputs: [{ id: 2, name: 'QA MIDI Footswitch' }], scenes: [], warnings: [],

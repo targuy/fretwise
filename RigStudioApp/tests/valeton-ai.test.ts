@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Equipment, Rig } from '../src/domain.js';
-import { generateRig } from '../electron/ai.js';
+import { configureAISettings, generateRig, generateRigManually } from '../electron/ai.js';
+import { normalizePastedProposal, readSettingLabels, shortenValetonName } from '../electron/ai-manual-proposal.js';
 import { composeValetonPrst, crc16, decodeValetonPrst, localDeviceEquipment, validatePrst,
   valetonDonorEquipmentIds, type ValetonDonor } from '../electron/devices.js';
 import definitions from '../electron/valeton-catalog.json';
@@ -182,3 +183,42 @@ test('all-None, all-disabled, unavailable models and invalid native settings are
     await assert.rejects(generateRig({description:'Son punk',kind:'sound',rig:source,target:'valeton'},[],equipment),error);
   }
 }));
+
+test('a GP-150 control written by its label is read as its numeric key, never guessed',()=>{
+  const model={id:'valeton:0:1',name:'Blues OD',manufacturer:'',category:'',description:'',targets:['valeton'],
+    parameters:[{key:'0',label:'Gain',default:0},{key:'1',label:'Tone',default:50},{key:'2',label:'Volume',default:50}]};
+  const read=(settings:Record<string,unknown>)=>{
+    const proposal={blocks:[{equipmentId:model.id,settings}],blockDecisions:[{blockIndex:0,alternatives:[{equipmentId:model.id,settings:{Tone:3}}]}]};
+    readSettingLabels(proposal,[model]);
+    assert.deepEqual(proposal.blockDecisions[0].alternatives[0].settings,{'1':3});
+    return proposal.blocks[0].settings;
+  };
+  assert.deepEqual(read({Gain:12,' tone ':40,'2':60}),{'0':12,'1':40,'2':60});
+  assert.deepEqual(read({Drive:12}),{Drive:12},'Another word is left to the strict check.');
+  assert.deepEqual(read({'0':5,Gain:12}),{'0':5,Gain:12},'A value already chosen is never overwritten.');
+  assert.deepEqual(read({gain:5,Gain:12}),{gain:5,Gain:12},'Two values for one control are never merged.');
+  assert.deepEqual(normalizePastedProposal({blocks:[],blockDecisions:[{noAlternativeReason:'Seul modèle.'}]}).blockDecisions,
+    [{noAlternativeReason:'Seul modèle.',alternatives:[]}]);
+});
+
+test('a pasted GP-150 answer with a long name is shortened and disclosed, never refused',async()=>{
+  const cases:Array<[string,string]>=[['Start Me Up - Rolling Stones (Keith Richards)','Start Me'],['Overdrive','Overdriv'],['Été 69 !','Ete 69 !'],['UKPUNK','UKPUNK'],['夜','RIG'],['Rock - Punk','Rock']];
+  for(const [name,expected] of cases){
+    const proposal:Record<string,unknown>={name,notes:'Notes.'};shortenValetonName(proposal);
+    assert.equal(proposal.name,expected);
+    if(name===expected)assert.equal(proposal.notes,'Notes.');else assert.ok(String(proposal.notes).includes(`« ${name} »`));
+  }
+  const draft=decodeValetonPrst(fixture([amp,cab,room]));
+  configureAISettings({settings:()=>({language:'fr',ownedDevices:['valeton'],revision:0,ai:{provider:'manual',openaiModel:'x',anthropicModel:'x',webSearch:false}}),key:()=>''});
+  try {
+    const long='Start Me Up - Rolling Stones (Keith Richards)',asked:string[][]=[];
+    const paste=(blocks:unknown[])=>JSON.stringify(withDecisions(output(blocks,long)));
+    const block=(item:typeof amp)=>({equipmentId:id(item),name:item.name,enabled:true,settings:{}});
+    const answers=[paste([block(amp),block(amp),{...block(room),settings:{'99':1}}]),paste([block(amp),block(cab)])];
+    const result=await generateRigManually({description:'Start me up',kind:'song',rig:draft,target:'valeton'},[],equipment,undefined,[],undefined,
+      async request=>{asked.push(request.problems??[]);return answers.shift()!;});
+    assert.equal(asked.length,2);
+    assert.ok(asked[1].some(problem=>/99/.test(problem))&&asked[1].some(problem=>/Conflits : 4/.test(problem)),'every fault in one round');
+    assert.equal(result.name,'Start Me');assert.ok(result.notes.includes(long));
+  } finally {configureAISettings(undefined);}
+});

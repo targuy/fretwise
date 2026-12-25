@@ -3,6 +3,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fsyncSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { isAIProvider } from '../src/ai-providers.js';
+import type { AIProviderId } from '../src/domain.js';
+import { usesCompactPrompt } from './ai-providers.js';
 import type { GenerationTrace } from './generation-trace.js';
 import type { AIUsageAction, AIUsageActionInput, AIUsageAttempt, AIUsageCounts, AIUsageTotals } from '../src/ai-usage-domain.js';
 
@@ -61,6 +64,27 @@ function persistenceError(message: string, error: unknown): Error {
   return new Error(message, {cause: {code: typeof code === 'string' && /^E[A-Z0-9]{1,30}$/.test(code) ? code : 'UNCLASSIFIED'}});
 }
 
+/** Token counts of the services without a dedicated price table. False when a count is not a number. */
+function readGenericUsage(provider: AIProviderId, envelope: Record<string, unknown>, payload: Record<string, unknown>, usage: ReturnType<typeof emptyCounts>): boolean {
+  const raw = record(provider === 'gemini' ? envelope.usageMetadata : provider === 'ollama' ? envelope : envelope.usage);
+  const pick = (...keys: string[]): unknown => keys.map(key => raw[key]).find(value => value !== undefined && value !== null);
+  let input = pick('prompt_tokens', 'input_tokens', 'promptTokenCount', 'prompt_eval_count');
+  let output = pick('completion_tokens', 'output_tokens', 'candidatesTokenCount', 'eval_count');
+  const cached = record(raw.prompt_tokens_details ?? raw.input_tokens_details).cached_tokens ?? raw.cachedContentTokenCount ?? raw.prompt_cache_hit_tokens;
+  const reasoning = record(raw.completion_tokens_details ?? raw.output_tokens_details).reasoning_tokens ?? raw.thoughtsTokenCount;
+  // Gemini counts reasoning and search context beside the answer, not inside it.
+  if (provider === 'gemini') {
+    if (count(output) !== null || count(raw.thoughtsTokenCount) !== null) output = (count(output) ?? 0) + (count(raw.thoughtsTokenCount) ?? 0);
+    if (count(input) !== null) input = count(input)! + (count(raw.toolUsePromptTokenCount) ?? 0);
+  }
+  usage.inputTokens = count(input); usage.outputTokens = count(output);
+  usage.cachedInputTokens = count(cached); usage.reasoningTokens = count(reasoning);
+  if (!Array.isArray(payload.tools) && !Array.isArray(payload.plugins)) usage.searchCalls = 0;
+  if (usage.inputTokens !== null && usage.cachedInputTokens !== null && usage.cachedInputTokens <= usage.inputTokens)
+    usage.ordinaryInputTokens = usage.inputTokens - usage.cachedInputTokens;
+  return [input, output, cached, reasoning].every(value => value === undefined || value === null || count(value) !== null);
+}
+
 /** Extract only allowlisted numeric usage and fixed diagnostics from an archived attempt. */
 export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
   if (!UUID.test(trace.id) || !TARGETS.includes(trace.target)) throw new Error('Identité de reçu IA invalide.');
@@ -71,7 +95,7 @@ export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
   const payload = trace.request.payload, raw = record(envelope.usage), details = record(raw.input_tokens_details);
   const assumptions: string[] = [], unknownReasons: string[] = [];
   const usage = emptyCounts();
-  const provider = trace.provider === 'openai' || trace.provider === 'anthropic' ? trace.provider : 'unknown';
+  const provider = isAIProvider(trace.provider) ? trace.provider : 'unknown';
   const requestedModel = identifier(trace.model), model = identifier(envelope.model ?? trace.model);
   // Anthropic reports the tier inside usage; its request service_tier ('auto') is not a price tier.
   const serviceTier = identifier(provider === 'anthropic' ? raw.service_tier ?? 'standard'
@@ -80,7 +104,10 @@ export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
   const number = (value: unknown): number | null => {
     const result = count(value); if (value !== undefined && result === null) invalid = true; return result;
   };
-  if (Object.keys(raw).length) {
+  if (provider !== 'unknown' && usesCompactPrompt(provider)) {
+    invalid = !readGenericUsage(provider, envelope, payload, usage);
+    if (usage.inputTokens === null) unknownReasons.push('usage_unreported');
+  } else if (Object.keys(raw).length) {
     usage.outputTokens = number(raw.output_tokens);
     if (provider === 'openai') {
       usage.inputTokens = number(raw.input_tokens);
@@ -169,12 +196,19 @@ export function usageAttemptFromTrace(trace: GenerationTrace): AIUsageAttempt {
     if (serviceTier !== 'standard') unknownReasons.push('service_tier_price_unavailable');
     if (raw.speed !== undefined && raw.speed !== 'standard') unknownReasons.push('speed_price_unavailable');
     if (!Object.hasOwn(ANTHROPIC_GEO, geo)) unknownReasons.push('inference_geo_price_unavailable');
-  } else if (provider !== 'openai') unknownReasons.push('provider_price_unavailable');
+  } else if (provider !== 'openai') {
+    // Nothing is billed for a model running on the user's own computer.
+    const reported = raw.cost;
+    if (provider === 'ollama' || provider === 'lmstudio') { estimatedUsd = 0; assumptions.push('local_model_without_fee'); }
+    else if (provider === 'openrouter' && typeof reported === 'number' && Number.isFinite(reported) && reported >= 0) {
+      estimatedUsd = round(reported); assumptions.push('cost_reported_by_provider');
+    } else unknownReasons.push('provider_price_unavailable');
+  }
   else if (!price) unknownReasons.push('model_price_unavailable');
   else if (tier === undefined) unknownReasons.push('service_tier_price_unavailable');
   const priced = [usage.inputTokens, usage.ordinaryInputTokens, usage.cachedInputTokens, usage.outputTokens, usage.searchCalls,
     ...(provider === 'anthropic' ? [cacheWrite5mTokens, cacheWrite1hTokens] : [usage.cacheWrite30mTokens, usage.cacheWrite12hTokens])];
-  if (priced.some(value => value === null)) unknownReasons.push('cost_usage_incomplete');
+  if (estimatedUsd === null && priced.some(value => value === null)) unknownReasons.push('cost_usage_incomplete');
   if (provider === 'openai' && price && tier !== undefined && !unknownReasons.length) {
     const long = usage.inputTokens! > 272000;
     const input = usage.ordinaryInputTokens! * price.input + usage.cachedInputTokens! * price.cached +
@@ -248,7 +282,7 @@ function validateAction(value: unknown): AIUsageAction {
     assertKeys(attempt, ['traceId','responseId','createdAt','provider','requestedModel','model','serviceTier','target','variant','status','httpStatus','usageStatus','usage','estimatedUsd','pricingVersion','assumptions','unknownReasons']);
     assertKeys(usage, [...COUNT_KEYS]);
     if (!UUID.test(String(attempt.traceId)) || !Number.isFinite(Date.parse(String(attempt.createdAt))) ||
-        !['openai','anthropic','unknown'].includes(String(attempt.provider)) || !TARGETS.includes(String(attempt.target)) ||
+        !(attempt.provider === 'unknown' || isAIProvider(attempt.provider)) || !TARGETS.includes(String(attempt.target)) ||
         !['internal','nam','source',null].includes(attempt.variant as string | null) ||
         !['accepted','rejected'].includes(String(attempt.status)) || !['reported','partial','unknown'].includes(String(attempt.usageStatus)) ||
         ['requestedModel','model','serviceTier','pricingVersion'].some(key => identifier(attempt[key]) !== attempt[key]) ||

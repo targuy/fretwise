@@ -5,7 +5,8 @@ import { resolve, dirname, extname, join, basename, relative, isAbsolute, sep } 
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { Store, validateRig, validateResource, object } from './store.js';
-import { generateRig, generateRigVariants, generateRigManually, adaptationDraft, extractCandidateJson, aiStatus, configureAISettings, parseProviderResponse, type GenerationInput } from './ai.js';
+import { AIRuns } from './ai-run.js';
+import { generateRig, generateRigVariants, generateRigManually, adaptationDraft, extractCandidateJson, aiRunDescription, aiStatus, configureAISettings, listAIModels, parseProviderResponse, type GenerationInput } from './ai.js';
 import { ManualSessions } from './ai-manual-session.js';
 import { recoverResearchEvidence } from './research-provenance.js';
 import { configureGenerationTracing } from './ai.js';
@@ -119,6 +120,7 @@ let resourceTargetTransfers: ResourceTargetTransfers;
 let generationTraces: GenerationTraceVault;
 let aiUsage: AIUsageLedger;
 // Copy-paste generations: one parked session at a time, like provider generations.
+const aiRuns = new AIRuns();
 const manualSessions = new ManualSessions<Rig>(text => { extractCandidateJson(text); });
 let exportHistory: ExportHistoryVault;
 const referenceInfo = () => ({version:valetonReferences.version,manifestSha256:valetonReferences.manifestSha256,
@@ -368,6 +370,9 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
       headrushConnection:headrushSettings.get(),valetonInventory:store.lastValetonInventory(),
       ...await aiUsageSnapshot()};
     case 'aiUsage': return aiUsage.list();
+    case 'aiModels': return listAIModels(input);
+    case 'aiProgress': return aiRuns.snapshot();
+    case 'aiCancel': return aiRuns.cancel();
     case 'fretwiseLinkStatus': return fretwiseLink.status();
     case 'fretwiseConnect': return fretwiseLink.connect(input.origin, input.code);
     case 'fretwiseDisconnect': return fretwiseLink.disconnect();
@@ -509,17 +514,19 @@ async function dispatch(action: string, payload: unknown): Promise<unknown> {
           return store.saveRig(applyNamRigCalibration(generated,store.listResources(),equipment).rig);
         });
       }
-      // A copy-paste exchange left open must not block a provider for hours.
-      await manualSessions.cancelCurrent();
+      // A copy-paste exchange may stay open meanwhile: the two modes are independent.
+      const startRun=<T>(parts:number,work:()=>Promise<T>)=>aiRuns.start({...aiRunDescription(),target:destination as DesignTarget,parts},work);
       if(action==='generateVariants') {
         if(!candidate||!['headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Choisissez une conception et un appareil pour créer ses adaptations.');
-        return aiUsage.runAction({kind:'adaptation',target:destination as Target},()=>
+        if(input.variant!==undefined&&input.variant!=='internal'&&input.variant!=='nam')throw new Error('Choisissez la variante : modèles internes ou captures NAM.');
+        const parts=destination==='tone3000'||input.variant?1:2;
+        return startRun(parts,()=>aiUsage.runAction({kind:'adaptation',target:destination as Target},()=>
           generateRigVariants({...input,rig:candidate,target:destination} as GenerationInput & {rig:Rig;target:Target},store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate,generated=>store.saveRig(applyNamRigCalibration(generated,store.listResources(),equipment).rig)),
-          result=>!result.rigs.length?'failed':result.unavailable.length?'partial':'completed');
+          result=>!result.rigs.length?'failed':result.unavailable.length?'partial':'completed'));
       }
       if(!['reference','headrush','valeton','tone3000'].includes(String(destination)))throw new Error('Cible de génération inconnue.');
-      return aiUsage.runAction({kind:destination==='reference'?'generation':'adaptation',target:destination as DesignTarget},()=>
-        generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate));
+      return startRun(1,()=>aiUsage.runAction({kind:destination==='reference'?'generation':'adaptation',target:destination as DesignTarget},()=>
+        generateRig(input as unknown as GenerationInput,store.listResources(),equipment,donorInfo().modelIds,toneTemplate,donors,validateCandidate)));
     }
     case 'probeDevices': return probeDevices(appSettings.get().language);
     case 'valetonBleScan': return valetonBluetooth.scan();
@@ -771,7 +778,8 @@ async function start(): Promise<void> {
     let archiveError:unknown;
     try { await generationTraces.save(trace); } catch(error) { archiveError=error; }
     // A pasted answer costs nothing here and runs outside any usage action: archive only.
-    if(trace.provider==='manual') { if(archiveError)throw archiveError; return; }
+    // So does RigStudio's own repair of an answer already paid for.
+    if(trace.provider==='manual'||trace.request.payload.mode==='local-repair') { if(archiveError)throw archiveError; return; }
     try { await aiUsage.recordTrace(trace); }
     catch(error) { aiUsage.markIncomplete(); throw error; }
     if(archiveError)throw archiveError;

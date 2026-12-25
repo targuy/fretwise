@@ -215,15 +215,15 @@ test('NAM adaptation: an invented capture is refused with the installed ones, th
   assert.equal(done.value.blocks[0].resourceId,captures[0].id);
 }));
 
-test('an LLM repeating its invented settings is reported, and RigStudio can finish without them',()=>manual(async({sessions,traces})=>{
+test('an LLM repeating its invented settings is reported, and RigStudio can finish by itself',()=>manual(async({sessions,traces})=>{
   const answer=(await inventedAnswer()).replaceAll('ref-mxr-carboncopy','mxr-carboncopy');
   const step=await sessions.start(reference);
   assert.equal(step.status,'prompt');if(step.status!=='prompt')return;
   await assert.rejects(sessions.acceptRepair(step.sessionId),/Aucune correction automatique/);
   const correction=await sessions.answer(step.sessionId,answer);
   assert.equal(correction.status,'prompt');if(correction.status!=='prompt')return;
-  assert.deepEqual(correction.repairs,['JCM800 2203 : « gain » retiré','1960A (Celestion G12-H "Greenback") · 4x12 : « cabType » retiré',
-    '1960A (Celestion G12-H "Greenback") · 4x12 : « model » retiré','Hall : « reverb » retiré','Carbon Copy : « feedback » retiré']);
+  assert.deepEqual(correction.repairs,['JCM800 2203 : « gain » lu comme « preamp » (6)','1960A (Celestion G12-H "Greenback") · 4x12 : « cabType » retiré',
+    '1960A (Celestion G12-H "Greenback") · 4x12 : « model » retiré','Hall : « reverb » retiré','Carbon Copy : « feedback » lu comme « regen » (6)']);
   assert.ok(correction.prompt.trimEnd().endsWith(correction.problems!.at(-1)!),'the faults close the prompt');
   const repeated=await sessions.answer(step.sessionId,`Voici la version corrigée :\n${answer}`);
   assert.equal(repeated.status,'prompt');if(repeated.status!=='prompt')return;
@@ -231,15 +231,15 @@ test('an LLM repeating its invented settings is reported, and RigStudio can fini
   const done=await sessions.acceptRepair(step.sessionId);
   assert.equal(done.status,'done');if(done.status!=='done')return;
   const amp=done.value.blocks[1],original=(extractCandidateJson(answer) as {blocks:Array<{settings:Record<string,Setting>}>}).blocks[1].settings;
-  assert.equal(amp.settings.preamp,defaults('marshall-jcm800').preamp);assert.equal(amp.settings.middle,original.middle,'valid settings are kept');
-  assert.match(done.value.notes,/Réglages IA écartés par RigStudio.*« gain » retiré/);
+  assert.equal(amp.settings.preamp,original.gain);assert.equal(amp.settings.middle,original.middle,'valid settings are kept');
+  assert.match(done.value.notes,/Réponse IA corrigée par RigStudio.*« gain » lu comme « preamp »/);
 }));
 
-test('an impossible value returns to the catalogue default, an invented model is never repaired',()=>manual(async({sessions})=>{
+test('an impossible value returns to the catalogue default, a model resembling nothing is never replaced',()=>manual(async({sessions})=>{
   const step=await sessions.start(headrush),valid=defaults('headrush:Tri Fuzz');
   assert.equal(step.status,'prompt');if(step.status!=='prompt')return;
   const invented=fuzz(valid) as {blocks:Array<Record<string,unknown>>};
-  invented.blocks[0].equipmentId='headrush:TriFuzz Pedal';
+  Object.assign(invented.blocks[0],{equipmentId:'headrush:Quantum Zapper',name:'Quantum Zapper'});
   const refused=await sessions.answer(step.sessionId,fenced(invented));
   assert.equal(refused.status,'prompt');if(refused.status!=='prompt')return;
   assert.equal(refused.repairs,undefined);
@@ -249,4 +249,32 @@ test('an impossible value returns to the catalogue default, an invented model is
   const done=await sessions.acceptRepair(step.sessionId);
   assert.equal(done.status,'done');if(done.status!=='done')return;
   assert.equal(done.value.blocks[0].settings.Volume,valid.Volume);
+}));
+
+test('an answer mixing an invented model and misnamed settings is finished in one click, without another prompt',()=>manual(async({sessions})=>{
+  const answer=await readFile(new URL('./data/manual-answer-mixed-faults.txt',import.meta.url),'utf8');
+  const step=await sessions.start(reference);
+  assert.equal(step.status,'prompt');if(step.status!=='prompt')return;
+  const refused=await sessions.answer(step.sessionId,answer);
+  assert.equal(refused.status,'prompt');if(refused.status!=='prompt')return;
+  assert.deepEqual(refused.repairs,['JCM800 2203 : « gain » lu comme « preamp » (6)',
+    'modèle « ref-headrush-revalver-cab-greenback-412 » remplacé par 1960A (Celestion G12-H "Greenback") · 4x12',
+    '1960A (Celestion G12-H "Greenback") · 4x12 : « cabType » retiré','1960A (Celestion G12-H "Greenback") · 4x12 : « model » retiré','Hall : « reverb » retiré']);
+  const done=await sessions.acceptRepair(step.sessionId);
+  assert.equal(done.status,'done',done.status==='prompt'?done.problems?.join('\n'):'');if(done.status!=='done')return;
+  assert.deepEqual(done.value.blocks.map(block=>block.equipmentId),['ref-ross-compressor','ibanez-ts808','marshall-jcm800','ref-headrush-cab-4x12-green-25w','ref-valeton-reverb-hall','mxr-carboncopy']);
+  assert.match(done.value.notes,/remplacé par 1960A/);
+}));
+
+test('a misnamed setting is never carried over a value already chosen or out of range',()=>manual(async({sessions})=>{
+  for(const settings of [{gain:6,preamp:3},{gain:600}]){
+    const proposal=design() as {blocks:Array<{settings:Record<string,unknown>}>};
+    proposal.blocks[0].settings=settings;
+    const step=await sessions.start(reference);
+    assert.equal(step.status,'prompt');if(step.status!=='prompt')return;
+    const refused=await sessions.answer(step.sessionId,fenced(proposal));
+    assert.equal(refused.status,'prompt');if(refused.status!=='prompt')return;
+    assert.deepEqual(refused.repairs,['JCM800 2203 : « gain » retiré']);
+  }
+  await sessions.cancelCurrent();
 }));

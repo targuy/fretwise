@@ -1,4 +1,5 @@
 /** Recover dated research only from the immutable trace attached to an unchanged rig. */
+import { isAIProvider } from '../src/ai-providers.js';
 import type { Rig } from '../src/domain.js';
 import { contentHash, MAX_AI_PROMPT_BYTES } from './ai-context.js';
 import { assertTraceSafe, rigGenerationHash, type GenerationTrace } from './generation-trace.js';
@@ -46,7 +47,7 @@ export async function recoverResearchEvidence(rig: Rig, readTrace: (id: string) 
         rigGenerationHash(rig) !== summary.rigSha256) return undefined;
     const trace = await readTrace(summary.id);
     assertTraceSafe(trace);
-    if (trace.status !== 'accepted' || !['openai', 'anthropic'].includes(trace.provider) || trace.rigId !== rig.id || trace.id !== summary.id ||
+    if (trace.status !== 'accepted' || !isAIProvider(trace.provider) || trace.rigId !== rig.id || trace.id !== summary.id ||
         trace.createdAt !== summary.createdAt || trace.provider !== summary.provider || trace.model !== summary.model ||
         trace.variant !== summary.variant || trace.rigSha256 !== summary.rigSha256 ||
         !HASH.test(summary.catalogueSha256) || !HASH.test(summary.resourcesSha256) ||

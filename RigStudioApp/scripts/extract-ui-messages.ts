@@ -14,6 +14,8 @@ export const DEFAULT_UI_FILES=['src/App.tsx','src/ResourceAuditPanel.tsx','src/A
 DEFAULT_UI_FILES.push('electron/resource-audit.ts','electron/resource-audit-headrush.ts',
   'electron/resource-audit-tone.ts','electron/resource-audit-valeton.ts');
 DEFAULT_UI_FILES.push('src/ManualAIPanel.tsx','electron/ai-manual-session.ts');
+DEFAULT_UI_FILES.push('src/AIModeSwitch.tsx','src/AIProgressOverlay.tsx', 'src/ai-progress.ts','src/AIProvidersSettings.tsx','src/ai-providers.ts',
+  'electron/ai-providers.ts','electron/ai-run.ts');
 
 export function messageText(node:ts.Node):string|undefined {
   if(ts.isStringLiteral(node)||ts.isNoSubstitutionTemplateLiteral(node))return node.text;

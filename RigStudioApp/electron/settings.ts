@@ -3,9 +3,9 @@ import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readF
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import type { AICredentialStatus, AIKeyProvider, AppSettings, Locale } from '../src/domain.js';
+import type { AICredentialStatus, AIKeyProvider, AIProviderId, AppSettings, Locale } from '../src/domain.js';
+import { AI_PROVIDER_IDS as providers, MODEL_ID, isAIProvider, normalizeBaseUrl, providerInfo } from '../src/ai-providers.js';
 
-const providers=['openai','anthropic'] as const;
 const locales:Locale[]=['fr','en','zh','ja','es','pt','de'];
 const object=(value:unknown):Record<string,unknown>=>{
   if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Paramètres invalides.');
@@ -49,10 +49,21 @@ export function validateSettings(value:unknown):AppSettings {
     !Array.isArray(row.ownedDevices)||row.ownedDevices.length>3||new Set(row.ownedDevices).size!==row.ownedDevices.length||
     row.ownedDevices.some(device=>!['headrush','valeton','tone3000'].includes(device))||
     !Number.isSafeInteger(row.revision)||Number(row.revision)<0||
-    Object.keys(ai).some(key=>!['provider','openaiModel','anthropicModel','webSearch'].includes(key))||
-    typeof ai.provider!=='string'||!['manual','openai','anthropic'].includes(ai.provider)||typeof ai.webSearch!=='boolean')throw new Error('Paramètres invalides.');
+    Object.keys(ai).some(key=>!['provider','openaiModel','anthropicModel','webSearch','models','baseUrls'].includes(key))||
+    ai.provider!=='manual'&&!isAIProvider(ai.provider)||typeof ai.webSearch!=='boolean')throw new Error('Paramètres invalides.');
   for(const key of ['openaiModel','anthropicModel'])if(typeof ai[key]!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/.test(ai[key]))throw new Error('Nom de modèle IA invalide.');
-  return structuredClone(row) as unknown as AppSettings;
+  const result=structuredClone(row) as unknown as AppSettings;
+  // Optional maps: a settings file written before these providers existed stays valid.
+  if(ai.models!==undefined)for(const [provider,model] of Object.entries(object(ai.models))) {
+    if(!isAIProvider(provider)||provider==='openai'||provider==='anthropic')throw new Error('Paramètres invalides.');
+    if(typeof model!=='string'||model&&!MODEL_ID.test(model))throw new Error('Nom de modèle IA invalide.');
+  }
+  if(ai.baseUrls!==undefined)for(const [provider,address] of Object.entries(object(ai.baseUrls))) {
+    // Only a server chosen by the user has an address to choose: a key never leaves its own service.
+    if(!isAIProvider(provider)||providerInfo(provider).defaultUrl===undefined||typeof address!=='string')throw new Error('Paramètres invalides.');
+    result.ai.baseUrls![provider]=normalizeBaseUrl(provider,address);
+  }
+  return result;
 }
 
 /** First-run compatibility imports preferences only, never credentials. */
@@ -101,6 +112,8 @@ function validKey(value:unknown):string {
   return value.trim();
 }
 export function legacyCredential(provider:AIKeyProvider):LegacyCredential {
+  // A key found elsewhere on the computer is never sent to an address typed by the user.
+  if(providerInfo(provider).defaultUrl!==undefined)return {key:'',source:'none'};
   const variable=`${provider.toUpperCase()}_API_KEY`,environment=process.env[variable];
   if(environment)return {key:validKey(environment),source:'environment'};
   const secrets=readPrivateJson(process.env.FRETWISE_RIG_AI_SECRETS_FILE||join(configDirectory(),'rig-ai-secrets.json'));
@@ -118,7 +131,7 @@ export class CredentialStore {
     const entries=object(value.providers);
     for(const [provider,value] of Object.entries(entries)) {
       const entry=object(value);
-      if(!providers.includes(provider as AIKeyProvider)||typeof entry.mode!=='string'||!['local','disabled'].includes(entry.mode)||
+      if(!isAIProvider(provider)||typeof entry.mode!=='string'||!['local','disabled'].includes(entry.mode)||
         Object.keys(entry).some(key=>!['mode','encrypted'].includes(key))||
         (entry.mode==='local'&&(typeof entry.encrypted!=='string'||entry.encrypted.length>16384||Buffer.from(entry.encrypted,'base64').toString('base64')!==entry.encrypted||!entry.encrypted))||
         (entry.mode==='disabled'&&entry.encrypted!==undefined))throw new Error('Stockage des clés invalide.');

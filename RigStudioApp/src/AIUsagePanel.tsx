@@ -1,3 +1,4 @@
+import { providerName } from './ai-providers.js';
 import type { AIUsageAction, AIUsageActionStatus, AIUsageTotals } from './ai-usage-domain';
 import type { Locale } from './domain';
 import { TARGET_LABELS } from './domain';
@@ -69,7 +70,7 @@ export function AIUsagePanel({ actions, locale, error, onRefresh, disabled }: {
       <div className="ai-usage-table"><table><thead><tr>
         <th>{t(locale, 'Modèle')}</th><th>{t(locale, 'Résultat')}</th><th>{t(locale, 'Entrée')}</th><th>{t(locale, 'Sortie')}</th><th>{t(locale, 'Coût estimé')}</th>
       </tr></thead><tbody>{action.attempts.map(attempt => <tr key={attempt.traceId}>
-        <td>{attempt.model}<small>{attempt.provider}{attempt.variant && <> · {attempt.variant === 'internal' ? t(locale, 'Modèles internes') : attempt.variant === 'nam' ? 'NAM' : t(locale, 'Source')}</>}</small></td>
+        <td>{attempt.model}<small>{providerName(attempt.provider)}{attempt.variant && <> · {attempt.variant === 'internal' ? t(locale, 'Modèles internes') : attempt.variant === 'nam' ? 'NAM' : t(locale, 'Source')}</>}</small></td>
         <td>{t(locale, attempt.status === 'accepted' ? 'Acceptée' : 'Rejetée')}</td>
         <td>{number(attempt.usage.inputTokens)}</td><td>{number(attempt.usage.outputTokens)}</td>
         <td>{attempt.estimatedUsd === null ? t(locale, 'Coût inconnu') : new Intl.NumberFormat(locale, { style: 'currency', currency: 'USD', minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(attempt.estimatedUsd)}</td>

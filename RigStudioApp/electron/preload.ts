@@ -8,6 +8,7 @@ const actions = new Set(['tone3000Status','tone3000Verify','tone3000SaveClientId
   'valetonBlePickResource','valetonBlePreviewResource','valetonBleUploadResource',
   'valeton.resource.delete.preview','valeton.resource.delete.apply',
   'fretwiseLinkStatus','fretwiseConnect','fretwiseDisconnect','pushRigToFretwise']);
+for (const action of ['aiModels', 'aiProgress', 'aiCancel']) actions.add(action);
 actions.add('consumeLaunchContext');
 actions.add('namCalibrationStatus');
 for (const action of ['resourceAuditStatus', 'resourceAuditRun', 'resourceAuditOpenLibrary', 'resourceAuditAddFolder']) actions.add(action);

@@ -5,6 +5,7 @@
  */
 import type { Equipment } from '../src/domain.js';
 import { assertHeadRushModelSelections } from './headrush.js';
+import { equipmentResourceKind } from '../src/resource-policy.js';
 import { RigSettingError, validateRig, type RigSettingIssue } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -32,7 +33,46 @@ export function normalizePastedProposal(value: Row): Row {
     }
   });
   if (nested.length && !rows(proposal.blockDecisions).length) proposal.blockDecisions = nested;
+  // "No alternative, because…" without the empty list says the same thing.
+  for (const decision of rows(proposal.blockDecisions).map(row)) {
+    if (decision && decision.alternatives === undefined && typeof decision.noAlternativeReason === 'string') decision.alternatives = [];
+  }
   return proposal;
+}
+
+/**
+ * The GP-150 names its controls 0, 1, 2 and the catalogue shows « Gain », « Tone », « Volume » beside them.
+ * A model writing that exact label designates one control: same setting, same value, only the key is read.
+ */
+export function readSettingLabels(proposal: Row, catalogue: Equipment[]): void {
+  const chosen = [...rows(proposal.blocks), ...rows(proposal.blockDecisions).flatMap(item => rows(row(item)?.alternatives))];
+  for (const item of chosen.map(row)) {
+    const model = catalogue.find(entry => entry.id === item?.equipmentId), settings = row(item?.settings);
+    if (!item || !model || !settings) continue;
+    const label = (value: string) => value.trim().toLowerCase();
+    const known = new Set(model.parameters.map(parameter => parameter.key));
+    const read = Object.entries(settings).map(([key, value]): [string, unknown] => {
+      const named = known.has(key) ? [] : model.parameters.filter(parameter => label(parameter.label) === label(key));
+      return [named.length === 1 && !Object.hasOwn(settings, named[0].key) ? named[0].key : key, value];
+    });
+    // Two spellings of one control would silently drop a value: the strict check must see both.
+    if (new Set(read.map(([key]) => key)).size === read.length) item.settings = Object.fromEntries(read);
+  }
+}
+
+const GP150_NAME_LENGTH = 8;
+/** The GP-150 shows 8 ASCII characters. A longer name is a label to shorten, not a reason to refuse a sound. */
+export function shortenValetonName(proposal: Row): void {
+  if (typeof proposal.name !== 'string') return;
+  const original = proposal.name.trim();
+  const ascii = original.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim();
+  const words = ascii.slice(0, GP150_NAME_LENGTH + 1).split(' ');
+  // Whole words when they fit, a plain cut when the first one is already too long.
+  const whole = ascii.length > GP150_NAME_LENGTH ? words.slice(0, -1).join(' ') : ascii;
+  const name = (whole || ascii.slice(0, GP150_NAME_LENGTH)).replace(/[\s\-_,;:(]+$/, '') || 'RIG';
+  if (name === proposal.name) return;
+  proposal.name = name;
+  proposal.notes = `${typeof proposal.notes === 'string' ? proposal.notes : ''}\n\nNom proposé : « ${original.slice(0, 120)} », raccourci en « ${name} » pour le GP-150.`.trim();
 }
 
 /** Comparisons naming no real model are commentary, not sound: dropped and disclosed, never replaced. */
@@ -67,38 +107,98 @@ function similarity(left: string, right: string): number {
   for (const [pair, count] of first) shared += Math.min(count, second.get(pair) ?? 0);
   return 2 * shared / Math.max(1, left.length + right.length - 2);
 }
-/** Real models resembling an invented identifier. Suggestions only: the answer must choose again. */
-export function similarEquipment(id: string, name: string, catalogue: Equipment[]): Equipment[] {
+const MIN_SUGGESTION = 0.4;
+/** Below this resemblance a replacement would be a guess: the model must choose again. */
+const MIN_REPLACEMENT = 0.6;
+function rankedEquipment(id: string, name: string, catalogue: Equipment[]): Array<{ model: Equipment; score: number }> {
   return catalogue.map(model => ({ model, score: Math.max(
     similarity(normalized(id), normalized(model.id)), similarity(normalized(name), normalized(model.name)) ) }))
-    .filter(item => item.score >= 0.4)
-    .sort((left, right) => right.score - left.score).slice(0, MAX_CANDIDATES).map(item => item.model);
+    .filter(item => item.score >= MIN_SUGGESTION)
+    .sort((left, right) => right.score - left.score).slice(0, MAX_CANDIDATES);
+}
+/** Real models resembling an invented identifier. */
+export function similarEquipment(id: string, name: string, catalogue: Equipment[]): Equipment[] {
+  return rankedEquipment(id, name, catalogue).map(item => item.model);
 }
 
-/** The same proposal without its refused settings, offered to the user and never applied on its own. */
+/** Different words chat models use for one same control. */
+const EQUIVALENT_CONTROLS = [
+  ['gain', 'preamp', 'drive', 'overdrive', 'distortion'], ['level', 'volume', 'output'],
+  ['feedback', 'regen', 'repeats'], ['delay', 'time', 'delaytime'], ['mix', 'blend'],
+  ['middle', 'mid', 'mids'], ['speed', 'rate'], ['depth', 'intensity'],
+];
+const control = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** The one control of the model meaning the same as an unknown key, when the answer leaves it free and the value fits. */
+function equivalentControl(key: string, value: unknown, model: Equipment, settings: Row): string | undefined {
+  const names = EQUIVALENT_CONTROLS.find(group => group.includes(control(key))) ?? [control(key)];
+  const matches = model.parameters.filter(parameter => names.includes(control(parameter.key)) || names.includes(control(parameter.label)));
+  const [parameter] = matches;
+  if (matches.length !== 1 || Object.hasOwn(settings, parameter.key)) return undefined;
+  if (typeof value !== 'number' || typeof parameter.default !== 'number') return undefined;
+  if (parameter.min !== undefined && value < parameter.min || parameter.max !== undefined && value > parameter.max) return undefined;
+  return parameter.key;
+}
+
+/** Strict check of one pasted block, alone: the chain itself is validated later. */
+function checkBlock(block: Row, catalogue: Equipment[]): { lines: string[]; issues?: RigSettingIssue[] } {
+  // resourceId is an alias of this request, checked when references are decoded.
+  const { resourceId: _resourceId, ...chosen } = block;
+  const now = new Date().toISOString();
+  try {
+    const checked = validateRig({ id: 'pasted', name: 'pasted', description: '', kind: 'sound', tags: [], notes: '',
+      createdAt: now, updatedAt: now, revision: 0, blocks: [{ ...chosen, id: 'block' }] }, catalogue, []);
+    if (String(block.equipmentId).startsWith('headrush:')) assertHeadRushModelSelections({ blocks: [{ ...checked.blocks[0], ...(typeof block.resourceId === 'string' ? { resourceId: block.resourceId } : {}) }] }, catalogue);
+    return { lines: [] };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Bloc invalide.';
+    return error instanceof RigSettingError ? { lines: message.split('\n'), issues: error.issues } : { lines: [message] };
+  }
+}
+
+/** RigStudio's own correction of a refused answer, listed to the user and never applied without their click. */
 export interface ProposalRepair { text: string; changes: string[] }
 
-/** Unknown controls are removed, impossible values return to the catalogue default. Models and order never change. */
-function repairSettings(proposal: Row, catalogue: Equipment[], faults: Map<number, RigSettingIssue[]>): ProposalRepair | undefined {
+/**
+ * An invented model becomes the catalogue model it closely resembles, a misnamed control its
+ * equivalent; other unknown controls are removed and impossible values return to the default.
+ * The block order never changes. Undefined when one fault has no evident correction.
+ */
+function repairProposal(proposal: Row, catalogue: Equipment[]): ProposalRepair | undefined {
   const repaired = structuredClone(proposal), changes: string[] = [];
-  for (const [index, issues] of faults) {
-    const block = row(rows(repaired.blocks)[index]), settings = row(block?.settings);
+  for (const item of rows(repaired.blocks)) {
+    const block = row(item), settings = row(block?.settings);
     if (!block || !settings) return undefined;
-    for (const issue of issues) {
+    const id = String(block.equipmentId);
+    let model = catalogue.find(entry => entry.id === id);
+    if (!model) {
+      const best = rankedEquipment(id, typeof block.name === 'string' ? block.name : '', catalogue)[0];
+      // A capture loader needs a file the answer did not name.
+      if (!best || best.score < MIN_REPLACEMENT || block.resourceId !== undefined || equipmentResourceKind(best.model)) return undefined;
+      model = best.model;
+      block.equipmentId = model.id;
+      block.name = model.name;
+      changes.push(`modèle « ${id.slice(0, 120)} » remplacé par ${model.name}`);
+    }
+    for (const issue of checkBlock(block, catalogue).issues ?? []) {
       const where = `${issue.model} : « ${issue.key} »`;
       if (issue.problem === 'unknown-key') {
-        for (const key of Object.keys(settings)) if (key.slice(0, 80) === issue.key) delete settings[key];
-        changes.push(`${where} retiré`);
+        const key = Object.keys(settings).find(name => name.slice(0, 80) === issue.key);
+        if (key === undefined) continue;
+        const value = settings[key], equivalent = equivalentControl(key, value, model, settings);
+        delete settings[key];
+        if (equivalent) settings[equivalent] = value;
+        changes.push(equivalent ? `${where} lu comme « ${equivalent} » (${String(value)})` : `${where} retiré`);
         continue;
       }
-      const parameter = catalogue.find(model => model.id === issue.equipmentId)?.parameters.find(item => item.key === issue.key);
+      const parameter = model.parameters.find(entry => entry.key === issue.key);
       if (!parameter) return undefined;
       settings[issue.key] = parameter.default;
       changes.push(`${where} remis à ${String(parameter.default)} au lieu de ${issue.got}`);
     }
   }
-  repaired.notes = `${typeof repaired.notes === 'string' ? repaired.notes : ''}\n\nRéglages IA écartés par RigStudio, à vérifier à l’écoute : ${changes.join(' ; ')}.`.trim();
-  try { assertPastedProposal(repaired, catalogue); } catch { return undefined; }
+  if (!changes.length) return undefined;
+  repaired.notes = `${typeof repaired.notes === 'string' ? repaired.notes : ''}\n\nRéponse IA corrigée par RigStudio, à vérifier à l’écoute : ${changes.join(' ; ')}.`.trim();
+  if (pastedProblems(repaired, catalogue).problems.length) return undefined;
   return { text: JSON.stringify(repaired), changes };
 }
 
@@ -109,11 +209,9 @@ export class PastedProposalError extends Error {
   }
 }
 
-/** Throws one error naming every fault of the pasted chain. Later stages keep their own strict checks. */
-export function assertPastedProposal(proposal: Row, catalogue: Equipment[], extraProblems: string[] = []): void {
+function pastedProblems(proposal: Row, catalogue: Equipment[]): { problems: string[]; suggested: string[] } {
   const problems: string[] = [], suggested = new Set<string>();
-  const blocks = rows(proposal.blocks), faults = new Map<number, RigSettingIssue[]>();
-  let settingProblems = 0;
+  const blocks = rows(proposal.blocks);
   blocks.forEach((item, index) => {
     const block = row(item), where = `blocks[${index}]`;
     if (!block) { problems.push(`${where} : objet attendu.`); return; }
@@ -125,19 +223,7 @@ export function assertPastedProposal(proposal: Row, catalogue: Equipment[], extr
         ? `Modèles proches : ${candidates.map(model => `${model.id} (${model.name})`).join(', ')}.` : 'Choisis un modèle du catalogue.'}`);
       return;
     }
-    // resourceId is an alias of this request, checked when references are decoded.
-    const { resourceId: _resourceId, ...chosen } = block;
-    const now = new Date().toISOString();
-    try {
-      const checked = validateRig({ id: 'pasted', name: 'pasted', description: '', kind: 'sound', tags: [], notes: '',
-        createdAt: now, updatedAt: now, revision: 0, blocks: [{ ...chosen, id: 'block' }] }, catalogue, []);
-      if (id.startsWith('headrush:')) assertHeadRushModelSelections({ blocks: [{ ...checked.blocks[0], ...(typeof block.resourceId === 'string' ? { resourceId: block.resourceId } : {}) }] }, catalogue);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Bloc invalide.';
-      const lines = error instanceof RigSettingError ? message.split('\n') : [message];
-      if (error instanceof RigSettingError) { faults.set(index, error.issues); settingProblems += lines.length; }
-      for (const line of lines) problems.push(`${where} : ${line}`);
-    }
+    for (const line of checkBlock(block, catalogue).lines) problems.push(`${where} : ${line}`);
   });
   const decisions = rows(proposal.blockDecisions).map(row);
   blocks.forEach((_, index) => {
@@ -152,7 +238,12 @@ export function assertPastedProposal(proposal: Row, catalogue: Equipment[], extr
       if (short(row(value)?.reason)) problems.push(`${where}.alternatives[${position}] : reason d’au moins ${MIN_REASON} caractères attendue.`);
     });
   });
-  problems.push(...extraProblems);
-  if (problems.length) throw new PastedProposalError(problems, [...suggested],
-    settingProblems === problems.length ? repairSettings(proposal, catalogue, faults) : undefined);
+  return { problems, suggested: [...suggested] };
+}
+
+/** Throws one error naming every fault of the pasted chain. Later stages keep their own strict checks. */
+export function assertPastedProposal(proposal: Row, catalogue: Equipment[], extraProblems: string[] = []): void {
+  const { problems, suggested } = pastedProblems(proposal, catalogue);
+  if (!problems.length && !extraProblems.length) return;
+  throw new PastedProposalError([...problems, ...extraProblems], suggested, extraProblems.length ? undefined : repairProposal(proposal, catalogue));
 }

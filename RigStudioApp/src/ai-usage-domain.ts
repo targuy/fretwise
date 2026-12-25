@@ -1,4 +1,6 @@
 /** Public, credential-free accounting for a complete user action. */
+import type { AIProviderId } from './domain';
+
 export type AIUsageTarget = 'reference' | 'headrush' | 'valeton' | 'tone3000';
 export type AIUsageActionStatus = 'running' | 'completed' | 'partial' | 'failed' | 'interrupted';
 export type AIUsageCostStatus = 'estimated' | 'partial' | 'unknown';
@@ -18,7 +20,7 @@ export interface AIUsageAttempt {
   traceId: string;
   responseId: string | null;
   createdAt: string;
-  provider: 'openai' | 'anthropic' | 'unknown';
+  provider: AIProviderId | 'unknown';
   requestedModel: string;
   model: string;
   serviceTier: string;

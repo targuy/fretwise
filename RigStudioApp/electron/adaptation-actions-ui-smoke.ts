@@ -198,8 +198,8 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
         const button=generateButton();
         if(button.disabled||button.textContent.trim()!=='Créer les deux variantes')throw new Error('Create variants button unavailable');
         button.scrollIntoView({block:'center'});await frames();button.click();
-        await wait(()=>document.querySelector('.app-controls')?.disabled&&document.querySelector('.operation-overlay'),'busy overlay and controls lock');
-        const busyRect=document.querySelector('.operation-overlay').getBoundingClientRect();
+        await wait(()=>document.querySelector('.app-controls')?.disabled&&document.querySelector('.ai-progress-backdrop'),'busy overlay and controls lock');
+        const busyRect=document.querySelector('.ai-progress-backdrop').getBoundingClientRect();
         if(busyRect.width<=0||busyRect.height<=0||busyRect.bottom<=0||busyRect.top>=window.innerHeight)throw new Error('Busy feedback not visible');
         await wait(async()=>{const state=await snapshot();return state.rigs.filter(item=>item.adaptation?.sourceRigId===fixture.sourceId&&item.adaptation.target===fixture.target).length===2;},'two persisted variants from real click');
         await ready();await frames();
@@ -232,7 +232,8 @@ export async function runAdaptationActionsUiSmoke(window: BrowserWindow, _output
       if (target === 'headrush') {
         assert.ok(providerState.correctedBlocks, 'Reference correction mock must have run.');
         const musical = (block: SmokeBlock) => ({ equipmentId: block.equipmentId, enabled: block.enabled,
-          settings: block.settings, resourceId: block.resourceId });
+          // RigStudio calibrates the input of measured captures itself, after the repair.
+          settings: Object.fromEntries(Object.entries(block.settings).filter(([name]) => name !== 'CalibrateInput')), resourceId: block.resourceId });
         assert.deepEqual(captured.blocks.map(musical), providerState.correctedBlocks.map(musical),
           'Reference repair must preserve every selected model, setting, activation and capture.');
       }

@@ -29,6 +29,11 @@ import type { ResourceAuditReport } from './resource-audit-domain';
 import { ResourceTargetTransfer } from './ResourceTargetTransfer';
 import { ManualAIPanel } from './ManualAIPanel';
 import type { ManualPromptStep } from './ManualAIPanel';
+import { AIModeSwitch } from './AIModeSwitch';
+import type { AIMode } from './AIModeSwitch';
+import { AIProgressOverlay } from './AIProgressOverlay';
+import { modelOf, providerInfo } from './ai-providers';
+import './ai.css';
 import { AIUsageLatest, AIUsagePanel } from './AIUsagePanel';
 import type { AIUsageAction } from './ai-usage-domain';
 import { AdaptationComparison, RigExportSummary, VARIANT_LABELS } from './AdaptationComparison';
@@ -154,7 +159,6 @@ export default function App() {
   const automaticTitleRigId = useRef<string | null>(rig.id);
   const [dirty, setDirty] = useState(false);
   const [activeBlock, setActiveBlock] = useState<string | null>(null);
-  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
@@ -176,6 +180,13 @@ export default function App() {
   // Copy-paste AI: the prompt waiting for the user's pasted answer, per workflow step.
   const [manualExchange, setManualExchange] = useState<{phase:'design'|'adaptation'; step:ManualPromptStep; target:DesignTarget} | null>(null);
   const [manualVariant, setManualVariant] = useState<'internal'|'nam'>('internal');
+  const [apiVariant, setApiVariant] = useState<'both'|'internal'|'nam'>('both');
+  // Until the user decides otherwise, a step follows the settings: automatic once an API is selected.
+  const [aiModes, setAIModes] = useState<Partial<Record<'design'|'adaptation', AIMode>>>({});
+  const [aiRunning, setAIRunning] = useState<DesignTarget | null>(null);
+  const [working, setBusy] = useState('');
+  // Another operation ending meanwhile must not unlock the screen under a running generation.
+  const busy = working || (aiRunning ? 'Création en cours' : '');
   const [idea, setIdea] = useState('');
   const [ideaKind, setIdeaKind] = useState<IdeaKind>('sound');
   const [designTarget, setDesignTarget] = useState<Target>('valeton');
@@ -375,6 +386,32 @@ export default function App() {
     try { const result = await action(); complete?.(result); }
     catch (cause) { setError(message(cause)); }
     finally { setBusy(''); }
+  }
+  const aiSelected = !!data && data.settings.ai.provider !== 'manual';
+  const aiMode = (step: 'design'|'adaptation'): AIMode => aiSelected ? aiModes[step] ?? 'api' : 'manual';
+  const designByHand = aiMode('design') === 'manual', adaptationByHand = aiMode('adaptation') === 'manual';
+  const canRefreshResearch = !adaptationByHand && !!data && data.settings.ai.webSearch && data.settings.ai.provider !== 'manual' && providerInfo(data.settings.ai.provider).webSearch;
+  const aiModel = data && data.settings.ai.provider !== 'manual' ? modelOf(data.settings.ai, data.settings.ai.provider) || providerInfo(data.settings.ai.provider).name : '';
+  /** A provider generation, with its live progress; stopping it is not an error. */
+  async function runAI<T,>(target: DesignTarget, label: string, action: () => Promise<T>, complete: (result: T) => void): Promise<void> {
+    setAIRunning(target);
+    try {
+      await run(label, async () => {
+        try { return { result: await action() }; }
+        catch (cause) {
+          if (message(cause) !== AI_CANCELLED) throw cause;
+          return null;
+        }
+      }, value => { if (value) complete(value.result); else setNotice(AI_CANCELLED); });
+    } finally { setAIRunning(null); }
+  }
+  function openAISettings() {
+    setView('settings');
+    requestAnimationFrame(() => document.getElementById('settings-ai')?.scrollIntoView({ block: 'start' }));
+  }
+  function modeSwitch(step: 'design'|'adaptation') {
+    return data && <AIModeSwitch locale={locale} step={step} mode={aiMode(step)} ai={data.settings.ai} credentials={data.aiCredentials} ready={data.ai.configured}
+      waiting={manualExchange?.phase === step} onChange={mode => setAIModes(value => ({ ...value, [step]: mode }))} onSettings={openAISettings}/>;
   }
   async function refreshAIUsage(): Promise<void> {
     setUsageRefreshing(true);
@@ -765,7 +802,7 @@ export default function App() {
   }
   function generate() {
     if (!idea.trim()) { setError('Décrivez le son, le genre ou indiquez le titre et l’artiste.'); return; }
-    void run('Conception du son avec des équipements de référence', async () => {
+    void runAI('reference', 'Conception du son avec des équipements de référence', async () => {
       const isDeviceVersion = inferDesignTarget(rig) !== 'reference' || !!rig.adaptation;
       const context = isDeviceVersion ? { ...adaptationDraft(await persistCurrentRig()), adaptation: undefined } : rig;
       return withAIUsage(() => client.generate(idea, ideaKind, context, 'reference'));
@@ -774,15 +811,15 @@ export default function App() {
   function adaptForDevice(destination: Target) {
     if (!ownedDevices.includes(destination)) { setError('Sélectionnez cet appareil dans Paramètres avant de créer une adaptation.'); return; }
     if (destination === 'tone3000' && !rig.toneNative) { setError('Associez d’abord un .t3kpreset source au rig.'); return; }
-    const refreshResearch = data?.settings.ai.webSearch === true && refreshAdaptationResearch;
+    const refreshResearch = canRefreshResearch && refreshAdaptationResearch;
     setRefreshAdaptationResearch(false);
     invalidateHeadRushPreview();
-    void run(`Adaptation d’une copie pour ${TARGET_LABELS[destination]}`, async () => {
+    void runAI(destination, `Adaptation d’une copie pour ${TARGET_LABELS[destination]}`, async () => {
       const saved = await persistCurrentRig();
       const original = saved.adaptation ? data?.rigs.find(value=>value.id===saved.adaptation!.sourceRigId) : saved;
       if(!original)throw new Error('Conception d’origine introuvable dans la bibliothèque.');
       const description = `Adapter cette conception pour ${TARGET_LABELS[destination]} en conservant son intention musicale et les ressources compatibles. ${original.description || original.name}`;
-      const result=await withAIUsage(() => client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination,refreshResearch));
+      const result=await withAIUsage(() => client.generateVariants(description,original.kind,destination==='tone3000'&&saved.toneNative?{...original,toneNative:saved.toneNative}:original,destination,refreshResearch,destination==='tone3000'||apiVariant==='both'?undefined:apiVariant));
       // Generation can observe an inventory refresh made after the renderer was opened.
       // Resolve returned resource identities from that same persisted catalogue before rendering.
       const refreshed = await client.bootstrap();
@@ -818,7 +855,7 @@ export default function App() {
     }, step => receiveManualStep(step, 'adaptation', destination));
   }
   function receiveManualStep(step: ManualStep, phase: 'design'|'adaptation', destination: DesignTarget) {
-    if (step.status === 'prompt') { setManualExchange({ phase, step, target: destination }); if (step.rejected || step.stage === 'correction') setError(step.rejected ?? 'RigStudio a refusé la réponse collée.'); return; }
+    if (step.status === 'prompt') { setManualExchange({ phase, step, target: destination }); if (!step.rejected && step.repairs?.length) setNotice(t(locale, 'Réponse à corriger : RigStudio propose ses corrections, à valider en un clic.')); else if (step.rejected || step.stage === 'correction') setError(step.rejected ?? [t(locale, 'RigStudio a refusé la réponse collée.'), step.problems?.[0], (step.problems?.length ?? 0) > 1 ? `(+${step.problems!.length - 1})` : ''].filter(Boolean).join(' ')); return; }
     setManualExchange(null);
     if (phase === 'design') {
       loadRig(step.value, true); setExportOpen(false);
@@ -847,7 +884,7 @@ export default function App() {
     if (current) void client.manualCancel(current.step.sessionId).catch(() => undefined);
   }
   function manualPanel(phase: 'design'|'adaptation') {
-    if (manualExchange?.phase !== phase) return null;
+    if (manualExchange?.phase !== phase || aiMode(phase) !== 'manual') return null;
     const step = manualExchange.step;
     return <ManualAIPanel key={`${step.sessionId}-${step.round}`} locale={locale} step={step} busy={!!busy}
       createLabel={phase === 'design' ? t(locale, 'Créer la conception') : t(locale, 'Créer le rig')} onAnswer={answerManual} onRepair={() => answerManual()} onCancel={cancelManual}/>;
@@ -974,8 +1011,8 @@ export default function App() {
 
   if (!data) return <main className="startup"><div className="brand-symbol"><Icon name="sliders" size={32}/></div><h1>{'Rig'}<span>{'Studio'}</span></h1><p>{t(locale, "Votre atelier de création sonore.")}</p>{busy ? <div className="loading"><span className="spinner"/>{translateMessage(locale, busy)}</div> : <><p className="error-panel">{translateMessage(locale, error)}</p><button className="primary" onClick={() => void load()}><Icon name="refresh"/>{t(locale, "Réessayer")}</button><button className="text-button" onClick={() => { client.enableDemo(); void load(); }}>{t(locale, "Explorer une démonstration locale")}</button><p className="muted small-text">{t(locale, "Démonstration : données dans ce navigateur uniquement, sans IA ni export vers les appareils.")}</p></>}</main>;
 
-  return <LanguageContext.Provider value={locale}><fieldset className="app-controls" disabled={!!busy || reaperBusy} aria-busy={!!busy || reaperBusy}><div className="app-shell">
-    {busy && <div className="operation-overlay" role="status" aria-live="polite" aria-label={translateMessage(locale,busy)}><span className="spinner"/><span>{translateMessage(locale,busy)}</span></div>}
+  return <LanguageContext.Provider value={locale}>{busy && aiRunning && <AIProgressOverlay locale={locale} target={aiRunning} provider={data.settings.ai.provider} model={aiModel}/>}<fieldset className="app-controls" disabled={!!busy || reaperBusy} aria-busy={!!busy || reaperBusy}><div className="app-shell">
+    {busy && !aiRunning && <div className="operation-overlay" role="status" aria-live="polite" aria-label={translateMessage(locale,busy)}><span className="spinner"/><span>{translateMessage(locale,busy)}</span></div>}
     <aside className="sidebar">
       <a className="brand" href="#" onClick={event => { event.preventDefault(); setView('rigs'); }}><span className="brand-symbol"><Icon name="sliders" size={23}/></span><span>{'Rig'}<span className="brand-light">{'Studio'}</span><small>{t(locale, "YOUR SOUND, DESIGNED.")}</small></span></a>
       <button className="primary new-rig" disabled={!!busy} onClick={() => setCreateRigOpen(true)}><Icon name="plus"/>{t(locale, "Nouveau rig")}</button>
@@ -989,7 +1026,7 @@ export default function App() {
       <small className="app-version" data-app-version={appVersion}>RigStudio · v{appVersion}</small>
     </aside>
     <main className="main">
-      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Matériel & Logiciel'), settings: t(locale, 'Paramètres'), nam3000: 'NAM3000' })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured || data.ai.manual ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: data.ai.provider }) : data.ai.manual ? t(locale, "IA manuelle (copier-coller)") : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
+      <header className="topbar"><div><span className="breadcrumb">{t(locale, "Votre atelier")}</span><span className="slash">/</span><strong>{t(locale, ({ library: t(locale, 'Bibliothèque'), rigs: t(locale, 'Conception de rig'), equipment: t(locale, 'Équipements'), resources: t(locale, 'NAM & IR'), devices: t(locale, 'Matériel & Logiciel'), settings: t(locale, 'Paramètres'), nam3000: 'NAM3000' })[view])}</strong></div><div className="topbar-preferences"><span className={`ai-status ${data.ai.configured || data.ai.manual ? 'ready' : ''}`}><Icon name="spark" size={14}/>{data.ai.configured ? t(locale, "IA · {p0}", { p0: aiModel || data.ai.provider }) : data.ai.manual ? t(locale, "IA manuelle (copier-coller)") : t(locale, "IA non configurée")}</span><LanguageMenu locale={locale} onChange={changeLanguage} disabled={!!busy}/></div></header>
       {client.isDemo() && <div className="demo-banner">{t(locale, "Mode démonstration explicite · aucune synchronisation avec la base de l’application.")}</div>}
       {pendingLaunch && <section className="fretwise-launch" data-fretwise-pending role="status"><div><strong>{t(locale, 'Demande FretWise en attente')}</strong><p>{[pendingLaunch.artist, pendingLaunch.title].filter(Boolean).join(' — ')}</p>{(dirty || launchIdeaDirty || resourceDirty || connectionDirty || settingsDirty) && <small>{t(locale, 'Enregistrez ou annulez vos modifications pour ouvrir cette demande.')}</small>}</div><div className="toolbar"><button className="secondary" data-action="accept-fretwise-launch" disabled={resourceDirty || connectionDirty || settingsDirty || reaperBusy} onClick={() => acceptFretwiseContext(pendingLaunch)}>{t(locale, 'Ouvrir la demande')}</button><button className="icon-button" aria-label={t(locale, 'Fermer')} onClick={() => setPendingLaunch(null)}><Icon name="close"/></button></div></section>}
       {fretwiseContext && <section className="fretwise-launch" data-fretwise-context={fretwiseContext.action}><div><span className="eyebrow">{t(locale, 'Contexte du morceau')}{' · '}{t(locale, 'FretWise')}</span><strong>{[fretwiseContext.artist, fretwiseContext.title].filter(Boolean).join(' — ') || t(locale, 'Mes rigs')}</strong>{fretwiseCreation && <p>{t(locale, 'Contexte prêt. Complétez la description, puis concevez le son.')}</p>}{fretwiseContext.action === 'search' && !filteredRigs.length && <p>{t(locale, 'Aucun rig pour cette recherche. Créez une conception pour ce morceau ou modifiez le filtre.')}</p>}</div><div className="toolbar">{fretwiseContext.action === 'search' && <><button className="secondary" data-action="create-fretwise-song" onClick={createFretwiseSong}>{t(locale, 'Créer pour ce morceau')}</button><button className="text-button" onClick={() => setQuery('')}>{t(locale, 'Afficher tous les rigs')}</button></>}<button className="icon-button" aria-label={t(locale, 'Fermer')} onClick={() => setFretwiseContext(null)}><Icon name="close"/></button></div></section>}
@@ -1002,14 +1039,13 @@ export default function App() {
         {unownedRig && <p className="info-panel">{t(locale, 'Ce rig utilise un appareil non sélectionné dans Paramètres. Il reste consultable et modifiable ; activez cet appareil pour adapter ou exporter vers lui.')}</p>}
         <label className="mobile-library field">{t(locale, "Ouvrir un rig enregistré")}<select value={data.rigs.some(value => value.id === rig.id) ? rig.id : ''} onChange={event => { const value = data.rigs.find(item => item.id === event.target.value); if (value) guard(() => loadRig(value)); }}><option value="">{t(locale, "Sélectionner dans la bibliothèque…")}</option>{data.rigs.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}</select></label>
         <div className="page-heading"><div><span className="eyebrow">{t(locale, "UNE CONCEPTION, PLUSIEURS VERSIONS POUR JOUER")}</span><h1>{t(locale, "Façonnez votre son")}<span className="accent">.</span></h1><p>{t(locale, "Concevez librement. Adaptez une copie. Choisissez le fichier à créer.")}</p></div><button className="secondary" onClick={importRig} disabled={!!busy}><Icon name="download"/>{t(locale, "Importer un rig / preset")}</button></div>
-        <nav className="workflow-path" aria-label={t(locale, "Étapes de création")}><a href="#rig-conception"><b>1</b><span>{t(locale, "Concevoir")}<small>{t(locale, "Son et équipements réels")}</small></span></a><a href="#rig-adaptation"><b>2</b><span>{t(locale, "Adapter")}<small>{t(locale, "Deux variantes éditables par appareil")}</small></span></a><a href="#rig-export"><b>3</b><span>{t(locale, "Exporter")}<small>{t(locale, "Nom, format et emplacement")}</small></span></a></nav>
+        <nav className="workflow-path" aria-label={t(locale, "Étapes de création")}><a href="#rig-conception" className={rig.blocks.length ? 'done' : 'active'}><b>{rig.blocks.length ? '✓' : 1}</b><span>{t(locale, "Concevoir")}<small>{t(locale, "Son et équipements réels")}</small></span></a><a href="#rig-adaptation" className={familyVariants.length ? 'done' : rig.blocks.length ? 'active' : ''}><b>{familyVariants.length ? '✓' : 2}</b><span>{t(locale, "Adapter")}<small>{t(locale, "Deux variantes éditables par appareil")}</small></span></a><a href="#rig-export" className={familyVariants.length ? 'active' : ''}><b>3</b><span>{t(locale, "Exporter")}<small>{t(locale, "Nom, format et emplacement")}</small></span></a></nav>
         <section id="rig-conception" className="idea-panel" aria-label={t(locale, "Conception générique par intelligence artificielle")}><div className="idea-heading"><span className="spark-box"><Icon name="spark"/></span><div><h2>{t(locale, "1. Concevoir le son")}</h2><p>{t(locale, "Équipements du monde réel, chaîne d’effets et réglages. Aucun appareil imposé.")}</p></div><span className="small-tag">{t(locale, "CONCEPTION GÉNÉRIQUE")}</span></div>
           <div className="idea-controls"><div className="segmented" aria-label={t(locale, "Type de demande")}>{([['sound', t(locale, 'Un son')], ['genre', t(locale, 'Un genre')], ['song', t(locale, 'Une chanson')]] as const).map(([kind, label]) => <button key={kind} className={ideaKind === kind ? 'active' : ''} onClick={() => setIdeaKind(kind)}>{t(locale, label)}</button>)}</div></div>
           <label className="sr-only" htmlFor="sound-description">{t(locale, "Description du son à créer")}</label><textarea id="sound-description" value={idea} onChange={event => setIdea(event.target.value)} placeholder={ideaKind === 'song' ? t(locale, "Titre et artiste, partie du morceau, guitare utilisée…") : ideaKind === 'genre' ? t(locale, "Un blues texan expressif, un post-rock aérien, un funk sec…") : t(locale, "Un son clair chaud et ample, un léger chorus, des répétitions discrètes. Guitare avec simples bobinages…")} rows={3}/>
-          <div className="idea-footer"><span><span className="tiny-dot"/>{inferDesignTarget(rig) !== 'reference' || rig.adaptation ? t(locale, "La version appareil ouverte sera conservée ; une nouvelle conception sera créée.") : rig.blocks.length ? t(locale, "Affiner la conception générique ouverte") : t(locale, "L’IA propose une conception musicale indépendante des appareils")}</span>{data.ai.manual ? <button className="primary" data-action="manual-prepare-design" onClick={prepareManualDesign} disabled={!!busy || !idea.trim()}><Icon name="spark"/>{t(locale, "Préparer le prompt")}<Icon name="arrow" size={16}/></button> : <button className="primary" onClick={generate} disabled={!!busy || !data.ai.configured || !idea.trim()}><Icon name="spark"/>{t(locale, "Concevoir le son")}<Icon name="arrow" size={16}/></button>}</div>
+          {modeSwitch('design')}
+          <div className="idea-footer"><span><span className="tiny-dot"/>{inferDesignTarget(rig) !== 'reference' || rig.adaptation ? t(locale, "La version appareil ouverte sera conservée ; une nouvelle conception sera créée.") : rig.blocks.length ? t(locale, "Affiner la conception générique ouverte") : t(locale, "L’IA propose une conception musicale indépendante des appareils")}</span>{designByHand ? <button className="primary" data-action="manual-prepare-design" onClick={prepareManualDesign} disabled={!!busy || !idea.trim()}><Icon name="spark"/>{t(locale, "Préparer le prompt")}<Icon name="arrow" size={16}/></button> : <button className="primary" data-action="ai-design" onClick={generate} disabled={!!busy || !data.ai.configured || !idea.trim()}><Icon name="spark"/>{t(locale, "Concevoir le son")}<Icon name="arrow" size={16}/></button>}</div>
           {manualPanel('design')}
-          {data.ai.manual && !manualExchange && <p className="small-text muted">{t(locale, "IA manuelle : RigStudio prépare un prompt à copier dans le LLM de votre choix, puis crée le rig à partir de sa réponse JSON.")}</p>}
-          {!data.ai.configured && !data.ai.manual && <p className="small-text muted">{t(locale, "La génération utilise la configuration IA locale du Studio lorsqu’elle est disponible.")}</p>}
         </section>
         <section id="rig-workbench" className="rig-workbench" aria-label={t(locale, "Éditeur de rig")}><div className="rig-heading"><div className="rig-title"><label className="sr-only" htmlFor="rig-name">{t(locale, "Nom du rig")}</label><input id="rig-name" value={rig.name} onChange={event => updateRig({ name: event.target.value })} maxLength={120}/><span className={`save-indicator ${dirty ? 'dirty' : ''}`}>{dirty ? t(locale, "Modifications non enregistrées") : rig.revision ? t(locale, "Enregistré · r{p0}", { p0: rig.revision }) : t(locale, "Brouillon")}</span></div><div className="toolbar"><button className="icon-button" title={t(locale,'Annuler la modification')} aria-label={t(locale,'Annuler la modification')} disabled={!editHistory.past.length||!!busy} onClick={()=>travelHistory('undo')}>↶</button><button className="icon-button" title={t(locale,'Rétablir la modification')} aria-label={t(locale,'Rétablir la modification')} disabled={!editHistory.future.length||!!busy} onClick={()=>travelHistory('redo')}>↷</button><button className="icon-button" title={t(locale, "Dupliquer le rig")} aria-label={t(locale, "Dupliquer le rig")} onClick={duplicate} disabled={!!busy}><Icon name="copy"/></button><button className="secondary" disabled={!!busy} onClick={() => openExport()}><Icon name="download"/>{t(locale, "Exporter")}</button><>{rigTarget === 'valeton' && ownedDevices.includes('valeton') && <button className="secondary" data-action="send-valeton" disabled={!!busy || !rig.blocks.length} onClick={openValetonSend}><Icon name="device"/>{t(locale, "Envoyer au GP-150")}</button>}</><button className="primary" onClick={save} disabled={!!busy || (!dirty && !!rig.revision)}><Icon name="save"/>{t(locale, "Enregistrer dans la bibliothèque")}</button></div></div>
           <div className="current-version-banner"><Icon name={rigTarget==='reference'?'music':'device'}/><strong>{t(locale,'Version ouverte dans l’éditeur')} : {rigTarget==='reference'?variantLabel:`${TARGET_LABELS[rigTarget]} · ${variantLabel}`}</strong>{rig.adaptation?.preferred && <span className="preferred-badge">★ {t(locale,'Préférée')}</span>}</div>
@@ -1069,9 +1105,10 @@ export default function App() {
           <aside className="rig-notes"><div className="section-heading"><h3>{t(locale, "Intentions & notes")}</h3><Icon name="music" size={17}/></div><label className="field">{t(locale, "Description")}<textarea rows={3} value={rig.description} onChange={event => updateRig({ description: event.target.value })} placeholder={t(locale, "Caractère, dynamique, guitare, contexte…")}/></label><label className="field">{t(locale, "Étiquettes")}<input value={rig.tags.join(', ')} onChange={event => updateRig({ tags: event.target.value.split(',').map(tag => tag.trim()) })} onBlur={() => updateRig({ tags: rig.tags.filter(Boolean) })} placeholder={t(locale, "Blues, lead, Stratocaster")}/></label><label className="field">{t(locale, "Notes de jeu & de réglage")}<textarea rows={4} value={rig.notes} onChange={event => updateRig({ notes: event.target.value })} placeholder={t(locale, "Attaque, volume guitare, points à vérifier à l’écoute…")}/></label>{rig.native && <p className="native-badge"><Icon name="device" size={15}/>{t(locale, "Source PRST GP-150 · slot")}{' '}{rig.native.slot}</p>}{rig.revision > 0 && <button className="text-button danger" disabled={!!busy} onClick={() => deleteRig(rig)}><Icon name="trash" size={14}/>{t(locale, "Supprimer de la bibliothèque")}</button>}</aside></div>
         </section>
         <section id="rig-adaptation" className="workflow-panel"><div className="section-heading"><div><span className="eyebrow">{t(locale, "UNE NOUVELLE VERSION, ORIGINAL CONSERVÉ")}</span><h2>{t(locale, "2. Adapter à votre équipement")}</h2></div><Icon name="device" size={24}/></div><p>{t(locale, "RigStudio enregistre la conception ouverte, puis crée une copie avec les modèles et réglages compatibles. Cette adaptation reste liée à son original dans la bibliothèque.")}</p>
-          <div className="adaptation-actions"><label className="field">{t(locale, "Équipement cible")}<select value={designTarget} disabled={!ownedDevices.length} onChange={event => selectChainTarget(event.target.value as Target)}>{ownedDevices.map(id => <option key={id} value={id}>{t(locale, TARGET_LABELS[id])}</option>)}</select></label>{data.ai.manual ? <>{designTarget !== 'tone3000' && <label className="field">{t(locale, "Variante")}<select value={manualVariant} data-action="manual-variant" onChange={event => setManualVariant(event.target.value as 'internal'|'nam')}><option value="internal">{t(locale, "Modèles internes")}</option><option value="nam">{t(locale, "Captures NAM")}</option></select></label>}<button className="primary" data-action="manual-prepare-adaptation" disabled={!!busy || !ownedDevices.includes(designTarget) || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => prepareManualAdaptation(designTarget)}><Icon name="spark"/>{t(locale, "Préparer le prompt")}</button></> : <button className="primary" disabled={!!busy || !ownedDevices.includes(designTarget) || !data.ai.configured || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => adaptForDevice(designTarget)}><Icon name="spark"/>{t(locale, designTarget==='tone3000'?'Créer la version TONE3000':'Créer les deux variantes')}</button>}</div>
+          {modeSwitch('adaptation')}
+          <div className="adaptation-actions"><label className="field">{t(locale, "Équipement cible")}<select value={designTarget} disabled={!ownedDevices.length} onChange={event => selectChainTarget(event.target.value as Target)}>{ownedDevices.map(id => <option key={id} value={id}>{t(locale, TARGET_LABELS[id])}</option>)}</select></label>{adaptationByHand ? <>{designTarget !== 'tone3000' && <label className="field">{t(locale, "Variante")}<select value={manualVariant} data-action="manual-variant" onChange={event => setManualVariant(event.target.value as 'internal'|'nam')}><option value="internal">{t(locale, "Modèles internes")}</option><option value="nam">{t(locale, "Captures NAM")}</option></select></label>}<button className="primary" data-action="manual-prepare-adaptation" disabled={!!busy || !ownedDevices.includes(designTarget) || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => prepareManualAdaptation(designTarget)}><Icon name="spark"/>{t(locale, "Préparer le prompt")}</button></> : <>{designTarget !== 'tone3000' && <label className="field">{t(locale, "Versions à créer")}<select value={apiVariant} data-action="api-variant" onChange={event => setApiVariant(event.target.value as 'both'|'internal'|'nam')}><option value="both">{t(locale, "Les deux, à comparer")}</option><option value="internal">{t(locale, "Modèles internes")}</option><option value="nam">{t(locale, "Captures NAM")}</option></select></label>}<button className="primary" data-action="ai-adaptation" disabled={!!busy || !ownedDevices.includes(designTarget) || !data.ai.configured || !rig.blocks.length || (designTarget === 'tone3000' && !rig.toneNative)} onClick={() => adaptForDevice(designTarget)}><Icon name="spark"/>{t(locale, designTarget==='tone3000'?'Créer la version TONE3000':apiVariant==='both'?'Créer les deux variantes':'Créer cette version')}</button></>}</div>
           {manualPanel('adaptation')}
-          {data.settings.ai.webSearch && !data.ai.manual && <label className="checkbox-line"><input type="checkbox" data-action="refresh-adaptation-research" checked={refreshAdaptationResearch} disabled={!!busy} onChange={event=>setRefreshAdaptationResearch(event.target.checked)}/><span>{t(locale,'Actualiser les sources musicales (coût supplémentaire)')}</span></label>}
+          {canRefreshResearch && <label className="checkbox-line"><input type="checkbox" data-action="refresh-adaptation-research" checked={refreshAdaptationResearch} disabled={!!busy} onChange={event=>setRefreshAdaptationResearch(event.target.checked)}/><span>{t(locale,'Actualiser les sources musicales (coût supplémentaire)')}</span></label>}
           <AdaptationComparison locale={locale} target={designTarget} rigs={familyVariants} current={rig} equipment={equipment} resources={data.resources} unavailable={variantFailures?.sourceRigId===sourceRigId&&variantFailures.target===designTarget?variantFailures.unavailable:[]} busy={!!busy} onPreferred={preferVariant} onSelect={value=>guard(()=>{loadRig(value);requestAnimationFrame(()=>document.getElementById('rig-workbench')?.scrollIntoView({behavior:'smooth',block:'start'}));})}/>
           {!ownedDevices.length && <p className="info-panel">{t(locale, 'Sélectionnez vos appareils dans Paramètres pour créer une adaptation.')}</p>}
           {!rig.blocks.length && <p className="small-text muted">{t(locale, "Commencez par concevoir un son ou ajoutez des équipements à votre rig.")}</p>}
@@ -1258,6 +1295,8 @@ export default function App() {
   </div></fieldset></LanguageContext.Provider>;
 }
 
+/** Same words as `cancelledError` in the main process; errors are only translated when displayed. */
+const AI_CANCELLED = 'Conception annulée. Rien n’a été modifié.';
 function message(cause: unknown): string { return cause instanceof Error ? cause.message : String(cause); }
 function ResourceEvidence({resource}:{resource:ToneResource}) {
   const locale=useContext(LanguageContext);

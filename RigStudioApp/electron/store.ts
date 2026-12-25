@@ -21,11 +21,13 @@ export interface RigSettingIssue {
   expectedType?: 'number' | 'string' | 'boolean';
   got?: string; min?: number; max?: number; unit?: string;
   allowedValues?: string[]; allowedKeys?: string[];
+  /** The same keys as read by a person or a model: a numeric device key says nothing alone. */
+  allowedNames?: string[];
 }
 
 function describeSettingIssue(issue: RigSettingIssue): string {
   if (issue.problem === 'unknown-key') {
-    return `Paramètre inconnu : ${issue.key} pour ${issue.model}. Réglages autorisés : ${(issue.allowedKeys ?? []).join(', ')}.`;
+    return `Paramètre inconnu : ${issue.key} pour ${issue.model}. Réglages autorisés : ${(issue.allowedNames ?? issue.allowedKeys ?? []).join(', ')}.`;
   }
   const where = `${issue.model} (${issue.equipmentId}), réglage ${issue.key}`;
   const bounds = issue.min !== undefined && issue.max !== undefined
@@ -156,7 +158,9 @@ export function validateRig(value: unknown, equipment: Equipment[], resources: T
     for (const key of Object.keys(source)) {
       if (!model.parameters.some(parameter => parameter.key === key)) {
         settingIssues.push({ equipmentId, model: model.name, key: key.slice(0, 80), label: key.slice(0, 80),
-          problem: 'unknown-key', allowedKeys: model.parameters.map(parameter => parameter.key) });
+          problem: 'unknown-key', allowedKeys: model.parameters.map(parameter => parameter.key),
+          ...(model.parameters.some(parameter => /^\d+$/.test(parameter.key))
+            ? { allowedNames: model.parameters.map(parameter => `clé ${parameter.key} « ${parameter.label} »`) } : {}) });
       }
     }
     for (const parameter of model.parameters) {

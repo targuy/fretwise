@@ -533,3 +533,23 @@ checks its local revision; it omits device binaries, local paths and generation
 trace. The server stores the native document per user and score filename with
 optimistic revision checks. See [FretWise integration contract](../docs/rigstudio_fretwise.md).
 
+# AI services and modes
+
+`src/ai-providers.ts` is the only list of services: name, key and web-search needs,
+default address. `electron/ai-providers.ts` owns their wire formats and model lists,
+except OpenAI and Anthropic requests, which stay in `electron/ai.ts` with their prompt
+caches. Adding a service touches these two files, the `AIProviderId` type and its locale rows.
+
+`settings.ai.provider` selects the automatic service; `manual` means none is selected.
+Manual or automatic is a choice of each step in the renderer, never a stored setting.
+`models` and `baseUrls` are optional maps by service. Addresses are accepted for Ollama,
+LM Studio and the compatible server only, normalized, and `http` only on a private network.
+A key goes to the host of its own service, in a header, and never to the renderer.
+
+One automatic generation runs at a time (`AIRuns`, `electron/ai-run.ts`); its state lives
+in an AsyncLocalStorage so an open copy-paste exchange cannot mix with it. The renderer
+polls `aiProgress` and stops with `aiCancel`; a cancelled run saves and modifies nothing.
+`aiModels` lists the models of one service on request.
+
+Usage accounting: local models cost zero, OpenRouter uses the cost it reports, OpenAI and
+Anthropic use the versioned price table, others show tokens with an unknown cost.
