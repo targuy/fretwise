@@ -63,10 +63,10 @@ test('actual browser builder removes dirty Unicode and controls before strict El
     genre: 'Roc\ufffdk', description: 'Tone\u0000%20#? & +\ud800',
     token: 'DO-NOT-TRANSFER', path: 'C:/private/file', action: 'apply', confirm: true,
   });
-  assert.deepEqual(parseLaunchUrl(url), {
+  assert.deepEqual(parseLaunchUrl(url), context({
     action: 'search', artist: 'AC/DC', title: 'Song  Title', genre: 'Rock',
     description: 'Tone %20#? & +',
-  });
+  }));
   assert.ok(!url.includes('DO-NOT-TRANSFER') && !url.includes('private'));
 });
 
