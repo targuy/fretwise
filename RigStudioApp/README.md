@@ -648,6 +648,8 @@ utilisent les crédits du compte configuré.
 - `native/catalog.json` : catalogue firmware, projeté par `scripts/project-catalog.py`.
 - `native/worker.py` : contrôle des aperçus, communication directe et suivi des envois.
 - `electron/main.ts`, `preload.ts` : accès natifs, IPC borné, dialogs et PDF.
+- `electron/splash.ts`, `public/splash.html` : écran de démarrage. Pour changer l’image,
+  remplacer `public/splash.webp` (1672 x 941) puis `npm run build`.
 - `tests/` : persistance, validation, entrées réseau et intégrité des formats.
 
 Windows est la première cible exécutée. Electron permet aussi un paquet macOS,

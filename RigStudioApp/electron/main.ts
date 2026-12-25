@@ -63,6 +63,7 @@ import { runSettingsUiSmoke } from './settings-ui-smoke.js';
 import { runChoiceUiSmoke } from './choice-ui-smoke.js';
 import { runWorkbenchUiSmoke } from './workbench-ui-smoke.js';
 import { runLaunchUiSmoke } from './launch-ui-smoke.js';
+import { openSplash, type Splash } from './splash.js';
 import { configureAdaptationActionsProvider,runAdaptationActionsUiSmoke } from './adaptation-actions-ui-smoke.js';
 import { tonePresetEquipment, decodeTonePresetRig, composeTonePresetRig, hydrateToneOrderGroups } from './tone-native.js';
 import { REFERENCE_CATALOG } from '../src/catalog.js';
@@ -90,6 +91,7 @@ const valetonResourceDeleteSmoke = smoke && process.env.RIGSTUDIO_SMOKE_VIEW ===
 const isolatedSmoke = resourceSmoke || settingsSmoke || choicesSmoke || workbenchSmoke || launchSmoke || adaptationActionsSmoke || valetonBluetoothSmoke || valetonResourceUploadSmoke || valetonResourceDeleteSmoke;
 const launchContexts = new LaunchContextQueue();
 let window: BrowserWindow;
+let splash: Splash | undefined;
 let store: Store;
 let fretwiseLink: FretWiseLinkStore;
 let equipment: Equipment[];
@@ -992,7 +994,9 @@ async function start(): Promise<void> {
     }).listen(5179,'127.0.0.1');
   }
   await window.loadFile(resolve(base,'../dist/index.html'));
+  await splash?.seen();
   window.show();
+  splash?.close();
   if(smoke) {
     const now=new Date().toISOString();
     const rig:Rig={id:randomUUID(),name:'Validation RigStudio',kind:'sound',description:'Son clair avec délai, contrôle de persistance et PDF.',tags:['validation'],notes:'Test logiciel hors appareil.',revision:0,createdAt:now,updatedAt:now,
@@ -1031,8 +1035,11 @@ else {
   app.whenReady().then(async()=>{
     // Installers declare this protocol too. Development never changes OS associations.
     if(app.isPackaged)app.setAsDefaultProtocolClient('rigstudio');
+    // Automated screens measure the application itself.
+    if(!smoke)splash=await openSplash(resolve(base,'../dist/splash.html'));
     await start();
-  }).catch(error=>{if(smoke)console.error(error);else dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
-  app.on('window-all-closed',()=>app.quit());
+  }).catch(error=>{splash?.close();if(smoke)console.error(error);else dialog.showErrorBox('RigStudio',String(error instanceof Error?error.message:error));app.exit(1);});
+  // The splash screen can close before the main window exists: that is not a request to quit.
+  app.on('window-all-closed',()=>{if(window)app.quit();});
   app.on('will-quit',()=>{if(tone3000Maintenance)clearInterval(tone3000Maintenance);headrushWorker?.close();store?.close();});
 }
