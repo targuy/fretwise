@@ -44,6 +44,15 @@ $manifest = Join-Path $app 'native-dist/headrush-worker/build-manifest.json'
 
 function Write-Step([string] $message) { Write-Host "==> $message" -ForegroundColor Cyan }
 
+function Get-Sha256([string] $path) {
+  # Not Get-FileHash: started from PowerShell 7, Windows PowerShell inherits a
+  # PSModulePath under which that function cannot be found.
+  $algorithm = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($path)
+  try { return [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
+  finally { $stream.Dispose(); $algorithm.Dispose() }
+}
+
 function Test-WorkerStale {
   <# Compare every recorded source digest with the file on disk. #>
   if (-not (Test-Path -LiteralPath $manifest)) { return 'moteur jamais compilé' }
@@ -51,7 +60,7 @@ function Test-WorkerStale {
   foreach ($entry in $record.sourceInputs.PSObject.Properties) {
     $path = Join-Path $app $entry.Name
     if (-not (Test-Path -LiteralPath $path)) { return "source absente : $($entry.Name)" }
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $entry.Value.ToUpperInvariant()) {
+    if ((Get-Sha256 $path) -ne $entry.Value.ToUpperInvariant()) {
       return "source modifiée : $($entry.Name)"
     }
   }
