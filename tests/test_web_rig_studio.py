@@ -48,11 +48,18 @@ const fs = require('node:fs');
       this.dataset = {rigstudioAction: action}; this.value = ''; this.handlers = {};
     }
     addEventListener(name, fn) {this.handlers[name] = fn;}
+    setAttribute(name, value) {this[name] = value;}
+    getAttribute(name) {return this[name] ?? null;}
+    removeAttribute(name) {delete this[name];}
   }
   const links = ['create', 'search', 'library'].map(action => new Element(action));
   const fields = Object.fromEntries(['rigstudio-song', 'rigstudio-description',
     'rigstudio-status', 'rigstudio-copy'].map(id => [id, new Element()]));
   let copied;
+  globalThis.location = {origin: 'https://fretwise.test'};
+  globalThis.window = {setInterval() {}};
+  globalThis.document = {hidden: false, addEventListener() {}};
+  globalThis.fetch = async () => ({ok: true, json: async () => ({devices: []})});
   const controller = initRigStudio({root: {
     querySelectorAll: () => links, getElementById: id => fields[id],
   }, clipboard: {writeText: async value => {copied = value;}}});
@@ -72,6 +79,23 @@ const fs = require('node:fs');
   assert.equal(copied, 'Artist B — Song B');
   controller.setContext();
   assert.equal(fields['rigstudio-song'].textContent, 'Tous vos rigs');
+
+  // Installed edition: the song alone travels; no server state, no polling.
+  globalThis.fetch = () => { throw Error('unexpected request'); };
+  globalThis.window = {setInterval() { throw Error('unexpected polling'); }};
+  const alone = ['create', 'search', 'library'].map(action => new Element(action));
+  const standalone = initRigStudio({root: {
+    documentElement: {dataset: {rigTools: 'off'}},
+    querySelectorAll: () => alone, getElementById: id => fields[id],
+  }, clipboard: {writeText: async () => {}}});
+  assert.equal(standalone.standalone, true);
+  assert.equal(controller.standalone, false);
+  standalone.setContext({artist: 'AC/DC', title: 'T.N.T.', genre: 'Rock',
+    filename: 'AC_DC - T.N.T..gp'});
+  const sent = new URL(alone[0].href);
+  assert.deepEqual([...sent.searchParams.keys()], ['artist', 'title', 'genre']);
+  assert.equal(sent.searchParams.get('artist'), 'AC/DC');
+  assert.equal(sent.searchParams.get('title'), 'T.N.T.');
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """
     result = subprocess.run(
@@ -118,7 +142,7 @@ const document = {getElementById: id => {
   if (!fields.has(id)) fields.set(id, {style: {}, hidden: true});
   return fields.get(id);
 }};
-const window = {};
+const window = {location: {origin: 'https://fretwise.test'}};
 const contexts = [], rendered = [], pending = new Map();
 const rigStudio = {setContext: data => contexts.push(data)};
 const fetchRig = async filename => ({

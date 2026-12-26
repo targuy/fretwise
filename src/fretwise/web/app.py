@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import json as _json
 import logging
@@ -16,7 +17,7 @@ from dataclasses import replace
 from datetime import date as _date
 from math import isfinite
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 if TYPE_CHECKING:
     from fretwise.ml import ChordFingerClassifier, PlayerCostModel
@@ -34,6 +35,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from fretwise.audit import audit_score
@@ -225,7 +227,8 @@ def create_app(
                        Defaults to loopback only (overridable via the
                        ``FRETWISE_ALLOWED_HOSTS`` environment variable).
         runtime_profile: ``desktop`` enables hardware MIDI integration;
-                         ``server`` disables PC-only capabilities.
+                         ``server`` disables PC-only capabilities;
+                         ``standalone`` also leaves every rig tool to RigStudio.
     """
     app = FastAPI(title="FretWise", version="0.4.0")
     app.state.runtime_capabilities = resolve_runtime_capabilities(runtime_profile)
@@ -292,8 +295,8 @@ def create_app(
             # module at runtime; without it every song load hangs on "Chargement
             # de l'instrument..." (WebAssembly.instantiate throws under CSP).
             "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            "font-src 'self' https://fonts.gstatic.com; "
+            "style-src 'self' 'unsafe-inline'; "
+            "font-src 'self'; "
             "img-src 'self' data:; "
             "connect-src 'self'; "
             "form-action 'self'; "
@@ -308,7 +311,7 @@ def create_app(
         response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
         response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
         response.headers.setdefault("Permissions-Policy", (
-            "camera=(), microphone=(), geolocation=(), "
+            "camera=(), microphone=(self), geolocation=(), "
             "payment=(), usb=(), xr-spatial-tracking=()"
         ))
         path = request.url.path
@@ -352,8 +355,46 @@ def create_app(
     _register_routes(app)
     register_rigstudio_routes(app)
     register_device_routes(app, _require_admin)
+    if not app.state.runtime_capabilities.rig_tools:
+        _drop_rig_tool_routes(app)
 
     return app
+
+
+# Every page and API that designs, stores or sends a rig. The standalone edition
+# serves none of them: RigStudio owns that work there.
+_RIG_TOOL_PATHS = (
+    "/api/control-surface",
+    "/api/devices",
+    "/api/gears",
+    "/api/rig",
+    "/api/rig-ai",
+    "/api/rig-bank",
+    "/api/rig-image",
+    "/api/rigstudio",
+    "/headrush-research",
+    "/headrush-research.css",
+    "/headrush-research.js",
+    "/headrush-workbench",
+    "/headrush-workbench.js",
+)
+
+
+def _drop_rig_tool_routes(app: FastAPI) -> None:
+    """Remove the rig, AI setup and device routes from an application.
+
+    Args:
+        app: Application whose routes are all registered.
+    """
+    app.router.routes[:] = [
+        route
+        for route in app.router.routes
+        if not any(
+            path == prefix or path.startswith(f"{prefix}/")
+            for path in (getattr(route, "path", ""),)
+            for prefix in _RIG_TOOL_PATHS
+        )
+    ]
 
 
 def _log_songs_metadata_startup(app: FastAPI) -> None:
@@ -432,8 +473,12 @@ def _register_routes(app: FastAPI) -> None:
         if getattr(app.state, "multiuser", False) and current_request_user() is None:
             from fastapi.responses import RedirectResponse
             return RedirectResponse(url="/login", status_code=303)
-        html_path = _STATIC_DIR / "index.html"
-        return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+        html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        if not app.state.runtime_capabilities.rig_tools:
+            # Known before first paint: the page never flashes, nor polls, the
+            # rig tools this edition leaves to RigStudio.
+            html = html.replace('<html lang="en">', '<html lang="en" data-rig-tools="off">', 1)
+        return HTMLResponse(content=html)
 
     @app.get("/api/runtime")
     async def runtime_status() -> JSONResponse:
@@ -879,7 +924,7 @@ def _register_routes(app: FastAPI) -> None:
         return Response(content=content, media_type=media_type)
 
     @app.get("/api/tracks/{filename}")
-    async def list_tracks(filename: str) -> list[dict[str, Any]]:
+    def list_tracks(filename: str) -> list[dict[str, Any]]:
         """List every track in a file with its instrument ``kind``.
 
         Response: a JSON array (one object per track, in score order) with::
@@ -934,7 +979,7 @@ def _register_routes(app: FastAPI) -> None:
         return tracks
 
     @app.get("/api/notes/{filename}")
-    async def get_notes(
+    def get_notes(
         filename: str,
         track_id: int | None = Query(None),
         same_finger_motion_penalty: bool = Query(True),
@@ -949,6 +994,9 @@ def _register_routes(app: FastAPI) -> None:
         tracks (vocals/bass/drums/other) are returned staff-only with null
         string/fret/finger fields (``fingered: false``). Response includes the
         track ``kind`` and ``fingered`` flag.
+
+        Sync def: the Viterbi run belongs in the thread pool, not on the event
+        loop, where it would freeze every other request.
         """
         filepath = _resolve_file(app, filename)
 
@@ -1353,12 +1401,16 @@ def _register_routes(app: FastAPI) -> None:
         return performance
 
     @app.get("/api/export/pdf/{filename}")
-    async def export_pdf(
+    def export_pdf(
         filename: str,
         track_id: int | None = Query(None),
         representation_mode: str = Query("standard_tablature"),
     ) -> Response:
-        """Render and download a PDF using the notation-core engine."""
+        """Render and download a PDF using the notation-core engine.
+
+        Sync def so the pipeline runs in the thread pool: as a coroutine it
+        blocked every other request until the PDF was ready.
+        """
         filepath = _resolve_file(app, filename)
         view_mode = _parse_representation_mode(representation_mode)
 
@@ -2764,8 +2816,12 @@ def _register_routes(app: FastAPI) -> None:
         features_rejected: dict[str, float] = {}
         song_hash = ""
         try:
-            _, events = _load_adapter_and_events(filepath, track_id=track_id)
-            results, _ = _run_legacy_pipeline(events, rule_preferences=RulePreferences())
+            _, events = await run_in_threadpool(
+                _load_adapter_and_events, filepath, track_id=track_id,
+            )
+            results, _ = await run_in_threadpool(
+                _run_legacy_pipeline, events, rule_preferences=RulePreferences(),
+            )
             if chosen and isinstance(chosen[0], dict) and "note_id" in chosen[0]:
                 features_chosen = _features_for(results, int(chosen[0]["note_id"]))
             if rejected and isinstance(rejected[0], dict) and "note_id" in rejected[0]:
@@ -3688,6 +3744,7 @@ _PLAYER_COST_MODEL: PlayerCostModel | None = None
 _PLAYER_COST_MODEL_LOADED: bool = False
 _PHRASE_WINDOW_FINGERER: object | None = None
 _PHRASE_WINDOW_FINGERER_LOADED: bool = False
+_ModelT = TypeVar("_ModelT")
 
 # Current fingering algorithm version — bump this when the pipeline changes
 # significantly enough that existing saved fingerings should be recalculated.
@@ -3872,6 +3929,24 @@ def _legacy_cache_put(key: tuple[Any, ...], entry: dict[str, Any]) -> None:
             _LEGACY_CACHE.popitem(last=False)
 
 
+# Requests run in the thread pool, so two of them can ask for a model that is
+# still loading. Without this lock the second one would see "loaded, None" and
+# silently compute fingerings without the model.
+_MODEL_LOAD_LOCK = threading.RLock()
+
+
+def _one_loader_at_a_time(load: Callable[[], _ModelT]) -> Callable[[], _ModelT]:
+    """Serialize a lazy model loader so callers wait for a load in progress."""
+
+    @functools.wraps(load)
+    def locked() -> _ModelT:
+        with _MODEL_LOAD_LOCK:
+            return load()
+
+    return locked
+
+
+@_one_loader_at_a_time
 def _get_chord_finger_classifier() -> ChordFingerClassifier | None:
     """Lazy-load the optional ChordFingerClassifier (Phase 2 ONNX model).
 
@@ -3899,6 +3974,7 @@ def _get_chord_finger_classifier() -> ChordFingerClassifier | None:
     return _CHORD_FINGER_CLASSIFIER
 
 
+@_one_loader_at_a_time
 def _get_player_cost_model() -> PlayerCostModel | None:
     """Lazy-load the optional PlayerCostModel (Phase 3 ONNX transition cost).
 
@@ -3926,6 +4002,7 @@ def _get_player_cost_model() -> PlayerCostModel | None:
     return _PLAYER_COST_MODEL
 
 
+@_one_loader_at_a_time
 def _get_phrase_window_fingerer() -> object | None:
     """Lazy-load the production phrase_window_v2 melodic fingerer (GDS-026 #63).
 

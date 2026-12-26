@@ -7,7 +7,6 @@ no Viterbi fingering — via the ``kind`` / ``fingered`` response fields.
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -90,7 +89,7 @@ def test_list_tracks_returns_all_kinds(monkeypatch: Any, tmp_path: Path) -> None
     monkeypatch.setattr("fretwise.web.app.get_adapter", lambda _p: _MultiTrackAdapter())
 
     endpoint = _route_endpoint(app, "/api/tracks/{filename}")
-    tracks = asyncio.run(endpoint(filename="song.gp"))
+    tracks = endpoint(filename="song.gp")
 
     assert [(t["id"], t["kind"]) for t in tracks] == [
         (0, "guitar"), (1, "vocal"), (2, "bass"), (3, "drums"),
@@ -115,7 +114,7 @@ def test_list_tracks_guitar_only_adapter_defaults_kind_guitar(
 
     monkeypatch.setattr("fretwise.web.app.get_adapter", lambda _p: _GuitarOnly())
     endpoint = _route_endpoint(app, "/api/tracks/{filename}")
-    tracks = asyncio.run(endpoint(filename="song.gp"))
+    tracks = endpoint(filename="song.gp")
     assert tracks == [
         {"id": 0, "name": "Gtr", "tuning": [40, 45, 50, 55, 59, 64], "kind": "guitar"}
     ]
@@ -131,7 +130,7 @@ def test_list_tracks_single_track_adapter_is_guitar(
 
     monkeypatch.setattr("fretwise.web.app.get_adapter", lambda _p: object())
     endpoint = _route_endpoint(app, "/api/tracks/{filename}")
-    tracks = asyncio.run(endpoint(filename="song.xml"))
+    tracks = endpoint(filename="song.xml")
     assert len(tracks) == 1
     assert tracks[0]["kind"] == "guitar"
     assert tracks[0]["id"] == 0
@@ -262,7 +261,7 @@ def test_notes_vocal_track_is_staff_only(monkeypatch: Any, tmp_path: Path) -> No
     _install_solve_stubs(monkeypatch, adapter, call_log)
 
     endpoint = _route_endpoint(app, "/api/notes/{filename}")
-    payload = asyncio.run(endpoint(filename="song.gp", track_id=2))  # bass
+    payload = endpoint(filename="song.gp", track_id=2)  # bass
     assert payload["kind"] == "bass"
     assert payload["fingered"] is False
     assert call_log.get("legacy", 0) == 0

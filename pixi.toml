@@ -10,6 +10,7 @@ default = ["pc"]
 dev = ["dev", "pc"]
 train = ["train"]
 server = []
+packaging = ["packaging"]
 
 [tasks]
 web = { cmd = "fretwise web --port 8080", description = "Lance l'interface web FretWise" }
@@ -64,6 +65,13 @@ requests = ">=2.31"
 # Hardware MIDI backend for desktop/GP-180 use. Deliberately absent from the
 # server environment used by the NAS container.
 python-rtmidi = ">=1.5.4, <2"
+
+[feature.packaging.dependencies]
+# Freezes the server embedded in the installable application (FretWiseApp/).
+pyinstaller = ">=6.16,<7"
+
+[feature.packaging.tasks]
+build-native = { cmd = "python FretWiseApp/scripts/build-native.py", description = "Construit le serveur autonome embarqué dans l'application FretWise" }
 
 [feature.train.pypi-dependencies]
 xgboost = ">=2.0"

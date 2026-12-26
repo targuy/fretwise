@@ -1,6 +1,6 @@
 {
   "name": "rigstudio-app",
-  "version": "0.4.41",
+  "version": "0.5.0",
   "private": true,
   "description": "Conception et bibliothèque de rigs multi-appareils",
   "author": "Benoit Guitard",
@@ -35,6 +35,7 @@
   },
   "build": {
     "appId": "fr.fretwise.rigstudio",
+    "copyright": "Copyright © 2026 Benoit Guitard",
     "productName": "RigStudio",
     "protocols": [
       {
@@ -45,7 +46,7 @@
       }
     ],
     "directories": {
-      "output": "release/0.4.41"
+      "output": "release/${version}"
     },
     "electronDist": "node_modules/electron/dist",
     "files": [
@@ -83,15 +84,21 @@
       "target": [
         "nsis"
       ],
-      "signAndEditExecutable": false
+      "icon": "packaging/icon.ico",
+      "signExecutable": false
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true
+      "createDesktopShortcut": true,
+      "shortcutName": "RigStudio",
+      "installerIcon": "packaging/icon.ico",
+      "uninstallerIcon": "packaging/icon.ico",
+      "deleteAppDataOnUninstall": false
     },
     "mac": {
+      "icon": "packaging/icon.png",
       "target": [
         "dmg"
       ],

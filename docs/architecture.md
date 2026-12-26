@@ -163,6 +163,8 @@ commandes les plus courantes (`pixi run partitions-daily`, `gears-validate`…).
   chemin absolu `C:\`/`G:\` codé en dur hors défauts documentés. Tous les
   environnements (dev, exécution, entraînement) vivent sous `D:\...\fretwise` —
   un seul checkout, plus de dépôt secondaire sur un autre lecteur.
+- **Programmes Windows installables** : `FretWiseApp/` (coque Electron + serveur figé par
+  PyInstaller, environnement pixi `packaging`) et `RigStudioApp/`, sans dépendance entre eux.
 
 ## 6. Ce qui n'a volontairement PAS été porté
 

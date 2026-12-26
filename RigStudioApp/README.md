@@ -1,5 +1,10 @@
 # RigStudio
 
+Version 0.5.0 : programme Windows autonome, avec sa propre icône, son nom et sa version
+dans les propriétés du fichier, un écran de démarrage et la conception par copier-coller
+avec n’importe quel LLM. FretWise devient un programme séparé (`../FretWiseApp`) : les deux
+s’installent et se désinstallent indépendamment.
+
 Version 0.4.41 : intégration FretWise par `rigstudio://fretwise/…` et association
 authentifiée. Création et recherche reçoivent le contexte du morceau ; Mes rigs
 ouvre la bibliothèque. Après appariement dans les paramètres, l’utilisateur
@@ -233,7 +238,7 @@ pixi run node scripts/verify-release.mjs
 ```
 
 L'installation du développement utilise `npm ci`, `package-lock.json` et `pixi.lock`.
-L’installateur NSIS apparaît dans `release/0.4.19/`. Il installe une application autonome,
+L’installateur NSIS apparaît dans `release/<version>/`. Il installe une application autonome,
 avec Chromium, Node, SQLite et le moteur HeadRush FretWise embarqués : aucune installation
 de Python, Pixi ou serveur FretWise requise, y compris pour communiquer avec le Core.
 La commande `package` reconstruit aussi le moteur natif depuis `../src/fretwise` commité.

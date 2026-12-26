@@ -73,9 +73,9 @@ const COL_CURSOR      = 'rgba(76, 175, 80, 0.10)';
 const COL_CURSOR_LINE = '#4caf50';
 
 // Fonts
-const MONO            = '"JetBrains Mono", monospace';
+const MONO            = '"Cascadia Mono", Consolas, Menlo, monospace';
 const SANS            = 'Inter, system-ui, sans-serif';
-const SERIF           = '"Fraunces", Georgia, serif';
+const SERIF           = 'Georgia, serif';
 const _z = (n) => Math.round(n * ZOOM);
 const FONT_FRET       = `bold ${_z(11)}px ${MONO}`;
 const FONT_FRET_SM    = `bold ${_z(10)}px ${MONO}`;

@@ -142,3 +142,64 @@ def test_health_endpoints_report_live_and_cpu_model_readiness(
     assert ready.status_code == 200
     assert ready.json()["status"] == "ready"
     assert ready.json()["fingering_ml"]["engine"] == "onnxruntime-cpu"
+
+
+def _standalone_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.delenv("FRETWISE_REQUIRE_ML_MODELS", raising=False)
+    monkeypatch.setattr(web_settings, "_CONFIG_DIR", tmp_path / ".fretwise")
+    monkeypatch.setattr(web_settings, "_CONFIG_FILE", tmp_path / ".fretwise" / "config.json")
+    return TestClient(create_app(fixtures_dir=tmp_path, runtime_profile="standalone"))
+
+
+def test_rig_tools_only_standalone_profile_leaves_them_to_rig_studio() -> None:
+    assert resolve_runtime_capabilities("desktop").rig_tools is True
+    assert resolve_runtime_capabilities("server").rig_tools is True
+    assert resolve_runtime_capabilities("standalone").rig_tools is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/devices",
+        "/api/rig-ai/settings",
+        "/api/rig-bank/midi-outputs",
+        "/api/rigstudio/state",
+        "/headrush-research",
+        "/headrush-workbench",
+    ],
+)
+def test_standalone_profile_rig_routes_are_not_served(
+    path: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _standalone_client(tmp_path, monkeypatch)
+
+    assert client.get(path).status_code == 404
+
+
+def test_standalone_profile_score_features_stay_available(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _standalone_client(tmp_path, monkeypatch)
+
+    runtime = client.get("/api/runtime").json()
+    page = client.get("/")
+
+    assert runtime["profile"] == "standalone"
+    assert runtime["rig_tools"] is False
+    assert client.get("/api/files").status_code == 200
+    assert client.get("/api/soundfonts").status_code == 200
+    assert '<html lang="en" data-rig-tools="off">' in page.text
+    assert "microphone=(self)" in page.headers["permissions-policy"]
+
+
+def test_server_profile_page_keeps_rig_tools(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _server_client(tmp_path, monkeypatch)
+
+    assert "data-rig-tools" not in client.get("/").text
+    assert client.get("/api/devices").status_code != 404

@@ -38,7 +38,8 @@ function checkedOrigin(value) {
 export function buildRigStudioUrl(action, context = {}) {
   if (!['create', 'search', 'library'].includes(action)) throw Error('Action Rig Studio invalide');
   const url = new URL(`rigstudio://fretwise/${action}`);
-  const origin = checkedOrigin(context.origin);
+  // An explicit empty origin means "nothing to call back": send the song alone.
+  const origin = context.origin === '' ? '' : checkedOrigin(context.origin);
   if (origin) url.searchParams.set('origin', origin);
   const filename = checkedFilename(context.filename);
   if (filename) {
@@ -93,6 +94,19 @@ function readableDate(value) {
   return Number.isNaN(date.valueOf()) ? '' : date.toLocaleString();
 }
 
+/**
+ * True when the server leaves rigs, AI setup and devices to Rig Studio (installed
+ * FretWise application). Set by the server on <html>, so it is known at once.
+ */
+export function rigToolsDisabled(root = document) {
+  return root.documentElement?.dataset?.rigTools === 'off';
+}
+
+/** Song identity alone: the installed FretWise has no address Rig Studio could call back. */
+export function songOnlyContext({ artist, title, genre, description } = {}) {
+  return { artist, title, genre, description, origin: '', filename: '' };
+}
+
 /** Prepare native links and account association controls. */
 export function initRigStudio({ root = document, clipboard = navigator.clipboard } = {}) {
   const links = [...root.querySelectorAll('[data-rigstudio-action]')];
@@ -110,18 +124,23 @@ export function initRigStudio({ root = document, clipboard = navigator.clipboard
   const associationStatus = root.getElementById('rigstudio-association-status');
   const devicesStatus = root.getElementById('rigstudio-devices-status');
   const devicesList = root.getElementById('rigstudio-devices-list');
+  const standalone = rigToolsDisabled(root);
   let context = {};
   let identity = '';
   let association = null;
   let associationReady = true;
   let stateEpoch = 0;
 
-  const currentContext = () => ({
-    ...context,
-    origin: location.origin,
-    expectedRevision: Number.isSafeInteger(association?.revision) ? association.revision : 0,
-    description: [context.description, idea?.value].filter(Boolean).join(' · '),
-  });
+  const currentContext = () => {
+    const description = [context.description, idea?.value].filter(Boolean).join(' · ');
+    if (standalone) return songOnlyContext({ ...context, description });
+    return {
+      ...context,
+      origin: location.origin,
+      expectedRevision: Number.isSafeInteger(association?.revision) ? association.revision : 0,
+      description,
+    };
+  };
   const message = value => { if (status) status.textContent = value; };
   const pairMessage = value => { if (pairStatus) pairStatus.textContent = value; };
   const refresh = () => {
@@ -239,7 +258,7 @@ export function initRigStudio({ root = document, clipboard = navigator.clipboard
         event.preventDefault();
         return;
       }
-      message('Ouverture demandée. Autorisez Rig Studio dans le navigateur. Si aucune fenêtre ne s’ouvre, consultez l’aide ci-dessous.');
+      message(standalone ? 'Ouverture de Rig Studio…' : 'Ouverture demandée. Autorisez Rig Studio dans le navigateur. Si aucune fenêtre ne s’ouvre, consultez l’aide ci-dessous.');
     });
   }
   idea?.addEventListener('input', () => { refresh(); message(''); });
@@ -289,24 +308,27 @@ export function initRigStudio({ root = document, clipboard = navigator.clipboard
   });
 
   refresh();
-  window.setInterval(() => {
-    if (!document.hidden && panel?.style.display !== 'none') void refreshState();
-  }, 30000);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && panel?.style.display !== 'none') void refreshState();
-  });
+  if (!standalone) {
+    window.setInterval(() => {
+      if (!document.hidden && panel?.style.display !== 'none') void refreshState();
+    }, 30000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && panel?.style.display !== 'none') void refreshState();
+    });
+  }
   return {
+    standalone,
     setContext(value = {}) {
       const nextIdentity = JSON.stringify([value.filename || '', value.artist || '', value.title || '']);
       if (nextIdentity !== identity && idea) idea.value = '';
       identity = nextIdentity;
-      context = { ...value, filename: checkedFilename(value.filename) };
+      context = { ...value, filename: standalone ? '' : checkedFilename(value.filename) };
       association = null;
       associationReady = !context.filename;
       if (song) song.textContent = [value.artist, value.title].filter(Boolean).join(' — ') || 'Tous vos rigs';
       message('');
       refresh();
-      void refreshState();
+      if (!standalone) void refreshState();
     },
   };
 }

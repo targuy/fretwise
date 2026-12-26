@@ -230,7 +230,7 @@ jamais committée), `FRETWISE_TONE3000_TOKEN_FILE` (défaut
 | Diagnostics notation | `check_tuplet_brackets.py`, `diag_tab_rhythm_tuplets.py`, `debug_beams.py` | Diagnostics de gravure |
 | Éval ML (golden set) | `eval_phrase_window_golden.py`, `eval_phrase_window_triplet.py`, `export_golden_to_jsonl.py`, `prototype_delta1.py`, `validate_delta1_on_real_errors.py`, `validate_feature_extraction.py`, `validate_phase2_active.py` | Évaluations historiques des modèles |
 | Drivers | `run_fingering.py`, `validate_concordance.py` | Benchmarks batch (antérieurs au CLI) |
-| Assets | `build_leather_icons.py`, `slice_wood.py`, `generate_hand_viz.py`, `bake_hand_scale.cjs`, `sf2_to_sf3.mjs`, `sf3_validate.mjs`, `docx_to_md.py` | Génération d'assets web/soundfonts/docs |
+| Assets | `build_leather_icons.py`, `slice_wood.py`, `generate_hand_viz.py`, `bake_hand_scale.cjs`, `sf2_to_sf3.mjs`, `sf3_validate.mjs`, `docx_to_md.py` | Génération d'assets web/soundfonts/docs (`build_leather_icons.py` et `slice_wood.py` : ancien habillage cuir/bois, plus utilisé par l'interface) |
 
 Voir aussi `tools/` pour l'outillage opérationnel lourd (batch de doigtés
 `finger_batch.py`, génération de rigs legacy, profils Loupedeck/GP-180) et

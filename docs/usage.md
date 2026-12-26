@@ -44,6 +44,11 @@ Variables d'environnement (toutes optionnelles, défauts raisonnables) :
 
 ---
 
+### Programme Windows installable
+
+`FretWiseApp/` produit un installateur autonome, sans Python ni pixi sur le poste cible :
+voir [FretWiseApp/README.md](../FretWiseApp/README.md). Rig Studio a le sien, séparé.
+
 ## 2. Doigtés : parse → solve → export
 
 Le cœur historique de FretWise :

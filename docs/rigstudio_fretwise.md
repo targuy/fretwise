@@ -20,6 +20,15 @@ HeadRush, dossiers de preuves et API existantes restent séparés. Un rig natif
 peut être explicitement associé au morceau et son résumé apparaît dans FretWise.
 Il ne remplace pas les données des anciens formats.
 
+## Deux programmes Windows séparés
+
+FretWise ([`FretWiseApp`](../FretWiseApp/README.md)) et Rig Studio
+([`RigStudioApp`](../RigStudioApp/README.md)) ont chacun leur installateur et leurs données.
+La version installée de FretWise (profil `standalone`) ne garde que le lien : l’ancien volet de
+fiches, la configuration IA et les commandes GP-180/HeadRush y sont absents, et les routes
+correspondantes répondent 404. Le volet replié décrit ci-dessus existe toujours dans FretWise
+lancé depuis le dépôt et sur le serveur. Portage : [étude macOS](portage_macos.md).
+
 ## Contrat d’invocation
 
 `rigstudio://fretwise/{create|search|library}` transporte les champs texte

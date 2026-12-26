@@ -61,6 +61,8 @@ pixi install              # default env: runtime + web + ML inference
 pixi install -e train     # + XGBoost/sklearn/ONNX export for model training
 ```
 
+Windows installer (no Python needed on the target machine): see [FretWiseApp](FretWiseApp/README.md).
+
 Without pixi: `pip install -e ".[dev,ml,partitions,train]"` (Python 3.11+).
 
 ---

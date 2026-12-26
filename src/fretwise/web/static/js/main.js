@@ -15,11 +15,10 @@ import { HAND_PROTOCOL_VERSION } from './hand_transport.js';
 import { SvgCursorDriver } from './svg-playback.js';
 import { task as notifyTask, toast as notifyToast } from './notify.js';
 import { MODES, MODE_LABELS, DEFAULT_MODE, isGuitarKind, trackKindLabel } from './modeConfig.js';
-import { applyLeatherIcons } from './icons.js';
 import { initReview, resetReview } from './review.js';
 import { chordDiagramSVG } from './fretboard-diagram.js';
 import { initHeadrush } from './headrush.js';
-import { initRigStudio } from './rig-studio.js';
+import { initRigStudio, rigToolsDisabled } from './rig-studio.js';
 import { initTraining } from './training.js';
 import { initTuner, setTunerActive } from './tuner.js';
 import { initListening, resetListening, toggleListening } from './listening.js';
@@ -95,6 +94,13 @@ const _notesCache = new Map(); // key: `${file}#${trackId}` → /api/notes respo
 const _RIG_MIDI_OUTPUT_SESSION_KEY = 'fretwise.rigMidiOutput';
 let _lastRigMidiOutput = _readSessionValue(_RIG_MIDI_OUTPUT_SESSION_KEY);
 let _runtimeCapabilities = null;
+
+// Installed application: RigStudio owns rigs, AI setup and devices. Their markup
+// goes away before anything wires it, so no hidden control can call a route this
+// edition does not serve.
+if (rigToolsDisabled()) {
+  for (const element of document.querySelectorAll('.rig-tools-only')) element.remove();
+}
 let _browserMidiAccess = null;
 // Client-side solve cache: key `${file}#${trackId}#${mode}#${prefsKey}` →
 // /api/solve response. Avoids re-hitting the network (and re-deserialising a
@@ -2097,7 +2103,7 @@ function _syncCoreSvgAnnotations() {
         const t = mk('text');
         t.setAttribute('x', x.toFixed(2));
         t.setAttribute('y', (baseY + 14).toFixed(2));
-        t.setAttribute('font-family', '"Fraunces", Georgia, serif');
+        t.setAttribute('font-family', 'Georgia, serif');
         t.setAttribute('font-size', '8');
         t.setAttribute('font-style', 'italic');
         t.setAttribute('font-weight', '700');
@@ -3237,12 +3243,7 @@ function updatePlayButton(playing) {
   if (btnPlay) {
     btnPlay.title = playing ? 'Pause' : 'Play';
     btnPlay.classList.toggle('is-playing', playing);
-    // When the leather knob icon has been applied (icons.js inserts a child
-    // span), setting textContent would wipe it — so only write the ▶/⏸ glyph
-    // in the un-iconified fallback.
-    if (!btnPlay.classList.contains('fw-iconified')) {
-      btnPlay.textContent = playing ? '⏸' : '▶';
-    }
+    btnPlay.textContent = playing ? '⏸' : '▶';
   }
 }
 
@@ -3858,7 +3859,8 @@ function _toggleRig() {
       ++_rigLoadEpoch;
       _lastRigFile = null;
       rigStudio.setContext();
-      document.getElementById('rig-legacy-sheet').hidden = true;
+      const legacy = document.getElementById('rig-legacy-sheet');
+      if (legacy) legacy.hidden = true;
     }
   }
 }
@@ -3891,6 +3893,7 @@ async function _loadRig(filename) {
     origin: window.location.origin, filename, expectedRevision: 0,
   });
   updateContext(_fallbackRigView(filename));
+  if (rigStudio.standalone) return; // the library metadata is all RigStudio needs
   const data = await fetchRig(filename) || _fallbackRigView(filename);
   if (epoch !== _rigLoadEpoch) return;
   updateContext(data);
@@ -5960,10 +5963,6 @@ if (setRigBindingSave) setRigBindingSave.addEventListener('click', _saveRigBindi
 // ── Boot ────────────────────────────────────────────────────────────
 
 loadFiles();
-// Swap built-in button glyphs for the metallic knob icon set. Async + best
-// effort; the static header/toolbar buttons already exist (this module is
-// deferred), so a single pass covers them.
-applyLeatherIcons();
 
 // Fingering-review panel (continuous improvement). Reads live app state via
 // getters; `reload` clears the client solve cache and re-runs the current
