@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi import HTTPException
 
+from fretwise.auth import web as auth_web
+from fretwise.auth.config import AuthConfig
 from fretwise.auth.models import User
 from fretwise.auth.web import _REQUEST_USER
 from fretwise.web.app import (
@@ -233,6 +236,73 @@ def test_local_admin_login_lockout(monkeypatch: Any, tmp_path: Path) -> None:
         locked = client.post("/api/auth/login", json=bad_payload)
         assert locked.status_code == 429
         assert int(locked.headers["Retry-After"]) > 0
+
+
+@pytest.fixture
+def login_throttle(monkeypatch: Any, tmp_path: Path) -> AuthConfig:
+    """Empty throttling tables, and a config with 3 attempts / 100 s / 200 s."""
+    failed: dict[str, deque[float]] = {}
+    locked: dict[str, float] = {}
+    monkeypatch.setattr(auth_web, "_FAILED_LOGINS", failed)
+    monkeypatch.setattr(auth_web, "_LOCKED_LOGINS", locked)
+    return AuthConfig(
+        enabled=True, secret_key="k", base_url="", data_dir=tmp_path, cache_root=tmp_path,
+        login_attempts=3, login_window_seconds=100, login_lockout_seconds=200,
+    )
+
+
+def test_login_throttle_expired_entries_are_purged_for_every_key(
+    login_throttle: AuthConfig,
+) -> None:
+    for i in range(50):
+        auth_web._register_login_failure(f"ip|failed{i}", 1000.0, login_throttle)
+    for _ in range(3):
+        auth_web._register_login_failure("ip|locked", 1000.0, login_throttle)
+    assert len(auth_web._FAILED_LOGINS) == 50
+    assert set(auth_web._LOCKED_LOGINS) == {"ip|locked"}
+
+    # Windows (100 s) are over, the lockout (200 s) is not.
+    auth_web._register_login_failure("ip|new", 1150.0, login_throttle)
+    assert set(auth_web._FAILED_LOGINS) == {"ip|new"}
+    assert auth_web._login_lockout_remaining("ip|locked", 1150.0, login_throttle) == 50
+
+    auth_web._register_login_failure("ip|new", 1200.0, login_throttle)
+    assert not auth_web._LOCKED_LOGINS
+
+
+def test_login_throttle_active_window_survives_purge(login_throttle: AuthConfig) -> None:
+    """A key that keeps failing is not dropped because it was created first."""
+    auth_web._register_login_failure("ip|target", 1000.0, login_throttle)
+    auth_web._register_login_failure("ip|other", 1010.0, login_throttle)
+    auth_web._register_login_failure("ip|target", 1090.0, login_throttle)
+    auth_web._register_login_failure("ip|new", 1120.0, login_throttle)
+    assert set(auth_web._FAILED_LOGINS) == {"ip|target", "ip|new"}
+
+    auth_web._register_login_failure("ip|target", 1130.0, login_throttle)
+    auth_web._register_login_failure("ip|target", 1140.0, login_throttle)
+    assert auth_web._login_lockout_remaining("ip|target", 1140.0, login_throttle) == 200
+
+
+def test_login_throttle_distinct_emails_flood_stays_bounded(
+    login_throttle: AuthConfig, monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(auth_web, "_MAX_TRACKED_LOGINS", 20)
+    for i in range(100):
+        for _ in range(1 + 2 * (i % 2)):  # odd keys get locked, even ones only fail
+            auth_web._register_login_failure(f"ip|{i}", 1000.0 + i / 100, login_throttle)
+        assert len(auth_web._FAILED_LOGINS) <= 20
+        assert len(auth_web._LOCKED_LOGINS) <= 20
+    # The oldest entries were evicted, the most recent ones are kept.
+    assert "ip|0" not in auth_web._FAILED_LOGINS and "ip|98" in auth_web._FAILED_LOGINS
+    assert list(auth_web._LOCKED_LOGINS) == [f"ip|{i}" for i in range(61, 101, 2)]
+
+
+def test_login_key_oversized_email_is_truncated() -> None:
+    from starlette.requests import Request
+
+    request = Request({"type": "http", "client": ("192.0.2.1", 1), "headers": []})
+    key = auth_web._login_key(request, "a" * 1_000_000)
+    assert len(key) <= len("192.0.2.1|") + 254
 
 
 def test_local_admin_reseed_is_idempotent_across_app_creates(
