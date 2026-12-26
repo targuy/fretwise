@@ -12,7 +12,15 @@ from fretwise.ml.runtime import create_cpu_session
 from fretwise.model_bundle import ModelBundleError, require_model_bundle, validate_model_bundle
 from fretwise.web.app import create_app
 
+# The .onnx files are delivered separately and git-ignored, so a plain checkout (CI)
+# has the manifest but not the models.
+requires_onnx_models = pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[1] / "data/models/finger_classifier.onnx").is_file(),
+    reason="production ONNX models are not in this checkout",
+)
 
+
+@requires_onnx_models
 def test_repository_production_bundle_passes_full_integrity_check() -> None:
     status = validate_model_bundle(verify_hashes=True)
 
@@ -21,7 +29,11 @@ def test_repository_production_bundle_passes_full_integrity_check() -> None:
     assert status.errors == ()
 
 
-def test_model_bundle_rejects_same_size_tampering(tmp_path: Path) -> None:
+def test_model_bundle_rejects_same_size_tampering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Integrity is checked here, whether or not the runtime itself is installed.
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: object())
     asset = tmp_path / "model.onnx"
     asset.write_bytes(b"trusted")
     manifest = {
@@ -49,7 +61,9 @@ def test_required_bundle_fails_closed_when_manifest_is_missing(tmp_path: Path) -
         require_model_bundle(tmp_path)
 
 
+@requires_onnx_models
 def test_production_session_uses_cpu_provider_exclusively() -> None:
+    pytest.importorskip("onnxruntime")
     model_path = Path("data/models/finger_classifier.onnx")
 
     session = create_cpu_session(model_path)

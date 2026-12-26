@@ -14,6 +14,10 @@ from fastapi.testclient import TestClient
 from fretwise.devices.headrush_core.catalog import Catalog
 from fretwise.web import device_routes, rig_ai_routes
 
+# The firmware the server validates against: the newest committed catalog. Read, not
+# pinned, so that committing the catalog of the next firmware breaks no test here.
+APP_VERSION = device_routes._load_headrush_catalog().app_version
+
 
 @pytest.fixture
 def rig_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
@@ -38,7 +42,7 @@ def rig_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 def binding() -> dict[str, object]:
     return {
         "schemaVersion": "fretwise.device.binding.v1",
-        "device": {"deviceId": "headrush-core", "appVersion": "5.1.0.2a63755"},
+        "device": {"deviceId": "headrush-core", "appVersion": APP_VERSION},
         "rig": {"name": "#FW - Unexpected title", "programChange": None},
         "song": {"artist": "Wrong artist", "title": "Wrong title"},
         "confidence": "unknown",

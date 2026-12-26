@@ -219,6 +219,10 @@ def test_parse_rig_preset_and_param_split() -> None:
     assert reg["EQ"]["preset"] == "Guitar EQ 1"
 
 
+@pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[1] / "data" / "pedals").is_dir(),
+    reason="pedal artwork is git-ignored and absent from this checkout",
+)
 def test_parse_rig_maps_pedal_images() -> None:
     reg = parse_rig(_SAMPLE_RIG)["reglages"]
     # Specific art is used only when the file ships; AMP/CAB do.

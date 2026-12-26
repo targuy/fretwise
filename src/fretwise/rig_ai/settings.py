@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -73,7 +74,7 @@ def _read(path: Path) -> dict[str, Any]:
 def _private_file(path: Path) -> None:
     """Restrict the temporary file before writing any credential bytes."""
     os.chmod(path, 0o600)
-    if os.name != "nt":
+    if sys.platform != "win32":
         return
     # chmod on Windows only toggles the read-only flag; establish a real DACL.
     options: dict[str, Any] = {

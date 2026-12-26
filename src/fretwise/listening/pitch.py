@@ -93,7 +93,8 @@ def _lowpass_taps(decim: int) -> np.ndarray:
     ideal = 2.0 * cutoff * np.sinc(2.0 * cutoff * (n - centre))
     window = np.hamming(num_taps)
     taps: np.ndarray = ideal * window
-    return taps / float(np.sum(taps))
+    normalized: np.ndarray = taps / float(np.sum(taps))
+    return normalized
 
 
 def _decimate(samples: np.ndarray, decim: int) -> np.ndarray:

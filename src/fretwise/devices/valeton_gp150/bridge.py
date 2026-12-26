@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,6 +19,12 @@ DEFAULT_CATALOGUE = Path(
     "C:/Program Files/Valeton Suite/Valeton Suite/data/flutter_assets/assets/data/"
     "module150_data.json"
 )
+
+# No console window flashing up behind the desktop application (Windows only).
+if sys.platform == "win32":
+    _CREATION_FLAGS = subprocess.CREATE_NO_WINDOW
+else:
+    _CREATION_FLAGS = 0
 
 
 def catalogue_path() -> Path:
@@ -59,7 +66,7 @@ def invoke(action: str, sources: dict[str, bytes], **arguments: Any) -> dict[str
             cwd=LAB_ROOT,
             timeout=60,
             check=False,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            creationflags=_CREATION_FLAGS,
         )
         if result.returncode or len(result.stdout) > 8 * 1024 * 1024:
             raise ValetonError(

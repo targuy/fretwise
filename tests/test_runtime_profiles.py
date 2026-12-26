@@ -11,6 +11,13 @@ from fretwise.runtime import resolve_runtime_capabilities
 from fretwise.web import settings as web_settings
 from fretwise.web.app import create_app
 
+# The .onnx files are delivered separately and git-ignored, so a plain checkout (CI)
+# has the manifest but not the models.
+requires_onnx_models = pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[1] / "data/models/finger_classifier.onnx").is_file(),
+    reason="production ONNX models are not in this checkout",
+)
+
 
 def _server_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.delenv("FRETWISE_REQUIRE_ML_MODELS", raising=False)
@@ -42,7 +49,16 @@ def test_server_profile_reports_disabled_pc_capabilities(
     payload = response.json()
     assert payload["profile"] == "server"
     assert payload["midi_output"] is False
-    assert payload["fingering_ml"] == {
+
+
+@requires_onnx_models
+def test_server_profile_reports_the_production_models(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _server_client(tmp_path, monkeypatch)
+
+    assert client.get("/api/runtime").json()["fingering_ml"] == {
         "available": True,
         "version": "fingering-production-2026-08-20",
         "engine": "onnxruntime-cpu",
@@ -128,17 +144,20 @@ def test_control_surface_defaults_to_safe_dry_run_in_server_profile(
     assert send.json()["detail"]["capability"] == "midi_output"
 
 
-def test_health_endpoints_report_live_and_cpu_model_readiness(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client = _server_client(tmp_path, monkeypatch)
-
-    live = client.get("/health/live")
-    ready = client.get("/health/ready")
+def test_health_live_reports_live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    live = _server_client(tmp_path, monkeypatch).get("/health/live")
 
     assert live.status_code == 200
     assert live.json() == {"status": "live"}
+
+
+@requires_onnx_models
+def test_health_ready_reports_cpu_model_readiness(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ready = _server_client(tmp_path, monkeypatch).get("/health/ready")
+
     assert ready.status_code == 200
     assert ready.json()["status"] == "ready"
     assert ready.json()["fingering_ml"]["engine"] == "onnxruntime-cpu"

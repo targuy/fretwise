@@ -197,6 +197,9 @@ def _load_model(version: str):
     manifest = MODELS / f"phrase_window_fingering_{version}_manifest.json"
     if not manifest.exists():
         pytest.skip(f"Bundle manifest missing: {manifest}")
+    # The manifest is versioned, the .onnx files are not (see .gitignore).
+    if not (MODELS / f"phrase_window_{version}_anchor_head.onnx").exists():
+        pytest.skip(f"ONNX models of bundle {version} missing from {MODELS}")
     from fretwise.ml import LearnedPhraseWindowFingerer
 
     return LearnedPhraseWindowFingerer.from_model_dir(MODELS, version=version)

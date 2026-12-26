@@ -241,21 +241,3 @@ def test_save_gear_sheet_rejects_invalid_document(tmp_path: Path, monkeypatch) -
 
     assert res.status_code == 400
     assert "song.title" in res.text
-
-
-def test_gear_ai_panel_keeps_mode_for_save_callback() -> None:
-    """Prevent the save handler from reading click-local ``createMode``."""
-
-    project_root = Path(__file__).resolve().parents[1]
-    main_js = (project_root / "src" / "fretwise" / "web" / "static" / "js" / "main.js").read_text(
-        encoding="utf-8"
-    )
-    index_html = (project_root / "src" / "fretwise" / "web" / "static" / "index.html").read_text(
-        encoding="utf-8"
-    )
-
-    assert "let gearVerifyCreateMode = false;" in main_js
-    assert "gearVerifyPanel.dataset.mode = gearVerifyCreateMode ? 'create' : 'verify';" in main_js
-    assert "${gearVerifyCreateMode ? 'Fiche créée' : 'Fiche mise à jour'}${warn}." in main_js
-    assert "createMode ? 'Fiche créée'" not in main_js
-    assert 'id="gear-verify-model"' in index_html

@@ -17,12 +17,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fretwise.web.app import create_app
-from fretwise.web.device_routes import catalog_is_available
+from fretwise.web.device_routes import _load_headrush_catalog, catalog_is_available
 
 pytestmark = pytest.mark.skipif(
     not catalog_is_available(),
     reason="no HeadRush catalog artifact — run scripts/device_catalog_dump.py",
 )
+
+# The firmware the server validates against: the newest committed catalog. Read, not
+# pinned, so that committing the catalog of the next firmware breaks no test here.
+APP_VERSION = _load_headrush_catalog().app_version if catalog_is_available() else ""
 
 
 @pytest.fixture(scope="module")
@@ -33,7 +37,7 @@ def client() -> TestClient:
 def _binding_json(**over: object) -> str:
     doc: dict[str, object] = {
         "schemaVersion": "fretwise.device.binding.v1",
-        "device": {"deviceId": "headrush-core", "appVersion": "5.1.0.2a63755"},
+        "device": {"deviceId": "headrush-core", "appVersion": APP_VERSION},
         "rig": {"name": "AC/DC - Highway"},
         "song": {"artist": "AC/DC", "title": "Highway To Hell"},
         "blocks": [
@@ -84,7 +88,7 @@ def test_devices_endpoint_reports_catalog_availability(client: TestClient):
 
 def test_catalog_summary_reports_the_real_device_vocabulary(client: TestClient):
     payload = client.get("/api/devices/headrush/catalog").json()
-    assert payload["appVersion"] == "5.1.0.2a63755"
+    assert payload["appVersion"] == APP_VERSION
     assert payload["moduleTypes"] == 278
     assert payload["ampModels"] == 53
 
@@ -98,8 +102,8 @@ def test_prompt_is_markdown_and_pins_the_firmware(client: TestClient):
     )
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("text/markdown")
-    assert r.headers["X-FretWise-App-Version"] == "5.1.0.2a63755"
-    assert "5.1.0.2a63755" in r.text
+    assert r.headers["X-FretWise-App-Version"] == APP_VERSION
+    assert APP_VERSION in r.text
 
 
 def test_prompt_never_offers_blocks_this_device_lacks(client: TestClient):
@@ -314,7 +318,7 @@ class _FakeCore:
 
         self.catalog = _load_headrush_catalog()
         self.props: dict[str, dict[str, Any]] = {
-            "/Evil/Gui": {"AppVersion": "5.1.0.2a63755", "DeviceName": "HeadRush Core_3570"},
+            "/Evil/Gui": {"AppVersion": APP_VERSION, "DeviceName": "HeadRush Core_3570"},
             "/Evil/API/Blocks": {"ModuleTypes": list(self.catalog.module_types)},
             "/Evil/API/Rigs": {
                 "product": self.catalog.product,
@@ -399,7 +403,7 @@ def core(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _FakeCore:
     shipped.record(
         "AC/DC", "Highway To Hell",
         rig_id="id-acdc", rig_name="#FW - AC/DC - Highway To Hell",
-        binding_hash="fixture", app_version="5.1.0.2a63755", program_change=32,
+        binding_hash="fixture", app_version=APP_VERSION, program_change=32,
     )
     monkeypatch.setattr(
         device_routes,

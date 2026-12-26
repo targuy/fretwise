@@ -183,7 +183,7 @@ def main() -> None:
     print(f"\nFeatures ({len(feature_cols)}):")
     for i, name in enumerate(feature_cols):
         vals = X[:, i]
-        print(f"  {name}: min={vals.min():.1f}, max={vals.max():.1f}, "
+        print(f"  {name}: min={np.min(vals):.1f}, max={np.max(vals):.1f}, "
               f"mean={vals.mean():.2f}, std={vals.std():.2f}")
 
 
