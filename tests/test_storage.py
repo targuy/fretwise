@@ -8,6 +8,9 @@ from pathlib import Path
 import pytest
 
 from fretwise.storage import (
+    CATALOG_NAME,
+    FAVORITES_NAME,
+    SONGS_METADATA_NAME,
     LocalStorageBackend,
     StorageObject,
     StorageValidationError,
@@ -28,6 +31,13 @@ def test_safe_score_name_rejects_bad_inputs() -> None:
     for bad in ("id_rsa", "passwd", "..", "", "evil.sh"):
         with pytest.raises(StorageValidationError):
             safe_score_name(bad)
+
+
+def test_safe_score_name_companion_files_are_accepted() -> None:
+    for name in (CATALOG_NAME, FAVORITES_NAME, SONGS_METADATA_NAME):
+        assert safe_score_name(name) == name
+    with pytest.raises(StorageValidationError):
+        safe_score_name("other.json")
 
 
 # --- local backend ----------------------------------------------------------

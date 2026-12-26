@@ -9,7 +9,13 @@ partitions directory across startups.
 from __future__ import annotations
 
 import json
+import time
+from pathlib import Path
+from typing import Any
 
+from fretwise.storage import StorageNotFoundError, StorageObject
+from fretwise.storage.remote import RemoteStorageBackend
+from fretwise.web import app as web_app
 from fretwise.web.songs_metadata import (
     CATALOG_FILENAME,
     load_songs_metadata,
@@ -131,3 +137,48 @@ def test_reconcile_duplicate_entries_match_two_distinct_files():
 
 def test_reconcile_empty_entries_and_no_files():
     assert reconcile_songs_metadata([], []) == ({}, [], [])
+
+
+class _FakeCloud(RemoteStorageBackend):
+    """In-memory cloud backend: no local root, names validated like the real ones."""
+
+    name = "fake"
+
+    def __init__(self, cache_dir: Path) -> None:
+        super().__init__(cache_dir)
+        self.store: dict[str, bytes] = {}
+
+    def list_scores(self) -> list[StorageObject]:
+        return [StorageObject(name=name) for name in self.store if name.endswith(".gp")]
+
+    def stat(self, name: str) -> StorageObject | None:
+        safe = self._safe(name)
+        return StorageObject(name=safe, modified=time.time()) if safe in self.store else None
+
+    def read_bytes(self, name: str) -> bytes:
+        safe = self._safe(name)
+        if safe not in self.store:
+            raise StorageNotFoundError(safe)
+        return self.store[safe]
+
+    def write_bytes(self, name: str, data: bytes) -> None:
+        self.store[self._safe(name)] = data
+
+    def delete(self, name: str) -> None:
+        self.store.pop(self._safe(name), None)
+
+
+def test_library_index_multiuser_cloud_storage_reads_metadata(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """The catalog of a cloud user must be read, not refused as an unsupported file."""
+    cloud = _FakeCloud(tmp_path / "cache")
+    entries = [{"nom": "Girl From Mars", "artiste": "Ash", "genre": "Rock"}]
+    cloud.write_bytes(CATALOG_FILENAME, json.dumps(entries).encode("utf-8"))
+    app = web_app.create_app(tmp_path)
+    app.state.multiuser = True
+    monkeypatch.setattr(web_app, "_current_storage", lambda _app: cloud)
+
+    index = web_app._load_songs_metadata_index(app, ["Ash - Girl From Mars.gp"])
+
+    assert index["Ash - Girl From Mars.gp"]["genre"] == "Rock"

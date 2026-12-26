@@ -34,10 +34,13 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from fretwise.storage import SONGS_METADATA_NAME
+
 logger = logging.getLogger(__name__)
 
-# Filename of the catalog, expected alongside the score files.
-CATALOG_FILENAME = "songs_metadata.json"
+# Filename of the catalog, expected alongside the score files. Defined by the
+# storage layer, which must accept it on every backend.
+CATALOG_FILENAME = SONGS_METADATA_NAME
 
 # songs_metadata.json fields copied into a file's "meta" dict. "nom"/"artiste"
 # map onto the existing "title"/"artist" meta keys (shared with filename
