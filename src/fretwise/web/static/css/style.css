@@ -2,47 +2,50 @@
    FretWise — Songsterr-style tab viewer
    ═══════════════════════════════════════════════════════════════ */
 
+/* Native controls (checkboxes, selects, scrollbars) follow the dark palette. */
 :root {
+  color-scheme: dark;
+
   /* ── Legacy tokens (kept for backward compat during migration) ── */
   --green:       #4caf50;
   --green-dark:  #388e3c;
   --green-light: #81c784;
-  --bg:          #ffffff;
-  --bg-dark:     #1a1a2e;
-  --bg-header:   #2d2d44;
-  --text:        #222222;
-  --text-light:  #666666;
+  --bg:          #121416;
+  --bg-dark:     #121416;
+  --bg-header:   #191b1d;
+  --text:        #e9e7e3;
+  --text-light:  #969795;
   --text-white:  #f0f0f0;
-  --border:      #e0e0e0;
+  --border:      #303233;
   --shadow:      0 2px 8px rgba(0,0,0,0.12);
   --radius:      6px;
 
   /* ── Studio design tokens ─────────────────────────────────────── */
 
-  /* Surfaces — warm toasted-walnut dark */
-  --bg-0:          oklch(0.18 0.012 60);     /* app background      */
-  --bg-1:          oklch(0.22 0.014 60);     /* panels              */
-  --bg-2:          oklch(0.26 0.016 60);     /* raised surfaces     */
-  --bg-3:          oklch(0.30 0.018 60);     /* hover               */
+  /* Surfaces — same neutral dark palette as Rig Studio (RigStudioApp/src/styles.css) */
+  --bg-0:          #121416;    /* app background      */
+  --bg-1:          #1c1e20;    /* panels              */
+  --bg-2:          #25282a;    /* raised surfaces     */
+  --bg-3:          #303335;    /* hover               */
   --bg-score:      oklch(0.975 0.012 85);    /* warm cream paper    */
   --ink-score:     oklch(0.22 0.020 50);     /* engraved brown-black*/
   --ink-score-soft:oklch(0.55 0.014 60);
 
   /* Foreground (on dark chrome) */
-  --fg-0: oklch(0.97 0.012 75);
-  --fg-1: oklch(0.84 0.014 70);
-  --fg-2: oklch(0.64 0.016 65);
-  --fg-3: oklch(0.44 0.018 60);
+  --fg-0: #e9e7e3;
+  --fg-1: #cbc9c4;
+  --fg-2: #a0a19f;
+  --fg-3: #858785;
 
   /* Borders */
-  --line-1: oklch(0.34 0.014 60 / .9);
-  --line-2: oklch(0.32 0.014 60 / .55);
-  --line-3: oklch(0.32 0.014 60 / .25);
+  --line-1: #3b3e3f;
+  --line-2: #303233;
+  --line-3: #282a2c;
 
-  /* Signal — honey/amber */
-  --signal:      oklch(0.82 0.15 75);
-  --signal-soft: oklch(0.82 0.15 75 / .18);
-  --signal-deep: oklch(0.62 0.16 60);
+  /* Signal — Rig Studio amber */
+  --signal:      #dfb675;
+  --signal-soft: #dfb67529;
+  --signal-deep: #c4954f;
 
   /* Status */
   --warn:      oklch(0.70 0.16 35);
@@ -62,20 +65,28 @@
   --beat-gap:    8px;
 
   /* Typography */
-  --ui:      'Inter','Helvetica Neue',Arial,sans-serif;
-  --display: 'Fraunces','Iowan Old Style',Georgia,serif;
-  --mono:    'JetBrains Mono',ui-monospace,Menlo,monospace;
-  --hand:    'Caveat',cursive;
+  --ui:      Inter,'Segoe UI',system-ui,sans-serif;
+  --display: Inter,'Segoe UI',system-ui,sans-serif;
+  --mono:    'Cascadia Mono',Consolas,ui-monospace,Menlo,monospace;
   --music:   'Bravura Text','Times New Roman',serif;
 
   /* Radii */
   --r-1: 4px;
   --r-2: 6px;
-  --r-3: 10px;
-  --r-4: 14px;
+  --r-3: 8px;
+  --r-4: 11px;
 }
 
+/* Installed edition (`data-rig-tools="off"`): rigs, AI setup and devices live in
+ * Rig Studio, FretWise only hands the song over. */
+[data-rig-tools="off"] .rig-tools-only,
+:root:not([data-rig-tools="off"]) .standalone-only { display: none !important; }
+
 * { margin: 0; padding: 0; box-sizing: border-box; }
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #45494b; border-radius: 9px; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); background: var(--bg-0); }
 
 /* ═══ Debug overlay (toggle: Shift+D in viewer mode) ═══ */
@@ -86,7 +97,7 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
   z-index: 9999;
   background: rgba(0, 0, 0, 0.82);
   color: #e0e0e0;
-  font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  font-family: var(--mono);
   font-size: 11px;
   line-height: 1.55;
   padding: 10px 14px;
@@ -113,8 +124,8 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
   justify-content: space-between;
   height: 44px;
   padding: 0 14px;
-  background: linear-gradient(to bottom, oklch(0.21 0.01 250), oklch(0.17 0.01 250));
-  border-bottom: 1px solid var(--line-1);
+  background: #191b1d;
+  border-bottom: 1px solid var(--line-2);
   color: var(--fg-0);
   position: fixed;
   top: 0; left: 0; right: 0;
@@ -128,9 +139,8 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
 .brand        { display: flex; align-items: center; gap: 9px; }
 .brand-mark   { flex-shrink: 0; }
 .brand-text   { display: flex; flex-direction: column; gap: 0; line-height: 1; }
-.brand-name   { font-family: var(--display); font-size: 17px; font-weight: 600; color: var(--fg-0);
-                font-variation-settings: 'opsz' 24; letter-spacing: -0.01em; }
-.brand-name em { font-style: italic; color: var(--signal); font-weight: 500; }
+.brand-name   { font-family: var(--display); font-size: 18px; font-weight: 750; color: var(--fg-0); letter-spacing: -0.02em; }
+.brand-name em { font-style: normal; color: var(--signal); }
 .brand-caption { font-family: var(--ui); font-size: 10px; color: var(--fg-3); font-weight: 400;
                  margin-top: 2px; letter-spacing: 0.01em; }
 
@@ -138,6 +148,19 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
 .header-meta  { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-2);
                 white-space: nowrap; overflow: hidden; max-width: 520px; }
 .header-meta-title  { color: var(--fg-1); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.header-fav-btn {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px;
+  color: var(--fg-3);
+  transition: color 0.15s;
+}
+.header-fav-btn:hover { color: var(--signal, #d8a24a); }
+.header-fav-btn.is-fav { color: var(--signal, #d8a24a); }
 .header-meta-track  { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
 .header-meta-tempo  { font-family: var(--mono); font-size: 11px; color: var(--fg-3); }
 .header-sep   { color: var(--line-1); user-select: none; flex-shrink: 0; }
@@ -156,6 +179,23 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
 }
 .ic-btn:hover { background: var(--bg-2); color: var(--fg-0); border-color: var(--line-2); }
 .ic-btn[data-on="1"] { background: var(--bg-3); border-color: var(--line-1); color: var(--fg-0); }
+
+/* Home: the one nav control meant to be spotted at a glance from any page —
+   an always-on tint instead of the icon-row default of "invisible until
+   hover" (an --fg-2 outline against the dark header disappears at a
+   glance; the request was specifically for something visible without
+   looking for it). */
+.ic-btn-home {
+  width: 32px; height: 32px;
+  color: var(--signal);
+  border-color: color-mix(in oklch, var(--signal) 35%, transparent);
+  background: color-mix(in oklch, var(--signal) 10%, transparent);
+}
+.ic-btn-home:hover {
+  color: var(--signal);
+  background: color-mix(in oklch, var(--signal) 20%, transparent);
+  border-color: var(--signal);
+}
 
 /* Header export buttons: larger, with a short label beside the icon so PDF /
    GP / XML are easy to tell apart. */
@@ -217,7 +257,7 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
   gap: 12px;
 }
 #upload-area {
-  margin-top: 24px;
+  margin: 24px 12px 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -304,6 +344,36 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
 
 .loading { text-align: center; padding: 40px; color: var(--fg-2); font-size: 14px; }
 
+.stale-fingering-warning {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 12px 16px;
+  margin: 0 8px 8px;
+  background: var(--bg-2);
+  color: var(--fg-0);
+  border: 1px solid var(--signal);
+  border-left-width: 4px;
+  border-radius: var(--r-2);
+  font-size: 13px;
+}
+.stale-fingering-warning[hidden] { display: none; }
+#fingering-validity-warning.is-invalid { border-color: var(--warn); }
+.stale-fingering-copy { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.stale-fingering-copy p { margin: 4px 0 0; line-height: 1.5; }
+#stale-fingering-status:empty { display: none; }
+.stale-fingering-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.stale-fingering-actions .tx-btn {
+  width: auto;
+  min-height: 36px;
+  height: auto;
+  padding: 8px 12px;
+  text-align: center;
+}
+#stale-fingering-recalculate { border-color: var(--signal); color: var(--fg-0); }
+
 /* ── Track tabs bar ─────────────────────────────────────── */
 /* Wrapper docks the tabs directly on top of the score (folder-tab look). */
 #track-tabs-wrap {
@@ -372,11 +442,9 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
   min-width: 148px;
   max-width: 240px;
   margin-top: 7px;
-  /* Folder tab: a parchment tone clearly lighter than the dark fake-wood, with
-     dark high-contrast text and an open bottom edge — a paper tab on the score. */
-  background: oklch(0.80 0.035 82);
-  color: var(--ink-score);
-  border: 1px solid oklch(0.60 0.03 70);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  border: 1px solid var(--line-1);
   border-bottom: none;
   border-radius: 9px 9px 0 0;
   cursor: pointer;
@@ -385,7 +453,7 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
   user-select: none;
   transition: background 0.12s, color 0.12s, box-shadow 0.12s;
 }
-.track-tab:hover { background: oklch(0.86 0.04 84); }
+.track-tab:hover { background: var(--bg-3); color: var(--fg-0); }
 .track-tab[data-active="1"] {
   /* Selected tab — brightest (score paper) + a vivid gold accent, raised; its
      bottom edge overlaps the score's top frame so it merges with the page. */
@@ -416,7 +484,7 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
 .track-tab-name {
   font-weight: 500;
   font-size: 12px;
-  color: var(--ink-score);       /* dark text on the light parchment tab */
+  color: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -428,15 +496,14 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
 .track-tab-meta {
   font-family: var(--mono);
   font-size: 10px;
-  color: var(--ink-score-soft);
+  color: var(--fg-2);
   white-space: nowrap;
 }
 .track-tab[data-active="1"] .track-tab-meta { color: var(--ink-score-soft); }
 
 /* ── Per-track level fader (the visible mixer) ────────────────
    One slim channel strip per tab: the engine auto-balances backing tracks by
-   instrument kind, and this is where that level is shown and overridden. Inked
-   like the parchment tab it sits in, not like the dark chrome. */
+   instrument kind, and this is where that level is shown and overridden. */
 .track-fader {
   display: flex;
   align-items: center;
@@ -444,13 +511,14 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
   margin-top: 3px;
 }
 .track-fader-range {
+  color: inherit;
   -webkit-appearance: none;
   appearance: none;
   flex: 1 1 auto;
   min-width: 0;
   height: 3px;
   border-radius: 2px;
-  background: oklch(0.62 0.03 70);
+  background: #6d7072;
   cursor: pointer;
   margin: 0;
 }
@@ -459,14 +527,14 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
   appearance: none;
   width: 10px; height: 10px;
   border-radius: 50%;
-  background: var(--ink-score);
+  background: currentColor;
   border: none;
   cursor: pointer;
 }
 .track-fader-range::-moz-range-thumb {
   width: 10px; height: 10px;
   border-radius: 50%;
-  background: var(--ink-score);
+  background: currentColor;
   border: none;
   cursor: pointer;
 }
@@ -478,7 +546,8 @@ html, body { height: 100%; font-family: var(--ui); color: var(--fg-0); backgroun
 .track-fader-val {
   font-family: var(--mono);
   font-size: 9px;
-  color: var(--ink-score-soft);
+  color: inherit;
+  opacity: 0.75;
   min-width: 17px;
   text-align: right;
   flex-shrink: 0;
@@ -563,6 +632,11 @@ body.has-multitrack-bar #tab-container { padding-bottom: 72px; }
 
 /* Fingering toggle hidden — fingerings are always shown as colored dots */
 #btn-fingering { display: none; }
+.song-title-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
 #song-title {
   font-size: 22px;
   font-weight: 800;
@@ -576,9 +650,14 @@ body.has-multitrack-bar #tab-container { padding-bottom: 72px; }
   font-weight: 500;
   margin-bottom: 0;
 }
+.song-key {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+  font-weight: 500;
+}
 /* #song-meta removed — info lives in the status bar */
 .badge {
-  background: #f0f0f0;
+  background: var(--bg-3);
   padding: 2px 10px;
   border-radius: 10px;
   font-weight: 500;
@@ -678,16 +757,14 @@ body.has-multitrack-bar #tab-container { padding-bottom: 72px; }
   padding: 16px 0 96px; /* top breathing room; bottom clears fixed toolbar */
   overflow-x: auto;
   overflow-y: auto;
+  /* Reserve the vertical scrollbar gutter so clientWidth stays constant whether
+     or not the scrollbar is showing. The canvas width is sized from clientWidth,
+     so without this a long score's scrollbar would shrink the width AFTER the
+     canvas was laid out, flashing a spurious horizontal scrollbar on first paint. */
+  scrollbar-gutter: stable;
   position: relative; /* needed for absolute cursor canvas */
   background: var(--bg-score); /* score area always light/cream */
-  /* Fancy maple 9-slice frame — same family as the library plaques, but WITHOUT
-     `fill` so the cream score paper shows through (only the frame edges paint).
-     Explicit transparent border reserves the slice space so the notation is not
-     clipped by the frame. */
-  border-style: solid;
-  border-width: 14px 12px 16px 12px;
-  border-color: transparent;
-  border-image: url("/static/img/wood/light-frame.png") 14 12 16 12 / 14px 12px 16px 12px stretch;
+  border: 0;
   /* Thin scrollbar on cream bg */
   scrollbar-width: thin;
   scrollbar-color: var(--line-2) transparent;
@@ -714,6 +791,15 @@ body.has-multitrack-bar #tab-container { padding-bottom: 72px; }
   margin: 0 auto;
 }
 #slope-canvas {
+  position: absolute;
+  inset: 0;
+  display: none;
+  width: 100%;
+  height: 100%;
+  background: #07080b;
+  z-index: 3;
+}
+#rain-canvas {
   position: absolute;
   inset: 0;
   display: none;
@@ -887,7 +973,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   border: 1px solid var(--line-2);
   border-radius: var(--r-2);
   color: var(--fg-1);
-  font-family: var(--mono);
+  font-family: var(--ui);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -939,7 +1025,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   display: flex; align-items: center; justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: 0 0 0 1px oklch(0.5 0.14 220), 0 4px 12px var(--signal-soft);
+  box-shadow: 0 4px 12px var(--signal-soft);
   transition: background 0.12s, box-shadow 0.12s;
 }
 #btn-play:hover { background: var(--signal-deep); color: var(--fg-0); }
@@ -1053,7 +1139,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   width: 90px;
   height: 4px;
   cursor: pointer;
-  accent-color: var(--green, #4caf50);
+  accent-color: var(--signal);
   background: transparent;
   vertical-align: middle;
 }
@@ -1063,7 +1149,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   width: 120px;
   height: 4px;
   cursor: pointer;
-  accent-color: var(--green);
+  accent-color: var(--signal);
   background: transparent;
   vertical-align: middle;
 }
@@ -1105,8 +1191,15 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .fw-cursor.loop {
   fill: rgba(64, 148, 255, 0.12);
 }
-/* (The red beat-accurate cursor line was removed — the highlighted current
-   measure, .fw-cursor.active above, is the sole playback indicator.) */
+/* Gliding sub-measure playhead — a thin vertical line that interpolates between
+   note columns so the eye can track the exact note being played. Complements the
+   .fw-cursor.active measure highlight above (context) with note-level precision.
+   pointer-events:none so it never steals click-to-seek from the measure rects. */
+.fw-playhead {
+  stroke: rgba(224, 49, 49, 0.9);
+  stroke-width: 2;
+  pointer-events: none;
+}
 /* Tempo marks — bold, slightly darker for prominence */
 .fw-tempo-mark {
   fill: #111;
@@ -1120,6 +1213,10 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .fw-chord-name:hover {
   fill: #1e40af;
   text-decoration: underline;
+}
+/* Lyrics row under the staff (vocal tracks only) */
+.fw-lyric {
+  fill: #111;
 }
 /* TAB note mask — background matches score; finger classes override with color */
 .fw-tab-note-mask            { fill: var(--bg-score); }
@@ -1172,7 +1269,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   overflow-y: auto;
 }
 .overlay-content {
-  background: #fff;
+  background: var(--bg-1);
   border-radius: 8px;
   padding: 30px;
   max-width: 820px;
@@ -1201,11 +1298,11 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   height: min(610px, calc(100vh - 32px));
   min-width: 620px;
   min-height: 520px;
-  background: #14161a;
-  color: #d6d8db;
-  border: 1px solid #3b3e44;
-  border-radius: 8px;
-  box-shadow: 0 14px 44px rgba(0,0,0,0.55), inset 0 0 0 1px #272a2f;
+  background: var(--bg-1);
+  color: var(--fg-0);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-4);
+  box-shadow: 0 14px 44px rgba(0,0,0,0.55);
   z-index: 150;
   display: flex;
   flex-direction: column;
@@ -1217,8 +1314,8 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   justify-content: space-between;
   align-items: center;
   padding: 6px 10px 6px 14px;
-  background: linear-gradient(180deg, #242730, #1c1f25);
-  border-bottom: 1px solid #2d3036;
+  background: #222527;
+  border-bottom: 1px solid var(--line-2);
   user-select: none;
   cursor: move;
 }
@@ -1288,10 +1385,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 
 /* Sticky control strip = .lib-header + .lib-az-bar wrapped together. Pins to
  * the top under the 44px app header so search, filters AND the A–Z index
- * never scroll away. Background is OPAQUE light-wood (high-opacity cream
- * scrim over the maple tile) — the old translucent var(--bg-1) let the row
- * list bleed through. The maple frame border-image is the same 9-slice used
- * by the song-info / track-selector plaques. */
+ * never scroll away. Background is opaque: the row list slides under it. */
 .lib-sticky-strip {
   position: sticky;
   top: 44px;
@@ -1301,12 +1395,8 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
      8px to match .lib-table-wrap so the search row aligns with the table content. */
   margin: 0 12px;
   padding: 6px 8px 4px;
-  background:
-    linear-gradient(rgba(252, 246, 235, 0.92), rgba(248, 240, 224, 0.94)),
-    url("/static/img/wood/light.png") repeat;
-  background-size: auto, 256px 256px;
-  border-image: url("/static/img/wood/light-frame.png") 14 12 16 12 fill / 14px 12px 16px 12px stretch;
-  box-shadow: 0 6px 12px rgba(20, 12, 4, 0.32);
+  background: var(--bg-0);
+  border-bottom: 1px solid var(--line-2);
 }
 
 .lib-header {
@@ -1324,7 +1414,8 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 .lib-search-bar input[type="search"],
-.lib-search-bar select {
+.lib-search-bar select,
+.lib-filter-reset {
   padding: 7px 12px;
   border-radius: var(--r-3);
   border: 1px solid var(--line-2);
@@ -1337,6 +1428,80 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 .lib-search-bar input[type="search"] { flex: 1 1 200px; }
+
+.lib-filter-reset {
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.2s, background 0.12s, color 0.12s;
+}
+.lib-filter-reset:hover {
+  background: var(--bg-3);
+  border-color: var(--signal);
+}
+
+.lib-fav-filter {
+  padding: 7px 12px;
+  border-radius: var(--r-3);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-0);
+  font-size: 13px;
+  font-family: var(--ui);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.2s, background 0.12s, color 0.12s;
+}
+.lib-fav-filter:hover {
+  background: var(--bg-3);
+  border-color: var(--signal);
+}
+.lib-fav-filter.is-active {
+  background: var(--signal, #d8a24a);
+  border-color: var(--signal, #d8a24a);
+  color: var(--bg-0);
+}
+
+.lib-active-filters {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 6px;
+}
+.lib-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(320px, 100%);
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--r-3);
+  border: 1px solid oklch(0.54 0.14 60 / 0.48);
+  background: oklch(0.84 0.16 75 / 0.18);
+  color: var(--fg-0);
+  font: 600 12px/1.2 var(--ui);
+  cursor: pointer;
+}
+.lib-filter-chip:hover {
+  background: oklch(0.84 0.16 75 / 0.26);
+  border-color: oklch(0.54 0.14 60 / 0.72);
+}
+.lib-filter-chip span {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.lib-filter-chip strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lib-filter-chip em {
+  font-style: normal;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.72;
+}
 
 /* Song metadata workflow: a compact dropdown trigger styled to match the
    search/filter controls + the dark dropdown theme (.instr-dropdown). */
@@ -1401,12 +1566,14 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 .lib-search-bar input:focus,
-.lib-search-bar select:focus {
+.lib-search-bar select:focus,
+.lib-filter-reset:focus {
   border-color: var(--signal);
+  outline: none;
 }
 
 /* A–Z alphabetical index bar. Sits inside .lib-sticky-strip, so it rides the
- * same opaque maple background as the search/filter row above it. */
+ * same opaque background as the search/filter row above it. */
 .lib-az-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1450,40 +1617,19 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 
 .lib-search-bar select option { background: var(--bg-1); color: var(--fg-0); }
 
-/* ── Fretboard list area ────────────────────────────────────────────────
- * The row list is meant to look like a guitar fretboard: dark wood
- * (rosewood/ebony) tile, framed by the dark-frame 9-slice, with metallic
- * "fret wire" separators between rows and white text for high contrast. We
- * scope the foreground tokens here so every nested label/badge auto-flips
- * to white-on-dark without per-cell overrides. */
+/* ── Song list ── */
 .lib-table-wrap {
-  /* Override the light-wood retoning that #file-selector imposes — this
-   * patch is the dark fretboard, not maple. */
-  --fg-0: #ffffff;
-  --fg-1: rgba(255, 255, 255, 0.86);
-  --fg-2: rgba(255, 255, 255, 0.70);
-  --fg-3: rgba(255, 255, 255, 0.52);
-  --line-1: rgba(255, 255, 255, 0.18);
-  --line-2: rgba(255, 255, 255, 0.12);
-  --line-3: rgba(255, 255, 255, 0.07);
-  /* Restore the warm accent against dark wood (the file-selector retoning
-   * had darkened it for legibility on light maple). */
-  --signal: oklch(0.84 0.16 75);
-
-  margin: 12px 12px 20px;
-  padding: 6px 8px 10px;
+  margin: 14px 12px 20px;
+  padding: 0;
   /* No overflow:auto here — that would make this wrap the nearest scroll
    * container for the sticky <thead>, so the th would only stick to the
    * wrap (which doesn't scroll) and slide off with page scroll. The page
    * is the scroll container; thead sticks to the viewport. */
   overflow: visible;
   color: var(--fg-0);
-  background:
-    linear-gradient(rgba(18, 10, 4, 0.62), rgba(14, 8, 3, 0.72)),
-    url("/static/img/wood/dark.png") repeat;
-  background-size: auto, 256px 256px;
-  border-image: url("/static/img/wood/dark-frame.png") 14 12 16 12 fill / 14px 12px 16px 12px stretch;
-  box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.55);
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-4);
 }
 
 .lib-table {
@@ -1495,22 +1641,17 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 /* Sticky sort-column header. Pins below .lib-sticky-strip — the JS-measured
- * --lib-sticky-h drives the offset so this never overlaps. The opaque maple
- * background matches the strip above so the seam reads as one continuous
- * top bar. */
+ * --lib-sticky-h drives the offset so this never overlaps. Opaque on purpose:
+ * rows scroll underneath. */
 .lib-table thead th {
   position: sticky;
   top: calc(44px + var(--lib-sticky-h, 110px));
   z-index: 5;
   text-align: left;
   padding: 9px 10px;
-  color: oklch(0.30 0.04 50);
-  background:
-    linear-gradient(rgba(252, 246, 235, 0.94), rgba(244, 232, 210, 0.96)),
-    url("/static/img/wood/light.png") repeat;
-  background-size: auto, 256px 256px;
-  border-bottom: 2px solid rgba(60, 40, 20, 0.40);
-  box-shadow: 0 4px 8px rgba(20, 12, 4, 0.34);
+  color: var(--fg-2);
+  background: #222527;
+  border-bottom: 1px solid var(--line-1);
   font-weight: 700;
   font-size: 12px;
   text-transform: uppercase;
@@ -1523,12 +1664,10 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   user-select: none;
 }
 
-.lib-table th.sortable:hover { color: oklch(0.42 0.16 50); }
+.lib-table th.sortable:hover { color: var(--signal); }
 
 .sort-arrow { opacity: 0.75; }
 
-/* Row = a space between two fret wires. Darker stripe on even rows reads
- * like the alternating shadow you get along a fretboard. */
 .lib-row {
   cursor: pointer;
   transition: background 0.15s;
@@ -1538,49 +1677,13 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   padding: 10px 10px;
   color: var(--fg-0);
   vertical-align: middle;
-  /* Metallic "fret wire" — silver gradient line under each row. */
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow:
-    inset 0 -1px 0 rgba(220, 220, 230, 0.22),
-    inset 0 -2px 0 rgba(80, 80, 90, 0.18);
+  border-bottom: 1px solid var(--line-3);
   background: transparent;
 }
 .lib-row:nth-child(even) td { background: rgba(255, 255, 255, 0.018); }
 .lib-row:hover td {
   background: rgba(220, 180, 100, 0.10);
   color: #ffffff;
-}
-
-/* Position-marker inlays: subtle pale dots at fret 3 / 5 / 7 / 9, and a
- * double dot at fret 12 (~24-row octave). Pure ::before pseudo on the
- * first cell so we don't touch row markup. */
-.lib-row:nth-child(3) .lib-cell-title::before,
-.lib-row:nth-child(5) .lib-cell-title::before,
-.lib-row:nth-child(7) .lib-cell-title::before,
-.lib-row:nth-child(9) .lib-cell-title::before,
-.lib-row:nth-child(15) .lib-cell-title::before,
-.lib-row:nth-child(17) .lib-cell-title::before,
-.lib-row:nth-child(19) .lib-cell-title::before,
-.lib-row:nth-child(21) .lib-cell-title::before {
-  content: "";
-  display: inline-block;
-  width: 6px; height: 6px;
-  margin-right: 8px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(245, 240, 230, 0.85) 0%, rgba(200, 195, 180, 0.5) 60%, rgba(120, 115, 100, 0.2) 100%);
-  box-shadow: 0 0 4px rgba(245, 240, 230, 0.35);
-  vertical-align: middle;
-}
-/* Octave marker: double dot at row 12. */
-.lib-row:nth-child(12) .lib-cell-title::before {
-  content: "● ●";
-  display: inline-block;
-  margin-right: 6px;
-  color: rgba(245, 240, 230, 0.65);
-  font-size: 7px;
-  letter-spacing: 2px;
-  vertical-align: middle;
-  text-shadow: 0 0 3px rgba(245, 240, 230, 0.3);
 }
 
 .lib-cell-title { cursor: pointer; color: #ffffff; }
@@ -1592,7 +1695,25 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .lib-row:hover .lib-title-text { color: oklch(0.92 0.13 78); }
 
 .lib-cell-artist,
-.lib-cell-year { color: rgba(255, 255, 255, 0.78); }
+.lib-cell-guitare,
+.lib-cell-difficulte { color: rgba(255, 255, 255, 0.78); }
+
+.lib-filter-cell {
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+.lib-filter-cell:hover {
+  color: #ffffff;
+  background: rgba(220, 180, 100, 0.16) !important;
+}
+.lib-filter-cell.is-filtered {
+  color: oklch(0.95 0.13 82);
+  background: oklch(0.84 0.16 75 / 0.16) !important;
+  box-shadow: inset 0 0 0 1px oklch(0.84 0.16 75 / 0.22);
+}
+.lib-filter-cell.is-filtered .lib-badge {
+  border-color: oklch(0.84 0.16 75 / 0.66);
+}
 
 .lib-badge {
   display: inline-block;
@@ -1614,28 +1735,6 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
-/* Fingering presence marker — distinctive hand icon next to the title */
-.lib-finger-mark {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  margin-left: 7px;
-  border-radius: 6px;
-  vertical-align: middle;
-}
-.lib-finger-mark.is-ok {
-  color: oklch(0.85 0.15 150);
-  background: oklch(0.35 0.12 150 / 0.30);
-  border: 1px solid oklch(0.55 0.15 150 / 0.5);
-}
-.lib-finger-mark.is-old {
-  color: oklch(0.90 0.14 65);
-  background: oklch(0.40 0.15 55 / 0.30);
-  border: 1px solid oklch(0.65 0.18 60 / 0.5);
-}
 /* Chord diagram badge — shown when the file has embedded chord diagrams */
 .lib-chord-mark {
   display: inline-flex;
@@ -1652,17 +1751,6 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   flex-shrink: 0;
 }
 .lib-chord-ic { display: block; }
-
-.lib-finger-mark .lib-finger-ic { display: block; }
-.lib-finger-warn {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  font-size: 10px;
-  line-height: 1;
-  color: oklch(0.95 0.16 75);
-  text-shadow: 0 0 2px #000;
-}
 
 /* Checkbox column */
 .col-check { width: 32px; text-align: center; }
@@ -1729,11 +1817,12 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .lib-cell-actions {
   display: flex;
   gap: 4px;
-  min-width: 72px;
+  min-width: 96px;
 }
 
 .lib-btn-info,
-.lib-btn-dl {
+.lib-btn-dl,
+.lib-btn-fav {
   background: none;
   border: 1px solid var(--line-2);
   border-radius: var(--r-2);
@@ -1745,10 +1834,16 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 .lib-btn-info:hover,
-.lib-btn-dl:hover {
+.lib-btn-dl:hover,
+.lib-btn-fav:hover {
   background: var(--bg-2);
   color: var(--signal);
   border-color: var(--signal);
+}
+
+.lib-btn-fav.is-fav {
+  color: var(--signal, #d8a24a);
+  border-color: var(--signal, #d8a24a);
 }
 
 .lib-empty {
@@ -1828,6 +1923,8 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 
 .song-info-table tr { border-bottom: 1px solid var(--line-2); }
 
+.song-info-actions .tx-btn { width: auto; padding: 0 12px; }
+
 .song-info-actions {
   display: flex;
   gap: 8px;
@@ -1900,6 +1997,309 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 .settings-field { margin-bottom: 16px; }
+
+/* ── Training page (scale/chord warm-up) ─────────────────────────────── */
+
+.training-wrap {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 20px;
+}
+
+.training-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.training-mode-seg {
+  display: flex;
+  gap: 2px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-3);
+  padding: 3px;
+}
+.training-mode-seg .view-seg-btn { padding: 6px 14px; font-size: 12px; }
+
+.training-root-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+.training-root-btn {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--ui);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.training-root-btn:hover { background: var(--bg-3); color: var(--fg-0); }
+.training-root-btn.training-root-active {
+  background: var(--signal);
+  border-color: var(--signal);
+  color: #16130a;
+}
+
+.training-body {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.training-type-col {
+  flex: 0 0 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.training-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.training-recent-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-2);
+}
+.training-recent-chip {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--bg-1);
+  color: var(--fg-1);
+  font-family: var(--ui);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.training-recent-chip:hover { background: var(--bg-3); color: var(--fg-0); }
+
+.training-type-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.training-type-btn {
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: var(--r-2);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-1);
+  font-family: var(--ui);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.training-type-btn:hover { background: var(--bg-2); color: var(--fg-0); }
+.training-type-btn.training-type-active {
+  background: var(--bg-2);
+  border-color: var(--line-1);
+  color: var(--fg-0);
+  font-weight: 600;
+}
+
+.training-diagram-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-4);
+  padding: 24px;
+  min-height: 360px;
+  justify-content: center;
+}
+
+.training-carousel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.training-carousel-btn {
+  width: auto;
+  height: auto;
+  min-height: 30px;
+  padding: 4px 12px;
+}
+.training-carousel-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+.training-box-counter {
+  font-family: var(--ui);
+  font-size: 12px;
+  color: var(--fg-2);
+  min-width: 40px;
+  text-align: center;
+}
+
+.training-diagram { display: flex; justify-content: center; }
+.training-diagram svg { max-width: 100%; height: auto; }
+
+/* chordDiagramSVG draws dark text/lines for the cream score paper it's
+   normally shown on (the chord-bar popup); give it that paper here too
+   instead of sitting unreadable on the training page's dark panel. */
+.training-diagram--paper {
+  background: var(--bg-score);
+  border-radius: var(--r-3);
+  padding: 14px 18px;
+}
+
+.training-diagram-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.training-diagram-title {
+  font-family: var(--ui);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-0);
+  margin: 0;
+}
+.training-diagram-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.training-play-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in oklch, var(--signal) 45%, transparent);
+  background: color-mix(in oklch, var(--signal) 14%, transparent);
+  color: var(--signal);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.12s, transform 0.08s;
+  flex-shrink: 0;
+}
+.training-play-btn:hover { background: color-mix(in oklch, var(--signal) 24%, transparent); }
+.training-play-btn:active { transform: scale(0.94); }
+.training-play-btn:disabled { opacity: 0.5; cursor: default; }
+.training-play-btn.is-loading { animation: training-play-pulse 0.9s ease-in-out infinite; }
+@keyframes training-play-pulse {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+.training-label-seg {
+  display: flex;
+  gap: 2px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-3);
+  padding: 2px;
+}
+.training-label-seg .view-seg-btn { padding: 3px 10px; font-size: 11px; }
+
+.training-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  justify-content: center;
+  font-family: var(--ui);
+  font-size: 11px;
+  color: var(--fg-2, var(--fg-1));
+}
+.training-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.training-legend-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #111;
+}
+.training-legend-root {
+  background: var(--bg-3);
+  border: 2.4px solid var(--fg-0);
+}
+.training-legend-open {
+  background: var(--bg-1);
+  border: 1.6px solid var(--fg-1);
+  color: var(--fg-0);
+}
+
+/* Staff run under the fretboard box. Wide runs scroll rather than shrink —
+   noteheads stop being legible well before the container does. */
+.training-staff {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.training-staff svg { flex: none; }
+.training-staff-label {
+  font-family: var(--ui);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-2, var(--fg-1));
+  align-self: center;
+}
+
+.training-howto {
+  font-family: var(--ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-1);
+  text-align: center;
+  max-width: 46ch;
+  margin: 0;
+}
+
+.training-empty, .training-loading {
+  font-family: var(--ui);
+  font-size: 13px;
+  color: var(--fg-2);
+}
+
+.training-kbd-hint {
+  font-family: var(--ui);
+  font-size: 11px;
+  color: var(--fg-2);
+  text-align: center;
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .training-body { flex-direction: column; }
+  .training-type-col { flex: 1 1 auto; width: 100%; }
+  .training-type-list { max-height: 220px; }
+}
 
 .settings-action-row {
   display: flex;
@@ -2210,6 +2610,423 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   color: var(--fg-2);
 }
 
+/* ── Écoute du jeu (notation en direct) ──────────────────────────────── */
+
+/* Couche de marqueurs superposée au canevas de partition. Elle vit dans
+   #tab-container et suit donc son défilement ; pointer-events:none pour que
+   la partition reste cliquable dessous. */
+.listen-overlay {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.listen-mark {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -14px 0 0 -4px;   /* juste au-dessus de la portée, centré sur la note */
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bg-score);
+}
+.listen-mark-wrong_pitch { background: var(--warn); }
+.listen-mark-missed {
+  background: transparent;
+  border: 2px solid var(--warn);
+  box-shadow: 0 0 0 2px var(--bg-score);
+}
+.listen-mark-extra { background: var(--signal); }
+
+.listen-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 96px;
+  width: 320px;
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-4);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  z-index: 120;
+  overflow: hidden;
+}
+.listen-panel[hidden] { display: none; }
+
+.listen-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-2);
+}
+.listen-panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-2);
+}
+.listen-close { width: 24px; height: 24px; font-size: 15px; }
+
+.listen-status {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg-2);
+}
+.listen-status:empty { display: none; }
+.listen-status-error { color: var(--warn); }
+.listen-status-warn { color: var(--signal); }
+
+.listen-score { padding: 4px 12px 10px; }
+.listen-progress { font-size: 12px; color: var(--fg-2); }
+.listen-score-value {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--fg-0);
+  font-variant-numeric: tabular-nums;
+}
+.listen-score-value span { font-size: 14px; color: var(--fg-3); font-weight: 400; }
+.listen-score-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+  margin: 10px 0 6px;
+  font-size: 11px;
+  color: var(--fg-2);
+}
+.listen-score-grid b { color: var(--fg-0); font-variant-numeric: tabular-nums; }
+.listen-score-line { font-size: 11px; color: var(--fg-3); line-height: 1.5; }
+
+.listen-list {
+  flex: 1;
+  overflow-y: auto;
+  border-top: 1px solid var(--line-3);
+}
+.listen-empty { margin: 12px; font-size: 11px; color: var(--fg-3); }
+.listen-row {
+  display: grid;
+  grid-template-columns: 46px 78px 1fr;
+  gap: 6px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--fg-2);
+  font-family: var(--ui);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.listen-row:hover { background: var(--bg-2); color: var(--fg-0); }
+.listen-row-wrong_pitch { border-left-color: var(--warn); }
+.listen-row-missed { border-left-color: var(--fg-3); }
+.listen-row-extra { border-left-color: var(--signal); }
+.listen-row-at { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.listen-row-kind { color: var(--fg-1); }
+.listen-row-detail { color: var(--fg-3); }
+
+/* ── Tuner page (accordeur) ──────────────────────────────────────────── */
+
+.tuner-wrap {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 20px;
+}
+
+/* Les boutons de cette page sont textuels : neutraliser le gabarit 32×32 des
+   boutons d'icône que .tx-btn impose (même correctif que .settings-wrap .tx-btn,
+   sans lequel deux libellés se superposent dans une case carrée). */
+.tuner-wrap .tx-btn {
+  width: auto;
+  height: auto;
+  min-height: 32px;
+  padding: 6px 14px;
+  white-space: nowrap;
+}
+
+.tuner-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.tuner-mode-seg {
+  display: flex;
+  gap: 2px;
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-3);
+  padding: 3px;
+}
+.tuner-mode-seg .view-seg-btn { padding: 6px 14px; font-size: 12px; }
+
+.tuner-source-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.tuner-source-label { font-size: 12px; color: var(--fg-2); }
+.tuner-device-select {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--ui);
+  font-size: 12px;
+}
+.tuner-toggle { min-width: 92px; justify-content: center; }
+.tuner-toggle.tuner-toggle-on {
+  background: var(--signal-soft);
+  border-color: var(--signal);
+  color: var(--signal);
+}
+.tuner-a4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.tuner-a4 input {
+  width: 62px;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-1);
+  font-family: var(--ui);
+  font-size: 12px;
+}
+
+.tuner-latency-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.tuner-latency-label { font-size: 12px; color: var(--fg-2); }
+.tuner-latency-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-0);
+  font-variant-numeric: tabular-nums;
+  min-width: 88px;
+}
+.tuner-latency-value.tuner-latency-unset {
+  font-weight: 400;
+  color: var(--fg-3);
+}
+.tuner-wrap .tuner-latency-btn {
+  font-size: 11px;
+  min-height: 26px;
+  padding: 4px 10px;
+}
+.tuner-latency-help {
+  margin: 0 0 14px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-3);
+}
+
+.tuner-status {
+  min-height: 18px;
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: var(--fg-2);
+  line-height: 1.45;
+}
+.tuner-status-error { color: var(--warn); }
+.tuner-status-warn { color: var(--signal); }
+
+.tuner-gauge {
+  background: var(--bg-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-4);
+  padding: 22px 20px 16px;
+  margin-bottom: 16px;
+}
+
+.tuner-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.tuner-note {
+  font-family: var(--ui);
+  font-size: 56px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--fg-1);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.15s;
+}
+.tuner-cents {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+  min-width: 92px;
+}
+
+/* Vert = juste, ambre = proche, rouge = à corriger. Même code sur la note,
+   l'écart, l'aiguille et la pastille de corde. */
+.tuner-ok { color: var(--ok); }
+.tuner-close { color: var(--signal); }
+.tuner-sharp, .tuner-flat { color: var(--warn); }
+
+.tuner-needle-track {
+  position: relative;
+  height: 42px;
+  border-radius: var(--r-2);
+  background: var(--bg-0);
+  border: 1px solid var(--line-3);
+  overflow: hidden;
+}
+/* Fenêtre du juste : ±5 cents, soit 5 % de part et d'autre du centre. */
+.tuner-needle-zone {
+  position: absolute;
+  left: 45%;
+  width: 10%;
+  top: 0;
+  bottom: 0;
+  background: oklch(0.74 0.14 145 / .14);
+}
+.tuner-needle-centre {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--line-1);
+}
+.tuner-needle {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  width: 4px;
+  margin-left: -2px;
+  left: 50%;
+  border-radius: 2px;
+  background: var(--fg-3);
+  transition: left 0.08s linear, background 0.15s;
+}
+.tuner-needle-ok { background: var(--ok); }
+.tuner-needle-close { background: var(--signal); }
+.tuner-needle-sharp, .tuner-needle-flat { background: var(--warn); }
+
+.tuner-scale-row {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--fg-3);
+}
+.tuner-freq {
+  margin: 10px 0 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.tuner-strings {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.tuner-string {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 52px;
+  padding: 8px 6px;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-family: var(--ui);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.tuner-string:hover { background: var(--bg-3); color: var(--fg-0); }
+.tuner-string-num { font-size: 10px; color: var(--fg-3); }
+.tuner-string-note { font-size: 15px; font-weight: 600; }
+.tuner-string-active {
+  border-color: currentColor;
+  background: var(--bg-3);
+  color: var(--fg-0);
+}
+.tuner-string-active.tuner-ok { border-color: var(--ok); }
+.tuner-string-active.tuner-close { border-color: var(--signal); }
+.tuner-string-active.tuner-sharp,
+.tuner-string-active.tuner-flat { border-color: var(--warn); }
+/* Cible verrouillée par un clic : le suivi automatique est suspendu. */
+.tuner-string-locked { box-shadow: inset 0 0 0 1px var(--signal); }
+
+.tuner-tuning-src {
+  margin: 0 0 16px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--fg-3);
+}
+
+.tuner-level-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.tuner-level-label { font-size: 11px; color: var(--fg-3); }
+.tuner-level-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-0);
+  border: 1px solid var(--line-3);
+  overflow: hidden;
+}
+.tuner-level-fill {
+  height: 100%;
+  width: 0;
+  background: var(--ok);
+  transition: width 0.06s linear;
+}
+.tuner-level-fill.tuner-level-weak { background: var(--fg-3); }
+.tuner-clip {
+  visibility: hidden;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--warn);
+}
+
+.tuner-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-3);
+}
+
 /* ═══════════════════════════════════════════════
    RESPONSIVE / ADAPTIVE DESIGN
    Breakpoints: mobile <640px, tablet 640-1024px
@@ -2220,7 +3037,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   button, a, .lib-row, .track-card {
     min-height: 44px;
   }
-  .lib-btn-info, .lib-btn-dl {
+  .lib-btn-info, .lib-btn-dl, .lib-btn-fav {
     min-width: 44px;
     min-height: 44px;
     font-size: 16px;
@@ -2231,8 +3048,8 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 @media (max-width: 1024px) {
   .song-info-panel { width: 300px; }
 
-  .lib-cell-artist,
-  .lib-cell-year { display: none; }
+  .lib-table th[data-col="difficulte"],
+  .lib-cell-difficulte { display: none; }
 
   .settings-wrap { padding: 16px; }
 }
@@ -2272,7 +3089,8 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
     color: var(--fg-2);
   }
   .lib-cell-genre { flex: 0 0 auto; }
-  .lib-cell-year { flex: 0 0 auto; font-size: 12px; color: var(--fg-2); }
+  .lib-cell-guitare { flex: 0 0 auto; font-size: 12px; color: var(--fg-2); }
+  .lib-cell-difficulte { flex: 0 0 auto; font-size: 12px; color: var(--fg-2); }
   .lib-cell-format { flex: 0 0 auto; }
   .lib-cell-actions {
     position: absolute;
@@ -2453,22 +3271,14 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   Splash screen — branded intro shown on first paint, dismissed on
-   tap/click/Enter.  The "TAP TO START" button is baked into the
-   artwork (splashscreen.jpg), so the whole overlay is the hit target.
-   `contain` letterboxes onto the near-black stage colour, matching the
-   image's own dark backdrop so the fill is invisible.
+   Splash screen — same artwork as Rig Studio, FretWise title. Closes by
+   itself once the page is loaded; a click or Enter closes it sooner.
    ═══════════════════════════════════════════════════════════════ */
 #splash-screen {
   position: fixed;
   inset: 0;
   z-index: 10000;
-  /* Artwork is rendered at its native size (1024×572) by default; JS clamps it
-     to 2/3 of the window when the window is too small to show it natively, and
-     scales it up to 4/5 of the window when the window is much larger. The
-     --splash-w / --splash-h custom props carry the JS-computed size; the
-     fallback below (native px) keeps it correct before JS runs. */
-  background: #0c0b0d url("/static/img/splashscreen.jpg") center / var(--splash-w, 1024px) var(--splash-h, 572px) no-repeat;
+  background: #0a0504 url("/static/img/fretwise-splash.webp") center / min(836px, 90vw) auto no-repeat;
   cursor: pointer;
   opacity: 1;
   transition: opacity 0.45s ease;
@@ -2484,9 +3294,9 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 /* Loading indicator shown on the splash while the library is streaming */
 #splash-loader {
   position: absolute;
-  top: 50%;
+  bottom: 6vh;
   left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2501,13 +3311,13 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   width: 22px;
   height: 22px;
   border: 2px solid rgba(255, 255, 255, 0.12);
-  border-top-color: rgba(255, 255, 255, 0.65);
+  border-top-color: #ff5f00;
   border-radius: 50%;
   animation: splash-spin 0.75s linear infinite;
 }
 #splash-load-count {
   font: 500 10px 'Inter', system-ui, sans-serif;
-  color: rgba(255, 255, 255, 0.38);
+  color: rgba(255, 255, 255, 0.7);
   letter-spacing: 0.07em;
   white-space: nowrap;
 }
@@ -2645,8 +3455,6 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .review-cur-head .review-viz-btn { margin-left: auto; }
 
 /* ── Review panel: feedback-round refinements ──────────────────────────── */
-/* Force the dark studio look even under the light-maple .floating-panel theme,
-   so every label/diff/legend keeps high contrast. */
 #review-panel.review-panel {
   background: #15171c !important;
   color: #d6d8db !important;
@@ -2696,34 +3504,11 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 /* ═══════════════════════════════════════════════════════════════
    Rig GP-180 floating panel
    ═══════════════════════════════════════════════════════════════ */
+[data-rig-tools="off"] #rig-panel { height: auto; min-height: 0; }
 #rig-panel {
   width: min(720px, calc(100vw - 40px));
   max-height: min(600px, calc(100vh - 48px));
-  /* Light wood: vertical grain streaks layered over a warm oak gradient. */
-  background:
-    repeating-linear-gradient(91deg,
-      rgba(150, 110, 66, 0.00) 0px,
-      rgba(150, 110, 66, 0.07) 3px,
-      rgba(120, 84, 46, 0.05) 6px,
-      rgba(150, 110, 66, 0.00) 11px),
-    repeating-linear-gradient(90deg,
-      rgba(120, 84, 46, 0.06) 0px,
-      rgba(120, 84, 46, 0.06) 1px,
-      rgba(150, 110, 66, 0.00) 1px,
-      rgba(150, 110, 66, 0.00) 38px),
-    linear-gradient(180deg, #efddbb 0%, #e6cfa6 48%, #ddc499 100%);
-  color: #2a1f12;
-  border: 1px solid #b7986b;
-  border-image: none !important;
-  box-shadow: 0 10px 32px rgba(50, 32, 12, 0.38);
 }
-#rig-panel .floating-panel-header {
-  background: linear-gradient(180deg, rgba(120, 84, 46, 0.22), rgba(120, 84, 46, 0.10));
-  border-bottom: 1px solid #c0a279;
-}
-#rig-panel .floating-panel-title { color: #2a1f12; font-weight: 700; }
-#rig-panel .floating-panel-btn { color: #4a3520; }
-#rig-panel .floating-panel-btn:hover { color: #1d1408; }
 .rig-body {
   display: flex;
   flex-direction: column;
@@ -2734,9 +3519,9 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 }
 
 .rig-bank-control {
-  border: 1px solid rgba(120, 84, 46, 0.34);
+  border: 1px solid var(--line-1);
   border-radius: 6px;
-  background: rgba(255, 251, 243, 0.62);
+  background: var(--bg-2);
   padding: 7px 8px;
 }
 .rig-bank-row {
@@ -2749,7 +3534,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  color: #6b4f30;
+  color: var(--fg-2);
   font-weight: 800;
 }
 .rig-profile-select,
@@ -2757,9 +3542,9 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   min-width: 0;
   height: 28px;
   border-radius: 5px;
-  border: 1px solid rgba(120, 84, 46, 0.45);
-  background: rgba(255, 255, 255, 0.74);
-  color: #2a1f12;
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  color: var(--fg-0);
   font-size: 12px;
   padding: 0 8px;
 }
@@ -2778,20 +3563,20 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   margin-top: 5px;
   font-size: 11px;
   line-height: 1.35;
-  color: #4a3520;
+  color: var(--fg-1);
   white-space: pre-wrap;
 }
-.rig-bank-status.error { color: #9a2a2a; }
+.rig-bank-status.error { color: #f0a89f; }
 
 /* Improvements (NAM / SnapTone / IR) */
 .rig-improvements-wrap { margin-top: 8px; }
-.rig-improve-summary { font-size: 12px; color: #3a2a16; margin: 2px 0 8px; line-height: 1.4; }
+.rig-improve-summary { font-size: 12px; color: var(--fg-1); margin: 2px 0 8px; line-height: 1.4; }
 .rig-improve-item {
   display: flex;
   gap: 8px;
   align-items: flex-start;
   padding: 6px 0;
-  border-top: 1px solid rgba(120, 84, 46, 0.18);
+  border-top: 1px solid var(--line-1);
 }
 .rig-improve-prio {
   flex: 0 0 auto;
@@ -2801,16 +3586,16 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   font-weight: 800;
   border-radius: 4px;
   padding: 2px 5px;
-  background: rgba(120, 84, 46, 0.14);
-  color: #6b4f30;
-  border: 1px solid rgba(120, 84, 46, 0.3);
+  background: var(--bg-3);
+  color: var(--fg-2);
+  border: 1px solid var(--line-1);
 }
-.rig-improve-prio.prio-p1 { background: rgba(180, 40, 40, 0.16); color: #9a2a2a; border-color: rgba(180, 40, 40, 0.4); }
-.rig-improve-prio.prio-p2 { background: rgba(180, 120, 10, 0.18); color: #7a5e08; border-color: rgba(180, 120, 10, 0.4); }
-.rig-improve-prio.prio-p3 { background: rgba(28, 96, 180, 0.16); color: #1a548c; border-color: rgba(28, 96, 180, 0.4); }
-.rig-improve-head { font-size: 12px; font-weight: 700; color: #211708; }
-.rig-improve-asset { font-size: 12px; color: #2a1f12; margin-top: 2px; }
-.rig-improve-reason { font-size: 11px; color: #5a452c; margin-top: 2px; line-height: 1.35; }
+.rig-improve-prio.prio-p1 { background: rgba(180, 40, 40, 0.16); color: #f0a89f; border-color: rgba(180, 40, 40, 0.4); }
+.rig-improve-prio.prio-p2 { background: rgba(180, 120, 10, 0.18); color: #f0c98a; border-color: rgba(180, 120, 10, 0.4); }
+.rig-improve-prio.prio-p3 { background: rgba(28, 96, 180, 0.16); color: #a9c0f0; border-color: rgba(28, 96, 180, 0.4); }
+.rig-improve-head { font-size: 12px; font-weight: 700; color: var(--fg-0); }
+.rig-improve-asset { font-size: 12px; color: var(--fg-0); margin-top: 2px; }
+.rig-improve-reason { font-size: 11px; color: var(--fg-2); margin-top: 2px; line-height: 1.35; }
 
 /* Guitar meta strip */
 .rig-meta {
@@ -2818,12 +3603,12 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   grid-template-columns: 1fr 1fr;
   gap: 4px 16px;
   font-size: 12px;
-  border-bottom: 1px solid rgba(120, 84, 46, 0.40);
+  border-bottom: 1px solid var(--line-1);
   padding-bottom: 8px;
 }
 .rig-meta-item { display: flex; flex-direction: column; gap: 1px; }
-.rig-meta-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b4f30; font-weight: 700; }
-.rig-meta-value { color: #211708; font-size: 12px; font-weight: 600; }
+.rig-meta-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--fg-2); font-weight: 700; }
+.rig-meta-value { color: var(--fg-0); font-size: 12px; font-weight: 600; }
 .rig-guitar-img {
   display: block;
   margin-top: 5px;
@@ -2833,19 +3618,18 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   object-fit: contain;
   object-position: left center;
   border-radius: 5px;
-  mix-blend-mode: multiply;
 }
 .rig-fiabilite-badge {
   display: inline-block;
   font-weight: 800; font-size: 11px;
   padding: 1px 6px; border-radius: 4px; margin-left: 6px;
-  background: rgba(150, 96, 20, 0.22); color: #7a4d0a;
+  background: rgba(150, 96, 20, 0.22); color: var(--signal);
   border: 1px solid rgba(150, 96, 20, 0.45);
   vertical-align: middle;
 }
-.rig-fiabilite-badge.grade-a { background: rgba(34, 130, 50, 0.20); color: #1d6e2c; border-color: rgba(34, 130, 50, 0.45); }
-.rig-fiabilite-badge.grade-b { background: rgba(28, 96, 180, 0.18); color: #1a548c; border-color: rgba(28, 96, 180, 0.45); }
-.rig-fiabilite-badge.grade-c { background: rgba(150, 120, 10, 0.20); color: #7a5e08; border-color: rgba(150, 120, 10, 0.45); }
+.rig-fiabilite-badge.grade-a { background: rgba(34, 130, 50, 0.20); color: #95d6a3; border-color: rgba(34, 130, 50, 0.45); }
+.rig-fiabilite-badge.grade-b { background: rgba(28, 96, 180, 0.18); color: #a9c0f0; border-color: rgba(28, 96, 180, 0.45); }
+.rig-fiabilite-badge.grade-c { background: rgba(150, 120, 10, 0.20); color: #f0c98a; border-color: rgba(150, 120, 10, 0.45); }
 
 /* GP-180 effect chain */
 .rig-chain {
@@ -2857,7 +3641,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .rig-chain-arrow {
   display: flex;
   align-items: center;
-  color: #8a6a40;
+  color: var(--fg-2);
   font-size: 14px;
   padding: 0 1px;
   align-self: center;
@@ -2868,35 +3652,34 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
   align-items: center;
   gap: 4px;
   width: 72px;
-  border: 1px solid rgba(120, 84, 46, 0.40);
+  border: 1px solid var(--line-1);
   border-radius: 6px;
   padding: 6px 4px 5px;
-  background: rgba(255, 251, 243, 0.72);
+  background: var(--bg-2);
   transition: border-color 0.15s, background 0.15s;
   position: relative;
 }
-.rig-block.active { border-color: #9a5d12; background: rgba(255, 245, 224, 0.92); box-shadow: 0 0 0 1px rgba(154, 93, 18, 0.25); }
+.rig-block.active { border-color: var(--signal); background: var(--signal-soft); box-shadow: 0 0 0 1px var(--signal-soft); }
 .rig-block.inactive { opacity: 0.45; }
 .rig-block-name {
   font-size: 9px;
   text-transform: uppercase;
   letter-spacing: 0.6px;
   font-weight: 800;
-  color: #6b4f30;
+  color: var(--fg-2);
 }
-.rig-block.active .rig-block-name { color: #8a4f06; }
+.rig-block.active .rig-block-name { color: var(--signal); }
 .rig-block-img {
   width: 48px;
   height: 48px;
   object-fit: contain;
   border-radius: 4px;
   display: block;
-  mix-blend-mode: multiply;
 }
 .rig-block-preset {
   font-size: 9px;
   text-align: center;
-  color: #2a1f12;
+  color: var(--fg-0);
   font-weight: 600;
   line-height: 1.25;
   max-width: 70px;
@@ -2905,7 +3688,7 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .rig-block-params {
   font-size: 8px;
   text-align: center;
-  color: #6b4f30;
+  color: var(--fg-2);
   line-height: 1.3;
   max-width: 70px;
   word-break: break-word;
@@ -2914,14 +3697,14 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 /* Notes / limites collapsibles */
 .rig-notes-wrap { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
 .rig-details {
-  border: 1px solid rgba(120, 84, 46, 0.40);
+  border: 1px solid var(--line-1);
   border-radius: 5px;
-  background: rgba(255, 251, 243, 0.72);
+  background: var(--bg-2);
 }
 .rig-details summary {
   font-size: 11px;
   font-weight: 700;
-  color: #4a3520;
+  color: var(--fg-1);
   padding: 5px 8px;
   cursor: pointer;
   user-select: none;
@@ -2930,14 +3713,14 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .rig-details summary::-webkit-details-marker { display: none; }
 .rig-details summary::before {
   content: "▸ ";
-  color: #8a6a40;
+  color: var(--fg-2);
   font-size: 10px;
 }
 .rig-details[open] summary::before { content: "▾ "; }
 .rig-text {
   font-family: var(--mono, monospace);
   font-size: 11px;
-  color: #33271a;
+  color: var(--fg-1);
   white-space: pre-wrap;
   padding: 6px 10px 8px;
   margin: 0;
@@ -3036,14 +3819,11 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .fw-task-card.fw-error { border-color: rgba(200,60,60,0.5); }
 
 /* ── Gear AI-verification panel ──────────────────────────── */
-/* Sits on the same light-maple ".floating-panel" retheme as every other panel
-   (see leather-icons.css) — text needs dark-ink colors, not the dark-panel
-   grays a plain .floating-panel body would otherwise suggest. */
 #gear-verify-panel { width: min(640px, calc(100vw - 56px)); height: min(560px, calc(100vh - 32px)); min-width: 460px; }
-.gear-verify-hint { font-size: 12px; line-height: 1.4; color: #4a3520; margin: 0; }
+.gear-verify-hint { font-size: 12px; line-height: 1.4; color: var(--fg-1); margin: 0; }
 .gear-verify-field { display: flex; flex-direction: column; gap: 4px; }
 .gear-verify-field-row { display: flex; align-items: center; justify-content: space-between; }
-.gear-verify-field label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: #6b4f30; font-weight: 700; }
+.gear-verify-field label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--fg-2); font-weight: 700; }
 .gear-verify-textarea {
   width: 100%;
   resize: vertical;
@@ -3059,5 +3839,179 @@ body.has-multitrack-bar #tab-container { padding-bottom: 100px; }
 .gear-verify-textarea:focus { outline: none; border-color: #5b6169; }
 .gear-verify-actions { display: flex; align-items: center; gap: 10px; }
 #gear-verify-copy-btn, #gear-verify-save-btn { width: auto; height: 28px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
-.gear-verify-status { font-size: 12px; color: #1d6e2c; }
-.gear-verify-status.gear-verify-status-error { color: #9a2a2a; }
+.gear-verify-status { font-size: 12px; color: #95d6a3; }
+.gear-verify-status.gear-verify-status-error { color: #f0a89f; }
+
+/* ── HeadRush Core panel ─────────────────────────────────────────────────
+   Reuses the gear-verify panel's fields; only the result block below the
+   validate button is specific to this device. */
+#headrush-panel {
+  max-width: calc(100vw - 32px);
+  min-width: min(420px, calc(100vw - 32px));
+}
+#headrush-panel[data-hr-mode="api"] {
+  height: auto;
+  min-height: 0;
+  max-height: min(760px, calc(100vh - 32px));
+}
+#headrush-panel[data-hr-mode="api"] > .rig-body { flex: 0 1 auto; min-height: 0; }
+.headrush-result { margin-top: 10px; }
+.headrush-result:empty { display: none; }
+.headrush-result .hr-rig {
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+.headrush-result .hr-chain {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.headrush-result .hr-chain td {
+  padding: 3px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+  vertical-align: top;
+}
+.headrush-result .hr-mod {
+  white-space: nowrap;
+  font-weight: 600;
+  width: 1%;
+}
+.headrush-result .hr-params { opacity: .85; }
+.headrush-result .hr-errors {
+  white-space: pre-wrap;
+  font-size: 12px;
+  margin: 0 0 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(220, 60, 60, .12);
+}
+.headrush-result .hr-warn {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  opacity: .85;
+}
+.headrush-result .hr-cmd {
+  white-space: pre-wrap;
+  font-size: 11px;
+  padding: 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, .06);
+  overflow-x: auto;
+}
+.gear-verify-status.ok { color: #4caf50; }
+.gear-verify-status.error { color: #e57373; }
+
+/* `.tx-btn` is a fixed 32x32 icon button; the GP-180 panel widens its own two by
+   listing their ids. Same intent here, scoped to the panel so every text button
+   in it is sized by its label rather than needing a new rule each time. */
+#headrush-panel .tx-btn {
+  width: auto;
+  padding: 0 10px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+#headrush-panel .gear-verify-actions { flex-wrap: wrap; }
+#headrush-panel .gear-verify-status { flex: 1 1 100%; }
+#headrush-panel .gear-verify-status.ok { color: #95d6a3; }
+#headrush-panel .gear-verify-status.error { color: #f0a89f; }
+#headrush-panel [hidden], .rig-ai-settings [hidden] { display: none !important; }
+.rig-ai-settings > label, .rig-ai-settings fieldset > label {
+  display: flex; flex-direction: column; gap: 6px; margin: 10px 0;
+}
+.rig-ai-settings input:not([type="checkbox"]), .rig-ai-settings select {
+  width: 100%; padding: 8px; border: 1px solid var(--line-1); border-radius: 4px;
+  background: var(--bg-2); color: inherit; font: inherit;
+}
+.rig-ai-settings fieldset { margin: 12px 0; border: 1px solid var(--line-1); border-radius: 6px; }
+.rig-ai-settings label.rig-ai-check { flex-direction: row; align-items: center; }
+.rig-ai-settings .tx-btn { width: auto; padding: 0 10px; }
+.rig-ai-settings [data-ai="status"] { white-space: pre-wrap; }
+
+/* ── Rig panel, HeadRush mode ───────────────────────────────────────────
+   One card per slot, in chain order, with the bypass CC under each. */
+.rig-headrush-view { display: flex; flex-direction: column; gap: 10px; }
+.rig-headrush-view .hr-head { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
+.rig-headrush-view .hr-head .hr-rig { font-weight: 600; }
+.rig-headrush-view .hr-badge {
+  font-size: 11px; padding: 1px 8px; border-radius: 10px;
+  background: var(--bg-3); white-space: nowrap;
+}
+.rig-headrush-view .hr-badge.ok { background: rgba(76, 175, 80, .18); }
+.rig-headrush-view .hr-badge.todo { background: rgba(229, 115, 115, .18); }
+.rig-headrush-view .hr-slots { display: flex; flex-wrap: wrap; gap: 8px; }
+.rig-headrush-view .hr-slot {
+  width: 150px; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--line-1); background: var(--bg-2);
+  font-size: 12px;
+}
+.rig-headrush-view .hr-slot .hr-slot-n { font-size: 10px; opacity: .7; }
+.rig-headrush-view .hr-slot .hr-slot-mod { font-weight: 600; margin: 2px 0; }
+.rig-headrush-view .hr-slot .hr-slot-params { opacity: .85; line-height: 1.35; }
+.rig-headrush-view .hr-tone { font-size: 12px; opacity: .9; }
+.rig-headrush-view .hr-empty { font-size: 13px; }
+.rig-headrush-view .tx-btn { width: auto; padding: 0 10px; white-space: nowrap; }
+.rig-headrush-view .tx-btn:disabled { opacity: .45; cursor: not-allowed; }
+.rig-headrush-view .hr-slot-img {
+  display: block; height: 96px; max-width: 100%; margin: 6px auto; object-fit: contain;
+}
+.rig-headrush-view .hr-head-actions { margin-left: auto; display: flex; gap: 6px; }
+.rig-headrush-view .hr-push {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+  border: 1px solid var(--line-1); border-radius: 6px; background: var(--bg-2);
+}
+.rig-headrush-view .hr-push[hidden] { display: none; }
+.rig-headrush-view .hr-push-title { font-weight: 600; }
+.rig-headrush-view .hr-push-dev { font-size: 11px; opacity: .75; }
+.rig-headrush-view .hr-push-what { margin: 0; font-size: 12px; }
+.rig-headrush-view .hr-push-block {
+  margin: 0; padding: 6px 8px 6px 22px; font-size: 12px;
+  border-radius: 4px; background: rgba(229, 115, 115, .15);
+}
+.rig-headrush-view .hr-push-pc { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.rig-headrush-view .hr-push-pc input { width: 64px; }
+.rig-headrush-view .hr-push-actions { display: flex; gap: 6px; }
+.rig-headrush-view .hr-push-status { margin: 0; font-size: 12px; }
+.rig-headrush-view .hr-push-status.ok { color: #95d6a3; }
+.rig-headrush-view .hr-push-status.error { color: #f0a89f; white-space: pre-wrap; }
+#settings-headrush-fields .tx-btn { width: auto; padding: 0 10px; white-space: nowrap; }
+#settings-headrush-fields .settings-check { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.rig-headrush-view .hr-errors {
+  font-size: 11px; white-space: pre-wrap; margin: 0;
+  padding: 6px 8px; border-radius: 4px; background: rgba(229, 115, 115, .12);
+}
+.rig-headrush-view .hr-cmd {
+  white-space: pre-wrap; font-size: 11px; padding: 8px; border-radius: 6px;
+  background: var(--bg-3); overflow-x: auto; margin: 0;
+}
+
+/* Rig Studio is the primary rig workspace; existing sheets stay collapsible. */
+#rig-panel {
+  max-width: calc(100vw - 24px); min-width: min(340px, calc(100vw - 24px));
+  min-height: min(420px, calc(100vh - 32px)); right: 12px;
+}
+@media (max-width: 640px) {
+  #rig-panel { left: 12px !important; right: 12px !important; width: auto !important; }
+}
+.rigstudio-launch { color: var(--fg-0); line-height: 1.55; }
+.rigstudio-eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
+.rigstudio-launch h2 { font-family: var(--display); font-size: 23px; margin: 4px 0 10px; }
+.rigstudio-launch label { display: block; font-size: 13px; font-weight: 600; margin: 16px 0 6px; }
+.rigstudio-launch label span { font-weight: 400; }
+.rigstudio-launch textarea {
+  display: block; width: 100%; resize: vertical; min-height: 72px;
+  border: 1px solid var(--line-1); border-radius: 6px; padding: 10px;
+  font: inherit; color: var(--fg-0); background: var(--bg-0);
+}
+.rigstudio-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.rigstudio-launch .tx-btn {
+  display: inline-flex; width: auto; min-width: 0; height: auto;
+  min-height: 38px; padding: 8px 12px; align-items: center; font-size: 13px;
+  text-decoration: none; white-space: normal; font-family: var(--ui); color: var(--fg-0); border: 1px solid var(--line-1);
+}
+.rigstudio-launch .rigstudio-primary { background: var(--signal); color: #1b1712; border-color: var(--signal); }
+.rigstudio-status { font-size: 12px; margin-top: 12px; }
+.rigstudio-help { font-size: 12px; margin-top: 12px; }
+.rigstudio-help summary, .rigstudio-legacy > summary { cursor: pointer; padding: 8px 0; }
+.rigstudio-help p { margin: 8px 0; }
+.rigstudio-legacy { border-top: 1px solid var(--line-2); margin-top: 18px; color: var(--fg-0); }

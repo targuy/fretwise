@@ -29,7 +29,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypedDict
 
 from fretwise.ml.phrase_window import (
     LearnedPhraseWindowFingerer,
@@ -334,10 +334,17 @@ def extract_chord_features(
     return feature_vectors
 
 
+class AssignmentValidation(TypedDict):
+    """Structured result of the physical fingering sanity check."""
+
+    valid: bool
+    violations: list[str]
+
+
 def validate_assignment(
     strings: list[int | None],
     fingers: list[int | None],
-) -> dict:
+) -> AssignmentValidation:
     """Physical playability sanity check on a per-string finger assignment.
 
     Mirrored from GuitarDataSet's ``validate_assignment.py`` (delivered in
@@ -360,8 +367,10 @@ def validate_assignment(
 
     fretted: list[tuple[int, int, int]] = []
     for i in range(6):
-        if strings[i] is not None and strings[i] > 0 and fingers[i] is not None:
-            fretted.append((i, strings[i], fingers[i]))
+        string = strings[i]
+        finger = fingers[i]
+        if string is not None and string > 0 and finger is not None:
+            fretted.append((i, string, finger))
 
     if not fretted:
         return {"valid": True, "violations": []}
@@ -455,8 +464,9 @@ class LearnedChordFingerClassifier(ChordFingerClassifier):
                 f"{spec_path}::feature_names."
             )
 
-        import onnxruntime as ort
-        self._session = ort.InferenceSession(str(model_p))
+        from fretwise.ml.runtime import create_cpu_session
+
+        self._session = create_cpu_session(model_p)
         self._input_name = self._session.get_inputs()[0].name
 
     def predict_fingers(
@@ -704,12 +714,17 @@ class LearnedPlayerCost(PlayerCostModel):
                 f"_PHASE3_FEATURE_NAMES with {spec_path}::feature_names."
             )
 
-        import onnxruntime as ort
-        self._session = ort.InferenceSession(str(model_p))
+        from fretwise.ml.runtime import create_cpu_session
+
+        self._session = create_cpu_session(model_p)
         self._input_name = self._session.get_inputs()[0].name
         # Output 0 = labels (int64), output 1 = probabilities (float32[N, 5]).
         # We always want probabilities for cost computation.
         self._prob_output_name = self._session.get_outputs()[1].name
+        # The model sees nothing but these five integers, and a song reuses the
+        # same few thousand combinations hundreds of thousands of times. The
+        # fretboard bounds the number of entries, so no eviction is needed.
+        self._probs_by_transition: dict[tuple[int, int, int, int, int], list[float]] = {}
 
     def _predict_probs(
         self,
@@ -808,13 +823,11 @@ class LearnedPlayerCost(PlayerCostModel):
 
         prev_finger_idx = _PHASE3_FINGER_TO_INDEX.get(prev_finger, 0)
         curr_finger_idx = _PHASE3_FINGER_TO_INDEX.get(curr_finger, 0)
-        probs = self._predict_probs(
-            prev_string_model=prev_string - 1,
-            prev_fret=prev_fret,
-            prev_finger_model=prev_finger_idx,
-            curr_string_model=curr_string - 1,
-            curr_fret=curr_fret,
-        )
+        key = (prev_string - 1, prev_fret, prev_finger_idx, curr_string - 1, curr_fret)
+        probs = self._probs_by_transition.get(key)
+        if probs is None:
+            probs = self._predict_probs(*key)
+            self._probs_by_transition[key] = probs
         p = probs[curr_finger_idx]
         return -math.log(max(p, 1e-9))
 

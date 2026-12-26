@@ -1,7 +1,9 @@
 """Scraper for online chord libraries — collects chord voicings with fingerings."""
 import logging
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from fretwise.dataset._mldeps import optional_attr, optional_import
 
@@ -18,6 +20,23 @@ from fretwise.dataset.data_schema.schema import (  # noqa: E402
 logger = logging.getLogger(__name__)
 
 HEADERS = {"User-Agent": USER_AGENT}
+
+
+class ChordVoicing(TypedDict):
+    """One scraped voicing with nullable muted-string entries."""
+
+    strings: list[int | None]
+    fingers: list[Finger | None]
+    position: int
+    barre: NotRequired[bool]
+
+
+ChordTemplate = tuple[str, list[int | None], list[Finger | None]]
+
+
+def _positive_frets(strings: Sequence[int | None]) -> list[int]:
+    """Return positive fret values, excluding muted strings."""
+    return [fret for fret in strings if isinstance(fret, int) and fret > 0]
 
 # --- all-guitar-chords.com scraper ---
 
@@ -41,7 +60,7 @@ def _parse_finger(val: str | int | None) -> Finger | None:
     return mapping.get(val, Finger.NONE)
 
 
-def scrape_chorddb_api(output_dir: Path = None) -> list[FingeredChord]:
+def scrape_chorddb_api(output_dir: Path | None = None) -> list[FingeredChord]:
     """
     Scrape chord voicings from a public chord API.
     Uses the JGuitar chord API which returns JSON with finger positions.
@@ -49,7 +68,7 @@ def scrape_chorddb_api(output_dir: Path = None) -> list[FingeredChord]:
     output_dir = output_dir or CHORDS_RAW_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    all_chords = []
+    all_chords: list[FingeredChord] = []
 
     for root in CHORD_ROOTS:
         for chord_type in CHORD_TYPES:
@@ -78,7 +97,7 @@ def scrape_chorddb_api(output_dir: Path = None) -> list[FingeredChord]:
     return all_chords
 
 
-def _fetch_chord_voicings(root: str, chord_type: str) -> list[dict]:
+def _fetch_chord_voicings(root: str, chord_type: str) -> list[ChordVoicing]:
     """Fetch chord voicings from JGuitar's chord calculator API."""
     url = "http://jguitar.com/apiresult"
     params = {"root": root, "quality": chord_type, "instrument": "guitar"}
@@ -90,14 +109,14 @@ def _fetch_chord_voicings(root: str, chord_type: str) -> list[dict]:
     return _parse_jguitar_response(resp.text)
 
 
-def _parse_jguitar_response(html: str) -> list[dict]:
+def _parse_jguitar_response(html: str) -> list[ChordVoicing]:
     """Parse JGuitar HTML response to extract chord voicings."""
     soup = BeautifulSoup(html, "lxml")
-    voicings = []
+    voicings: list[ChordVoicing] = []
 
     for diagram in soup.find_all("div", class_="chord-diagram"):
-        strings = []
-        fingers = []
+        strings: list[int | None] = []
+        fingers: list[Finger | None] = []
 
         for string_el in diagram.find_all("span", class_="string"):
             fret_text = string_el.get("data-fret", "x")
@@ -133,7 +152,11 @@ _CHROMATIC = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 _OPEN_STRING_PITCHES = [4, 9, 2, 7, 11, 4]
 
 
-def _validate_chord(name: str, strings: list, fingers: list) -> bool:
+def _validate_chord(
+    name: str,
+    strings: Sequence[int | None],
+    fingers: Sequence[Finger | None],
+) -> bool:
     """Validate that a chord entry is internally consistent.
 
     Checks:
@@ -185,10 +208,16 @@ def generate_standard_chords() -> list[FingeredChord]:
     X = None         # muted string
 
     chords: list[FingeredChord] = []
-    seen: set[tuple] = set()  # (name, tuple(strings)) for dedup
+    seen: set[tuple[str, tuple[int | None, ...]]] = set()
 
-    def _add(name: str, strings: list, fingers: list,
-             position: int = 0, is_barre: bool = False, source: str = "standard_dictionary"):
+    def _add(
+        name: str,
+        strings: Sequence[int | None],
+        fingers: Sequence[Finger | None],
+        position: int = 0,
+        is_barre: bool = False,
+        source: str = "standard_dictionary",
+    ) -> None:
         key = (name, tuple(strings))
         if key in seen:
             return
@@ -295,7 +324,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     # root_string: 0=6th string (E), 1=5th string (A), 2=4th string (D)
 
     # --- 6th-string-root shapes (E-form family) ---
-    e_root_templates = [
+    e_root_templates: list[ChordTemplate] = [
         # Major (E shape)
         ("",       [0, 2, 2, 1, 0, 0], [I, R, P, M, I, I]),
         # Minor (Em shape)
@@ -321,7 +350,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     ]
 
     # --- 5th-string-root shapes (A-form family) ---
-    a_root_templates = [
+    a_root_templates: list[ChordTemplate] = [
         # Major (A shape)
         ("",       [X, 0, 2, 2, 2, 0], [X, I, R, R, R, I]),
         # Minor (Am shape)
@@ -351,7 +380,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     ]
 
     # --- 4th-string-root shapes (D-form family) ---
-    d_root_templates = [
+    d_root_templates: list[ChordTemplate] = [
         # Major (D shape, partial barre)
         ("",       [X, X, 0, 2, 3, 2], [X, X, I, M, P, R]),
         # Minor (Dm shape)
@@ -369,7 +398,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     ]
 
     # --- 6th-string-root diminished shapes ---
-    e_dim_templates = [
+    e_dim_templates: list[ChordTemplate] = [
         # Diminished triad
         ("dim",    [0, 1, 2, 0, X, X], [I, M, R, I, X, X]),
     ]
@@ -381,8 +410,8 @@ def generate_standard_chords() -> list[FingeredChord]:
                 continue
             root = _root_name_from_string_and_offset(0, offset)
             chord_name = f"{root}{suffix}"
-            strings = []
-            fingers = []
+            strings: list[int | None] = []
+            fingers: list[Finger | None] = []
             max_fret = 0
             valid = True
             for i in range(6):
@@ -403,7 +432,7 @@ def generate_standard_chords() -> list[FingeredChord]:
             if not valid:
                 continue
             # Skip if fret span is too large (unplayable)
-            fretted = [s for s in strings if s is not None and s > 0]
+            fretted = _positive_frets(strings)
             if fretted and (max(fretted) - min(fretted)) > 5:
                 continue
             _add(chord_name, strings, fingers, position=offset, is_barre=True,
@@ -437,7 +466,7 @@ def generate_standard_chords() -> list[FingeredChord]:
                         max_fret = fret
             if not valid:
                 continue
-            fretted = [s for s in strings if s is not None and s > 0]
+            fretted = _positive_frets(strings)
             if fretted and (max(fretted) - min(fretted)) > 5:
                 continue
             _add(chord_name, strings, fingers, position=offset, is_barre=True,
@@ -466,7 +495,7 @@ def generate_standard_chords() -> list[FingeredChord]:
                     fingers.append(tf)
             if not valid:
                 continue
-            fretted = [s for s in strings if s is not None and s > 0]
+            fretted = _positive_frets(strings)
             if fretted and (max(fretted) - min(fretted)) > 5:
                 continue
             _add(chord_name, strings, fingers, position=offset, is_barre=True,
@@ -502,7 +531,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     # 3. C-SHAPE BARRE CHORDS — practical positions only (frets 1-5)
     # =====================================================================
     # The C shape barre is physically demanding; we include it at lower frets.
-    c_shape_templates = [
+    c_shape_templates: list[ChordTemplate] = [
         # C-shape major
         ("",     [X, 3, 2, 0, 1, 0], [X, P, R, I, M, I]),
         # C-shape minor (Cm-ish voicing)
@@ -534,7 +563,7 @@ def generate_standard_chords() -> list[FingeredChord]:
                     fingers.append(tf)
             if not valid:
                 continue
-            fretted = [s for s in strings if s is not None and s > 0]
+            fretted = _positive_frets(strings)
             if fretted and (max(fretted) - min(fretted)) > 5:
                 continue
             _add(chord_name, strings, fingers, position=offset, is_barre=True,
@@ -584,7 +613,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(1, offset)
         strings = [X if v is None else v + offset for v in dim7_a_template]
-        fretted = [s for s in strings if s is not None and s > 0]
+        fretted = _positive_frets(strings)
         if fretted and max(fretted) > 18:
             continue
         _add(f"{root}dim7", strings, dim7_a_fingers,
@@ -597,7 +626,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(0, offset)
         strings = [X if v is None else v + offset for v in dim7_e_template]
-        fretted = [s for s in strings if s is not None and s > 0]
+        fretted = _positive_frets(strings)
         if fretted and max(fretted) > 18:
             continue
         _add(f"{root}dim7", strings, dim7_e_fingers,
@@ -610,7 +639,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(2, offset)
         strings = [X if v is None else v + offset for v in dim7_d_template]
-        fretted = [s for s in strings if s is not None and s > 0]
+        fretted = _positive_frets(strings)
         if fretted and max(fretted) > 18:
             continue
         _add(f"{root}dim7", strings, dim7_d_fingers,
@@ -626,10 +655,10 @@ def generate_standard_chords() -> list[FingeredChord]:
 
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(0, offset)
-        strings = [v + offset for v in aug_e_template]
-        if max(strings) > 18:
+        augmented_strings = [v + offset for v in aug_e_template]
+        if max(augmented_strings) > 18:
             continue
-        _add(f"{root}aug", strings, aug_e_fingers,
+        _add(f"{root}aug", augmented_strings, aug_e_fingers,
              position=offset, is_barre=True, source="aug_shape")
 
     # 5th-string root aug
@@ -639,7 +668,7 @@ def generate_standard_chords() -> list[FingeredChord]:
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(1, offset)
         strings = [X if v is None else v + offset for v in aug_a_template]
-        fretted = [s for s in strings if s is not None and s > 0]
+        fretted = _positive_frets(strings)
         if fretted and max(fretted) > 18:
             continue
         _add(f"{root}aug", strings, aug_a_fingers,
@@ -696,14 +725,13 @@ def generate_standard_chords() -> list[FingeredChord]:
 
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(0, offset)
-        strings = [v + offset for v in maj7_shell_6 if v is not None]
-        all_strings = []
+        all_strings: list[int | None] = []
         for v in maj7_shell_6:
             if v is None:
                 all_strings.append(None)
             else:
                 all_strings.append(v + offset)
-        fretted = [s for s in all_strings if s is not None and s > 0]
+        fretted = _positive_frets(all_strings)
         if fretted and max(fretted) > 15:
             continue
         _add(f"{root}maj7", all_strings, maj7_shell_6f,
@@ -715,8 +743,10 @@ def generate_standard_chords() -> list[FingeredChord]:
 
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(1, offset)
-        all_strings = [X if v is None else v + offset for v in m7_shell_5]
-        fretted = [s for s in all_strings if s is not None and s > 0]
+        all_strings = [
+            X if v is None else v + offset for v in m7_shell_5
+        ]
+        fretted = _positive_frets(all_strings)
         if fretted and max(fretted) > 15:
             continue
         _add(f"{root}m7", all_strings, m7_shell_5f,
@@ -728,8 +758,10 @@ def generate_standard_chords() -> list[FingeredChord]:
 
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(0, offset)
-        all_strings = [X if v is None else v + offset for v in dom7_shell_6]
-        fretted = [s for s in all_strings if s is not None and s > 0]
+        all_strings = [
+            X if v is None else v + offset for v in dom7_shell_6
+        ]
+        fretted = _positive_frets(all_strings)
         if fretted and max(fretted) > 15:
             continue
         _add(f"{root}7", all_strings, dom7_shell_6f,
@@ -741,8 +773,10 @@ def generate_standard_chords() -> list[FingeredChord]:
 
     for offset in range(1, 13):
         root = _root_name_from_string_and_offset(1, offset)
-        all_strings = [X if v is None else v + offset for v in dom7_shell_5]
-        fretted = [s for s in all_strings if s is not None and s > 0]
+        all_strings = [
+            X if v is None else v + offset for v in dom7_shell_5
+        ]
+        fretted = _positive_frets(all_strings)
         if fretted and max(fretted) > 15:
             continue
         _add(f"{root}7", all_strings, dom7_shell_5f,

@@ -1,0 +1,13 @@
+/** FretWise handoff text; user-authored song metadata stays unchanged. */
+export const FRETWISE_LAUNCH_ROWS: readonly (readonly string[])[] = [
+  ['FretWise', 'FretWise', 'FretWise', 'FretWise', 'FretWise', 'FretWise', 'FretWise'],
+  ['Demande FretWise en attente', 'Pending FretWise request', '待处理的 FretWise 请求', 'FretWiseからのリクエスト待ち', 'Solicitud de FretWise pendiente', 'Pedido do FretWise pendente', 'Ausstehende FretWise-Anfrage'],
+  ['Enregistrez ou annulez vos modifications pour ouvrir cette demande.', 'Save or discard your changes to open this request.', '请保存或取消更改后打开此请求。', 'このリクエストを開く前に、変更を保存または破棄してください。', 'Guarda o descarta tus cambios para abrir esta solicitud.', 'Guarde ou descarte as alterações para abrir este pedido.', 'Änderungen speichern oder verwerfen, um diese Anfrage zu öffnen.'],
+  ['Continuer remplacera la description du son en cours. Copiez-la pour la conserver.', 'Continuing will replace the current sound description. Copy it to keep it.', '继续将替换当前音色描述。如需保留，请先复制。', '続行すると現在の音色の説明が置き換わります。保存するにはコピーしてください。', 'Continuar reemplazará la descripción actual del sonido. Cópiala para conservarla.', 'Continuar substituirá a descrição atual do som. Copie-a para a guardar.', 'Beim Fortfahren wird die aktuelle Soundbeschreibung ersetzt. Zum Behalten vorher kopieren.'],
+  ['Ouvrir la demande', 'Open request', '打开请求', 'リクエストを開く', 'Abrir solicitud', 'Abrir pedido', 'Anfrage öffnen'],
+  ['Contexte du morceau', 'Song context', '歌曲信息', '曲の情報', 'Contexto de la canción', 'Contexto da música', 'Songkontext'],
+  ['Contexte prêt. Complétez la description, puis concevez le son.', 'Context ready. Complete the description, then design the sound.', '信息已就绪。完善描述后，再设计音色。', '曲の情報を受け取りました。説明を補足してから音色を作成してください。', 'Contexto listo. Completa la descripción y diseña el sonido.', 'Contexto pronto. Complete a descrição e crie o som.', 'Kontext bereit. Beschreibung ergänzen und dann den Sound entwerfen.'],
+  ['Aucun rig pour cette recherche. Créez une conception pour ce morceau ou modifiez le filtre.', 'No rigs match this search. Create a design for this song or change the filter.', '没有匹配的音色。为此歌曲创建音色设计或修改筛选条件。', '検索に一致するリグがありません。この曲の音色を新規作成するか、フィルターを変更してください。', 'Ningún rig coincide. Crea un diseño para esta canción o cambia el filtro.', 'Nenhum rig corresponde. Crie uma conceção para esta música ou altere o filtro.', 'Keine passenden Rigs. Entwurf für diesen Song erstellen oder Filter ändern.'],
+  ['Créer pour ce morceau', 'Create for this song', '为此歌曲创建', 'この曲の音色を作成', 'Crear para esta canción', 'Criar para esta música', 'Für diesen Song erstellen'],
+  ['Afficher tous les rigs', 'Show all rigs', '显示全部音色', 'すべてのリグを表示', 'Mostrar todos los rigs', 'Mostrar todos os rigs', 'Alle Rigs anzeigen'],
+];

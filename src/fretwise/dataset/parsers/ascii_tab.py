@@ -10,6 +10,8 @@ import hashlib
 import re
 from pathlib import Path
 
+from fretwise.dataset.types import JSONRecord
+
 _STANDARD_TUNING_MIDI = [40, 45, 50, 55, 59, 64]
 _STANDARD_TUNING_SPN = ["E2", "A2", "D3", "G3", "B3", "E4"]
 
@@ -75,7 +77,9 @@ def _detect_tab_blocks(lines: list[str]) -> list[list[tuple[int, str]]]:
     return blocks
 
 
-def _parse_block(block: list[tuple[int, str]], tuning_midi: list[int]) -> list[dict]:
+def _parse_block(
+    block: list[tuple[int, str]], tuning_midi: list[int]
+) -> list[JSONRecord]:
     aligned: list[tuple[int, str]] = []
     for sn, line in block:
         idx_pipe = max(line.find("|"), line.find(":"))
@@ -87,12 +91,12 @@ def _parse_block(block: list[tuple[int, str]], tuning_midi: list[int]) -> list[d
         return []
 
     max_len = max(len(b) for _, b in aligned)
-    events: list[dict] = []
+    events: list[JSONRecord] = []
 
     col = 0
     last_event_col = -2
     while col < max_len:
-        notes_at_col: list[dict] = []
+        notes_at_col: list[JSONRecord] = []
         for sn, body in aligned:
             if col >= len(body):
                 continue
@@ -134,7 +138,7 @@ def _parse_block(block: list[tuple[int, str]], tuning_midi: list[int]) -> list[d
     return events
 
 
-def parse(path: Path) -> dict:
+def parse(path: Path) -> JSONRecord:
     """Parse an ASCII tab file."""
     src_bytes = path.read_bytes()
     song_id = "sha1:" + hashlib.sha1(src_bytes).hexdigest()
@@ -152,7 +156,7 @@ def parse(path: Path) -> dict:
     tuning_midi, tuning_spn = _detect_tuning_from_header(lines)
 
     blocks = _detect_tab_blocks(lines)
-    all_events: list[dict] = []
+    all_events: list[JSONRecord] = []
     abs_beat_offset = 0.0
     for block in blocks:
         evs = _parse_block(block, tuning_midi)

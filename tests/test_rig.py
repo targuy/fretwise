@@ -219,6 +219,10 @@ def test_parse_rig_preset_and_param_split() -> None:
     assert reg["EQ"]["preset"] == "Guitar EQ 1"
 
 
+@pytest.mark.skipif(
+    not (Path(__file__).resolve().parents[1] / "data" / "pedals").is_dir(),
+    reason="pedal artwork is git-ignored and absent from this checkout",
+)
 def test_parse_rig_maps_pedal_images() -> None:
     reg = parse_rig(_SAMPLE_RIG)["reglages"]
     # Specific art is used only when the file ships; AMP/CAB do.
@@ -238,6 +242,12 @@ def test_parse_rig_active_effect_falls_back_to_category_image() -> None:
     # "Room" matches no specific reverb pedal, so RVB falls back to the generic.
     assert reg["RVB"]["active"] is True
     assert reg["RVB"]["image"] == "reverb.png"
+
+
+def test_server_compose_mounts_non_versioned_pedal_art_read_only() -> None:
+    """Container deployment must provide ignored pedal artwork at runtime."""
+    compose = Path("docker/compose.web.yml").read_text(encoding="utf-8")
+    assert "/volume2/docker/fretwise/state/pedals:/app/data/pedals:ro" in compose
 
 
 @pytest.mark.parametrize(

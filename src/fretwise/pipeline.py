@@ -7,13 +7,22 @@ sorted by onset for rendering.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
-from fretwise.biomechanics import BiomechanicalReport, validate_fingering_results
+from fretwise.biomechanics import (
+    BiomechanicalReport,
+    BiomechanicalSeverity,
+    BiomechanicalViolation,
+    validate_fingering_results,
+)
 from fretwise.generator import StateGenerator
+from fretwise.hand_planning import plan_hand_configurations, refresh_fingering_costs
 from fretwise.models import Finger, FingeringResult, FingeringState, NoteEvent
 from fretwise.optimizer import ViterbiOptimizer
 from fretwise.patterns import PatternMatcher
+from fretwise.phrase_arbitration import arbitrate_phrase_proposals, copy_fingering_results
 from fretwise.scoring import (
     CostFunction,
     resolve_arpeggio_chord_fingering,
@@ -32,7 +41,11 @@ from fretwise.scoring import (
 )
 from fretwise.segmentation import Position, segment_into_positions
 
+if TYPE_CHECKING:
+    from fretwise.ml import ChordFingerClassifier
+
 _UNFINGERABLE_SOURCE_COST = 1_000_000.0
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -133,7 +146,7 @@ def run_pipeline(
     generator: StateGenerator,
     optimizer: ViterbiOptimizer,
     pattern_matcher: PatternMatcher | None = None,
-    chord_finger_classifier: object | None = None,
+    chord_finger_classifier: ChordFingerClassifier | None = None,
     phrase_window_fingerer: object | None = None,
 ) -> tuple[list[FingeringResult], dict[str, int]]:
     """Run generate → pattern-match → Viterbi → post-process with per-voice separation.
@@ -149,22 +162,24 @@ def run_pipeline(
         pattern_matcher: Optional PatternMatcher to reorder states before Viterbi.
         chord_finger_classifier: Optional learned chord-finger model.
         phrase_window_fingerer: Optional ``LearnedPhraseWindowFingerer``; when
-            given, melodic (non-chord) fingers are overridden by the
-            phrase_window predictions with the pinky demotion belt
-            (GDS-026 #63 production activation). Positions stay rule-chosen.
+            given, admissible melodic finger proposals compete with the
+            physically validated rule sequence under the active cost function.
+            Positions and chord choices stay rule-chosen.
 
     Returns:
         Tuple of:
         - ``results``: FingeringResult list sorted by (onset, voice).
         - ``stats``: dict with keys ``parsed``, ``valid_states``, ``viterbi``,
-          ``dropped`` (plus ``phrase_window_applied`` / ``phrase_window_demoted``
-          when the fingerer is active).
+          ``dropped`` (plus ``phrase_window_proposed``, ``phrase_window_applied``,
+          ``phrase_window_rejected`` / ``phrase_window_demoted`` when active).
     """
     voices = split_by_voice(events)
     all_results: list[FingeringResult] = []
     total_valid = 0
     total_dropped = 0
     total_source_unfingerable = 0
+    candidates_by_event: dict[int, list[FingeringState]] = {}
+    unfingerable_events: set[int] = set()
 
     for voice_idx in sorted(voices.keys()):
         voice_events = voices[voice_idx]
@@ -172,15 +187,22 @@ def run_pipeline(
         valid_pairs: list[tuple[NoteEvent, list[FingeringState]]] = []
         fallback_event_ids: set[int] = set()
         for event, states in zip(voice_events, state_lists):
+            # M5 returns references to its input states. Keep independent
+            # admissibility snapshots before any later resolver edits states.
+            candidates_by_event[id(event)] = [replace(state) for state in states]
             if states:
                 valid_pairs.append((event, states))
                 continue
             fallback = _fallback_state_for_unfingerable_source_note(event)
             if fallback is None:
-                continue
+                raise ValueError(
+                    f"No admissible fingering for MIDI pitch {event.pitch} "
+                    f"at beat {event.onset}; source note was not discarded."
+                )
             valid_pairs.append((event, [fallback]))
             fallback_event_ids.add(id(event))
             total_source_unfingerable += 1
+            unfingerable_events.add(id(event))
         total_valid += len(valid_pairs)
         total_dropped += len(voice_events) - len(valid_pairs)
 
@@ -212,6 +234,7 @@ def run_pipeline(
         finally:
             if segment_activated:
                 optimizer.clear_segment_anchors()
+        results = copy_fingering_results(results)
         # Cost-aware arpeggio stabilisation: pass the same CostFunction used by
         # this voice's Viterbi run so the resolver only overrides finger/
         # hand_position when it is cost-neutral-or-better under the active
@@ -240,19 +263,9 @@ def run_pipeline(
     # Sort by onset then voice for stable, predictable ordering.
     all_results.sort(key=lambda r: (r.note_event.onset, r.note_event.voice_hint or 0))
 
-    # Deduplicate cross-voice unison notes: when two voices play the exact same
-    # (string, fret) at the same onset, keep only the first occurrence.  GP
-    # files frequently double-notate the same pitch across voices; rendering
-    # both produces two fingers on one spot, which is physically impossible.
-    seen: set[tuple[float, int, int]] = set()
-    deduped: list[FingeringResult] = []
-    for r in all_results:
-        key = (round(r.note_event.onset, 6), r.state.string_num, r.state.fret)
-        if key in seen:
-            continue
-        seen.add(key)
-        deduped.append(r)
-    all_results = deduped
+    # Preserve notation identities and source durations across voices. A unison
+    # may share one physical contact; deleting a score occurrence loses its
+    # source identity and can shorten the other voice's sustained note.
 
     # Second pass on the merged result: catch inter-voice chord conflicts and
     # crossings that are only visible when all voices are combined.
@@ -274,10 +287,36 @@ def run_pipeline(
     all_results = resolve_pinky_run_to_index(all_results)
     all_results = _resolve_final_chord_guards(all_results)
 
-    # phrase_window production pass (GDS-026 #63) — overrides melodic
-    # (non-chord) fingers with the ML prediction + pinky demotion belt.
-    # Runs after every rule resolver so chords and positions are final, and
-    # BEFORE sedentary annotation so the hand model sees the applied fingers.
+    hand_stats: dict[str, int] = {}
+    baseline_valid = False
+    if isinstance(generator, StateGenerator):
+        # Rule resolvers can change a locked finger. Restore admissibility
+        # before joint search and establish the protected baseline before ML.
+        for result in all_results:
+            allowed = candidates_by_event.get(id(result.note_event), [])
+            if allowed and result.state not in allowed:
+                result.state = replace(min(allowed, key=lambda state: (
+                    state.string_num != result.state.string_num,
+                    state.fret != result.state.fret,
+                    state.finger != result.state.finger,
+                    abs(state.hand_position - result.state.hand_position),
+                )))
+        planned = plan_hand_configurations(
+            all_results, candidates_by_event, optimizer.cost_fn,
+        )
+        all_results = copy_fingering_results(planned.results)
+        baseline_valid = planned.status == "valid"
+        hand_stats = {
+            "hand_plan_changed": planned.changed_notes,
+            "hand_plan_expanded": planned.expanded_states,
+            "hand_plan_search_failed": int(planned.status != "valid"),
+            "hand_plan_released_notes": planned.released_notes,
+            "hand_plan_unresolved_notes": len(planned.unresolved_note_ids),
+        }
+
+    # ML proposes fingers; M5 selects a complete per-voice path including
+    # both phrase boundaries. The protected baseline survives failed inference,
+    # incompatible contacts, source locks and any increase in sequence cost.
     pw_stats: dict[str, int] = {}
     if phrase_window_fingerer is not None:
         from fretwise.ml.phrase_window import (
@@ -285,9 +324,48 @@ def run_pipeline(
             resolve_phrase_window_fingers,
         )
         if isinstance(phrase_window_fingerer, LearnedPhraseWindowFingerer):
-            all_results = resolve_phrase_window_fingers(
-                all_results, phrase_window_fingerer, stats_out=pw_stats,
-            )
+            pw_stats = {
+                "phrase_window_proposed": 0,
+                "phrase_window_applied": 0,
+                "phrase_window_rejected": 0,
+                "phrase_window_demoted": 0,
+            }
+            if not baseline_valid:
+                pw_stats["phrase_window_skipped_invalid_baseline"] = 1
+            else:
+                baseline = copy_fingering_results(all_results)
+                try:
+                    proposals = resolve_phrase_window_fingers(
+                        copy_fingering_results(baseline), phrase_window_fingerer,
+                        stats_out=pw_stats,
+                    )
+                    pw_stats["phrase_window_proposed"] = pw_stats["phrase_window_applied"]
+                    selected = arbitrate_phrase_proposals(
+                        baseline, proposals, candidates_by_event, optimizer.cost_fn,
+                    )
+                    all_results = selected.results
+                    pw_stats.update({
+                        "phrase_window_proposed": selected.proposed,
+                        "phrase_window_applied": selected.applied,
+                        "phrase_window_rejected": selected.proposed - selected.applied,
+                        "phrase_window_hand_plan_changed": selected.hand_plan_changed,
+                        "phrase_window_hand_plan_expanded": selected.hand_plan_expanded,
+                    })
+                    if selected.fallback:
+                        pw_stats["phrase_window_fallback"] = 1
+                except Exception as exc:  # noqa: BLE001 - preserve rule-only result
+                    _LOGGER.warning(
+                        "Phrase-window inference/arbitration failed; using rules: %s", exc,
+                    )
+                    all_results = baseline
+                    pw_stats["phrase_window_applied"] = 0
+                    pw_stats["phrase_window_rejected"] = pw_stats["phrase_window_proposed"]
+                    pw_stats["phrase_window_fallback"] = 1
+    if optimizer.cost_fn is not None:
+        refresh_fingering_costs(all_results, optimizer.cost_fn)
+    for result in all_results:
+        if id(result.note_event) in unfingerable_events:
+            result.cost = max(result.cost, _UNFINGERABLE_SOURCE_COST)
 
     # Sedentary/planted fingers — read-only w.r.t. FingeringState.  Runs on the
     # merged, fully-resolved list so every active finger decision is final and
@@ -301,6 +379,8 @@ def run_pipeline(
         "viterbi": len(all_results),
         "dropped": total_dropped,
         "source_unfingerable": total_source_unfingerable,
+        "hard_constraint_violations": validate_fingering_results(all_results).fatal_count,
+        **hand_stats,
         **pw_stats,
     }
     return all_results, stats
@@ -311,7 +391,7 @@ def run_pipeline_with_guard_report(
     generator: StateGenerator,
     optimizer: ViterbiOptimizer,
     pattern_matcher: PatternMatcher | None = None,
-    chord_finger_classifier: object | None = None,
+    chord_finger_classifier: ChordFingerClassifier | None = None,
     phrase_window_fingerer: object | None = None,
 ) -> PipelineResult:
     """Run the legacy pipeline and validate final biomechanical invariants.
@@ -327,8 +407,19 @@ def run_pipeline_with_guard_report(
         chord_finger_classifier=chord_finger_classifier,
         phrase_window_fingerer=phrase_window_fingerer,
     )
+    report = validate_fingering_results(results)
+    if stats["source_unfingerable"]:
+        unvalidated = [result for result in results if result.cost >= _UNFINGERABLE_SOURCE_COST]
+        report = BiomechanicalReport(report.checked_notes, (*report.violations, *(
+            BiomechanicalViolation(
+                "BIO-SOURCE-001", BiomechanicalSeverity.FATAL,
+                "No admissible source fingering; displayed position is unvalidated.",
+                note_ids=(result.note_id,), measure_index=result.note_event.measure_index,
+                onset=result.note_event.onset,
+            ) for result in unvalidated
+        )))
     return PipelineResult(
         results=results,
         stats=stats,
-        biomechanical_report=validate_fingering_results(results),
+        biomechanical_report=report,
     )

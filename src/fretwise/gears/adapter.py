@@ -11,14 +11,14 @@ for ``.md`` sheets — see :func:`song_output_to_view`.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import cast
 
 from fretwise.rig import (
+    _INACTIVE_VALUES,
     GP180_CHAIN,
     _canon_effect,
     _effect_image,
     _find_guitar_image,
-    _INACTIVE_VALUES,
 )
 
 # Model self-assessed confidence -> FretWise reliability grade. Per the user's
@@ -41,6 +41,36 @@ _SETTINGS_ORDER: tuple[str, ...] = (
 )
 
 
+def _mapping(value: object) -> dict[str, object]:
+    """Return string-keyed mapping contents, or an empty mapping for other values."""
+    if not isinstance(value, dict):
+        return {}
+    return {
+        key: cast(object, item)
+        for key, item in value.items()
+        if isinstance(key, str)
+    }
+
+
+def _mapping_or_none(value: object) -> dict[str, object] | None:
+    """Return string-keyed mapping contents while preserving missing/non-object values."""
+    if not isinstance(value, dict):
+        return None
+    return {
+        key: cast(object, item)
+        for key, item in value.items()
+        if isinstance(key, str)
+    }
+
+
+def _join_labels(value: object) -> str:
+    """Join a JSON array of labels, ignoring blank and non-string entries."""
+    if not isinstance(value, list):
+        return ""
+    labels = [item.strip() for item in value if isinstance(item, str) and item.strip()]
+    return " / ".join(labels)
+
+
 def _split_camel(key: str) -> str:
     """Turn a settings key into a human label (``lowCutHz`` -> ``Low Cut Hz``)."""
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(key))
@@ -48,15 +78,16 @@ def _split_camel(key: str) -> str:
     return " ".join(word[:1].upper() + word[1:] for word in spaced.split())
 
 
-def _format_settings(settings: Any) -> str | None:
+def _format_settings(settings: object) -> str | None:
     """Flatten a block ``settings`` object into a ``Label value · …`` string."""
-    if not isinstance(settings, dict) or not settings:
+    settings_map = _mapping(settings)
+    if not settings_map:
         return None
-    items = list(settings.items())
+    items = list(settings_map.items())
 
-    def _rank(item: tuple[str, Any]) -> int:
+    def _rank(item: tuple[str, object]) -> int:
         try:
-            return _SETTINGS_ORDER.index(str(item[0]).lower())
+            return _SETTINGS_ORDER.index(item[0].lower())
         except ValueError:
             return len(_SETTINGS_ORDER)
 
@@ -65,29 +96,30 @@ def _format_settings(settings: Any) -> str | None:
     return " · ".join(parts) or None
 
 
-def _is_inactive(model: str | None, active: Any) -> bool:
+def _is_inactive(model: str | None, active: object) -> bool:
     if active is False:
         return True
     value = str(model or "").strip().lower()
     return not value or value in _INACTIVE_VALUES or value.startswith("non ")
 
 
-def _grade(confidence: Any) -> str | None:
+def _grade(confidence: object) -> str | None:
     if confidence in (None, ""):
         return None
     return _CONFIDENCE_TO_GRADE.get(str(confidence).strip().lower(), "D")
 
 
-def _reglages_from_blocks(blocks: Any) -> dict[str, dict]:
+def _reglages_from_blocks(blocks: object) -> dict[str, dict[str, object]]:
     """Build the 12-slot ``reglages`` chain from a list of schema blocks."""
-    reglages: dict[str, dict] = {
+    reglages: dict[str, dict[str, object]] = {
         key: {"effect": key, "preset": None, "params": None, "active": False, "image": None}
         for key in GP180_CHAIN
     }
     if not isinstance(blocks, list):
         return reglages
-    for block in blocks:
-        if not isinstance(block, dict):
+    for raw_block in blocks:
+        block = _mapping(raw_block)
+        if not block:
             continue
         chain_key = _canon_effect(str(block.get("module") or ""))
         if chain_key not in reglages:
@@ -95,11 +127,14 @@ def _reglages_from_blocks(blocks: Any) -> dict[str, dict]:
         model = str(block.get("model") or "").strip()
         if _is_inactive(model, block.get("active")):
             continue
-        alternatives = [
-            str(alt.get("model") or "").strip()
-            for alt in (block.get("alternatives") or [])
-            if isinstance(alt, dict) and str(alt.get("model") or "").strip()
-        ]
+        raw_alternatives = block.get("alternatives")
+        alternatives: list[str] = []
+        if isinstance(raw_alternatives, list):
+            for raw_alternative in raw_alternatives:
+                alternative = _mapping(raw_alternative)
+                model_name = str(alternative.get("model") or "").strip()
+                if model_name:
+                    alternatives.append(model_name)
         reglages[chain_key] = {
             "effect": chain_key,
             "preset": model,
@@ -114,16 +149,18 @@ def _reglages_from_blocks(blocks: Any) -> dict[str, dict]:
     return reglages
 
 
-def _bullets(label: str, items: Any) -> list[str]:
+def _bullets(label: str, items: object) -> list[str]:
     out: list[str] = []
-    for item in items or []:
+    if not isinstance(items, (list, tuple)):
+        return out
+    for item in items:
         text = str(item or "").strip()
         if text:
             out.append(f"{label}{text}" if label else text)
     return out
 
 
-def _block_gaps(reglages: dict[str, dict]) -> list[str]:
+def _block_gaps(reglages: dict[str, dict[str, object]]) -> list[str]:
     gaps: list[str] = []
     for key, reg in reglages.items():
         gap = reg.get("gap")
@@ -132,18 +169,18 @@ def _block_gaps(reglages: dict[str, dict]) -> list[str]:
     return gaps
 
 
-def _view_from_v1(doc: dict) -> dict:
-    song = doc.get("song") if isinstance(doc.get("song"), dict) else {}
-    rig = doc.get("rig") if isinstance(doc.get("rig"), dict) else {}
-    verdict = doc.get("musicalVerdict") if isinstance(doc.get("musicalVerdict"), dict) else {}
-    context = doc.get("musicalContext") if isinstance(doc.get("musicalContext"), dict) else {}
-    improvements = doc.get("improvements") if isinstance(doc.get("improvements"), dict) else {}
-    validation = doc.get("validation") if isinstance(doc.get("validation"), dict) else {}
+def _view_from_v1(doc: dict[str, object]) -> dict[str, object]:
+    song = _mapping(doc.get("song"))
+    rig = _mapping(doc.get("rig"))
+    verdict = _mapping(doc.get("musicalVerdict"))
+    context = _mapping(doc.get("musicalContext"))
+    improvements = _mapping(doc.get("improvements"))
+    validation = _mapping(doc.get("validation"))
 
     reglages = _reglages_from_blocks(rig.get("blocks"))
     recommended = str(rig.get("guitar") or "").strip() or None
-    research = doc.get("originalGearResearch")
-    original = _original_guitar_label(research if isinstance(research, dict) else None)
+    research = _mapping_or_none(doc.get("originalGearResearch"))
+    original = _original_guitar_label(research)
     tone = str(rig.get("toneProfile") or "").strip()
     target_tone = str(verdict.get("targetTone") or context.get("targetTone") or "").strip()
 
@@ -187,21 +224,21 @@ def _view_from_v1(doc: dict) -> dict:
         "musical_context": context or None,
         "validation": validation or None,
         "source": doc.get("source") or None,
-        "original_gear_research": research if isinstance(research, dict) else None,
+        "original_gear_research": research,
         "is_generated": True,
         "is_gears": True,
     }
 
 
-def _research_from_v2(doc: dict) -> dict | None:
-    credits = doc.get("credits") if isinstance(doc.get("credits"), dict) else {}
-    guitar = credits.get("guitar") if isinstance(credits.get("guitar"), dict) else {}
+def _research_from_v2(doc: dict[str, object]) -> dict[str, object] | None:
+    credits = _mapping(doc.get("credits"))
+    guitar = _mapping(credits.get("guitar"))
     if not guitar:
         return None
     return {
-        "guitarist": guitar.get("guitaristsText") or " / ".join(guitar.get("guitarists") or []),
+        "guitarist": guitar.get("guitaristsText") or _join_labels(guitar.get("guitarists")),
         "guitar_type": guitar.get("type"),
-        "guitar_model": guitar.get("modelsText") or " / ".join(guitar.get("models") or []),
+        "guitar_model": guitar.get("modelsText") or _join_labels(guitar.get("models")),
         "confidence": guitar.get("confidence"),
         "evidence_basis": guitar.get("evidence"),
         "notes": guitar.get("notes"),
@@ -209,20 +246,20 @@ def _research_from_v2(doc: dict) -> dict | None:
     }
 
 
-def _view_from_v2(doc: dict) -> dict:
+def _view_from_v2(doc: dict[str, object]) -> dict[str, object]:
     """Adapter for compact render sheets.
 
     The compact shape removes generation history but carries the same final
     rendering data. Rehydrate the v1 sidecars and reuse the v1 renderer so the
     web UI gets identical field names.
     """
-    song = doc.get("song") if isinstance(doc.get("song"), dict) else {}
-    tone = doc.get("tone") if isinstance(doc.get("tone"), dict) else {}
-    rig = doc.get("rig") if isinstance(doc.get("rig"), dict) else {}
-    audit = doc.get("audit") if isinstance(doc.get("audit"), dict) else {}
-    validation = audit.get("validation") if isinstance(audit.get("validation"), dict) else {}
+    song = _mapping(doc.get("song"))
+    tone = _mapping(doc.get("tone"))
+    rig = _mapping(doc.get("rig"))
+    audit = _mapping(doc.get("audit"))
+    validation = _mapping(audit.get("validation"))
 
-    v1_doc = {
+    v1_doc: dict[str, object] = {
         "schemaVersion": "songsgear.fretwise.rig.v1",
         "song": {
             "artist": song.get("artist"),
@@ -258,7 +295,7 @@ def _view_from_v2(doc: dict) -> dict:
             "targetTone": tone.get("target"),
             "confidence": song.get("genreConfidence") or tone.get("confidence"),
         },
-        "improvements": doc.get("improvements") if isinstance(doc.get("improvements"), dict) else {},
+        "improvements": _mapping(doc.get("improvements")),
         "validation": validation,
         "source": {key: value for key, value in audit.items() if key != "validation"},
         "originalGearResearch": _research_from_v2(doc),
@@ -266,16 +303,20 @@ def _view_from_v2(doc: dict) -> dict:
     return _view_from_v1(v1_doc)
 
 
-def _best_equipment(general: dict, role_keyword: str) -> str | None:
-    for entry in general.get("bestPossibleEquipment") or []:
-        if isinstance(entry, dict) and role_keyword.lower() in str(entry.get("role", "")).lower():
+def _best_equipment(general: dict[str, object], role_keyword: str) -> str | None:
+    entries = general.get("bestPossibleEquipment")
+    if not isinstance(entries, list):
+        return None
+    for raw_entry in entries:
+        entry = _mapping(raw_entry)
+        if role_keyword.lower() in str(entry.get("role", "")).lower():
             model = str(entry.get("model") or "").strip()
             if model:
                 return model
     return None
 
 
-def _original_guitar_label(research: dict | None) -> str | None:
+def _original_guitar_label(research: dict[str, object] | None) -> str | None:
     """Render an ``originalGearResearch`` block (artist-level gear audit) as a
     single display string, e.g. ``"Gibson SG / Gretsch Jet Firebird (Angus
     Young / Malcolm Young)"``. Returns ``None`` when the audit confidence is
@@ -294,12 +335,12 @@ def _original_guitar_label(research: dict | None) -> str | None:
     return f"{label} ({guitarist})" if guitarist else label
 
 
-def _view_from_legacy(doc: dict) -> dict:
+def _view_from_legacy(doc: dict[str, object]) -> dict[str, object]:
     """Adapter for the older assembled-rig shape (gp180.blocks + general)."""
-    song = doc.get("song") if isinstance(doc.get("song"), dict) else {}
-    general = doc.get("general") if isinstance(doc.get("general"), dict) else {}
-    gp180 = doc.get("gp180") if isinstance(doc.get("gp180"), dict) else {}
-    improvements = doc.get("improvements") if isinstance(doc.get("improvements"), dict) else {}
+    song = _mapping(doc.get("song"))
+    general = _mapping(doc.get("general"))
+    gp180 = _mapping(doc.get("gp180"))
+    improvements = _mapping(doc.get("improvements"))
 
     blocks = gp180.get("blocks")
     if not isinstance(blocks, list):
@@ -307,8 +348,7 @@ def _view_from_legacy(doc: dict) -> dict:
     reglages = _reglages_from_blocks(blocks)
 
     recommended = str(gp180.get("guitar") or "").strip() or None
-    research = doc.get("originalGearResearch")
-    research = research if isinstance(research, dict) else None
+    research = _mapping_or_none(doc.get("originalGearResearch"))
     original = _original_guitar_label(research) or _best_equipment(general, "guitar")
     notes = "\n".join(
         ([str(general.get("toneProfile") or "").strip()] if general.get("toneProfile") else [])
@@ -352,7 +392,7 @@ def _view_from_legacy(doc: dict) -> dict:
     }
 
 
-def song_output_to_view(doc: dict) -> dict:
+def song_output_to_view(doc: object) -> dict[str, object]:
     """Convert a SongsGear rig export into the FretWise rig view dict.
 
     Dispatches on shape: ``songsgear.fretwise.rig.v1`` (``rig`` object with
@@ -361,16 +401,18 @@ def song_output_to_view(doc: dict) -> dict:
     output plus gear-research extras (``improvements``, ``musical_verdict``,
     ``musical_context``, ``validation``, ``source``) and ``is_gears=True``.
     """
-    if not isinstance(doc, dict):
-        doc = {}
+    doc = _mapping(doc)
     # The SongsGear pipeline wraps the v1 export inside a larger run record under
     # ``fretwiseExport`` (alongside judge/fallback/timing data); unwrap it.
-    if isinstance(doc.get("fretwiseExport"), dict):
-        doc = doc["fretwiseExport"]
+    wrapped_export = doc.get("fretwiseExport")
+    if isinstance(wrapped_export, dict):
+        doc = _mapping(wrapped_export)
     schema = str(doc.get("schemaVersion") or "")
     rig = doc.get("rig")
     if schema == "songsgear.fretwise.gear.v2":
         return _view_from_v2(doc)
-    if schema.startswith("songsgear.fretwise.rig") or (isinstance(rig, dict) and "blocks" in rig):
+    if schema.startswith("songsgear.fretwise.rig") or (
+        isinstance(rig, dict) and "blocks" in rig
+    ):
         return _view_from_v1(doc)
     return _view_from_legacy(doc)

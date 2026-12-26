@@ -1,11 +1,12 @@
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def load_project_env(*base_dirs, override=False):
+def load_project_env(*base_dirs: str | Path, override: bool = False) -> dict[str, str]:
     seen = set()
     paths = []
     for base_dir in base_dirs:
@@ -21,8 +22,8 @@ def load_project_env(*base_dirs, override=False):
     return load_env_files(paths, override=override)
 
 
-def load_env_files(paths, override=False):
-    loaded = {}
+def load_env_files(paths: Iterable[str | Path], override: bool = False) -> dict[str, str]:
+    loaded: dict[str, str] = {}
     original_env = set(os.environ)
     for path in paths:
         path = Path(path)
@@ -41,7 +42,7 @@ def load_env_files(paths, override=False):
     return loaded
 
 
-def _parse_env_line(line):
+def _parse_env_line(line: str) -> tuple[str, str] | None:
     text = line.strip()
     if not text or text.startswith("#"):
         return None
@@ -56,7 +57,7 @@ def _parse_env_line(line):
     return key, _parse_env_value(value)
 
 
-def _parse_env_value(value):
+def _parse_env_value(value: str) -> str:
     value = value.strip()
     if not value:
         return ""
@@ -69,7 +70,7 @@ def _parse_env_value(value):
     return _strip_inline_comment(value).strip()
 
 
-def _strip_inline_comment(value):
+def _strip_inline_comment(value: str) -> str:
     in_single = False
     in_double = False
     escaped = False

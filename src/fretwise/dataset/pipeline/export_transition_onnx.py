@@ -6,6 +6,7 @@ validates output against native XGBoost predictions.
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -34,13 +35,13 @@ def _load_features() -> None:
     assert N_FEATURES == 26, f"Expected 26 features, got {N_FEATURES}"
 
 
-def load_model():
+def load_model() -> Any:
     model = xgb.Booster()
     model.load_model(str(MODEL_JSON))
     return model
 
 
-def get_test_row():
+def get_test_row() -> tuple[np.ndarray, int]:
     """Load a valid test row from the training data (after filtering/dropping)."""
     X_raw = np.load(PHASE3_DIR / "X_transitions.npy")
     y_raw = np.load(PHASE3_DIR / "y_transitions.npy")
@@ -65,7 +66,7 @@ def get_test_row():
     return X_clean[0:1].astype(np.float32), int(y_filt[0])
 
 
-def export_onnx(model):
+def export_onnx(model: Any) -> Any:
     """Export to ONNX via onnxmltools."""
     import tempfile
 
@@ -97,7 +98,7 @@ def export_onnx(model):
     return onnx_model
 
 
-def validate_onnx(model, test_row, test_label):
+def validate_onnx(model: Any, test_row: np.ndarray, test_label: int) -> bool:
     """Compare ONNX output to native XGBoost output."""
     import onnxruntime as ort
 
@@ -149,7 +150,7 @@ def validate_onnx(model, test_row, test_label):
     return ok
 
 
-def write_fallback_shim(model, test_row):
+def write_fallback_shim(model: Any, test_row: np.ndarray) -> None:
     """If ONNX fails, write a Python inference shim instead."""
     shim_path = HANDOFF_DIR / f"transition_cost_{MODEL_VERSION}_inference.py"
 
@@ -188,7 +189,7 @@ class TransitionCostModel:
     print(f"\nFallback Python shim saved: {shim_path}")
 
 
-def main():
+def main() -> None:
     print(f"=== Export Transition Cost {MODEL_VERSION} to ONNX ===\n")
     _load_features()
     model = load_model()

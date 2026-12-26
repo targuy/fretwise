@@ -1,0 +1,177 @@
+```json
+{
+  "name": "Start Me Up - Rolling Stones (Keith Richards)",
+  "description": "Reproduction du son puissant et vintage de 'Start Me Up', centré sur la saturation des fréquences médiums. La chaîne utilise un boost analogique pour pousser un préampli britannique puissant, soutenu par les caractéristiques des Greenback 4x12.",
+  "tags": [
+    "blues-rock",
+    "vintage",
+    "high-gain",
+    "guitar",
+    "rolling stones"
+  ],
+  "notes": "Le son caractéristique de Richards est basé sur une saturation riche en médiums (mid-focused crunch) qui lui permet de 'couper' dans le mix. Le réglage de l'Overdrive (TS808 Tube Screamer) est crucial pour pousser le JCM800 juste au point de rupture (breakup). Le choix du cabinet Greenback (1960A) est essentiel pour obtenir la chaleur et le 'punch' sonore typiques du style. L'utilisation d'un compresseur analogique (ref-ross-compressor) en amont est importante pour donner la cohésion et le sustain nécessaires au riff.",
+  "blocks": [
+    {
+      "equipmentId": "ref-ross-compressor",
+      "name": "Compressor",
+      "enabled": true,
+      "settings": {
+        "level": 7,
+        "sustain": 6
+      }
+    },
+    {
+      "equipmentId": "ibanez-ts808",
+      "name": "TS808 Tube Screamer",
+      "enabled": true,
+      "settings": {
+        "overdrive": 7,
+        "tone": 7,
+        "level": 7
+      }
+    },
+    {
+      "equipmentId": "marshall-jcm800",
+      "name": "JCM800 2203",
+      "enabled": true,
+      "settings": {
+        "gain": 6,
+        "bass": 7,
+        "middle": 8,
+        "treble": 7,
+        "presence": 7,
+        "master": 7
+      }
+    },
+    {
+      "equipmentId": "ref-headrush-revalver-cab-greenback-412",
+      "name": "1960A (Celestion G12-H 'Greenback') 4x12",
+      "enabled": true,
+      "settings": {
+        "cabType": "4x12",
+        "model": "Greenback"
+      }
+    },
+    {
+      "equipmentId": "ref-valeton-reverb-hall",
+      "name": "Hall Reverb",
+      "enabled": true,
+      "settings": {
+        "reverb": "Hall",
+        "mix": 5,
+        "decay": 5
+      }
+    },
+    {
+      "equipmentId": "mxr-carboncopy",
+      "name": "Carbon Copy Delay",
+      "enabled": true,
+      "settings": {
+        "delay": 350,
+        "regen": 6,
+        "mix": 3
+      }
+    }
+  ],
+  "blockDecisions": [
+    {
+      "blockIndex": 0,
+      "reason": "Le compresseur analogique apporte une densité harmonique et un sustain nécessaire, permettant au riff de s'ancrer solidement dans le mix.",
+      "alternatives": [
+        {
+          "equipmentId": "ref-headrush-slammer",
+          "settings": {
+            "attack": 5,
+            "compression": 5,
+            "gain": 5
+          },
+          "reason": "Le Slammer offre une compression plus rapide et plus agressive, alors que le Compressor de référence est plus doux et musical."
+        }
+      ],
+      "noAlternativeReason": null
+    },
+    {
+      "blockIndex": 1,
+      "reason": "Le TS808 est essentiel pour moduler le gain et fournir la signature mid-hump, caractéristique de la technique de jeu de Richards sur ce style de blues-rock.",
+      "alternatives": [
+        {
+          "equipmentId": "ref-ibanez-ts9",
+          "settings": {
+            "gain": 4,
+            "tone": 7,
+            "volume": 5
+          },
+          "reason": "Le TS9 possède une tonalité et un niveau de gain légèrement différents, entraînant un son un peu plus perçant et moins rond que la TS808."
+        }
+      ],
+      "noAlternativeReason": null
+    },
+    {
+      "blockIndex": 2,
+      "reason": "Le JCM800 2203 est choisi pour sa puissance et sa réponse en fréquence orientée vers les médiums, ce qui est fondamental pour le caractère rock de la chanson.",
+      "alternatives": [
+        {
+          "equipmentId": "ref-valeton-amp-uk-800",
+          "settings": {
+            "gain": 7,
+            "presence": 5,
+            "volume": 5,
+            "bass": 5,
+            "middle": 5,
+            "treble": 5
+          },
+          "reason": "Le profil générique Valeton est musicalement moins raffiné et ne parvient pas à reproduire la coloration exacte du JCM800 utilisé dans le contexte de la chanson."
+        }
+      ],
+      "noAlternativeReason": null
+    },
+    {
+      "blockIndex": 3,
+      "reason": "Le Greenback (1960A) est le choix ultime pour apporter une rondeur et une richesse harmonique dans les médiums, absolument nécessaires à l'authenticité sonore recherchée.",
+      "alternatives": [
+        {
+          "equipmentId": "ref-headrush-revalver-cab-flathill-412",
+          "settings": {
+            "cabType": "4x12",
+            "model": "Flathill"
+          },
+          "reason": "Le Flathill offre une réponse sonore plus uniforme, mais il ne possède pas la signature spécifique de la chaleur des médiums des Greenbacks."
+        }
+      ],
+      "noAlternativeReason": null
+    },
+    {
+      "blockIndex": 4,
+      "reason": "Le Reverb Hall est sélectionné car il confère une profondeur spaciale importante, permettant au riff de 'respirer' sans diluer la puissance du gain.",
+      "alternatives": [
+        {
+          "equipmentId": "ref-valeton-reverb-plate",
+          "settings": {
+            "reverb": "Plate",
+            "mix": 5,
+            "decay": 5
+          },
+          "reason": "Le Plate Reverb tend à être plus brillant et compressé, ce qui ne correspond pas à la texture vintage et légèrement boueuse du son des Stones."
+        }
+      ],
+      "noAlternativeReason": null
+    },
+    {
+      "blockIndex": 5,
+      "reason": "Le Carbon Copy est un délai analogique parfait pour créer des répétitions chaleureuses et légèrement déformées, ce qui ajoute une dimension vintage au groove.",
+      "alternatives": [
+        {
+          "equipmentId": "ref-pro-tools-air-delay",
+          "settings": {
+            "delay": 350,
+            "feedback": 3,
+            "mix": 3.5
+          },
+          "reason": "Le délai numérique (Pro Tools) offre une précision qui est trop parfaite pour capturer l'imperfection chaleureuse souhaitée dans l'enregistrement vintage."
+        }
+      ],
+      "noAlternativeReason": null
+    }
+  ]
+}
+```

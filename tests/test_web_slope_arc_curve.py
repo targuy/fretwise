@@ -39,7 +39,10 @@ function makeCtx(calls) {{
       if (prop === 'moveTo') return (x, y) => calls.push({{ op: 'moveTo', x, y }});
       if (prop === 'lineTo') return (x, y) => calls.push({{ op: 'lineTo', x, y }});
       if (prop === 'arc') return (x, y, radius, startAngle, endAngle, anticlockwise) =>
-        calls.push({{ op: 'arc', x, y, radius, startAngle, endAngle, anticlockwise: !!anticlockwise }});
+        calls.push({{
+          op: 'arc', x, y, radius, startAngle, endAngle,
+          anticlockwise: !!anticlockwise
+        }});
       if (prop === 'createLinearGradient') return () => grad;
       if (prop === 'measureText') return (s) => ({{ width: String(s).length * 6 }});
       if (prop in store) return store[prop];
@@ -158,7 +161,10 @@ console.log(JSON.stringify(calls));
     assert line_tos == [], "a range entirely inside the turn needs no lineTo at all"
     arc = arcs[0]
     span = abs(arc["startAngle"] - arc["endAngle"])
-    assert span < math.pi - 0.1, f"a quarter-to-half arc span must be narrower than the full 180deg, got {span}"
+    assert span < math.pi - 0.1, (
+        "a quarter-to-half arc span must be narrower than the full 180deg, "
+        f"got {span}"
+    )
 
 
 def test_pure_straight_segments_never_call_arc() -> None:

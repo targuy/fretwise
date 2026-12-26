@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 # ruff: noqa: E501 — long lines are verbatim LLM prompt/skill strings ported from SongsGears.
 import argparse
 import copy
@@ -8,9 +10,11 @@ import shutil
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
 from fretwise.gears.production.env import load_project_env
 from fretwise.gears.production.fretwise_export import attach_fretwise_export
@@ -42,6 +46,133 @@ from fretwise.gears.production.tools.run_ollama_staged_preview import (
 )
 
 OPENAI_PROVIDER = "openai"
+
+_load_project_env = cast(Callable[..., None], load_project_env)
+_load_json = cast(Callable[[str], object], load_json)
+_load_songs = cast(Callable[[Path], object], load_songs)
+_request_from_row = cast(Callable[[dict[str, object]], object], request_from_row)
+_song_output_filename = cast(Callable[[dict[str, str]], str], song_output_filename)
+_write_json = cast(Callable[[Path, object], None], write_json)
+_assemble_rig = cast(
+    Callable[[dict[str, object], dict[str, object], dict[str, object], dict[str, object]], object],
+    assemble_rig,
+)
+_validate_rig = cast(Callable[[dict[str, object]], None], validate_rig)
+
+
+def _as_record(value: object, *, label: str) -> dict[str, object]:
+    """Validate an object-shaped value at an untyped JSON boundary."""
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return cast(dict[str, object], value)
+    raise TypeError(f"{label} must be an object")
+
+
+def _as_record_list(value: object, *, label: str) -> list[dict[str, object]]:
+    if isinstance(value, list):
+        return [_as_record(item, label=f"{label} item") for item in value]
+    raise TypeError(f"{label} must be a list")
+
+
+def _as_text_list(value: object, *, label: str) -> list[str]:
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return cast(list[str], value)
+    raise TypeError(f"{label} must be a list of strings")
+
+
+def _as_text(value: object, *, label: str) -> str:
+    if isinstance(value, str):
+        return value
+    raise TypeError(f"{label} must be text")
+
+
+def _as_int(value: object, *, label: str) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise TypeError(f"{label} must be an integer")
+
+
+def _as_float(value: object, *, label: str) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    raise TypeError(f"{label} must be numeric")
+
+
+def _as_path(value: object, *, label: str) -> Path:
+    if isinstance(value, Path):
+        return value
+    if isinstance(value, str):
+        return Path(value)
+    raise TypeError(f"{label} must be a filesystem path")
+
+
+def _as_song_rows(value: object) -> list[dict[str, object]]:
+    if isinstance(value, Iterable) and not isinstance(value, (str, bytes, dict)):
+        return [_as_record(row, label="song row") for row in value]
+    raise TypeError("song catalogue must be an iterable of rows")
+
+
+class SongTask(TypedDict):
+    batchIndex: int
+    sourceIndex: int
+    request: dict[str, object]
+    outputPath: Path
+    selectedTotal: int
+    totalRows: int
+
+
+class SongResult(TypedDict, total=False):
+    status: str
+    workerId: int
+    workerUrl: str
+    workerEndpoint: str
+    workerNumCtx: int
+    batchIndex: int
+    sourceIndex: int
+    request: dict[str, object]
+    outputPath: Path
+    record: dict[str, object]
+    label: str
+    message: str
+    error: str
+
+
+class MonitorSnapshot(TypedDict):
+    total: int
+    offset: int
+    totalRows: int
+    startedAt: float
+    completed: int
+    failed: int
+    skipped: int
+    checkpointSourceIndex: int
+    workers: list[WorkerState]
+
+
+class SummaryCounts(TypedDict):
+    songsAttempted: int
+    songsCompleted: int
+    songsSkippedExisting: int
+    openaiAccepted: int
+    openaiRepaired: int
+    openaiEscalated: int
+    claudeFallbacks: int
+    localGp180Fallbacks: int
+    localImprovementsFallbacks: int
+    validationOk: int
+    validationFailed: int
+
+
+class Summary(TypedDict):
+    metadata: dict[str, object]
+    counts: SummaryCounts
+    timings: list[dict[str, object]]
+    songs: list[dict[str, object]]
+    errors: list[dict[str, object]]
+    runtime: NotRequired[dict[str, object]]
+    rates: NotRequired[dict[str, object]]
+    openaiCostEstimate: NotRequired[dict[str, object]]
+    claudeCostEstimate: NotRequired[dict[str, object]]
+    projectedFullCorpusCostUsd: NotRequired[dict[str, float]]
 
 
 VERDICT_SCHEMA = {
@@ -265,7 +396,7 @@ GP180_MODEL_ALIASES = {
 }
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):
@@ -331,9 +462,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     base_dir = Path.cwd()
-    load_project_env(base_dir, (base_dir / args.config).parent)
-    config = load_json(str(base_dir / args.config))
-    config.setdefault("llm", {})["temperature"] = 0.0
+    _load_project_env(base_dir, (base_dir / args.config).parent)
+    config = _as_record(_load_json(str(base_dir / args.config)), label="pipeline config")
+    llm_config = _as_record(config.setdefault("llm", {}), label="llm config")
+    llm_config["temperature"] = 0.0
 
     output_root = base_dir / args.output_root
     if args.resume:
@@ -341,7 +473,7 @@ def main(argv=None):
         print(f"Resume offset: {args.offset}", flush=True)
     rows = [
         row
-        for row in load_songs(base_dir / args.input)
+        for row in _as_song_rows(_load_songs(base_dir / args.input))
         if row.get("artist") and (row.get("title") or row.get("song"))
     ]
     args.limit_spec = str(args.limit).strip()
@@ -350,7 +482,10 @@ def main(argv=None):
         print(f"Quantity {args.limit_spec} resolved to limit: {args.limit}", flush=True)
     ollama_workers = parse_ollama_worker_pool(
         args.ollama_urls,
-        config["llm"].get("ollama_url", "http://localhost:11434/api/generate"),
+        _as_text(
+            llm_config.get("ollama_url", "http://localhost:11434/api/generate"),
+            label="Ollama URL",
+        ),
         args.jobs,
         args.num_ctx,
     )
@@ -438,8 +573,8 @@ def main(argv=None):
             completed_results % args.progress_every == 0 or completed_results == len(selected)
         ):
             finalize_summary(summary, started)
-            write_json(output_root / "summary.json", summary)
-            write_json(
+            _write_json(output_root / "summary.json", summary)
+            _write_json(
                 output_root / "checkpoint.json",
                 checkpoint(args, checkpoint_source_index, len(rows), summary),
             )
@@ -447,8 +582,8 @@ def main(argv=None):
             log(run_log_path, format_progress(summary))
 
     finalize_summary(summary, started)
-    write_json(output_root / "summary.json", summary)
-    write_json(
+    _write_json(output_root / "summary.json", summary)
+    _write_json(
         output_root / "checkpoint.json",
         checkpoint(args, checkpoint_source_index, len(rows), summary),
     )
@@ -458,12 +593,12 @@ def main(argv=None):
     return 0
 
 
-def resume_offset(output_root, fallback_offset):
+def resume_offset(output_root: str | Path, fallback_offset: int) -> int:
     checkpoint_path = Path(output_root) / "checkpoint.json"
     if not checkpoint_path.exists():
         return fallback_offset
     try:
-        checkpoint_data = load_json(str(checkpoint_path))
+        checkpoint_data = _as_record(_load_json(str(checkpoint_path)), label="checkpoint")
     except Exception:
         return fallback_offset
     next_offset = checkpoint_data.get("nextOffset")
@@ -498,7 +633,7 @@ class WorkerState:
     last_status: str = ""
     last_message: str = ""
 
-    def average_seconds(self):
+    def average_seconds(self) -> float:
         done = self.completed + self.failed + self.skipped
         return self.total_seconds / done if done else 0.0
 
@@ -517,7 +652,7 @@ class MonitorState:
     checkpoint_source_index: int = 0
     stop_requested: bool = False
 
-    def snapshot(self):
+    def snapshot(self) -> MonitorSnapshot:
         with self.lock:
             workers = [
                 copy.copy(worker)
@@ -536,12 +671,14 @@ class MonitorState:
             }
 
 
-def parse_ollama_worker_pool(value, default_url, jobs, default_num_ctx):
+def parse_ollama_worker_pool(
+    value: str | None, default_url: str, jobs: int, default_num_ctx: int
+) -> list[OllamaWorkerSpec]:
     if jobs < 1:
         raise ValueError("--jobs must be 1 or greater.")
     spec = str(value or "").strip()
     default_url = normalize_ollama_generate_url(default_url)
-    if not spec:
+    if not any(part.strip() for part in spec.split(",")):
         return [
             OllamaWorkerSpec(
                 url=default_url,
@@ -552,8 +689,8 @@ def parse_ollama_worker_pool(value, default_url, jobs, default_num_ctx):
             for _ in range(jobs)
         ]
 
-    weighted = []
-    unweighted = []
+    weighted: list[OllamaWorkerSpec] = []
+    unweighted: list[OllamaWorkerSpec] = []
     for raw_part in spec.split(","):
         part = raw_part.strip()
         if not part:
@@ -578,18 +715,15 @@ def parse_ollama_worker_pool(value, default_url, jobs, default_num_ctx):
         return weighted
     if weighted:
         return weighted
-    if not unweighted:
-        return [default_url] * jobs
-
     return [copy.copy(unweighted[index % len(unweighted)]) for index in range(jobs)]
 
 
-def parse_ollama_worker_urls(value, default_url, jobs):
+def parse_ollama_worker_urls(value: str | None, default_url: str, jobs: int) -> list[str]:
     return [worker.url for worker in parse_ollama_worker_pool(value, default_url, jobs, 65536)]
 
 
-def parse_worker_pool_part(part, default_num_ctx):
-    slots = None
+def parse_worker_pool_part(part: str, default_num_ctx: int) -> tuple[str, int | None, int]:
+    slots: int | None = None
     num_ctx = default_num_ctx
     base = part
 
@@ -609,7 +743,7 @@ def parse_worker_pool_part(part, default_num_ctx):
     return base, slots, num_ctx
 
 
-def normalize_ollama_generate_url(value):
+def normalize_ollama_generate_url(value: str | None) -> str:
     url = str(value or "").strip()
     if not url:
         return "http://localhost:11434/api/generate"
@@ -621,26 +755,26 @@ def normalize_ollama_generate_url(value):
     return url + "/api/generate"
 
 
-def summarize_worker_urls(urls):
-    counts = {}
+def summarize_worker_urls(urls: Sequence[str]) -> list[str]:
+    counts: dict[str, int] = {}
     for url in urls:
         counts[url] = counts.get(url, 0) + 1
     return [f"{url} x{count}" for url, count in counts.items()]
 
 
-def summarize_worker_specs(workers):
-    counts = {}
+def summarize_worker_specs(workers: Sequence[OllamaWorkerSpec]) -> list[str]:
+    counts: dict[str, int] = {}
     for worker in workers:
         counts[worker.label] = counts.get(worker.label, 0) + 1
     return [f"{label} x{count}" for label, count in counts.items()]
 
 
-def endpoint_key(url):
+def endpoint_key(url: str) -> str:
     match = re.match(r"^https?://([^/]+)/?", str(url))
     return match.group(1) if match else str(url)
 
 
-def resolve_quantity_limit(value, offset, total_rows):
+def resolve_quantity_limit(value: str, offset: int, total_rows: int) -> int:
     normalized = str(value).strip()
     if not normalized:
         raise ValueError("--limit must be a number, Remaining, or All.")
@@ -658,12 +792,20 @@ def resolve_quantity_limit(value, offset, total_rows):
     return limit
 
 
-def run_song_tasks(selected, args, config, songs_dir, ollama_workers, total_rows, started):
+def run_song_tasks(
+    selected: list[dict[str, object]],
+    args: argparse.Namespace,
+    config: dict[str, object],
+    songs_dir: Path,
+    ollama_workers: list[OllamaWorkerSpec],
+    total_rows: int,
+    started: float,
+    ) -> Iterator[SongResult]:
     if not selected:
         return
 
-    task_queue = queue.Queue()
-    result_queue = queue.Queue()
+    task_queue: queue.Queue[SongTask] = queue.Queue()
+    result_queue: queue.Queue[SongResult] = queue.Queue()
     monitor_state = MonitorState(
         total=len(selected),
         offset=args.offset,
@@ -672,27 +814,34 @@ def run_song_tasks(selected, args, config, songs_dir, ollama_workers, total_rows
         checkpoint_source_index=args.offset,
     )
     for batch_index, row in enumerate(selected, start=1):
-        request = request_from_row(row)
+        request = _as_record(_request_from_row(row), label="song request")
         source_index = args.offset + batch_index
-        output_path = songs_dir / song_output_filename(
-            {"artist": request["artist"], "title": request["title"]}
+        output_path = songs_dir / _song_output_filename(
+            {
+                "artist": _as_text(request["artist"], label="request artist"),
+                "title": _as_text(request["title"], label="request title"),
+            }
         )
         task_queue.put(
-            {
-                "batchIndex": batch_index,
-                "sourceIndex": source_index,
-                "request": request,
-                "outputPath": output_path,
-                "selectedTotal": len(selected),
-                "totalRows": total_rows,
-            }
+            SongTask(
+                batchIndex=batch_index,
+                sourceIndex=source_index,
+                request=request,
+                outputPath=output_path,
+                selectedTotal=len(selected),
+                totalRows=total_rows,
+            )
         )
 
     worker_count = min(len(ollama_workers), len(selected))
     threads = []
     for index, worker_spec in enumerate(ollama_workers[:worker_count], start=1):
         worker_config = copy.deepcopy(config)
-        worker_config.setdefault("llm", {})["ollama_url"] = worker_spec.url
+        llm_config = worker_config.get("llm")
+        if not isinstance(llm_config, dict):
+            llm_config = {}
+            worker_config["llm"] = llm_config
+        cast(dict[str, object], llm_config)["ollama_url"] = worker_spec.url
         worker_args = copy.copy(args)
         worker_args.num_ctx = worker_spec.num_ctx
         with monitor_state.lock:
@@ -729,17 +878,18 @@ def run_song_tasks(selected, args, config, songs_dir, ollama_workers, total_rows
     checkpoint_source_index = args.offset
     for _ in range(len(selected)):
         result = result_queue.get()
-        source_index = result["sourceIndex"]
+        source_index = _as_int(result["sourceIndex"], label="result sourceIndex")
         if result["status"] != "error":
             handled_source_indices.add(source_index)
             while checkpoint_source_index + 1 in handled_source_indices:
                 checkpoint_source_index += 1
         with monitor_state.lock:
-            if result["status"] == "completed":
+            status = _as_text(result["status"], label="result status")
+            if status == "completed":
                 monitor_state.completed += 1
-            elif result["status"] == "skipped":
+            elif status == "skipped":
                 monitor_state.skipped += 1
-            elif result["status"] == "error":
+            elif status == "error":
                 monitor_state.failed += 1
             monitor_state.checkpoint_source_index = checkpoint_source_index
         yield result
@@ -753,7 +903,15 @@ def run_song_tasks(selected, args, config, songs_dir, ollama_workers, total_rows
         render_monitor(monitor_state.snapshot(), final=True)
 
 
-def song_worker(worker_id, worker_spec, task_queue, result_queue, config, args, monitor_state):
+def song_worker(
+    worker_id: int,
+    worker_spec: OllamaWorkerSpec,
+    task_queue: queue.Queue[SongTask],
+    result_queue: queue.Queue[SongResult],
+    config: dict[str, object],
+    args: argparse.Namespace,
+    monitor_state: MonitorState,
+) -> None:
     while True:
         try:
             task = task_queue.get_nowait()
@@ -788,7 +946,9 @@ def song_worker(worker_id, worker_spec, task_queue, result_queue, config, args, 
             task_queue.task_done()
 
 
-def mark_worker_started(monitor_state, worker_id, task):
+def mark_worker_started(
+    monitor_state: MonitorState, worker_id: int, task: SongTask
+) -> None:
     request = task["request"]
     with monitor_state.lock:
         worker = monitor_state.workers[worker_id]
@@ -799,7 +959,9 @@ def mark_worker_started(monitor_state, worker_id, task):
         worker.last_message = ""
 
 
-def mark_worker_finished(monitor_state, worker_id, result, elapsed):
+def mark_worker_finished(
+    monitor_state: MonitorState, worker_id: int, result: SongResult, elapsed: float
+) -> None:
     with monitor_state.lock:
         worker = monitor_state.workers[worker_id]
         worker.status = "idle"
@@ -818,7 +980,13 @@ def mark_worker_finished(monitor_state, worker_id, result, elapsed):
             worker.failed += 1
 
 
-def process_song_task(task, worker_id, worker_spec, config, args):
+def process_song_task(
+    task: SongTask,
+    worker_id: int,
+    worker_spec: OllamaWorkerSpec,
+    config: dict[str, object],
+    args: argparse.Namespace,
+) -> SongResult:
     source_index = task["sourceIndex"]
     batch_index = task["batchIndex"]
     request = task["request"]
@@ -829,8 +997,8 @@ def process_song_task(task, worker_id, worker_spec, config, args):
         flush=True,
     )
     if args.skip_existing and output_path.exists():
-        record = load_json(str(output_path))
-        metadata = record.setdefault("metadata", {})
+        record = _as_record(_load_json(str(output_path)), label="existing output")
+        metadata = _as_record(record.setdefault("metadata", {}), label="record metadata")
         metadata["skippedExisting"] = True
         metadata["workerId"] = worker_id
         metadata["ollamaUrl"] = worker_spec.url
@@ -852,12 +1020,12 @@ def process_song_task(task, worker_id, worker_spec, config, args):
         }
 
     record = run_song(request, config, args, source_index, output_path)
-    metadata = record.setdefault("metadata", {})
+    metadata = _as_record(record.setdefault("metadata", {}), label="record metadata")
     metadata["workerId"] = worker_id
     metadata["ollamaUrl"] = worker_spec.url
     metadata["workerEndpoint"] = worker_spec.endpoint_key
     metadata["workerNumCtx"] = worker_spec.num_ctx
-    write_json(output_path, record)
+    _write_json(output_path, record)
     return {
         "status": "completed",
         "workerId": worker_id,
@@ -874,7 +1042,7 @@ def process_song_task(task, worker_id, worker_spec, config, args):
     }
 
 
-def render_monitor_loop(monitor_state, interval):
+def render_monitor_loop(monitor_state: MonitorState, interval: float) -> None:
     while True:
         render_monitor(monitor_state.snapshot())
         with monitor_state.lock:
@@ -883,7 +1051,7 @@ def render_monitor_loop(monitor_state, interval):
         time.sleep(max(interval, 0.5))
 
 
-def render_monitor(snapshot, final=False):
+def render_monitor(snapshot: MonitorSnapshot, final: bool = False) -> None:
     elapsed = max(time.perf_counter() - snapshot["startedAt"], 0.001)
     done = snapshot["completed"] + snapshot["failed"] + snapshot["skipped"]
     total = snapshot["total"]
@@ -925,14 +1093,20 @@ def render_monitor(snapshot, final=False):
         print(text, flush=True)
 
 
-def format_duration(seconds):
+def format_duration(seconds: float) -> str:
     if not seconds:
         return "--"
     seconds = max(int(seconds), 0)
     return str(timedelta(seconds=seconds))
 
 
-def run_song(request, config, args, source_index, output_path):
+def run_song(
+    request: dict[str, object],
+    config: dict[str, object],
+    args: argparse.Namespace,
+    source_index: int,
+    output_path: Path,
+) -> dict[str, object]:
     timings = []
     validations = []
 
@@ -966,7 +1140,7 @@ def run_song(request, config, args, source_index, output_path):
 
     action = openai_judge.get("action", "escalate")
     final_source = "openai"
-    final_verdict = openai_judge.get("finalVerdict", {})
+    final_verdict = _as_record(openai_judge.get("finalVerdict", {}), label="final verdict")
     claude_verdict = None
     forced_quality_issues = verdict_quality_issues(final_verdict, request)
     if forced_quality_issues:
@@ -993,7 +1167,7 @@ def run_song(request, config, args, source_index, output_path):
             }
         )
         final_source = "claude"
-        final_verdict = claude_verdict
+        final_verdict = _as_record(claude_verdict, label="Claude verdict")
         print(f"Claude fallback ({timings[-1]['seconds']:.1f}s)", flush=True)
 
     try:
@@ -1035,14 +1209,15 @@ def run_song(request, config, args, source_index, output_path):
     print(f"{timing['stage']} ({timing['seconds']:.1f}s)", flush=True)
 
     general = general_from_verdict(final_verdict, final_source)
-    rig = assemble_rig(request, general, gp180, improvements)
+    rig = _as_record(_assemble_rig(request, general, gp180, improvements), label="assembled rig")
     validation = validate_output(rig)
     if not validation.get("ok"):
-        reason = "; ".join(validation.get("errors") or ["final validation failed"])
+        errors = _as_text_list(validation.get("errors", []), label="validation errors")
+        reason = "; ".join(errors or ["final validation failed"])
         gp180 = local_gp180_fallback(request, final_verdict, reason)
         fallback_timing = local_timing("local_gp180_fallback", reason)
         timings.append(fallback_timing)
-        rig = assemble_rig(request, general, gp180, improvements)
+        rig = _as_record(_assemble_rig(request, general, gp180, improvements), label="assembled rig")
         validation = validate_output(rig)
     validations.append(validation)
 
@@ -1070,7 +1245,8 @@ def run_song(request, config, args, source_index, output_path):
         "year": safe_int(request.get("year")),
         "genre": genre_classification.get("genre") or request.get("genre", ""),
     }
-    rig.setdefault("song", {}).update(song)
+    rig_song = _as_record(rig.setdefault("song", {}), label="rig song")
+    rig_song.update(song)
 
     record = {
         "metadata": {
@@ -1102,36 +1278,41 @@ def run_song(request, config, args, source_index, output_path):
         "validation": validation,
         "timings": timings,
     }
-    return attach_fretwise_export(record)
+    return _as_record(attach_fretwise_export(record), label="FretWise export record")
 
 
 def timed_json(
-    stage,
-    provider,
-    model,
-    prompt,
-    config,
-    schema,
-    ollama_options=None,
-    openai_options=None,
-    max_retries=2,
-    normalizer=None,
-    validator=None,
-):
+    stage: str,
+    provider: str,
+    model: str,
+    prompt: str,
+    config: dict[str, object],
+    schema: Mapping[str, object],
+    ollama_options: Mapping[str, object] | None = None,
+    openai_options: Mapping[str, object] | None = None,
+    max_retries: int = 2,
+    normalizer: Callable[[dict[str, object]], dict[str, object]] | None = None,
+    validator: Callable[[dict[str, object]], list[str]] | None = None,
+) -> tuple[dict[str, object], dict[str, object]]:
     started = time.perf_counter()
-    failures = []
+    failures: list[dict[str, object]] = []
     for attempt in range(1, max_retries + 2):
         try:
-            result, raw, usage = request_json_with_usage(
+            result_value, raw, usage = request_json_with_usage(
                 provider,
-                retry_prompt(prompt, attempt, failures[-1]["error"] if failures else ""),
+                retry_prompt(
+                    prompt,
+                    attempt,
+                    _as_text(failures[-1]["error"], label="retry failure") if failures else "",
+                ),
                 model,
                 config,
-                output_schema=schema,
+                output_schema=dict(schema),
                 schema_name=f"economic_{stage}",
-                ollama_options=ollama_options,
-                openai_options=openai_options,
+                ollama_options=dict(ollama_options) if ollama_options is not None else None,
+                openai_options=dict(openai_options) if openai_options is not None else None,
             )
+            result = _as_record(result_value, label=f"{stage} result")
             if normalizer:
                 result = normalizer(result)
             if validator:
@@ -1142,7 +1323,7 @@ def timed_json(
                 "stage": stage,
                 "provider": provider,
                 "model": model,
-                "ollamaUrl": config.get("llm", {}).get("ollama_url")
+                "ollamaUrl": _as_record(config.get("llm", {}), label="llm config").get("ollama_url")
                 if provider == OLLAMA_PROVIDER
                 else None,
                 "seconds": round(time.perf_counter() - started, 3),
@@ -1157,9 +1338,10 @@ def timed_json(
             if attempt > max_retries:
                 raise
             time.sleep(min(2 * attempt, 6))
+    raise RuntimeError(f"{stage} exhausted retries without a result")
 
 
-def retry_prompt(prompt, attempt, last_error=""):
+def retry_prompt(prompt: str, attempt: int, last_error: str = "") -> str:
     if attempt == 1:
         return prompt
     error_line = f" Previous failure: {last_error}" if last_error else ""
@@ -1173,13 +1355,14 @@ def retry_prompt(prompt, attempt, last_error=""):
     )
 
 
-def gp180_semantic_errors(result):
-    gp180 = result.get("gp180", result) if isinstance(result, dict) else {}
+def gp180_semantic_errors(result: dict[str, object]) -> list[str]:
+    gp180 = _as_record(result.get("gp180", result), label="gp180 result")
     blocks = gp180.get("blocks")
     errors = []
     if not isinstance(blocks, list) or len(blocks) < 3:
         errors.append("GP-180 result must contain at least 3 blocks")
-    if not isinstance(gp180.get("equipment"), dict) or not gp180.get("equipment", {}).get("model"):
+    equipment = gp180.get("equipment")
+    if not isinstance(equipment, dict) or not equipment.get("model"):
         errors.append("GP-180 equipment.model is required")
     invalid_models = []
     if isinstance(blocks, list):
@@ -1194,15 +1377,15 @@ def gp180_semantic_errors(result):
     return errors
 
 
-def improvements_semantic_errors(result):
-    improvements = result.get("improvements", result) if isinstance(result, dict) else {}
+def improvements_semantic_errors(result: dict[str, object]) -> list[str]:
+    improvements = _as_record(result.get("improvements", result), label="improvements result")
     proposals = improvements.get("proposals")
     if not isinstance(proposals, list):
         return ["improvements.proposals must be a list"]
     return []
 
 
-def genre_semantic_errors(result):
+def genre_semantic_errors(result: dict[str, object]) -> list[str]:
     errors = []
     genre = str(result.get("genre", "")).strip() if isinstance(result, dict) else ""
     if not genre:
@@ -1215,12 +1398,15 @@ def genre_semantic_errors(result):
     return errors
 
 
-def normalize_gp180_result(result, request):
+def normalize_gp180_result(
+    result: dict[str, object], request: dict[str, object]
+) -> dict[str, object]:
     if not isinstance(result, dict):
         return result
     normalized = dict(result)
     if "gp180" not in normalized:
-        gp180_schema_echo = normalized.get("properties", {}).get("gp180", {})
+        properties = _as_record(normalized.get("properties", {}), label="schema properties")
+        gp180_schema_echo = properties.get("gp180", {})
         if isinstance(gp180_schema_echo, dict) and isinstance(
             gp180_schema_echo.get("properties"), dict
         ):
@@ -1245,7 +1431,7 @@ def normalize_gp180_result(result, request):
     return normalized
 
 
-def normalize_gp180_block_models(gp180):
+def normalize_gp180_block_models(gp180: dict[str, object]) -> None:
     blocks = gp180.get("blocks")
     if not isinstance(blocks, list):
         return
@@ -1257,7 +1443,7 @@ def normalize_gp180_block_models(gp180):
             block["model"] = GP180_MODEL_ALIASES.get(model, model)
 
 
-def normalize_genre_result(result):
+def normalize_genre_result(result: dict[str, object]) -> dict[str, object]:
     if not isinstance(result, dict):
         return result
     normalized = dict(result)
@@ -1274,12 +1460,13 @@ def normalize_genre_result(result):
     return normalized
 
 
-def normalize_improvements_result(result):
+def normalize_improvements_result(result: dict[str, object]) -> dict[str, object]:
     if not isinstance(result, dict):
         return result
     normalized = dict(result)
     if "improvements" not in normalized:
-        improvements_schema_echo = normalized.get("properties", {}).get("improvements", {})
+        properties = _as_record(normalized.get("properties", {}), label="schema properties")
+        improvements_schema_echo = properties.get("improvements", {})
         if isinstance(improvements_schema_echo, dict) and isinstance(
             improvements_schema_echo.get("properties"), dict
         ):
@@ -1295,7 +1482,9 @@ def normalize_improvements_result(result):
     return normalized
 
 
-def local_gp180_fallback(request, verdict, reason):
+def local_gp180_fallback(
+    request: dict[str, object], verdict: dict[str, object], reason: str
+) -> dict[str, object]:
     text = verdict_text(verdict)
     if any(word in text for word in ("fuzz", "buzzy", "gated", "nasal")):
         amp, cab, drive, mod, delay, reverb = (
@@ -1429,7 +1618,7 @@ def local_gp180_fallback(request, verdict, reason):
     }
 
 
-def local_improvements_fallback(reason):
+def local_improvements_fallback(reason: str) -> dict[str, object]:
     return {
         "improvements": {
             "summary": "Local fallback: review by ear before buying external captures.",
@@ -1456,7 +1645,15 @@ def local_improvements_fallback(reason):
     }
 
 
-def block(order, role, module, model, settings, purpose, active=True):
+def block(
+    order: int,
+    role: str,
+    module: str,
+    model: str,
+    settings: dict[str, object],
+    purpose: str,
+    active: bool = True,
+) -> dict[str, object]:
     return {
         "order": order,
         "role": role,
@@ -1471,14 +1668,16 @@ def block(order, role, module, model, settings, purpose, active=True):
     }
 
 
-def verdict_text(verdict):
+def verdict_text(verdict: dict[str, object]) -> str:
     parts = [str(verdict.get("targetTone", ""))]
     for key in ("mustHave", "avoid", "gearClues", "corrections"):
-        parts.extend(str(item) for item in verdict.get(key, []))
+        items = verdict.get(key, [])
+        if isinstance(items, list):
+            parts.extend(str(item) for item in items)
     return " ".join(parts).lower()
 
 
-def local_timing(stage, reason):
+def local_timing(stage: str, reason: str) -> dict[str, object]:
     return {
         "stage": stage,
         "provider": "local",
@@ -1492,11 +1691,11 @@ def local_timing(stage, reason):
     }
 
 
-def timing_used(record_stage, timings):
+def timing_used(record_stage: str, timings: list[dict[str, object]]) -> bool:
     return any(timing.get("stage") == record_stage for timing in timings)
 
 
-def openai_judge_prompt(request, ollama_music):
+def openai_judge_prompt(request: dict[str, object], ollama_music: dict[str, object]) -> str:
     payload = {"song": request, "ollamaDraft": ollama_music}
     return (
         OPENAI_JUDGE_SYSTEM
@@ -1507,14 +1706,16 @@ def openai_judge_prompt(request, ollama_music):
     )
 
 
-def claude_fallback_prompt(request, ollama_music, openai_judge):
+def claude_fallback_prompt(
+    request: dict[str, object], ollama_music: dict[str, object], openai_judge: dict[str, object]
+) -> str:
     payload = {"song": request, "ollamaDraft": ollama_music, "openaiJudge": openai_judge}
     return "Correct this musical target and return the required short JSON.\n" + json.dumps(
         payload, ensure_ascii=False, indent=2
     )
 
 
-def production_gp180_prompt(request, final_verdict):
+def production_gp180_prompt(request: dict[str, object], final_verdict: dict[str, object]) -> str:
     payload = {"song": request, "musicalVerdict": final_verdict}
     example = {
         "gp180": {
@@ -1586,7 +1787,9 @@ Rules:
 """
 
 
-def production_improvements_prompt(request, final_verdict, gp180):
+def production_improvements_prompt(
+    request: dict[str, object], final_verdict: dict[str, object], gp180: dict[str, object]
+) -> str:
     payload = {"song": request, "musicalVerdict": final_verdict, "gp180Result": gp180}
     example = {
         "improvements": {
@@ -1627,7 +1830,9 @@ Rules:
 """
 
 
-def genre_classification_prompt(request, final_verdict, rig):
+def genre_classification_prompt(
+    request: dict[str, object], final_verdict: dict[str, object], rig: dict[str, object]
+) -> str:
     payload = {
         "song": {
             "artist": request.get("artist", ""),
@@ -1645,7 +1850,7 @@ def genre_classification_prompt(request, final_verdict, rig):
                     "model": block.get("model"),
                     "role": block.get("role"),
                 }
-                for block in (rig.get("blocks") or [])[:12]
+                for block in _as_record_list(rig.get("blocks", []), label="rig blocks")[:12]
             ],
         },
     }
@@ -1676,8 +1881,10 @@ Rules:
 """
 
 
-def should_escalate(openai_judge, request=None):
-    verdict = openai_judge.get("finalVerdict") or {}
+def should_escalate(
+    openai_judge: dict[str, object], request: dict[str, object] | None = None
+) -> bool:
+    verdict = _as_record(openai_judge.get("finalVerdict", {}), label="final verdict")
     if openai_judge.get("action") == "escalate":
         return True
     if verdict.get("confidence") == "low":
@@ -1689,7 +1896,9 @@ def should_escalate(openai_judge, request=None):
     return False
 
 
-def verdict_quality_issues(verdict, request=None):
+def verdict_quality_issues(
+    verdict: dict[str, object], request: dict[str, object] | None = None
+) -> list[str]:
     issues = []
     target = str(verdict.get("targetTone", "")).strip()
     target_tokens = [token for token in target.replace("-", " ").split() if token]
@@ -1715,7 +1924,8 @@ def verdict_quality_issues(verdict, request=None):
     }
     if lower_target in thin_targets:
         issues.append("targetTone is generic or harmonic-only")
-    if not verdict.get("mustHave") or len(verdict.get("mustHave", [])) < 2:
+    must_have = _as_text_list(verdict.get("mustHave", []), label="mustHave")
+    if not must_have or len(must_have) < 2:
         issues.append("mustHave lacks decisive audible clues")
     if not verdict.get("gearClues"):
         issues.append("gearClues missing")
@@ -1723,9 +1933,9 @@ def verdict_quality_issues(verdict, request=None):
         [
             str(request.get("title", "") if request else ""),
             target,
-            " ".join(str(item) for item in verdict.get("mustHave", [])),
-            " ".join(str(item) for item in verdict.get("gearClues", [])),
-            " ".join(str(item) for item in verdict.get("corrections", [])),
+            " ".join(_as_text_list(verdict.get("mustHave", []), label="mustHave")),
+            " ".join(_as_text_list(verdict.get("gearClues", []), label="gearClues")),
+            " ".join(_as_text_list(verdict.get("corrections", []), label="corrections")),
         ]
     ).lower()
     if any(
@@ -1736,9 +1946,9 @@ def verdict_quality_issues(verdict, request=None):
     return issues
 
 
-def general_from_verdict(verdict, source):
-    result = general_from_claude_verdict(verdict)
-    general = result.setdefault("general", {})
+def general_from_verdict(verdict: dict[str, object], source: str) -> dict[str, object]:
+    result = _as_record(general_from_claude_verdict(verdict), label="general verdict")
+    general = _as_record(result.setdefault("general", {}), label="general section")
     target = str(
         general.get("toneProfile") or general.get("targetSound") or verdict.get("targetTone") or ""
     ).strip()
@@ -1747,10 +1957,11 @@ def general_from_verdict(verdict, source):
     general["targetSound"] = str(general.get("targetSound") or target)
     general["toneProfile"] = str(general.get("toneProfile") or target)
 
+    chain_source = _as_text_list(
+        verdict.get("gearClues") or verdict.get("mustHave") or [], label="signal chain clues"
+    )
     chain_items = [
-        str(item).strip()
-        for item in (verdict.get("gearClues") or verdict.get("mustHave") or [])
-        if str(item).strip()
+        item.strip() for item in chain_source if item.strip()
     ]
     if not chain_items:
         chain_items = [target]
@@ -1760,20 +1971,23 @@ def general_from_verdict(verdict, source):
             {"role": "signature", "model": item, "reason": f"{source} musical verdict"}
             for item in chain_items[:5]
         ]
-    general.setdefault("productionNotes", verdict.get("mustHave", []))
+    general.setdefault("productionNotes", _as_text_list(verdict.get("mustHave", []), label="mustHave"))
     result["sources"] = [f"{source} music verdict", "Ollama music draft"]
-    result["confidence"] = confidence_to_schema(verdict.get("confidence", "medium"))
+    result["confidence"] = confidence_to_schema(
+        _as_text(verdict.get("confidence", "medium"), label="confidence")
+    )
     return result
 
 
-def validate_output(rig):
+def validate_output(rig: dict[str, object]) -> dict[str, object]:
     warnings = []
     errors = []
     try:
-        validate_rig(normalize_rig(rig))
+        _validate_rig(normalize_rig(rig))
     except Exception as exc:
         errors.append(str(exc))
-    blocks = rig.get("blocks") or []
+    blocks_value = rig.get("blocks", [])
+    blocks = _as_record_list(blocks_value, label="rig blocks")
     if len(blocks) < 3:
         errors.append("GP-180 block count is below 3.")
     invalid_models = []
@@ -1790,7 +2004,7 @@ def validate_output(rig):
     return {"ok": not errors, "errors": errors, "warnings": warnings}
 
 
-def new_summary(args, total_rows, output_root):
+def new_summary(args: argparse.Namespace, total_rows: int, output_root: Path) -> Summary:
     return {
         "metadata": {
             "workflow": "economic_production_v1",
@@ -1827,41 +2041,45 @@ def new_summary(args, total_rows, output_root):
     }
 
 
-def update_summary(summary, record, skipped=False):
+def update_summary(
+    summary: Summary, record: dict[str, object], skipped: bool = False
+) -> None:
     if skipped:
         summary["counts"]["songsSkippedExisting"] += 1
     else:
         summary["counts"]["songsCompleted"] += 1
-    action = record.get("metadata", {}).get("openaiAction", "")
+    metadata = _as_record(record.get("metadata", {}), label="record metadata")
+    validation = _as_record(record.get("validation", {}), label="record validation")
+    action = metadata.get("openaiAction", "")
     if action == "accept":
         summary["counts"]["openaiAccepted"] += 1
     elif action == "repair":
         summary["counts"]["openaiRepaired"] += 1
     elif action == "escalate":
         summary["counts"]["openaiEscalated"] += 1
-    if record.get("metadata", {}).get("finalVerdictSource") == "claude":
+    if metadata.get("finalVerdictSource") == "claude":
         summary["counts"]["claudeFallbacks"] += 1
-    if record.get("metadata", {}).get("usedLocalGp180Fallback"):
+    if metadata.get("usedLocalGp180Fallback"):
         summary["counts"]["localGp180Fallbacks"] += 1
-    if record.get("metadata", {}).get("usedLocalImprovementsFallback"):
+    if metadata.get("usedLocalImprovementsFallback"):
         summary["counts"]["localImprovementsFallbacks"] += 1
-    validation_ok = bool(record.get("validation", {}).get("ok"))
+    validation_ok = bool(validation.get("ok"))
     summary["counts"]["validationOk" if validation_ok else "validationFailed"] += 1
-    summary["timings"].extend(record.get("timings", []))
-    verdict = record.get("finalVerdict") or {}
+    summary["timings"].extend(_as_record_list(record.get("timings", []), label="record timings"))
+    verdict = _as_record(record.get("finalVerdict", {}), label="final verdict")
     summary["songs"].append(
         {
-            "sourceIndex": record.get("metadata", {}).get("sourceIndex"),
+            "sourceIndex": metadata.get("sourceIndex"),
             "song": record.get("song"),
             "openaiAction": action,
-            "finalVerdictSource": record.get("metadata", {}).get("finalVerdictSource"),
+            "finalVerdictSource": metadata.get("finalVerdictSource"),
             "targetTone": verdict.get("targetTone", ""),
             "validationOk": validation_ok,
         }
     )
 
 
-def finalize_summary(summary, started):
+def finalize_summary(summary: Summary, started: float) -> Summary:
     completed = summary["counts"]["songsCompleted"] + summary["counts"]["songsSkippedExisting"]
     elapsed = time.perf_counter() - started
     summary["runtime"] = {
@@ -1889,48 +2107,51 @@ def finalize_summary(summary, started):
     }
     summary["openaiCostEstimate"] = estimate_openai_cost_for_summary(summary)
     summary["claudeCostEstimate"] = estimate_claude_sonnet_cost_for_summary(summary)
+    openai_cost = _as_record(summary["openaiCostEstimate"], label="OpenAI cost estimate")
+    claude_cost = _as_record(summary["claudeCostEstimate"], label="Claude cost estimate")
     summary["projectedFullCorpusCostUsd"] = {
         "openaiAtCurrentRate": round(
-            summary["openaiCostEstimate"]["costPerCompletedSongUsd"] * 1783, 4
+            _as_float(openai_cost.get("costPerCompletedSongUsd", 0), label="OpenAI cost") * 1783, 4
         ),
         "claudeAtCurrentRate": round(
-            summary["claudeCostEstimate"]["claudeCostPerCompletedSongUsd"] * 1783, 4
+            _as_float(claude_cost.get("claudeCostPerCompletedSongUsd", 0), label="Claude cost") * 1783, 4
         ),
         "totalAtCurrentRate": round(
             (
-                summary["openaiCostEstimate"]["costPerCompletedSongUsd"]
-                + summary["claudeCostEstimate"]["claudeCostPerCompletedSongUsd"]
+                _as_float(openai_cost.get("costPerCompletedSongUsd", 0), label="OpenAI cost")
+                + _as_float(claude_cost.get("claudeCostPerCompletedSongUsd", 0), label="Claude cost")
             )
             * 1783,
             4,
         ),
     }
+    return summary
 
 
-def estimate_claude_sonnet_cost_for_summary(summary):
-    compat = {
+def estimate_claude_sonnet_cost_for_summary(summary: Summary) -> dict[str, object]:
+    compat: dict[str, object] = {
         "counts": {
             "songsCompleted": summary["counts"]["songsCompleted"]
             + summary["counts"]["songsSkippedExisting"]
         },
         "timings": summary["timings"],
     }
-    estimate = estimate_claude_sonnet_cost(compat)
+    estimate = _as_record(estimate_claude_sonnet_cost(compat), label="Claude cost estimate")
     estimate["ratesPerMTokUsd"] = CLAUDE_SONNET_RATES_PER_MTOK
     return estimate
 
 
-def estimate_openai_cost_for_summary(summary):
+def estimate_openai_cost_for_summary(summary: Summary) -> dict[str, object]:
     completed = summary["counts"]["songsCompleted"] + summary["counts"]["songsSkippedExisting"]
-    compat = {
+    compat: dict[str, object] = {
         "counts": {"songsCompleted": completed},
         "timings": summary["timings"],
     }
-    return estimate_openai_cost(compat)
+    return _as_record(estimate_openai_cost(compat), label="OpenAI cost estimate")
 
 
-def openai_options(args):
-    options = {}
+def openai_options(args: argparse.Namespace) -> dict[str, str]:
+    options: dict[str, str] = {}
     if args.openai_prompt_cache_key:
         options["prompt_cache_key"] = args.openai_prompt_cache_key
     if args.openai_prompt_cache_retention:
@@ -1942,7 +2163,9 @@ def openai_options(args):
     return options
 
 
-def checkpoint(args, last_source_index, total_rows, summary):
+def checkpoint(
+    args: argparse.Namespace, last_source_index: int, total_rows: int, summary: Summary
+) -> dict[str, object]:
     return {
         "workflow": "economic_production_v1",
         "lastCompletedSourceIndex": last_source_index,
@@ -1954,7 +2177,18 @@ def checkpoint(args, last_source_index, total_rows, summary):
     }
 
 
-def progress_entry(status, source_index, batch_index, total_selected, request, record, output_path):
+def progress_entry(
+    status: str,
+    source_index: int,
+    batch_index: int,
+    total_selected: int,
+    request: dict[str, object],
+    record: dict[str, object],
+    output_path: Path,
+) -> dict[str, object]:
+    metadata = _as_record(record.get("metadata", {}), label="record metadata")
+    validation = _as_record(record.get("validation", {}), label="record validation")
+    timings = _as_record_list(record.get("timings", []), label="record timings")
     return {
         "ts": time.time(),
         "status": status,
@@ -1963,27 +2197,29 @@ def progress_entry(status, source_index, batch_index, total_selected, request, r
         "batchTotal": total_selected,
         "song": {"artist": request["artist"], "title": request["title"]},
         "outputPath": str(output_path),
-        "openaiAction": record.get("metadata", {}).get("openaiAction"),
-        "finalVerdictSource": record.get("metadata", {}).get("finalVerdictSource"),
-        "workerId": record.get("metadata", {}).get("workerId"),
-        "workerEndpoint": record.get("metadata", {}).get("workerEndpoint"),
-        "workerNumCtx": record.get("metadata", {}).get("workerNumCtx"),
-        "validationOk": record.get("validation", {}).get("ok"),
-        "seconds": round(sum(t.get("seconds", 0) for t in record.get("timings", [])), 3),
+        "openaiAction": metadata.get("openaiAction"),
+        "finalVerdictSource": metadata.get("finalVerdictSource"),
+        "workerId": metadata.get("workerId"),
+        "workerEndpoint": metadata.get("workerEndpoint"),
+        "workerNumCtx": metadata.get("workerNumCtx"),
+        "validationOk": validation.get("ok"),
+        "seconds": round(sum(_as_float(t.get("seconds", 0), label="timing seconds") for t in timings), 3),
     }
 
 
-def format_song_result(record, output_path):
-    validation = record.get("validation", {})
+def format_song_result(record: dict[str, object], output_path: Path) -> str:
+    metadata = _as_record(record.get("metadata", {}), label="record metadata")
+    validation = _as_record(record.get("validation", {}), label="record validation")
+    verdict = _as_record(record.get("finalVerdict", {}), label="final verdict")
     return (
         f"Output JSON -> {output_path}\n"
-        f"Final source: {record['metadata']['finalVerdictSource']} | OpenAI action: {record['metadata']['openaiAction']} | "
+        f"Final source: {metadata.get('finalVerdictSource')} | OpenAI action: {metadata.get('openaiAction')} | "
         f"validation={validation.get('ok')}\n"
-        f"Target: {record.get('finalVerdict', {}).get('targetTone', '')}"
+        f"Target: {verdict.get('targetTone', '')}"
     )
 
 
-def format_progress(summary):
+def format_progress(summary: Summary) -> str:
     counts = summary["counts"]
     completed = counts["songsCompleted"] + counts["songsSkippedExisting"]
     openai_cost = summary.get("openaiCostEstimate", {}).get("costPerCompletedSongUsd", 0)
@@ -1998,12 +2234,12 @@ def format_progress(summary):
     )
 
 
-def log_json(path, data):
+def log_json(path: Path, data: object) -> None:
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(data, ensure_ascii=False) + "\n")
 
 
-def log(path, message):
+def log(path: Path, message: str) -> None:
     with path.open("a", encoding="utf-8") as handle:
         handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}\n")
 

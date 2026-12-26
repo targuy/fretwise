@@ -73,9 +73,9 @@ const COL_CURSOR      = 'rgba(76, 175, 80, 0.10)';
 const COL_CURSOR_LINE = '#4caf50';
 
 // Fonts
-const MONO            = '"JetBrains Mono", monospace';
+const MONO            = '"Cascadia Mono", Consolas, Menlo, monospace';
 const SANS            = 'Inter, system-ui, sans-serif';
-const SERIF           = '"Fraunces", Georgia, serif';
+const SERIF           = 'Georgia, serif';
 const _z = (n) => Math.round(n * ZOOM);
 const FONT_FRET       = `bold ${_z(11)}px ${MONO}`;
 const FONT_FRET_SM    = `bold ${_z(10)}px ${MONO}`;
@@ -200,9 +200,14 @@ export class TabRenderer {
     return MARGIN_T + this.systems.length * (SYSTEM_H + INTER_SYSTEM) + 20;
   }
 
-  /** Compute width per system */
+  /** Compute width per system. Prefer the actual scroll container's inner width
+   *  (excludes the maple frame border and scrollbar) so the staff fits it exactly
+   *  with no residual horizontal scroll; fall back to the viewport when the canvas
+   *  isn't in the DOM yet. */
   get systemWidth() {
-    return Math.max(800, window.innerWidth - 40);
+    const contW = this.canvas?.parentElement?.clientWidth;
+    const w = (contW && contW > 200) ? contW : (window.innerWidth - 40);
+    return Math.max(800, w);
   }
 
   /** Full render */
@@ -273,6 +278,44 @@ export class TabRenderer {
       }
     }
     return best;
+  }
+
+  /**
+   * Interpolated playhead position for a continuous onset. Unlike getCursorX
+   * (which snaps to the last note column), this glides the x between the two
+   * bracketing columns proportionally to the elapsed beats, so the cursor line
+   * moves smoothly note-to-note. Interpolation stops at a system wrap (columns
+   * with a different yTop) — there the line holds on the last column of the row
+   * rather than jumping backward to the next line.
+   * @param {number} onset  continuous onset in note-onset (quarter-beat) units.
+   * @returns {{x:number,yTop:number,yBottom:number}|null}
+   */
+  getCursorLine(onset) {
+    const cols = this.noteColumns;
+    if (!cols.length) return null;
+    // Columns are pushed in draw order = system order = onset order.
+    let lo = null;
+    let hi = null;
+    for (let i = 0; i < cols.length; i++) {
+      if (cols[i].onset <= onset + 1e-6) {
+        lo = cols[i];
+      } else {
+        hi = cols[i];
+        break;
+      }
+    }
+    if (!lo) {
+      // Before the first note — sit on the first column.
+      const c = cols[0];
+      return { x: c.x, yTop: c.yTop, yBottom: c.yBottom };
+    }
+    // No next column, or the next column wraps to another system row: hold.
+    if (!hi || hi.yTop !== lo.yTop || hi.x < lo.x) {
+      return { x: lo.x, yTop: lo.yTop, yBottom: lo.yBottom };
+    }
+    const span = hi.onset - lo.onset;
+    const t = span > 1e-6 ? Math.min(1, Math.max(0, (onset - lo.onset) / span)) : 0;
+    return { x: lo.x + (hi.x - lo.x) * t, yTop: lo.yTop, yBottom: lo.yBottom };
   }
 
   // ── Grouping ──────────────────────────────────────────────────────
@@ -353,6 +396,23 @@ export class TabRenderer {
       curW += w;
     }
     if (cur.length) systems.push(cur);
+
+    // Justify each system to fill the available width — otherwise dense lines
+    // (that could not fit one more measure) leave a ragged right gap and the
+    // staff doesn't span the window. Mirrors the SVG layout's content-width
+    // scaling. Multi-measure systems always have natural width <= availW (the
+    // packer breaks before overflow), so scale >= 1 stretches them to the edge;
+    // a single measure wider than availW gets scale < 1 and shrinks to fit. The
+    // last system is left at its natural width when it's under ~60% full, so a
+    // short final line isn't blown up to absurd note spacing.
+    const lastIdx = systems.length - 1;
+    systems.forEach((s, si) => {
+      const natural = s.reduce((a, c) => a + c.w, 0);
+      if (natural <= 0) return;
+      if (si === lastIdx && natural < availW * 0.6) return;
+      const scale = availW / natural;
+      for (const c of s) c.w *= scale;
+    });
 
     this.systems = systems.map(s => ({
       measures: s.map(c => measures[c.idx]),

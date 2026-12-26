@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Test 1 — raw_measure_width grows with note density
 # ---------------------------------------------------------------------------
@@ -46,7 +45,7 @@ def test_standard_mode_wider_than_tab_for_dense_passage() -> None:
     """En mode standard, les mesures denses doivent être plus larges qu'en TAB."""
     from dataclasses import replace
 
-    from fretwise.core.layout.rules import LayoutRules, default_layout_rules, raw_measure_width
+    from fretwise.core.layout.rules import default_layout_rules, raw_measure_width
 
     dense_onsets = [i * 0.25 for i in range(16)]
 

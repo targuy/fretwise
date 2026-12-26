@@ -1,0 +1,108 @@
+{
+  "name": "rigstudio-app",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Conception et bibliothèque de rigs multi-appareils",
+  "author": "Benoit Guitard",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "dist-electron/main.mjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5178 --strictPort",
+    "build": "tsc --noEmit && vite build && node scripts/build-electron.mjs",
+    "test": "tsx --test tests/*.test.ts",
+    "start": "electron .",
+    "preview": "electron . --serve-dev",
+    "package": "pixi run -e native build-native && npm run build && electron-builder --win nsis --publish never"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "sql.js": "^1.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/sql.js": "^1.4.9",
+    "@vitejs/plugin-react": "^5.0.0",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0"
+  },
+  "build": {
+    "appId": "fr.fretwise.rigstudio",
+    "copyright": "Copyright © 2026 Benoit Guitard",
+    "productName": "RigStudio",
+    "protocols": [
+      {
+        "name": "RigStudio FretWise musical context",
+        "schemes": [
+          "rigstudio"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "release/${version}"
+    },
+    "electronDist": "node_modules/electron/dist",
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/reaper",
+        "to": "reaper",
+        "filter": [
+          "**/*.lua"
+        ]
+      },
+      {
+        "from": "native-dist/headrush-worker",
+        "to": "native",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "resources/valeton-gp150",
+        "to": "references/valeton-gp150",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "packaging/icon.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "RigStudio",
+      "installerIcon": "packaging/icon.ico",
+      "uninstallerIcon": "packaging/icon.ico",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "icon": "packaging/icon.png",
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.music"
+    }
+  }
+}

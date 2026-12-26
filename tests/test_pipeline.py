@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
+from fretwise.generator import StateGenerator
+from fretwise.ml.phrase_window import LearnedPhraseWindowFingerer
 from fretwise.models import (
     Articulation,
     Dynamic,
@@ -10,7 +14,9 @@ from fretwise.models import (
     FingeringState,
     NoteEvent,
 )
+from fretwise.optimizer import ViterbiOptimizer
 from fretwise.pipeline import run_pipeline_with_guard_report, split_by_voice
+from fretwise.scoring import CostFunction
 
 
 def _note(pitch: int, onset: float, voice: int | None = None) -> NoteEvent:
@@ -137,6 +143,42 @@ def test_run_pipeline_with_guard_report_preserves_results_and_stats() -> None:
     assert payload.stats["parsed"] == 1
     assert payload.biomechanical_report.checked_notes == 1
     assert payload.biomechanical_report.is_clean
+
+
+def test_phrase_window_runtime_failure_falls_back_to_rule_result(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # This test injects a resolver failure, so loading ONNX heads is unrelated.
+    model = object.__new__(LearnedPhraseWindowFingerer)
+
+    events = [_note(60, float(index), 0) for index in range(3)]
+    baseline = run_pipeline_with_guard_report(
+        events, StateGenerator(), ViterbiOptimizer(CostFunction()),
+    )
+
+    def fail_inference(results: list[FingeringResult], *args: object, **kwargs: object) -> None:
+        # Even a failing third-party resolver must not corrupt the fallback.
+        results[0].state.finger = Finger.PINKY
+        results[0].state.hand_position = 19
+        results[0].cost = 999999
+        raise RuntimeError("injected ONNX failure")
+
+    monkeypatch.setattr(
+        "fretwise.ml.phrase_window.resolve_phrase_window_fingers",
+        fail_inference,
+    )
+
+    payload = run_pipeline_with_guard_report(
+        events, StateGenerator(), ViterbiOptimizer(CostFunction()),
+        phrase_window_fingerer=model,
+    )
+
+    assert len(payload.results) == 3
+    assert [row.state for row in payload.results] == [row.state for row in baseline.results]
+    assert [row.cost for row in payload.results] == [row.cost for row in baseline.results]
+    assert payload.stats["phrase_window_fallback"] == 1
+    assert "using rules" in caplog.text
 
 
 def test_run_pipeline_keeps_unfingerable_source_tab_note_for_review() -> None:

@@ -21,9 +21,9 @@ from fretwise.scoring import (
     resolve_chord_conflicts,
     resolve_chord_finger_ordering,
     resolve_chord_finger_span,
+    resolve_chord_partial_barre,
     resolve_chord_stretch,
     resolve_chord_string_diagonal,
-    resolve_chord_partial_barre,
     resolve_chord_unified_hand_position,
     resolve_finger_continuity,
     resolve_pinky_run_to_index,
@@ -567,7 +567,9 @@ def _fr2(
         (FingeringState(string_num=string_num + 1, fret=fret, finger=finger, hand_position=hp),
          1.5),
     ] if string_num < 6 else []
-    return FingeringResult(note_id=note_id, note_event=note, state=state, cost=1.0, alternatives=alts)
+    return FingeringResult(
+        note_id=note_id, note_event=note, state=state, cost=1.0, alternatives=alts
+    )
 
 
 class TestResolveChordStretch:
@@ -845,7 +847,6 @@ class TestResolveChordPartialBarre:
             _chord_fr(3, 0.0, 4, 9, Finger.PINKY,  6),
         ]
         out = resolve_chord_partial_barre(results)
-        fingers = [r.state.finger for r in out]
         # The 3 notes at f7 (s1, s2, s3 adjacent) should all use INDEX.
         assert out[0].state.finger is Finger.INDEX
         assert out[1].state.finger is Finger.INDEX

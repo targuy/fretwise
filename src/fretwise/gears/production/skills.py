@@ -1,9 +1,24 @@
 # ruff: noqa: E501 — long lines are verbatim LLM prompt/skill strings ported from SongsGears.
 import os
+from collections.abc import Mapping
 from pathlib import Path
 
 from .gp180_catalog import build_gp180_allowed_catalog
-from .schema import load_text
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _stages(config: Mapping[str, object]) -> list[Mapping[str, object]]:
+    value = _mapping(config.get("paths")).get("skill_chain", [])
+    if not isinstance(value, list):
+        return []
+    return [stage for stage in value if isinstance(stage, Mapping)]
+
+
+def _read_text(path: str | Path) -> str:
+    return Path(path).read_text(encoding="utf-8")
 
 
 def default_skills_dir() -> Path:
@@ -18,7 +33,7 @@ def default_skills_dir() -> Path:
     return Path(__file__).resolve().parent / "data" / "skills"
 
 
-def resolve_data_path(base_dir, path):
+def resolve_data_path(base_dir: str | Path, path: str) -> str:
     """Resolve a config-relative data path, falling back to packaged data.
 
     Order: absolute path as-is; then ``base_dir/path`` (the original SongsGears
@@ -30,7 +45,7 @@ def resolve_data_path(base_dir, path):
     """
     if os.path.isabs(path):
         return path
-    candidate = os.path.join(base_dir, path)
+    candidate = os.path.join(os.fspath(base_dir), path)
     if os.path.exists(candidate):
         return candidate
     fallback = default_skills_dir() / os.path.basename(path)
@@ -39,16 +54,16 @@ def resolve_data_path(base_dir, path):
     return candidate
 
 
-def load_skill_prompt(base_dir, config):
-    paths = config.get("paths", {})
-    chain = paths.get("skill_chain") or []
+def load_skill_prompt(base_dir: str | Path, config: Mapping[str, object]) -> str:
+    paths = _mapping(config.get("paths"))
+    chain = _stages(config)
     if chain:
         sections = []
         for index, stage in enumerate(chain, start=1):
             if not stage.get("enabled", True):
                 continue
             stage_path = stage.get("path")
-            if not stage_path:
+            if not isinstance(stage_path, str) or not stage_path:
                 continue
             full_path = resolve_data_path(base_dir, stage_path)
             if not os.path.exists(full_path):
@@ -57,7 +72,7 @@ def load_skill_prompt(base_dir, config):
                 continue
             label = stage.get("label") or stage.get("id") or f"stage-{index}"
             role = stage.get("role", "")
-            content = load_text(full_path).strip()
+            content = _read_text(full_path).strip()
             sections.append(
                 "\n".join(
                     [
@@ -69,40 +84,47 @@ def load_skill_prompt(base_dir, config):
             )
         if sections:
             return "\n\n---\n\n".join(sections)
-    return load_text(resolve_data_path(base_dir, paths["skill_prompt"]))
+    skill_prompt = paths.get("skill_prompt")
+    if not isinstance(skill_prompt, str):
+        raise KeyError("paths.skill_prompt must be configured")
+    return _read_text(resolve_data_path(base_dir, skill_prompt))
 
 
-def load_gp180_allowed_catalog(base_dir, config):
-    for stage in config.get("paths", {}).get("skill_chain", []):
+def load_gp180_allowed_catalog(base_dir: str | Path, config: Mapping[str, object]) -> str:
+    for stage in _stages(config):
         if not stage.get("enabled", True):
             continue
         stage_id = stage.get("id", "")
         stage_path = stage.get("path", "")
+        if not isinstance(stage_path, str):
+            continue
         if stage_id != "gp180_translation" and "gp180" not in stage_path.lower():
             continue
         full_path = resolve_data_path(base_dir, stage_path)
         if os.path.exists(full_path):
-            return build_gp180_allowed_catalog(load_text(full_path))
+            return build_gp180_allowed_catalog(_read_text(full_path))
     return ""
 
 
-def load_skill_stage(base_dir, config, stage_id):
-    for stage in config.get("paths", {}).get("skill_chain", []):
+def load_skill_stage(
+    base_dir: str | Path, config: Mapping[str, object], stage_id: str
+) -> str:
+    for stage in _stages(config):
         if stage.get("id") != stage_id or not stage.get("enabled", True):
             continue
         stage_path = stage.get("path")
-        if not stage_path:
+        if not isinstance(stage_path, str) or not stage_path:
             break
         full_path = resolve_data_path(base_dir, stage_path)
         if os.path.exists(full_path):
-            return load_text(full_path).strip()
+            return _read_text(full_path).strip()
         if stage.get("required", False):
             raise FileNotFoundError(f"Required skill stage not found: {stage_path}")
         break
     return ""
 
 
-def gp180_stage_brief():
+def gp180_stage_brief() -> str:
     return """GP-180 translation rules:
 
 - Build the GP-180 chain as: NR -> PRE -> WAH -> DST -> N→S -> AMP -> CAB/IR -> EQ -> MOD -> DLY -> RVB -> VOL.

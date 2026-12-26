@@ -11,7 +11,6 @@ dependencies = [
     "PyGuitarPro>=0.10",
     "music21",
     "mido",
-    "python-rtmidi",
     "pretty_midi",
     "numpy",
     "mirdata",
@@ -22,6 +21,7 @@ dependencies = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "python-multipart>=0.0.9",
+    "httpx>=0.27",  # Server-side rig providers; no SDK or browser credentials.
     "psutil>=5.9",
     "pebble>=5.2",
 ]
@@ -32,6 +32,12 @@ dev = [
     "pytest-cov",
     "ruff",
     "mypy",
+    "pymupdf>=1.27.2.3,<2",  # reads back exported PDFs, rasterises SVG snapshots
+]
+# Hardware MIDI backend for workstation/GP-180 use. Server installs keep MIDI
+# file parsing (mido/pretty_midi) but exclude direct device access.
+pc = [
+    "python-rtmidi>=1.5.4",
 ]
 ml = [
     "onnxruntime>=1.20",
@@ -62,6 +68,10 @@ partitions = [
 ]
 # Entraînement des modèles de doigtés (fretwise.dataset.pipeline) : XGBoost → ONNX.
 # L'inférence (fretwise.ml) n'a besoin que du groupe `ml` (onnxruntime).
+# Frozen server of the installable application (FretWiseApp).
+packaging = [
+    "pyinstaller>=6.16,<7",
+]
 train = [
     "xgboost>=2.0",
     "scikit-learn>=1.4",

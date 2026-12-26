@@ -6,13 +6,16 @@ platforms = ["win-64", "osx-arm64", "linux-64", "linux-aarch64", "osx-64"]
 version = "0.5.0"
 
 [environments]
-default = []
-dev = ["dev"]
+default = ["pc"]
+dev = ["dev", "pc"]
 train = ["train"]
+server = []
+packaging = ["packaging"]
 
 [tasks]
 web = { cmd = "fretwise web --port 8080", description = "Lance l'interface web FretWise" }
 test = { cmd = "pytest -v", description = "Lancer les tests" }
+rigstudio = { cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/rigstudio.ps1", description = "Lance RigStudio en recompilant ce qui est périmé (moteur HeadRush embarqué compris)" }
 # --- Bibliothèque de partitions (fretwise.partitions) ---
 partitions-daily = { cmd = "python scripts/partitions_daily_sync.py", description = "Pipeline quotidien : move → rebuild → enrich → propose → archive" }
 partitions-rebuild = { cmd = "python scripts/partitions_rebuild.py", description = "Régénère songs_index.tsv + liste_partitions.txt" }
@@ -22,6 +25,9 @@ partitions-propose = { cmd = "python scripts/partitions_propose.py", description
 gears-validate = { cmd = "python scripts/gears_validate.py", description = "Valide les fiches data/gears/*.json" }
 gears-compact = { cmd = "python scripts/gears_compact.py", description = "Compacte les sorties verboses en schéma gear.v2" }
 gears-supersede = { cmd = "python scripts/gears_supersede.py", description = "Fait des fiches gears la source unique (purge legacy)" }
+# --- Matériel (fretwise.devices) ---
+headrush-studio = { cmd = "python scripts/headrush_studio.py", description = "HeadRush Studio : conception et envoi des rigs HeadRush Core (http://127.0.0.1:8765)" }
+valeton-studio = { cmd = "python scripts/headrush_studio.py --mode valeton", description = "Rig Studio : mode Valeton GP-150, generation de PRST hors ligne" }
 # --- Dataset / entraînement doigtés (fretwise.dataset, env train) ---
 dataset-eval = { cmd = "python scripts/dataset_eval_fretwise.py", description = "Évalue le pipeline fretwise contre le dataset annoté" }
 
@@ -34,7 +40,6 @@ fretwise = { path = ".", editable = true }
 pyguitarpro = ">=0.10"
 music21 = ">=10.1.0, <11"
 mido = ">=1.3.3, <2"
-python-rtmidi = ">=1.5.4, <2"
 pretty-midi = ">=0.2.11, <0.3"
 numpy = ">=2.4.6, <3"
 mirdata = ">=1.0.0, <2"
@@ -55,6 +60,18 @@ httpx = ">=0.27"
 google-api-python-client = ">=2.0"
 google-auth = ">=2.0"
 requests = ">=2.31"
+
+[feature.pc.pypi-dependencies]
+# Hardware MIDI backend for desktop/GP-180 use. Deliberately absent from the
+# server environment used by the NAS container.
+python-rtmidi = ">=1.5.4, <2"
+
+[feature.packaging.dependencies]
+# Freezes the server embedded in the installable application (FretWiseApp/).
+pyinstaller = ">=6.16,<7"
+
+[feature.packaging.tasks]
+build-native = { cmd = "python FretWiseApp/scripts/build-native.py", description = "Construit le serveur autonome embarqué dans l'application FretWise" }
 
 [feature.train.pypi-dependencies]
 xgboost = ">=2.0"

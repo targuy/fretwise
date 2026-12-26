@@ -23,7 +23,10 @@ import logging
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from fretwise.ml import ChordFingerClassifier, PlayerCostModel
 
 from fretwise.config import config as _config
 from fretwise.models import Articulation, Finger, FingeringResult, FingeringState, NoteEvent
@@ -243,7 +246,7 @@ class CostFunction:
         weights: CostWeights | None = None,
         profile: PlayerProfile | None = None,
         rule_preferences: RulePreferences | None = None,
-        player_cost_model: object | None = None,
+        player_cost_model: PlayerCostModel | None = None,
     ) -> None:
         self._weights = weights or CostWeights.reference()
         self._profile = profile or default_profile()
@@ -337,8 +340,11 @@ class CostFunction:
         """
         from fretwise.ml import PlayerContext
 
+        model = self._player_cost_model
+        if model is None:
+            return 0.0
         try:
-            return self._player_cost_model.transition_cost(  # type: ignore[union-attr]
+            return model.transition_cost(
                 prev_string=s1.string_num,
                 prev_fret=s1.fret,
                 prev_finger=s1.finger.value,
@@ -358,7 +364,9 @@ class CostFunction:
     def emission_cost(self, state: FingeringState) -> float:
         """Initial cost for the first note in a sequence.
 
-        Uses the intrinsic finger difficulty as a simple emission cost.
+        Includes the initial stretch as well as intrinsic finger difficulty.
+        Otherwise an extended finger can win the first note cheaply, before
+        any transition has a chance to charge its initial hand configuration.
 
         Args:
             state: Fingering state for the first note.
@@ -366,7 +374,10 @@ class CostFunction:
         Returns:
             Non-negative cost.
         """
-        return _FINGER_BASE_COST.get(state.finger, 1.0)
+        return (
+            _FINGER_BASE_COST.get(state.finger, 1.0)
+            + self._weights.alpha * cost_stretch(state, state)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -396,11 +407,12 @@ def cost_position_shift(s1: FingeringState, s2: FingeringState, note: NoteEvent)
         or s2.fret == 0
     )
 
-    # hand_position = fret - finger_offset, so changing finger alone can change hp by up
-    # to 3 even if the hand stays physically anchored. Absorb a 1-fret tolerance so that
-    # adjacent finger swaps (e.g. INDEX@3 → MIDDLE@5: hp 3→4) don't read as a real shift.
+    # Fretted hp estimates can differ slightly with the finger's inferred offset.
+    # An open state's hp is an explicit hand placement, not inferred from a finger:
+    # tolerating each open edge would allow a free two-step shift via open strings.
     raw_shift = abs(s2.hand_position - s1.hand_position)
-    shift = max(0, raw_shift - _POSITION_SHIFT_TOLERANCE_FRETS)
+    tolerance = 0 if open_transition else _POSITION_SHIFT_TOLERANCE_FRETS
+    shift = max(0, raw_shift - tolerance)
     if shift == 0:
         return 0.0
     # beats_per_minute / 60 = beats per second; duration in beats → seconds
@@ -423,14 +435,11 @@ def cost_position_shift_segment_aware(
 ) -> float:
     """Segment-aware variant of ``cost_position_shift`` (B integration).
 
-    When both notes belong to the same segment (same anchor), the cost is 0:
-    the hand is physically anchored, no real wrist motion is required. When
-    they belong to different segments, the cost is proportional to the
-    anchor delta — which is the actual physical hand-position change.
-
-    This eliminates the F2/F3/F4 pathologies caused by the per-state
-    ``hand_position = fret - finger_offset`` confounding finger changes with
-    real wrist shifts.
+    A segment describes a fret window, but does not constrain the candidate
+    states to one hand position. Always charge their actual movement, with
+    the usual inferred-offset tolerance for fretted transitions. Across
+    segments, retain the anchor-distance estimate as a floor rather than
+    replacing (and potentially suppressing) a larger actual movement.
 
     Args:
         s1: Source state.
@@ -440,10 +449,11 @@ def cost_position_shift_segment_aware(
         anchor_curr: Hand anchor of the segment containing s2.
 
     Returns:
-        Non-negative cost. 0.0 when same segment.
+        Non-negative cost, at least the per-state position-shift cost.
     """
+    actual_cost = cost_position_shift(s1, s2, note)
     if anchor_prev == anchor_curr:
-        return 0.0
+        return actual_cost
 
     open_transition = (
         s1.finger == Finger.OPEN
@@ -455,8 +465,8 @@ def cost_position_shift_segment_aware(
     seconds = note.duration * 60.0 / max(note.tempo, 1.0)
     tempo_factor = 1.0 / max(seconds, _POSITION_SHIFT_MIN_SECONDS)
     if open_transition:
-        return _POSITION_SHIFT_OPEN_FACTOR * shift * tempo_factor
-    return shift * tempo_factor
+        return max(actual_cost, _POSITION_SHIFT_OPEN_FACTOR * shift * tempo_factor)
+    return max(actual_cost, shift * tempo_factor)
 
 
 def cost_stretch(s1: FingeringState, s2: FingeringState) -> float:
@@ -1239,7 +1249,7 @@ _FINGER_CONTINUITY_LOOKBACK_BEATS: float = float(_SCORING.finger_continuity_look
 
 def resolve_chord_learned_fingers(
     results: list[FingeringResult],
-    classifier: object | None,
+    classifier: ChordFingerClassifier | None,
 ) -> list[FingeringResult]:
     """Override chord finger assignment using a learned ChordFingerClassifier.
 
@@ -1293,7 +1303,9 @@ def resolve_chord_learned_fingers(
                 string=r.state.string_num,
                 fret=r.state.fret,
                 pitch=r.note_event.pitch,
-                is_barre_candidate=(r.state.fret == min_fret and frets_in_chord.count(min_fret) >= 2),
+                is_barre_candidate=(
+                    r.state.fret == min_fret and frets_in_chord.count(min_fret) >= 2
+                ),
             )
             for _, r in fretted_pairs
         ]
@@ -2125,10 +2137,14 @@ def resolve_pinky_run_to_index(
         j = i + 1
         while j < n:
             s = results[j].state
-            if s.finger is not Finger.PINKY: break
-            if s.string_num != string: break
-            if s.fret != fret: break
-            if s.hand_position != hp: break
+            if s.finger is not Finger.PINKY:
+                break
+            if s.string_num != string:
+                break
+            if s.fret != fret:
+                break
+            if s.hand_position != hp:
+                break
             j += 1
 
         run_len = j - i
@@ -2407,7 +2423,11 @@ def _chord_relative_shape(
         Frozenset of (string_delta, fret_delta) tuples.
     """
     anchor_fret = min(f for _, f in notes if f > 0) if any(f > 0 for _, f in notes) else 0
-    anchor_str = min(s for s, f in notes if f == anchor_fret) if anchor_fret > 0 else min(s for s, _ in notes)
+    anchor_str = (
+        min(s for s, f in notes if f == anchor_fret)
+        if anchor_fret > 0
+        else min(s for s, _ in notes)
+    )
     return frozenset((s - anchor_str, f - anchor_fret) for s, f in notes)
 
 
@@ -2462,7 +2482,11 @@ def resolve_section_consistency(results: list[FingeringResult]) -> list[Fingerin
             if r.state.finger == new_finger:
                 continue
             offset = _FINGER_OFFSET.get(new_finger, 0) if new_finger != Finger.OPEN else 0
-            hp = max(1, r.state.fret - offset) if new_finger != Finger.OPEN else r.state.hand_position
+            hp = (
+                max(1, r.state.fret - offset)
+                if new_finger != Finger.OPEN
+                else r.state.hand_position
+            )
             resolved[i] = FingeringResult(
                 note_id=r.note_id,
                 note_event=r.note_event,

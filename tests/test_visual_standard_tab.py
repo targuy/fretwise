@@ -32,8 +32,7 @@ from fretwise.core.ingest import legacy_parse_to_raw_score
 from fretwise.models import Articulation, Dynamic, NoteEvent
 
 # conftest provides: render_svg_to_image, assert_visual_match, update_snapshots
-from tests.conftest import render_svg_to_image, assert_visual_match
-
+from tests.conftest import assert_visual_match, render_svg_to_image
 
 # ---------------------------------------------------------------------------
 # Helpers

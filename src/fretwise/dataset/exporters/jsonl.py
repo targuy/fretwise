@@ -5,8 +5,10 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
+from fretwise.dataset.types import JSONRecord
 
-def export(records: Iterable[dict], output_path: Path) -> int:
+
+def export(records: Iterable[JSONRecord], output_path: Path) -> int:
     """Write records to a JSONL file. Returns number of records written."""
     count = 0
     with open(output_path, "w", encoding="utf-8") as f:

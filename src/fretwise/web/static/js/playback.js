@@ -8,7 +8,10 @@
 // switch back to a previously loaded bank — skip the multi-hundred-MB download.
 // Bounded to ONE bank so we never retain 2× a 400 MB buffer; switching banks
 // drops the previous one. Module-level so it survives engine re-creation.
-const _SF2_BUFFER_CACHE = new Map();
+// Exported so other lightweight synth consumers (e.g. training.js's scale/
+// chord preview) can reuse an already-downloaded bank instead of re-fetching
+// a file that can run to hundreds of MB.
+export const SF2_BUFFER_CACHE = new Map();
 
 export class PlaybackEngine {
   /**
@@ -66,6 +69,12 @@ export class PlaybackEngine {
     this._spessa = null;          // SpessaSynth Synthetizer (shared, all MIDI channels)
     this._synth = null;           // 'spessa' sentinel | soundfont-player Player | null (osc)
     this._synthLoading = false;   // loading guard to avoid double-init
+    this._synthInitPromise = null;
+    this._synthGeneration = 0;
+    this._synthAbort = null;
+    this._pendingSpessa = null;
+    this._workletPromise = null;
+    this._destroyed = false;
     this._midiProgram = 25;       // GM program for primary track (25 = acoustic steel guitar)
     this._instrumentName = 'electric_guitar_clean'; // soundfont-player fallback instrument
     this._pitchBendRangeSemitones = 12; // wide enough for guitar slides, bends and vibrato
@@ -75,6 +84,9 @@ export class PlaybackEngine {
     this._secondaryChannels = [];
 
     this._followPlayhead = true;  // scroll follows the playhead
+    // Top Y (canvas px) of the system the tab auto-scroll last centred on. The
+    // scroll fires only when this changes (system-stable follow). -1 = none yet.
+    this._lastScrollSystemTop = -1;
     // When the score is shown as server-rendered SVG (Staff / Mixed views),
     // the SvgCursorDriver owns scrolling of #core-svg-view. This engine's
     // canvas-geometry scroll (#tab-container) MUST then stay out of the way:
@@ -90,6 +102,7 @@ export class PlaybackEngine {
     this.onPositionChange = null; // (measureFrac) → 0..1 fraction of song
     this.onSynthStatusChange = null; // ('loading'|'ready'|'error') → void
     this.onSynthProgress = null;     // (frac|null, loadedMB, totalMB) → void, during SF download
+    this.onSynthPhase = null;        // ('parsing'|'fallback') → void, after download begins
     this.onSoundfontWarning = null;  // (message, {presetCount, url}) → void, when the active bank is not General MIDI
     this.onTimeChange = null;     // (seconds) → void, called on every tick
 
@@ -107,10 +120,14 @@ export class PlaybackEngine {
   _installAudioResilience() {
     if (typeof document === 'undefined' || this._resilienceInstalled) return;
     this._resilienceInstalled = true;
-    const resume = () => { this.resumeAudioContext(); };
-    document.addEventListener('visibilitychange', () => {
+    const resume = () => {
+      if (this.audioEnabled || this.isPlaying || this.metronome) this.resumeAudioContext();
+    };
+    const visibility = () => {
       if (!document.hidden) resume();
-    });
+    };
+    this._resilienceListeners = { resume, visibility };
+    document.addEventListener('visibilitychange', visibility);
     window.addEventListener('focus', resume);
     window.addEventListener('pointerdown', resume, true);
     window.addEventListener('keydown', resume, true);
@@ -127,11 +144,151 @@ export class PlaybackEngine {
    */
   getCurrentTimeSec() {
     if (this.isPlaying && this._startTime != null) {
+      if (this._audioCtx && (this.audioEnabled || this.metronome)) {
+        return Math.max(this._audioAnchorSongSec,
+          this._audioAnchorSongSec + this._audioCtx.currentTime - this._audioAnchorTime);
+      }
       const elapsed = (performance.now() - this._startTime) / 1000;
-      return this._measureStartSec(this._startMeasure) + elapsed;
+      return Math.max(this._audioAnchorSongSec,
+        this._measureStartSec(this._startMeasure) + elapsed);
     }
     const cursor = this.renderer ? (this.renderer.cursorMeasure || 0) : 0;
-    return this._measureStartSec(cursor);
+    return this._measureStartSec(cursor) + (this._resumeSubMeasureSec || 0);
+  }
+
+  /** Release song state while retaining the session's decoded soundfont. */
+  detachRenderer() {
+    if (this.renderer) this.stop();
+    this.audioEnabled = false;
+    this.metronome = false;
+    for (const ch of this._secondaryChannels) {
+      if (ch.synth !== 'spessa') this._disposeSynth(ch.synth);
+    }
+    this._secondaryChannels = [];
+    this.renderer = null;
+    this._timelineRendererRef = null;
+    this._timelineHandPerformance = null;
+    this._tempoDocument = null;
+    this._slotStartBeat = null;
+    this._instrumentOverrides = {};
+    this.onMeasureChange = this.onPositionChange = this.onTimeChange = this.onStop = null;
+    this.onSynthStatusChange = this.onSynthProgress = this.onSynthPhase = this.onSoundfontWarning = null;
+  }
+
+  /** Dispose one owned synth, including a candidate that finished after cancellation. */
+  _disposeSynth(synth) {
+    if (!synth || synth === 'spessa') return;
+    try { synth.stopAll?.(); synth.stop?.(); } catch (_) { /* already stopped */ }
+    try { synth.destroy?.(); } catch (_) { /* already destroyed */ }
+  }
+
+  /** Cancel the current load and release synths without closing the shared clock. */
+  _resetSynth() {
+    this._synthGeneration++;
+    this._synthAbort?.abort();
+    this._synthAbort = null;
+    this._soundfontPlayerPromise = null;
+    for (const synth of new Set([this._pendingSpessa, this._spessa, this._synth])) {
+      this._disposeSynth(synth);
+    }
+    this._pendingSpessa = this._spessa = this._synth = null;
+    this._synthInitPromise = null;
+    this._synthLoading = false;
+    this._spessaFailed = false;
+    this._spessaPresets = [];
+    this._pitchBendRangeChannels.clear();
+    for (const ch of this._secondaryChannels) {
+      if (ch.synth !== 'spessa') this._disposeSynth(ch.synth);
+      ch.synth = null;
+      ch._loading = false;
+    }
+  }
+
+  /** Apply an explicitly selected soundfont while preserving the AudioContext clock. */
+  reloadSoundfont() {
+    if (this._destroyed) return Promise.resolve();
+    this._resetSynth();
+    SF2_BUFFER_CACHE.clear();
+    return this._audioCtx ? this._initSynth() : Promise.resolve();
+  }
+
+  /** Permanently release this engine and all browser resources it owns. */
+  destroy() {
+    if (this._destroyed) return this._destroyPromise || Promise.resolve();
+    this.detachRenderer();
+    this._destroyed = true;
+    this._resetSynth();
+    clearInterval(this._resilienceTimer);
+    const listeners = this._resilienceListeners;
+    if (listeners) {
+      document.removeEventListener('visibilitychange', listeners.visibility);
+      window.removeEventListener('focus', listeners.resume);
+      window.removeEventListener('pointerdown', listeners.resume, true);
+      window.removeEventListener('keydown', listeners.resume, true);
+      this._resilienceListeners = null;
+    }
+    try { this._masterGain?.disconnect(); } catch (_) { /* already disconnected */ }
+    const context = this._audioCtx;
+    this._audioCtx = this._masterGain = null;
+    this._workletPromise = null;
+    this.onSynthStatusChange = this.onSynthProgress = this.onSynthPhase = this.onSoundfontWarning = null;
+    this._destroyPromise = Promise.resolve().then(() => context?.close()).catch(() => {});
+    return this._destroyPromise;
+  }
+
+  /** Score seconds at nominal speed; shared by notation and hand animation. */
+  getNominalTimeSec() {
+    this._ensureTimeline();
+    const origin = this._nominalSecondsAtBeat(this._measureBaseBeat || 0) || 0;
+    return this.getCurrentTimeSec() * this.speed + origin;
+  }
+
+  /** Preserve the playhead when enabling/disabling its authoritative clock. */
+  _reanchorPlaybackClock(songSec, resetScheduler = false) {
+    if (!this.isPlaying) return;
+    this._audioAnchorSongSec = songSec;
+    this._audioAnchorTime = this._audioCtx?.currentTime || 0;
+    this._startTime = performance.now()
+      - (songSec - this._measureStartSec(this._startMeasure)) * 1000;
+    if (resetScheduler) {
+      const measure = Math.min(this._secToMeasure(songSec), Math.max(0, this.totalMeasures - 1));
+      this._schedulerMeasure = measure;
+      this._skipMeasure = measure;
+      this._firstScheduleSkipSec = Math.max(0, songSec - this._measureStartSec(measure));
+      this._lastScheduledMeasure = measure - 1;
+    }
+  }
+
+  /** Integrate the source tempo map, including changes inside a measure. */
+  _nominalSecondsAtBeat(beat) {
+    const hp = this.renderer?.data?.hand_performance;
+    if (!hp?.tempoMap?.length || !(hp.ppq > 0)) return null;
+    if (this._tempoDocument !== hp) {
+      let seconds = 0;
+      this._tempoSegments = hp.tempoMap.map((point, i, points) => {
+        if (i) seconds += (point.tick - points[i-1].tick) / hp.ppq
+          * points[i-1].usPerQuarter / 1e6;
+        return {...point, seconds};
+      });
+      this._tempoDocument = hp;
+    }
+    const tick = beat * hp.ppq;
+    let lo = 0, hi = this._tempoSegments.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this._tempoSegments[mid].tick <= tick) lo = mid; else hi = mid - 1;
+    }
+    const point = this._tempoSegments[lo];
+    return point.seconds + (tick - point.tick) / hp.ppq * point.usPerQuarter / 1e6;
+  }
+
+  _noteSpanSec(note, beats) {
+    return this.songSecForOnsetBeats(Number(note.onset) + beats)
+      - this.songSecForOnsetBeats(Number(note.onset));
+  }
+
+  _noteOffsetSec(onset, measureOnset) {
+    return this.songSecForOnsetBeats(Number(onset)) - this.songSecForOnsetBeats(measureOnset);
   }
 
   /**
@@ -151,6 +308,7 @@ export class PlaybackEngine {
    * @param {number} [opts.beatsPerMeasure]
    */
   rebind(renderer, opts = {}) {
+    if (this._destroyed) return;
     // Stop anything currently sounding before swapping the score out.
     try { this.pause(); } catch (_) { /* not playing */ }
     if (this._spessa) {
@@ -180,13 +338,14 @@ export class PlaybackEngine {
     this._skipMeasure = -1;
     this._firstScheduleSkipSec = 0;
     this._resumeSubMeasureSec = 0;
+    this._lastScrollSystemTop = -1;   // new score → re-evaluate tab follow-scroll
     // Default to canvas scrolling; main.js re-asserts this per render once it
     // knows whether an SvgCursorDriver was created for the new view mode.
     this.usesSvgCursor = false;
   }
 
   get totalMeasures() {
-    return this.renderer.measures.length;
+    return this.renderer?.measures?.length || 0;
   }
 
   /** Seconds per measure for a uniform 4/4-style score (legacy approximation).
@@ -220,6 +379,7 @@ export class PlaybackEngine {
         && this._timelineBeatsRef === beats
         && this._timelineTemposRef === tempos
         && this._timelineRendererRef === this.renderer
+        && this._timelineHandPerformance === this.renderer?.data?.hand_performance
         && this._timelineBpm === this.bpm
         && this._timelineTempo === this.tempo) {
       return;
@@ -244,6 +404,10 @@ export class PlaybackEngine {
       const spb = 60 / tempoFor(globalIdx0);   // seconds per quarter-beat, speed 1
       start[s + 1] = start[s] + slotBeats;
       startSec[s + 1] = startSec[s] + slotBeats * spb;
+      const exactEnd = this._nominalSecondsAtBeat(base + start[s + 1]);
+      if (exactEnd !== null) {
+        startSec[s + 1] = exactEnd - this._nominalSecondsAtBeat(base);
+      }
       secPerBeat[s] = spb;
     }
     this._slotStartBeat = start;
@@ -253,6 +417,7 @@ export class PlaybackEngine {
     this._timelineBeatsRef = beats;
     this._timelineTemposRef = tempos;
     this._timelineRendererRef = this.renderer;
+    this._timelineHandPerformance = this.renderer?.data?.hand_performance;
     this._timelineBpm = this.bpm;
     this._timelineTempo = this.tempo;
   }
@@ -280,6 +445,50 @@ export class PlaybackEngine {
     const i = Math.max(0, Math.min(m, this.totalMeasures - 1));
     const spb = this._slotSecPerBeatBase[i];
     return (spb > 0 ? spb : (60 / this.tempo)) / this.speed;
+  }
+
+  /**
+   * Wall-clock seconds (same base as getCurrentTimeSec) for an absolute note
+   * onset expressed in note-onset units — i.e. the time base every `results[]`
+   * entry carries.
+   *
+   * Public because the listening module has to place the *expected* notes on
+   * exactly the clock the cursor runs on. Deriving them from a single average
+   * tempo, as the hand-viz payload does, would drift by a full beat on any
+   * score with a tempo change — and a scoring pass would blame the player for
+   * it. This walks the same per-measure timeline the scheduler uses.
+   *
+   * @param {number} onsetBeats absolute onset in note-onset (quarter-beat) units.
+   * @returns {number} seconds from the first rendered measure, current speed applied.
+   */
+  songSecForOnsetBeats(onsetBeats) {
+    this._ensureTimeline();
+    const exact = this._nominalSecondsAtBeat(onsetBeats);
+    if (exact !== null) {
+      return (exact - this._nominalSecondsAtBeat(this._measureBaseBeat)) / this.speed;
+    }
+    const target = onsetBeats - this._measureBaseBeat;
+    const starts = this._slotStartBeat;
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= target) lo = mid; else hi = mid - 1;
+    }
+    const slot = Math.min(lo, this.totalMeasures - 1);
+    return this._measureStartSec(slot)
+      + (target - starts[slot]) * this._measureSecPerBeat(slot);
+  }
+
+  /**
+   * Cursor slot containing a song position — public counterpart of
+   * songSecForOnsetBeats, so a caller holding a time (a scoring verdict, a
+   * bookmark) can jump there without reaching into the timeline internals.
+   * @param {number} sec seconds from the first rendered measure.
+   * @returns {number} cursor slot index.
+   */
+  measureForSongSec(sec) {
+    return this._secToMeasure(sec);
   }
 
   /** AudioContext time at which song position `songSec` (speed-scaled seconds
@@ -312,6 +521,9 @@ export class PlaybackEngine {
 
   /** Enable audio — must be called on user gesture */
   enableAudio() {
+    if (this._destroyed || !this.renderer) return false;
+    const hadAudioClock = !!this._audioCtx && (this.audioEnabled || this.metronome);
+    const songSec = this.getCurrentTimeSec();
     if (!this._audioCtx) {
       this._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     }
@@ -324,12 +536,31 @@ export class PlaybackEngine {
       this._audioCtx.resume();
     }
     this.audioEnabled = true;
+    if (!hadAudioClock) this._reanchorPlaybackClock(songSec, true);
     this._initSynth().catch(() => { /* oscillator fallback ok */ });
     // Reload any secondary channels whose synth was stopped
     for (const ch of this._secondaryChannels) {
       if (!ch.synth) this._loadChannelInstrument(ch).catch(() => {});
     }
     return true;
+  }
+
+  /**
+   * Initialize audio from a user gesture and wait for a usable instrument.
+   * `enableAudio()` returns synchronously for toolbar callers; starting the
+   * transport needs the stronger guarantee provided here.
+   *
+   * @returns {Promise<boolean>} true when SpessaSynth or sample fallback is ready
+   */
+  async prepareAudioForPlayback() {
+    if (!this.enableAudio()) return false;
+    try {
+      await this._initSynth();
+    } catch (error) {
+      console.warn('[FretWise] Instrument preparation failed:', error?.message || error);
+      return false;
+    }
+    return Boolean(this._spessa || this._synth);
   }
 
   /**
@@ -341,7 +572,7 @@ export class PlaybackEngine {
    * @returns {Promise<void>}
    */
   async resumeAudioContext() {
-    if (!this._audioCtx) return;
+    if (this._destroyed || !this._audioCtx) return;
     // 'interrupted' is the iOS/Safari state after an audio-focus loss (call,
     // other app); 'suspended' is the standard autoplay/backgrounding state.
     if (this._audioCtx.state !== 'running') {
@@ -350,7 +581,9 @@ export class PlaybackEngine {
   }
 
   disableAudio() {
+    const songSec = this.getCurrentTimeSec();
     this.audioEnabled = false;
+    if (!this.metronome) this._reanchorPlaybackClock(songSec);
     if (this._spessa) {
       try { this._spessa.stopAll?.(); } catch (_) {}
     } else if (this._synth && this._synth !== 'spessa') {
@@ -497,6 +730,7 @@ export class PlaybackEngine {
    *   authoritative percussion signal (a mis-named drum track no longer plays as piano)
    */
   addSecondaryChannel(trackId, trackName, results, beatsPerMeasure, midiProgram, kind) {
+    if (this._destroyed || !this.renderer) return;
     this.removeSecondaryChannel(trackId); // remove if already present
     const bpm = beatsPerMeasure || this.bpm;
     const measures = PlaybackEngine._buildMeasures(results, bpm);
@@ -551,7 +785,7 @@ export class PlaybackEngine {
    * @param {Object} ch — secondary channel object
    */
   async _loadChannelInstrument(ch) {
-    if (ch._loading || ch.synth) return;
+    if (this._destroyed || ch._loading || ch.synth || !this._secondaryChannels.includes(ch)) return;
 
     if (this._spessa) {
       // Channel 9 is the GM drum kit: do NOT send a melodic programChange (it would
@@ -580,36 +814,24 @@ export class PlaybackEngine {
     if (!this._spessaFailed) return;
 
     ch._loading = true;
+    const generation = this._synthGeneration;
+    const signal = this._synthAbort?.signal;
+    const current = () => !this._destroyed && generation === this._synthGeneration
+      && this._secondaryChannels.includes(ch);
     try {
-      if (!window.Soundfont) {
-        await new Promise((resolve, reject) => {
-          if (document.querySelector('script[src*="soundfont-player"]')) { resolve(); return; }
-          const s = document.createElement('script');
-          s.src = '/static/js/vendor/soundfont-player.min.js';
-          s.onload = resolve;
-          s.onerror = () => reject(new Error('soundfont-player load failed'));
-          document.head.appendChild(s);
-        });
-      }
-      if (!window.Soundfont) throw new Error('Soundfont not available');
       const instName = PlaybackEngine._inferInstrument(ch.trackName);
-      ch.synth = await window.Soundfont.instrument(
-        this._audioCtx, instName, {
-          soundfont: 'MusyngKite',
-          format: 'mp3',
-          nameToUrl: (name, sf, format) =>
-            `/static/js/vendor/soundfonts/${sf}/${name}-${format}.js`,
-          destination: this._masterGain || this._audioCtx.destination,
-          gain: 4,
-        }
-      );
+      const synth = await this._loadFallbackInstrument(instName, signal, current);
+      if (!current()) { this._disposeSynth(synth); return; }
+      ch.synth = synth;
       console.log(`[FretWise] secondary "${ch.trackName}" ready (${instName})`);
       this._catchUpChannel(ch);
     } catch (err) {
-      console.warn(`[FretWise] secondary "${ch.trackName}" load failed:`, err);
-      ch.synth = null;
+      if (current()) {
+        console.warn(`[FretWise] secondary "${ch.trackName}" load failed:`, err);
+        ch.synth = null;
+      }
     } finally {
-      ch._loading = false;
+      if (current()) ch._loading = false;
     }
   }
 
@@ -738,6 +960,7 @@ export class PlaybackEngine {
    * @param {string} trackName — human-readable name from the API
    */
   setInstrument(trackName) {
+    if (this._destroyed) return;
     const inst = PlaybackEngine._inferInstrument(trackName);
     if (this._spessa) {
       // SpessaSynth is active: instrument is set via setMidiProgram; nothing to reload
@@ -750,7 +973,6 @@ export class PlaybackEngine {
       try { this._synth.stop(); } catch (_) {}
       this._synth = null;
     }
-    this._synthLoading = false;
     if (this.audioEnabled) {
       this._initSynth().catch(() => {});
     }
@@ -874,7 +1096,7 @@ export class PlaybackEngine {
 
   /** Start or resume playback from current cursor */
   play() {
-    if (this.isPlaying) return;
+    if (this._destroyed || !this.renderer || this.isPlaying) return;
     this.isPlaying = true;
     this._startMeasure = this.renderer.cursorMeasure;
     // Resume at the sub-measure offset captured by the last pause() (if any),
@@ -947,6 +1169,7 @@ export class PlaybackEngine {
    * restart, and resets the cursor clock so the two stay aligned.
    */
   _restartSegment(measure) {
+    this.discontinuityId = (this.discontinuityId || 0) + 1;
     const lead = (this._audioCtx && this.audioEnabled) ? this._schedLeadSec : 0;
     this._startMeasure = measure;
     this._startTime = performance.now() + lead * 1000;
@@ -973,8 +1196,7 @@ export class PlaybackEngine {
   _catchUpChannel(ch) {
     if (!this.isPlaying || !this._audioCtx || !ch || !ch.synth) return;
     const cur = this.renderer ? this.renderer.cursorMeasure : this._startMeasure;
-    const elapsed = (performance.now() - this._startTime) / 1000;
-    const curSongSec = this._measureStartSec(this._startMeasure) + elapsed;
+    const curSongSec = this.getCurrentTimeSec();
     const skipInCur = Math.max(0, curSongSec - this._measureStartSec(cur));
     const upTo = Math.max(cur, this._schedulerMeasure - 1);
     for (let m = cur; m <= upTo && m < this.totalMeasures; m += 1) {
@@ -992,8 +1214,7 @@ export class PlaybackEngine {
   _resyncSchedulerToNow() {
     if (!this.isPlaying || !this._audioCtx) return;
     const cur = this.renderer ? this.renderer.cursorMeasure : this._startMeasure;
-    const elapsed = (performance.now() - this._startTime) / 1000;
-    const curSongSec = this._measureStartSec(this._startMeasure) + elapsed;
+    const curSongSec = this.getCurrentTimeSec();
     this._audioAnchorTime = this._audioCtx.currentTime;
     this._audioAnchorSongSec = curSongSec;
     this._schedulerMeasure = cur;
@@ -1043,14 +1264,20 @@ export class PlaybackEngine {
 
   /** Stop and reset to beginning */
   stop() {
+    if (!this.renderer) return;
     this.pause();
+    this._resumeSubMeasureSec = 0;
+    this.discontinuityId = (this.discontinuityId || 0) + 1;
     this.renderer.cursorMeasure = 0;
     this.renderer.render();
+    if (this.onTimeChange) this.onTimeChange(this.getCurrentTimeSec());
     if (this.onStop) this.onStop();
   }
 
   /** Jump to specific measure */
   goToMeasure(m) {
+    if (this._destroyed || !this.renderer) return;
+    this.discontinuityId = (this.discontinuityId || 0) + 1;
     const wasPlaying = this.isPlaying;
     this.pause();
     // An explicit seek to a measure boundary discards any sub-measure
@@ -1067,26 +1294,34 @@ export class PlaybackEngine {
   }
 
   /** Go to previous measure */
-  prev() { this.goToMeasure(this.renderer.cursorMeasure - 1); }
+  prev() { if (this.renderer) this.goToMeasure(this.renderer.cursorMeasure - 1); }
 
   /** Go to next measure */
-  next() { this.goToMeasure(this.renderer.cursorMeasure + 1); }
+  next() { if (this.renderer) this.goToMeasure(this.renderer.cursorMeasure + 1); }
 
   /** Set speed multiplier (0.1 – 2.0) */
   setSpeed(s) {
+    if (this._destroyed || !this.renderer) return;
+    if (!Number.isFinite(s) || s <= 0) return;
     const wasMeasure = this.renderer.cursorMeasure;
     const wasPlaying = this.isPlaying;
+    const oldSpeed = this.speed;
     this.pause();
+    const nominalOffset = (this._resumeSubMeasureSec || 0) * oldSpeed;
     this.speed = Math.max(0.1, Math.min(2.0, s));
+    this._resumeSubMeasureSec = nominalOffset / this.speed;
+    this.discontinuityId = (this.discontinuityId || 0) + 1;
     if (wasPlaying) {
       this._startMeasure = wasMeasure;
       this._startTime = performance.now();
       this.play();
     }
+    if (this.onTimeChange) this.onTimeChange(this.getCurrentTimeSec());
   }
 
   /** Set loop A marker (start) */
   setLoopStart(m) {
+    if (this._destroyed || !this.renderer) return;
     this.loopStart = Math.max(0, Math.min(m, this.totalMeasures - 1));
     this.renderer.loopStart = this.loopStart;
     if (this.loopEnd < this.loopStart) {
@@ -1098,6 +1333,7 @@ export class PlaybackEngine {
 
   /** Set loop B marker (end) */
   setLoopEnd(m) {
+    if (this._destroyed || !this.renderer) return;
     this.loopEnd = Math.max(0, Math.min(m, this.totalMeasures - 1));
     this.renderer.loopEnd = this.loopEnd;
     if (this.loopStart < 0) {
@@ -1113,6 +1349,7 @@ export class PlaybackEngine {
 
   /** Clear loop range */
   clearLoop() {
+    if (this._destroyed || !this.renderer) return;
     this.loopStart = -1;
     this.loopEnd = -1;
     this.renderer.loopStart = -1;
@@ -1122,6 +1359,7 @@ export class PlaybackEngine {
 
   /** Set loop range directly (for legacy full-song loop) */
   setLoop(start, end) {
+    if (this._destroyed || !this.renderer) return;
     this.loopStart = start;
     this.loopEnd = end;
     this.renderer.loopStart = start;
@@ -1131,10 +1369,18 @@ export class PlaybackEngine {
 
   /** Toggle metronome */
   toggleMetronome() {
+    if (this._destroyed || !this.renderer) return false;
+    const hadAudioClock = !!this._audioCtx && (this.audioEnabled || this.metronome);
+    const songSec = this.getCurrentTimeSec();
     this.metronome = !this.metronome;
     if (this.metronome && !this._audioCtx) {
       this._audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     }
+    const hasAudioClock = !!this._audioCtx && (this.audioEnabled || this.metronome);
+    if (hadAudioClock !== hasAudioClock) {
+      this._reanchorPlaybackClock(songSec, hasAudioClock);
+    }
+    if (this.metronome && this._audioCtx?.state === 'suspended') this._audioCtx.resume();
     return this.metronome;
   }
 
@@ -1156,11 +1402,10 @@ export class PlaybackEngine {
   }
 
   _tickBody() {
-    const elapsed = (performance.now() - this._startTime) / 1000;
     // Map elapsed wall-clock time to a measure via the meter-aware timeline:
     // each measure consumes its own real duration, so the cursor no longer
     // drifts from the audio after a meter change or pickup bar.
-    let targetMeasure = this._secToMeasure(this._measureStartSec(this._startMeasure) + elapsed);
+    let targetMeasure = this._secToMeasure(this.getCurrentTimeSec());
     // During the startup lead (elapsed < 0) `targetMeasure` can fall below the
     // start; hold the cursor at the start measure until real playback begins.
     if (targetMeasure < this._startMeasure) targetMeasure = this._startMeasure;
@@ -1209,28 +1454,37 @@ export class PlaybackEngine {
     if (this.usesSvgCursor) return;
     if (!this._followPlayhead) return;
     const canvas = this.renderer.canvas;
-    const container = canvas.parentElement;
+    const container = canvas.parentElement;   // #tab-container — the real scroller
     if (!container) return;
 
-    const sys = this.renderer.systems.find(
-      s => this.renderer.cursorMeasure >= s.startMeasure &&
-           this.renderer.cursorMeasure < s.startMeasure + s.measures.length
-    );
-    if (!sys) return;
+    // Use the CURRENT note column's real canvas Y band (getCursorX returns the
+    // last column at/under this measure's start onset — every column in a system
+    // shares the same y band). This replaces the previous HARD-CODED system
+    // geometry (SYSTEM_H=200 …), which under-counted the true 288 px system
+    // height and so drifted ~88 px per system — after two or three systems the
+    // playhead fell below the viewport and vanished.
+    const onset = this._measureOnsetBeats(this.renderer.cursorMeasure || 0);
+    const col = this.renderer.getCursorX(onset);
+    if (!col) return;
 
-    const sysIdx = this.renderer.systems.indexOf(sys);
-    const SYSTEM_H = 200, INTER_SYSTEM = 16, MARGIN_T = 12;
-    const sysY = MARGIN_T + sysIdx * (SYSTEM_H + INTER_SYSTEM);
-    const sysMid = sysY + SYSTEM_H / 2;
+    const view = container.clientHeight;
+    const systemTop = Math.round(col.yTop);   // shared by every column in a system
 
-    const rect = container.getBoundingClientRect();
-    const visibleTop = container.scrollTop;
-    const visibleBot = container.scrollTop + rect.height;
-    const centerTarget = sysMid - rect.height / 2;
-
-    // Only scroll when system center would be too close to top/bottom edges
-    if (sysMid > visibleBot - SYSTEM_H * 0.6 || sysMid < visibleTop + SYSTEM_H * 0.6) {
-      container.scrollTo({ top: Math.max(0, centerTarget), behavior: 'smooth' });
+    // System-stable, change-triggered: scroll the instant the playhead enters a
+    // NEW system row, landing that system near the top third so the next lines
+    // are visible for look-ahead. Triggering on the system CHANGE (not on the
+    // band drifting into the bottom margin) means the playhead is never left
+    // dwelling half-hidden at the bottom edge during the smooth-scroll — the
+    // "current line half-masked on the first play" symptom. Within a system the
+    // page holds still (no per-measure jitter). The band is also re-centred if
+    // it somehow left the viewport (e.g. after a manual scroll).
+    const top = container.scrollTop;
+    const outOfView = col.yTop < top || col.yBottom > top + view;
+    if (systemTop !== this._lastScrollSystemTop || outOfView) {
+      const target = col.yTop - view * 0.30;
+      const maxTop = Math.max(0, container.scrollHeight - view);
+      container.scrollTo({ top: Math.max(0, Math.min(target, maxTop)), behavior: 'smooth' });
+      this._lastScrollSystemTop = systemTop;
     }
   }
 
@@ -1252,7 +1506,8 @@ export class PlaybackEngine {
     const clicks = Math.max(1, Math.round(slotBeats > 0 ? slotBeats : this.bpm));
     const secPerBeat = this._measureSecPerBeat(measureIdx);
     for (let b = 0; b < clicks; b++) {
-      const off = b * secPerBeat;
+      const off = this._noteOffsetSec(this._measureOnsetBeats(measureIdx) + b,
+        this._measureOnsetBeats(measureIdx));
       if (off < skipSec) continue;
       this._click(base + off, b === 0);
     }
@@ -1284,16 +1539,121 @@ export class PlaybackEngine {
    * Fallback: soundfont-player + MusyngKite MP3 samples (6 guitar presets).
    * If both fail: oscillator synthesis (this._synth stays null).
    */
-  async _initSynth() {
-    if (this._spessa || this._synth || this._synthLoading) return;
+  _initSynth() {
+    if (this._destroyed) return Promise.resolve();
+    if (this._synthInitPromise) return this._synthInitPromise;
+    if (this._spessa || this._synth) return Promise.resolve();
+    const generation = ++this._synthGeneration;
+    const controller = new AbortController();
+    this._synthAbort = controller;
     this._synthLoading = true;
     if (this.onSynthStatusChange) this.onSynthStatusChange('loading');
+    const pending = this._loadSynth(generation, controller.signal).finally(() => {
+      if (generation !== this._synthGeneration) return;
+      this._synthInitPromise = null;
+      this._synthLoading = false;
+      if (!this._spessa) {
+        this._spessaFailed = true;
+        for (const ch of this._secondaryChannels) {
+          if (!ch.synth) this._loadChannelInstrument(ch).catch(() => {});
+        }
+      }
+    });
+    this._synthInitPromise = pending;
+    return pending;
+  }
+
+  _assertSynthCurrent(generation, signal) {
+    if (this._destroyed || signal?.aborted || generation !== this._synthGeneration) {
+      const error = new Error('Audio initialization cancelled');
+      error.name = 'AbortError';
+      throw error;
+    }
+  }
+
+  /** Bound asynchronous audio work; a deadline rejects, never means "ready". */
+  _waitForAudio(promise, timeoutMs, signal) {
+    return new Promise((resolve, reject) => {
+      let timer;
+      const finish = (callback, value) => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+        callback(value);
+      };
+      const abort = () => {
+        const error = new Error('Audio initialization cancelled');
+        error.name = 'AbortError';
+        finish(reject, error);
+      };
+      // Install handlers even when already aborted: the underlying operation can reject later.
+      Promise.resolve(promise).then(value => finish(resolve, value), error => finish(reject, error));
+      if (signal?.aborted) { abort(); return; }
+      signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(() => finish(reject, new Error('Audio initialization timed out')), timeoutMs);
+    });
+  }
+
+  /** Fetch the entire bank within one deadline, including streamed body reads. */
+  async _fetchSoundfont(signal) {
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    if (signal.aborted) abort();
+    signal.addEventListener('abort', abort, { once: true });
+    let response;
+    let bodyReleased = false;
     try {
+      return await this._waitForAudio((async () => {
+        response = await fetch('/api/soundfont', { signal: controller.signal });
+        if (!response.ok) throw new Error(`SF2 fetch: HTTP ${response.status}`);
+        let buffer = SF2_BUFFER_CACHE.get(response.url);
+        if (buffer) {
+          await response.body?.cancel();
+          bodyReleased = true;
+          if (controller.signal.aborted) throw new Error('Soundfont fetch cancelled');
+          this.onSynthProgress?.(1, (buffer.byteLength / 1048576).toFixed(1),
+            (buffer.byteLength / 1048576).toFixed(1));
+          console.log(`[FretWise] SF2 reused from in-memory cache: ${response.url}`);
+        } else {
+          buffer = await this._fetchWithProgress(response, controller.signal);
+          bodyReleased = true;
+          if (controller.signal.aborted) throw new Error('Soundfont fetch cancelled');
+          SF2_BUFFER_CACHE.clear();
+          SF2_BUFFER_CACHE.set(response.url, buffer);
+        }
+        return { buffer, url: response.url };
+      })(), 180000, signal);
+    } finally {
+      controller.abort();
+      // Also release an unconsumed error response or a stream left by a timeout.
+      if (!bodyReleased && response?.body && !response.body.locked) {
+        Promise.resolve(response.body.cancel()).catch(() => {});
+      }
+      signal.removeEventListener('abort', abort);
+    }
+  }
+
+  async _loadSynth(generation, signal) {
+    let spessa;
+    try {
+      if (this._spessaFailed) {
+        await this._initSynthFallback(generation, signal);
+        return;
+      }
       // ── Primary path: SpessaSynth + SF2 ───────────────────────────────────
-      const { Synthetizer } = await import('/static/js/vendor/spessasynth.esm.js');
-      await this._audioCtx.audioWorklet.addModule(
-        '/static/js/vendor/synthetizer/worklet_processor.min.js'
-      );
+      const { Synthetizer } = await this._waitForAudio(
+        import('/static/js/vendor/spessasynth.esm.js'), 30000, signal);
+      this._assertSynthCurrent(generation, signal);
+      if (!this._workletPromise) {
+        const context = this._audioCtx;
+        this._workletPromise = context.audioWorklet.addModule(
+          '/static/js/vendor/synthetizer/worklet_processor.min.js'
+        ).catch(error => {
+          if (this._audioCtx === context) this._workletPromise = null;
+          throw error;
+        });
+      }
+      await this._waitForAudio(this._workletPromise, 30000, signal);
+      this._assertSynthCurrent(generation, signal);
 
       // ── Soundfont fetch (diagnostic-instrumented; see point #1) ──────────
       // `/api/soundfont` 307-redirects to a versioned, immutable URL, so resp.url
@@ -1303,30 +1663,20 @@ export class PlaybackEngine {
       // which is the difference between a multi-second reload and an instant one.
       console.log('[FretWise] SpessaSynth: fetching SF2 soundfont…');
       const tFetch = performance.now();
-      const resp = await fetch('/api/soundfont');
-      if (!resp.ok) throw new Error(`SF2 fetch: HTTP ${resp.status}`);
-      let sf2Buffer = _SF2_BUFFER_CACHE.get(resp.url);
-      if (sf2Buffer) {
-        this.onSynthProgress?.(1, (sf2Buffer.byteLength / 1048576).toFixed(1),
-          (sf2Buffer.byteLength / 1048576).toFixed(1));
-        console.log(`[FretWise] SF2 reused from in-memory cache: ${resp.url} `
-          + `(${(sf2Buffer.byteLength / 1048576).toFixed(1)} MB, no download)`);
-      } else {
-        sf2Buffer = await this._fetchWithProgress(resp);
-        _SF2_BUFFER_CACHE.clear();                       // keep at most one bank
-        _SF2_BUFFER_CACHE.set(resp.url, sf2Buffer);
-        console.log(`[FretWise] SF2 downloaded in ${(performance.now() - tFetch).toFixed(0)} ms: `
-          + `${resp.url} (${(sf2Buffer.byteLength / 1048576).toFixed(1)} MB)`);
-      }
-      if (this._lastSf2Url && this._lastSf2Url !== resp.url) {
+      const { buffer: sf2Buffer, url } = await this._fetchSoundfont(signal);
+      this._assertSynthCurrent(generation, signal);
+      console.log(`[FretWise] SF2 fetched/cached in ${(performance.now() - tFetch).toFixed(0)} ms`);
+      if (this._lastSf2Url && this._lastSf2Url !== url) {
         console.warn(`[FretWise] active soundfont bank CHANGED `
-          + `(${this._lastSf2Url} → ${resp.url}) — this forces a synth reload.`);
+          + `(${this._lastSf2Url} → ${url}) — this forces a synth reload.`);
       }
-      this._lastSf2Url = resp.url;
+      this._lastSf2Url = url;
 
       const dest = this._masterGain || this._audioCtx.destination;
+      this.onSynthPhase?.('parsing');
       const tParse = performance.now();
-      const spessa = new Synthetizer(dest, sf2Buffer);
+      spessa = new Synthetizer(dest, sf2Buffer);
+      this._pendingSpessa = spessa;
 
       // Wait for the worklet to finish parsing the soundfont, then snapshot its
       // preset list. We need it to map GM programs onto presets the soundfont
@@ -1336,22 +1686,41 @@ export class PlaybackEngine {
       // tabs play as percussion. _resolveProgram() avoids that.
       // Wait for the worklet to ACTUALLY finish parsing before marking ready.
       // Big banks (StrixGuitarPack 186 MB, East_West 426 MB) take many seconds —
-      // a fixed 4 s cap would mark the synth "ready" mid-parse, so notes would hit
-      // a half-built synth (silence) and presetList would still be empty. Resolve
-      // as soon as isReady fires; scale the *safety* cap with file size so a huge
-      // bank gets the time it needs (~0.5 ms/KB ⇒ ~95 s for 186 MB), capped at 3 min.
-      const readyCapMs = Math.min(180000, Math.max(8000, (sf2Buffer.byteLength / 1024) * 0.5));
+      // A fixed short cap can reject a valid bank on a busy browser/device and
+      // unnecessarily switch to the lower-quality fallback. Resolve as soon
+      // as isReady fires; scale the safety cap with file size and allow small
+      // banks enough startup time for worklet parsing.
+      const readyCapMs = Math.min(
+        180000,
+        Math.max(15000, (sf2Buffer.byteLength / 1024) * 1.25),
+      );
+      // SpessaSynth reports malformed or unsupported SF2/SF3 data through its
+      // event channel while leaving `isReady` pending. Turn that signal into
+      // an immediate fallback instead of waiting pointlessly for the deadline.
+      const parseEventKey = `fretwise-parse-${generation}`;
+      const waitForParsedSoundfont = new Promise((resolve, reject) => {
+        const cleanup = () => spessa.eventHandler.removeEvent('soundfonterror', parseEventKey);
+        spessa.eventHandler.addEvent('soundfonterror', parseEventKey, (message) => {
+          cleanup();
+          reject(new Error(`Soundfont parse error: ${String(message)}`));
+        });
+        Promise.resolve(spessa.isReady).then(
+          () => { cleanup(); resolve(); },
+          (error) => { cleanup(); reject(error); },
+        );
+      });
       try {
-        await Promise.race([
-          spessa.isReady,
-          new Promise((r) => setTimeout(r, readyCapMs)),
-        ]);
-      } catch (_) { /* isReady rejected — proceed with whatever presets exist */ }
+        await this._waitForAudio(waitForParsedSoundfont, readyCapMs, signal);
+      } finally {
+        spessa.eventHandler.removeEvent('soundfonterror', parseEventKey);
+      }
+      this._assertSynthCurrent(generation, signal);
       console.log(`[FretWise] SF2 parsed/ready in ${(performance.now() - tParse).toFixed(0)} ms `
         + `(worklet decode; cap was ${(readyCapMs / 1000).toFixed(0)} s)`);
       this._spessaPresets = Array.isArray(spessa.presetList) ? spessa.presetList.slice() : [];
 
       this._spessa = spessa;
+      this._pendingSpessa = null;
       this._synth = 'spessa';
 
       // Set the (resolved) GM program for primary and any registered secondary channels
@@ -1379,7 +1748,7 @@ export class PlaybackEngine {
       // Warn when the active bank is not General MIDI: without GM programs for
       // bass/drums/keys, the browser synth collapses every track onto a guitar
       // (or preset 0 = drums), so tabs sound wrong whatever soundfont is tried.
-      this._warnIfNotGeneralMidi(resp.url);
+      this._warnIfNotGeneralMidi(url);
       // DIAGNOSTIC: confirm what the synth itself thinks is on each channel after
       // our programChange calls, vs what we asked for — exposes any internal
       // override (e.g. drum-channel auto-reset, preset-not-found fallback).
@@ -1390,20 +1759,14 @@ export class PlaybackEngine {
       } catch (_) { /* diagnostic only */ }
       if (this.onSynthStatusChange) this.onSynthStatusChange('ready');
     } catch (err) {
+      this._disposeSynth(spessa);
+      if (this._pendingSpessa === spessa) this._pendingSpessa = null;
+      if (this._spessa === spessa) this._spessa = this._synth = null;
+      if (this._destroyed || signal.aborted || generation !== this._synthGeneration) return;
       console.warn('[FretWise] SpessaSynth unavailable, falling back to MusyngKite:', err.message);
-      await this._initSynthFallback();
-    } finally {
-      this._synthLoading = false;
-      // Secondary channels deferred their load while SpessaSynth was resolving
-      // (see _loadChannelInstrument). If SpessaSynth ultimately failed, open the
-      // MusyngKite fallback gate and bind them now; on success _initSynth has
-      // already bound them to the shared synth above.
-      if (!this._spessa) {
-        this._spessaFailed = true;
-        for (const ch of this._secondaryChannels) {
-          if (!ch.synth) this._loadChannelInstrument(ch).catch(() => {});
-        }
-      }
+      this._spessaFailed = true;
+      this.onSynthPhase?.('fallback');
+      await this._initSynthFallback(generation, signal);
     }
   }
 
@@ -1411,35 +1774,79 @@ export class PlaybackEngine {
    * Fallback synthesizer: soundfont-player + MusyngKite pre-rendered MP3 samples.
    * Only 6 guitar/bass presets available.  Used when SpessaSynth fails to load.
    */
-  async _initSynthFallback() {
-    try {
-      if (!window.Soundfont) {
-        await new Promise((resolve, reject) => {
-          const s = document.createElement('script');
-          s.src = '/static/js/vendor/soundfont-player.min.js';
-          s.onload = resolve;
-          s.onerror = () => reject(new Error('soundfont-player script failed to load'));
-          document.head.appendChild(s);
-        });
-      }
-      if (!window.Soundfont) throw new Error('window.Soundfont not defined');
+  async _loadSoundfontPlayer(signal) {
+    if (window.Soundfont) return;
+    if (!this._soundfontPlayerPromise) {
+      const script = document.createElement('script');
+      script.src = '/static/js/vendor/soundfont-player.min.js';
+      const loaded = new Promise((resolve, reject) => {
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('soundfont-player script failed to load'));
+      });
+      document.head.appendChild(script);
+      const pending = this._waitForAudio(loaded, 30000, signal).finally(() => {
+        script.onload = script.onerror = null;
+        if (!window.Soundfont) script.remove();
+        if (this._soundfontPlayerPromise === pending) this._soundfontPlayerPromise = null;
+      });
+      this._soundfontPlayerPromise = pending;
+    }
+    await this._waitForAudio(this._soundfontPlayerPromise, 30000, signal);
+    if (!window.Soundfont) throw new Error('window.Soundfont not defined');
+  }
 
-      const instName = this._instrumentName;
-      console.log(`[FretWise] soundfont-player: loading ${instName}…`);
-      this._synth = await window.Soundfont.instrument(
-        this._audioCtx, instName, {
-          soundfont: 'MusyngKite',
-          format: 'mp3',
-          nameToUrl: (name, sf, format) =>
-            `/static/js/vendor/soundfonts/${sf}/${name}-${format}.js`,
-          destination: this._masterGain || this._audioCtx.destination,
-          gain: 4,
-        }
-      );
-      this._synth.play(69, this._audioCtx.currentTime, { duration: 0.5, gain: 0.8 });
-      console.log(`[FretWise] soundfont-player ready — ${instName}`);
-      if (this.onSynthStatusChange) this.onSynthStatusChange('ready');
+  /** A late MP3 decode must not publish into a replaced track or closed engine. */
+  async _loadFallbackInstrument(instName, signal, current) {
+    await this._loadSoundfontPlayer(signal);
+    if (signal?.aborted || !current()) throw new Error('Audio initialization cancelled');
+    let active = true;
+    const pending = Promise.resolve(window.Soundfont.instrument(this._audioCtx, instName, {
+      soundfont: 'MusyngKite',
+      format: 'mp3',
+      nameToUrl: (name, sf, format) =>
+        `/static/js/vendor/soundfonts/${sf}/${name}-${format}.js`,
+      destination: this._masterGain || this._audioCtx.destination,
+      gain: 4,
+    })).then(synth => {
+      if (!active || signal?.aborted || !current()) {
+        this._disposeSynth(synth);
+        throw new Error('Audio initialization cancelled');
+      }
+      return synth;
+    });
+    try {
+      return await this._waitForAudio(pending, 60000, signal);
+    } finally {
+      active = false;
+    }
+  }
+
+  async _initSynthFallback(generation, signal) {
+    const current = () => !this._destroyed && !signal.aborted
+      && generation === this._synthGeneration;
+    try {
+      await this._loadSoundfontPlayer(signal);
+      // A track switch can change the desired instrument while MP3s are decoding.
+      const deadline = performance.now() + 90000;
+      while (current()) {
+        const instName = this._instrumentName;
+        let active = true;
+        let synth;
+        try {
+          synth = await this._waitForAudio(
+            this._loadFallbackInstrument(instName, signal, () => active && current()),
+            Math.max(1, deadline - performance.now()), signal);
+        } finally { active = false; }
+        if (!current()) { this._disposeSynth(synth); return; }
+        if (instName !== this._instrumentName) { this._disposeSynth(synth); continue; }
+        this._synth = synth;
+        if (this.isPlaying) this._resyncSchedulerToNow();
+        console.log(`[FretWise] soundfont-player ready — ${instName}`);
+        this.onSynthStatusChange?.('ready');
+        return;
+      }
     } catch (err) {
+      if (!current()) return;
       console.error('[FretWise] soundfont-player FAILED, oscillator fallback:', err);
       this._synth = null;
       if (this.onSynthStatusChange) this.onSynthStatusChange('error');
@@ -1695,7 +2102,7 @@ export class PlaybackEngine {
    *  the same string (computed track-wide in Python, not measure-locally). */
   _perfDurationSec(note, secPerBeat) {
     const beats = note?.perf?.dur_beats;
-    return Number.isFinite(beats) ? Math.max(0.03, beats * secPerBeat) : null;
+    return Number.isFinite(beats) ? Math.max(0, this._noteSpanSec(note, beats)) : null;
   }
 
   /** Final MIDI velocity from the backend's phrasing engine, or null. */
@@ -1714,7 +2121,7 @@ export class PlaybackEngine {
     this._ensurePitchBendRange(channel);
     this._sendPitchWheel(channel, 0, Math.max(0, when - 0.004));
     for (const [beatOffset, semitones] of curve) {
-      this._sendPitchWheel(channel, semitones, when + beatOffset * secPerBeat);
+      this._sendPitchWheel(channel, semitones, when + this._noteSpanSec(note, beatOffset));
     }
     return true;
   }
@@ -1783,22 +2190,41 @@ export class PlaybackEngine {
    * @param {Response} resp
    * @returns {Promise<ArrayBuffer>}
    */
-  async _fetchWithProgress(resp) {
+  async _fetchWithProgress(resp, signal) {
     const total = Number(resp.headers.get('Content-Length')) || 0;
-    if (!resp.body || !total) {
+    const maxBytes = 1024 * 1024 * 1024;
+    if (total > maxBytes) throw new Error('Soundfont exceeds 1 GiB');
+    if (!resp.body) {
       this.onSynthProgress?.(null);
-      return resp.arrayBuffer();
+      const buffer = await resp.arrayBuffer();
+      if (signal?.aborted) throw new Error('Soundfont fetch cancelled');
+      if (buffer.byteLength > maxBytes) throw new Error('Soundfont exceeds 1 GiB');
+      return buffer;
     }
     const MB = 1048576;
     const reader = resp.body.getReader();
     const chunks = [];
     let loaded = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      loaded += value.length;
-      this.onSynthProgress?.(loaded / total, (loaded / MB).toFixed(1), (total / MB).toFixed(1));
+    const cancel = () => { Promise.resolve(reader.cancel()).catch(() => {}); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      for (;;) {
+        if (signal?.aborted) throw new Error('Soundfont fetch cancelled');
+        const { done, value } = await reader.read();
+        if (signal?.aborted) throw new Error('Soundfont fetch cancelled');
+        if (done) break;
+        chunks.push(value);
+        loaded += value.length;
+        if (loaded > maxBytes) throw new Error('Soundfont exceeds 1 GiB');
+        this.onSynthProgress?.(total ? loaded / total : null,
+          (loaded / MB).toFixed(1), total ? (total / MB).toFixed(1) : null);
+      }
+    } catch (error) {
+      cancel();
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      reader.releaseLock();
     }
     const out = new Uint8Array(loaded);
     let off = 0;
@@ -1817,7 +2243,7 @@ export class PlaybackEngine {
     for (const other of measureNotes) {
       if (other === note) continue;
       if (this._playbackPitch(other) !== playbackPitch) continue;
-      const off = (Number(other.onset) - measureOnset) * secPerBeat;
+      const off = this._noteOffsetSec(other.onset, measureOnset);
       if (off > myOffsetSec + 1e-6 && off < best) best = off;
     }
     return best;
@@ -1862,7 +2288,7 @@ export class PlaybackEngine {
           0, this._midiProgram, this._primaryVolume,
         );
         for (const note of notes) {
-          const noteOffsetInMeasure = (note.onset - measureOnset) * secPerBeat;
+          const noteOffsetInMeasure = this._noteOffsetSec(note.onset, measureOnset);
           if (noteOffsetInMeasure < skipBeforeMeasureSec) continue;
           const playbackPitch = this._playbackPitch(note);
           const strumOffset = this._strumOffsetSec(note, notes, secPerBeat);
@@ -1896,7 +2322,7 @@ export class PlaybackEngine {
       } else if (this._synth) {
         // soundfont-player fallback
         for (const note of notes) {
-          const noteOffsetInMeasure = (note.onset - measureOnset) * secPerBeat;
+          const noteOffsetInMeasure = this._noteOffsetSec(note.onset, measureOnset);
           if (noteOffsetInMeasure < skipBeforeMeasureSec) continue;
           const playbackPitch = this._playbackPitch(note);
           const strumOffset = this._strumOffsetSec(note, notes, secPerBeat);
@@ -1971,7 +2397,7 @@ export class PlaybackEngine {
         ? (() => null)
         : this._createPitchChannelAllocator(ch.midiChannel, ch.midiProgram, ch.gain);
       for (const note of chNotes) {
-        const noteOffsetInMeasure = (note.onset - chMeasureOnset) * chSpb;
+        const noteOffsetInMeasure = this._noteOffsetSec(note.onset, chMeasureOnset);
         if (noteOffsetInMeasure < skipBeforeMeasureSec) continue;
         const playbackPitch = this._playbackPitch(note);
         const strumOffset = this._strumOffsetSec(note, chNotes, chSpb);
@@ -2009,7 +2435,7 @@ export class PlaybackEngine {
     }
 
     for (const note of chNotes) {
-      const noteOffsetInMeasure = (note.onset - chMeasureOnset) * chSpb;
+      const noteOffsetInMeasure = this._noteOffsetSec(note.onset, chMeasureOnset);
       if (noteOffsetInMeasure < skipBeforeMeasureSec) continue;
       const playbackPitch = this._playbackPitch(note);
       const strumOffset = this._strumOffsetSec(note, chNotes, chSpb);
@@ -2044,7 +2470,7 @@ export class PlaybackEngine {
       const beatInMeasure = note.onset - measureOnset;
       const playbackPitch = this._playbackPitch(note);
       const strumOffset = this._strumOffsetSec(note, notes, secPerBeat);
-      const when = base + beatInMeasure * secPerBeat + strumOffset;
+      const when = base + this._noteOffsetSec(note.onset, measureOnset) + strumOffset;
       const expr = this._expressionForNote(note, note.duration * secPerBeat);
       const pitchSamples = this._pitchSamplesForNote(note, notes, when, expr.duration);
       for (const attack of this._noteAttacks(note, when, expr.duration, secPerBeat)) {

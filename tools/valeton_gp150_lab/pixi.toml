@@ -1,0 +1,28 @@
+[workspace]
+name = "valeton-gp150-lab"
+version = "0.1.0"
+description = "Offline GP-150 file and Valeton Suite research laboratory"
+channels = ["conda-forge"]
+platforms = ["win-64"]
+
+[dependencies]
+python = "3.12.*"
+pip = ">=24,<27"
+pytest = ">=8,<10"
+hypothesis = ">=6,<7"
+ruff = ">=0.12,<1"
+mypy = ">=1.15,<2"
+pefile = ">=2023.2.7"
+construct = ">=2.10.70,<2.11"
+
+[pypi-dependencies]
+valeton-gp150-lab = { path = ".", editable = true }
+
+[tasks]
+lab = "python -m valeton_gp150_lab"
+test = "pytest -q"
+lint = "ruff check src tests scripts"
+types = "mypy src scripts"
+check = { depends-on = ["lint", "types", "test"] }
+install-aotopsy = "python scripts/install_aotopsy.py"
+analyze-aot = "python scripts/analyze_aot.py"

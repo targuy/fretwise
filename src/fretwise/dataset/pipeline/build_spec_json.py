@@ -50,7 +50,7 @@ DEPENDENCY_MAP = {
 }
 
 
-def load_filtered_data():
+def load_filtered_data() -> tuple[np.ndarray, list[str]]:
     X_raw = np.load(PHASE3_DIR / "X_transitions.npy")
     with open(PHASE3_DIR / "feature_names.json") as f:
         raw_names = json.load(f)
@@ -73,7 +73,7 @@ def load_filtered_data():
     return X_clean, clean_names
 
 
-def main():
+def main() -> None:
     X, feature_names = load_filtered_data()
     print(f"Loaded {X.shape[0]} rows, {len(feature_names)} features")
 
@@ -118,7 +118,7 @@ def main():
     print(f"Spec saved: {out_path}")
 
     # Print summary
-    deps = {}
+    deps: dict[str, list[str]] = {}
     for name in feature_names:
         dep = DEPENDENCY_MAP[name]
         deps.setdefault(dep, []).append(name)

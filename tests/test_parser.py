@@ -198,11 +198,10 @@ class TestParseMockedSong:
 
     @patch("fretwise.parser.guitarpro_adapter.guitarpro.parse")
     def test_rest_note_is_skipped(self, mock_parse: MagicMock, tmp_path: Path) -> None:
-        """Notes with type.value != 1 (rests, tied) are excluded."""
+        """Rest notes are excluded; tied notes are validated separately."""
         rest = _make_mock_note(string=1, fret=0, note_type_value=0)
-        tied = _make_mock_note(string=2, fret=3, note_type_value=2)
         normal = _make_mock_note(string=3, fret=5)
-        beat = _make_mock_beat([rest, tied, normal])
+        beat = _make_mock_beat([rest, normal])
         song = _make_mock_song(beats_per_measure=[[beat]])
         mock_parse.return_value = song
 

@@ -3,19 +3,39 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import json
 import json as _json
+import logging
 import os
 import re
 import shutil
 import threading
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextvars import copy_context
+from dataclasses import replace
 from datetime import date as _date
+from math import isfinite
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile
+if TYPE_CHECKING:
+    from fretwise.ml import ChordFingerClassifier, PlayerCostModel
+
+from fastapi import (
+    Body,
+    FastAPI,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from fretwise.audit import audit_score
@@ -25,7 +45,7 @@ from fretwise.auth.resolver import StorageNotConfigured, resolve_user_storage
 from fretwise.auth.secrets import UserSecretsStore
 from fretwise.auth.users import UserStore
 from fretwise.auth.web import current_request_user, setup_auth
-from fretwise.biomechanics import NON_ACTIONABLE_CODES
+from fretwise.biomechanics import NON_ACTIONABLE_CODES, BiomechanicalReport
 from fretwise.config import config as _fw_config
 from fretwise.control_surface import (
     build_gp180_control_surface_catalog,
@@ -34,6 +54,7 @@ from fretwise.control_surface import (
 )
 from fretwise.core import run_core_pipeline_from_raw
 from fretwise.core.backends import render_scene_to_pdf_bytes
+from fretwise.core.canonical.mappers import key_signature_display_name
 from fretwise.core.graphics import RepresentationMode
 from fretwise.core.ingest import legacy_parse_to_raw_score
 from fretwise.core.notation_mode import is_valid_mode as _is_valid_notation_mode
@@ -54,6 +75,24 @@ from fretwise.gears import (
 from fretwise.gears.naming import gears_filename as _gears_filename
 from fretwise.gears.naming import gears_key as _gears_key
 from fretwise.generator import StateGenerator
+from fretwise.listening.frames import DEFAULT_HOP_SEC
+from fretwise.listening.matching import TOLERANCE_SEC
+from fretwise.listening.session import (
+    ListeningSession,
+    SessionError,
+    parse_frames,
+    parse_notes,
+    score_to_dict,
+    verdict_to_dict,
+)
+from fretwise.model_bundle import (
+    ModelBundleError,
+    ModelBundleStatus,
+    model_bundle_required,
+    require_model_bundle,
+    resolve_model_dir,
+    validate_model_bundle,
+)
 from fretwise.models import (
     ChordDiagram,
     Finger,
@@ -69,9 +108,13 @@ from fretwise.parser.gpif_adapter import (
     classify_kind_for_program,
 )
 from fretwise.patterns import PatternMatcher
+from fretwise.patterns.chord_library import all_voicings as _all_chord_voicings
+from fretwise.patterns.scale_library import list_scales as _list_scales
+from fretwise.patterns.scale_library import scale_boxes_for_root as _scale_boxes_for_root
 from fretwise.pdf_conformance import (
     legacy_shadow_pdf_conformance_report,
 )
+from fretwise.performance.hand_performance import HandProfile, InstrumentProfile
 from fretwise.pipeline import PipelineResult, run_pipeline, run_pipeline_with_guard_report
 from fretwise.playback import build_performance
 from fretwise.rig import (
@@ -96,11 +139,11 @@ from fretwise.rig_bank import (
     save_rig_bank,
     send_profile_program_change,
 )
-from fretwise.rig_generation import RigGenerationError, SongRigGenerationService
-from fretwise.rig_pipeline import JsonFactsProvider, generate_grounded_rig
+from fretwise.runtime import RuntimeCapabilities, RuntimeCapability, resolve_runtime_capabilities
 from fretwise.scoring import CostFunction, CostWeights, RulePreferences
 from fretwise.storage import (
     CATALOG_NAME,
+    FAVORITES_NAME,
     SUPPORTED_SCORE_EXTS,
     StorageBackend,
     StorageError,
@@ -110,8 +153,17 @@ from fretwise.storage import (
     safe_score_name,
 )
 from fretwise.storage.local import LocalStorageBackend
+from fretwise.web.device_routes import register_device_routes
+from fretwise.web.hand_performance import (
+    HandPerformanceRequest,
+    build_saved_hand_performance,
+    fingering_revision,
+    source_revision,
+)
+from fretwise.web.rigstudio_routes import RigStudioStore, register_rigstudio_routes
 
 from . import settings as _settings
+from . import songs_metadata as _songs_metadata
 from .songs_index import (
     METADATA_PROMPT,
     enrich_file_info,
@@ -164,6 +216,7 @@ def create_app(
     fixtures_dir: Path | None = None,
     *,
     allowed_hosts: list[str] | None = None,
+    runtime_profile: str | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -173,8 +226,20 @@ def create_app(
         allowed_hosts: Host header allowlist for the DNS-rebinding guard.
                        Defaults to loopback only (overridable via the
                        ``FRETWISE_ALLOWED_HOSTS`` environment variable).
+        runtime_profile: ``desktop`` enables hardware MIDI integration;
+                         ``server`` disables PC-only capabilities;
+                         ``standalone`` also leaves every rig tool to RigStudio.
     """
     app = FastAPI(title="FretWise", version="0.4.0")
+    app.state.runtime_capabilities = resolve_runtime_capabilities(runtime_profile)
+    require_models = model_bundle_required()
+    model_status = (
+        require_model_bundle() if require_models else validate_model_bundle(verify_hashes=False)
+    )
+    if require_models:
+        _warm_required_model_bundle()
+    app.state.model_bundle_required = require_models
+    app.state.model_bundle_status = model_status
 
     # Reject requests whose Host header is not in the allowlist. Without this a
     # malicious web page could use DNS rebinding to reach the loopback server
@@ -224,15 +289,39 @@ def create_app(
         # hand-fretting visualisation panel loads /static/hand_viz.html in one.
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Content-Security-Policy", (
+            "default-src 'self'; "
+            # 'wasm-unsafe-eval': the SpessaSynth AudioWorklet compiles a WASM
+            # module at runtime; without it every song load hangs on "Chargement
+            # de l'instrument..." (WebAssembly.instantiate throws under CSP).
+            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "font-src 'self'; "
+            "img-src 'self' data:; "
+            "connect-src 'self'; "
+            "form-action 'self'; "
+            "base-uri 'self'; "
+            "frame-ancestors 'self'; "
+            "object-src 'none'"
+        ))
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=63072000; includeSubDomains; preload",
+        )
+        response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        response.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+        response.headers.setdefault("Permissions-Policy", (
+            "camera=(), microphone=(self), geolocation=(), "
+            "payment=(), usb=(), xr-spatial-tracking=()"
+        ))
         path = request.url.path
         if path.startswith("/static/") and path.endswith((".js", ".css", ".html")):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
         elif path.startswith("/api/"):
-            # API responses are live state (e.g. /api/files fingering badges that
-            # change after a save). Never let the browser serve a stale cached
-            # body — otherwise the library icon does not refresh on return.
+            # API responses are live state. Never let the browser serve stale
+            # data after saves, uploads, or storage changes.
             response.headers.setdefault("Cache-Control", "no-store")
         return response
 
@@ -261,8 +350,75 @@ def create_app(
     app.state.auth_error = None
     _setup_multiuser(app)
 
+    _log_songs_metadata_startup(app)
+
     _register_routes(app)
+    register_rigstudio_routes(app)
+    register_device_routes(app, _require_admin)
+    if not app.state.runtime_capabilities.rig_tools:
+        _drop_rig_tool_routes(app)
+
     return app
+
+
+# Every page and API that designs, stores or sends a rig. The standalone edition
+# serves none of them: RigStudio owns that work there.
+_RIG_TOOL_PATHS = (
+    "/api/control-surface",
+    "/api/devices",
+    "/api/gears",
+    "/api/rig",
+    "/api/rig-ai",
+    "/api/rig-bank",
+    "/api/rig-image",
+    "/api/rigstudio",
+    "/headrush-research",
+    "/headrush-research.css",
+    "/headrush-research.js",
+    "/headrush-workbench",
+    "/headrush-workbench.js",
+)
+
+
+def _drop_rig_tool_routes(app: FastAPI) -> None:
+    """Remove the rig, AI setup and device routes from an application.
+
+    Args:
+        app: Application whose routes are all registered.
+    """
+    app.router.routes[:] = [
+        route
+        for route in app.router.routes
+        if not any(
+            path == prefix or path.startswith(f"{prefix}/")
+            for path in (getattr(route, "path", ""),)
+            for prefix in _RIG_TOOL_PATHS
+        )
+    ]
+
+
+def _log_songs_metadata_startup(app: FastAPI) -> None:
+    """Startup-time songs_metadata.json <-> disk reconciliation check (logged only).
+
+    Single-user mode only: multi-user mode has no server-wide storage to scan
+    at startup, since each user's own catalog is reconciled per-request instead
+    (see ``_load_songs_metadata_index``).
+    """
+    if getattr(app.state, "multiuser", False):
+        return
+    storage: StorageBackend = app.state.storage
+    local_root = storage.local_root
+    if local_root is None:
+        return
+    entries = _songs_metadata.load_songs_metadata(local_root / _songs_metadata.CATALOG_FILENAME)
+    if not entries:
+        return
+    try:
+        filenames = [obj.name for obj in storage.list_scores()]
+    except StorageError:
+        return
+    index, missing, new_files = _songs_metadata.reconcile_songs_metadata(entries, filenames)
+    _songs_metadata.log_reconciliation(missing, new_files, len(index))
 
 
 def _setup_multiuser(app: FastAPI) -> None:
@@ -281,6 +437,8 @@ def _setup_multiuser(app: FastAPI) -> None:
         user_store = UserStore(auth_cfg.data_dir)
         secrets_store = UserSecretsStore(auth_cfg.data_dir)
         account_store = LocalAccountStore(auth_cfg.data_dir)
+        app.state.rigstudio_store = RigStudioStore(auth_cfg.data_dir)
+        app.state.rigstudio_public_url = auth_cfg.base_url
         setup_auth(app, auth_cfg, user_store, secrets_store, account_store)
         app.state.user_store = user_store
         app.state.secrets_store = secrets_store
@@ -315,8 +473,40 @@ def _register_routes(app: FastAPI) -> None:
         if getattr(app.state, "multiuser", False) and current_request_user() is None:
             from fastapi.responses import RedirectResponse
             return RedirectResponse(url="/login", status_code=303)
-        html_path = _STATIC_DIR / "index.html"
-        return HTMLResponse(content=html_path.read_text(encoding="utf-8"))
+        html = (_STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        if not app.state.runtime_capabilities.rig_tools:
+            # Known before first paint: the page never flashes, nor polls, the
+            # rig tools this edition leaves to RigStudio.
+            html = html.replace('<html lang="en">', '<html lang="en" data-rig-tools="off">', 1)
+        return HTMLResponse(content=html)
+
+    @app.get("/api/runtime")
+    async def runtime_status() -> JSONResponse:
+        """Report deployment profile and explicitly enabled capabilities."""
+        capabilities: RuntimeCapabilities = app.state.runtime_capabilities
+        model_status: ModelBundleStatus = app.state.model_bundle_status
+        payload = capabilities.to_json()
+        payload["fingering_ml"] = model_status.to_json()
+        return JSONResponse(payload)
+
+    @app.get("/health/live")
+    async def health_live() -> JSONResponse:
+        """Report process liveness independently from optional integrations."""
+        return JSONResponse({"status": "live"})
+
+    @app.get("/health/ready")
+    async def health_ready() -> JSONResponse:
+        """Report whether required CPU fingering models passed startup validation."""
+        model_status: ModelBundleStatus = app.state.model_bundle_status
+        required = bool(app.state.model_bundle_required)
+        ready = model_status.available or not required
+        return JSONResponse(
+            {
+                "status": "ready" if ready else "not_ready",
+                "fingering_ml": model_status.to_json(),
+            },
+            status_code=200 if ready else 503,
+        )
 
     @app.get("/api/files")
     async def list_files() -> JSONResponse:
@@ -327,6 +517,7 @@ def _register_routes(app: FastAPI) -> None:
         """
         storage: StorageBackend = _current_storage(app)
         songs = _load_catalog(app)
+        favorites = _load_favorites(app)
         # Scan the rigs directory ONCE into an in-memory fingerprint set for O(1)
         # per-file has-rig checks (a per-file find_rig() would rescan the whole
         # rigs dir for every score without an exact match — slow on big libraries).
@@ -337,7 +528,7 @@ def _register_routes(app: FastAPI) -> None:
         except StorageError as exc:
             raise HTTPException(502, f"Storage error: {exc}")
 
-        local_root: Path | None = storage.local_root
+        songs_metadata_index = _load_songs_metadata_index(app, [obj.name for obj in objects])
         files = []
         for obj in objects:
             info: dict[str, Any] = {
@@ -345,30 +536,12 @@ def _register_routes(app: FastAPI) -> None:
                 "stem": obj.stem,
                 "format": obj.format,
                 "has_rig": partition_has_rig(obj.name, rig_index),
+                "favorite": obj.name in favorites,
             }
             info = enrich_file_info(info, songs)
-            # Fingering sidecar status (local storage + .gp files only; skip
-            # _fingered.gp variants — those are outputs, not source files).
-            has_fingering = False
-            fingering_is_current = False
-            if (
-                local_root is not None
-                and obj.name.endswith(".gp")
-                and not obj.stem.endswith("_fingered")
-            ):
-                src = local_root / obj.name
-                meta = _read_fingering_meta(src)
-                if meta is not None:
-                    has_fingering = True
-                    fingering_is_current = _fingering_meta_is_current(meta, src)
-                elif _gp_has_embedded_fingering(src):
-                    # Fingerings embedded in the file but no sidecar — present,
-                    # but version unknown (flagged not-current so the UI shows
-                    # the "obsolète/à vérifier" marker).
-                    has_fingering = True
-                    fingering_is_current = False
-            info["has_fingering"] = has_fingering
-            info["fingering_is_current"] = fingering_is_current
+            song_meta = songs_metadata_index.get(obj.name)
+            if song_meta:
+                info.setdefault("meta", {}).update(song_meta)
             files.append(info)
         return JSONResponse(files)
 
@@ -381,6 +554,7 @@ def _register_routes(app: FastAPI) -> None:
         """
         storage: StorageBackend = _current_storage(app)
         songs = _load_catalog(app)
+        favorites = _load_favorites(app)
         rig_index = build_rig_index(find_rigs_dir(app.state.fixtures_dir))
 
         try:
@@ -391,7 +565,7 @@ def _register_routes(app: FastAPI) -> None:
                 yield _json.dumps({"error": message}) + "\n"
             return StreamingResponse(_err(), media_type="application/x-ndjson")
 
-        local_root: Path | None = storage.local_root
+        songs_metadata_index = _load_songs_metadata_index(app, [obj.name for obj in objects])
 
         async def _generate() -> Any:
             for obj in objects:
@@ -400,25 +574,12 @@ def _register_routes(app: FastAPI) -> None:
                     "stem": obj.stem,
                     "format": obj.format,
                     "has_rig": partition_has_rig(obj.name, rig_index),
+                    "favorite": obj.name in favorites,
                 }
                 info = enrich_file_info(info, songs)
-                has_fingering = False
-                fingering_is_current = False
-                if (
-                    local_root is not None
-                    and obj.name.endswith(".gp")
-                    and not obj.stem.endswith("_fingered")
-                ):
-                    src = local_root / obj.name
-                    meta = _read_fingering_meta(src)
-                    if meta is not None:
-                        has_fingering = True
-                        fingering_is_current = _fingering_meta_is_current(meta, src)
-                    elif _gp_has_embedded_fingering(src):
-                        has_fingering = True
-                        fingering_is_current = False
-                info["has_fingering"] = has_fingering
-                info["fingering_is_current"] = fingering_is_current
+                song_meta = songs_metadata_index.get(obj.name)
+                if song_meta:
+                    info.setdefault("meta", {}).update(song_meta)
                 yield _json.dumps(info) + "\n"
                 await asyncio.sleep(0)  # yield control between files
 
@@ -515,6 +676,8 @@ def _register_routes(app: FastAPI) -> None:
     @app.get("/api/rig-bank/midi-outputs")
     async def get_rig_midi_outputs() -> JSONResponse:
         """List mido output ports that could drive the GP-180."""
+        _require_admin(app)
+        _require_runtime_capability(app, "midi_output")
         try:
             outputs = list_midi_output_names()
         except RigBankError as exc:
@@ -536,6 +699,8 @@ def _register_routes(app: FastAPI) -> None:
             dry_run = bool(body.get("dry_run", True))
             messages = resolution.profile.midi_bytes()
             if not dry_run:
+                _require_admin(app)
+                _require_runtime_capability(app, "midi_output")
                 port_name = str(body.get("port_name") or "").strip() or None
                 messages = send_profile_program_change(resolution.profile, port_name)
         except (_json.JSONDecodeError, RigBankError, OSError, TypeError) as exc:
@@ -562,7 +727,7 @@ def _register_routes(app: FastAPI) -> None:
         """Execute one ready GP-180 control-surface action.
 
         Body: ``{"action_id": str, "port_name"?: str, "dry_run"?: bool}``.
-        ``dry_run`` defaults to false for hardware-surface usage.
+        ``dry_run`` defaults to true; hardware sending must be explicit.
         """
 
         try:
@@ -583,19 +748,25 @@ def _register_routes(app: FastAPI) -> None:
                 resolution = _resolve_rig_bank_request(app, body)
                 if resolution is None:
                     raise RigBankError("No matching rig profile")
-                profile = resolution.profile
+                resolved_profile = resolution.profile
+                if resolved_profile is None:
+                    raise RigBankError("No matching rig profile")
+                profile = resolved_profile
                 source = resolution.source
             else:
                 profile_id = profile_id_for_surface_action(action, bank)
                 if profile_id is None:
                     raise RigBankError(f"action has no activatable profile: {action_id}")
-                profile = bank.get_profile(profile_id)
-                if profile is None:
+                explicit_profile = bank.get_profile(profile_id)
+                if explicit_profile is None:
                     raise RigBankError(f"unknown rig profile id: {profile_id}")
+                profile = explicit_profile
                 source = "explicit"
-            dry_run = bool(body.get("dry_run", False))
+            dry_run = bool(body.get("dry_run", True))
             messages = profile.midi_bytes()
             if not dry_run:
+                _require_admin(app)
+                _require_runtime_capability(app, "midi_output")
                 port_name = str(body.get("port_name") or "").strip() or None
                 messages = send_profile_program_change(profile, port_name)
         except (_json.JSONDecodeError, RigBankError, OSError, TypeError) as exc:
@@ -610,71 +781,6 @@ def _register_routes(app: FastAPI) -> None:
                 "midi": [list(message) for message in messages],
             }
         )
-
-    @app.post("/api/rig/generate")
-    async def generate_rig(request: Request) -> JSONResponse:
-        """Generate a GP-180 rig via the local AI wrapper (tools/codex_song_rig.py).
-
-        Body: ``{"artist": str, "title": str, "genre"?: str, "target_guitar"?: str,
-        "refresh"?: bool}``. Returns the wrapper's raw JSON object on success.
-
-        The wrapper is launched as a child process (never a shell) and is slow
-        I/O, so the blocking call is offloaded to a worker thread to keep the
-        event loop responsive. On failure a 502 is returned with the child
-        stderr in the detail — the frontend keeps the previously shown rig.
-        """
-        try:
-            body = await request.json()
-        except Exception:
-            raise HTTPException(400, "Invalid JSON body")
-
-        artist = str(body.get("artist") or "").strip()
-        title = str(body.get("title") or "").strip()
-        if not artist or not title:
-            raise HTTPException(400, "Both 'artist' and 'title' are required")
-        genre = str(body.get("genre") or "").strip() or None
-        target_guitar = str(body.get("target_guitar") or "").strip() or None
-        refresh = bool(body.get("refresh"))
-
-        cfg = _settings.load()
-        service = SongRigGenerationService(
-            python_exe=cfg.get("rig_ai_python") or None,
-            tools_dir=cfg.get("rig_ai_tools_dir") or None,
-            provider=cfg.get("rig_ai_provider") or None,
-            timeout=cfg.get("rig_ai_timeout") or None,
-        )
-        # Grounded pipeline: look up verified facts for this song; when present the
-        # prompt is grounded and the hard facts are written deterministically, then
-        # the rig is validated against the GP-180 palette. Songs without facts are
-        # still generated but flagged ``grounded=False`` and graded down (never an
-        # inflated "A"). Falls back to plain generation if the facts DB is absent.
-        facts = None
-        facts_db = Path(cfg.get("rig_facts_db") or "") if cfg.get("rig_facts_db") else \
-            Path(__file__).resolve().parents[3] / "data" / "song_facts.json"
-        try:
-            if facts_db.is_file():
-                facts = JsonFactsProvider(facts_db).get_facts(artist, title)
-        except (OSError, ValueError):
-            facts = None
-        try:
-            res = await asyncio.to_thread(
-                generate_grounded_rig,
-                service,
-                artist,
-                title,
-                facts=facts,
-                genre=genre,
-                target_guitar=target_guitar,
-                refresh=refresh,
-            )
-        except RigGenerationError as exc:
-            detail = str(exc)
-            if exc.stderr:
-                detail = f"{detail}\n{exc.stderr.strip()}"
-            raise HTTPException(502, detail)
-        # Unified view shape (same as /api/rig) plus grounding metadata so the UI
-        # can badge the rig as ancré / non-ancré and surface device validation flags.
-        return JSONResponse(res.view)
 
     @app.post("/api/rig/save")
     async def save_rig(request: Request) -> JSONResponse:
@@ -776,7 +882,8 @@ def _register_routes(app: FastAPI) -> None:
         if not result["ok"]:
             raise HTTPException(400, "Invalid gear.v2 document: " + "; ".join(result["errors"]))
 
-        song = gear.get("song") if isinstance(gear.get("song"), dict) else {}
+        song_value = gear.get("song")
+        song = song_value if isinstance(song_value, dict) else {}
         artist = str(song.get("artist") or "").strip()
         title = str(song.get("title") or "").strip()
 
@@ -817,7 +924,7 @@ def _register_routes(app: FastAPI) -> None:
         return Response(content=content, media_type=media_type)
 
     @app.get("/api/tracks/{filename}")
-    async def list_tracks(filename: str) -> list[dict[str, Any]]:
+    def list_tracks(filename: str) -> list[dict[str, Any]]:
         """List every track in a file with its instrument ``kind``.
 
         Response: a JSON array (one object per track, in score order) with::
@@ -872,7 +979,7 @@ def _register_routes(app: FastAPI) -> None:
         return tracks
 
     @app.get("/api/notes/{filename}")
-    async def get_notes(
+    def get_notes(
         filename: str,
         track_id: int | None = Query(None),
         same_finger_motion_penalty: bool = Query(True),
@@ -887,6 +994,9 @@ def _register_routes(app: FastAPI) -> None:
         tracks (vocals/bass/drums/other) are returned staff-only with null
         string/fret/finger fields (``fingered: false``). Response includes the
         track ``kind`` and ``fingered`` flag.
+
+        Sync def: the Viterbi run belongs in the thread pool, not on the event
+        loop, where it would freeze every other request.
         """
         filepath = _resolve_file(app, filename)
 
@@ -991,6 +1101,9 @@ def _register_routes(app: FastAPI) -> None:
                 "chord_markers": dict(
                     getattr(adapter, "chord_markers", {}) or {}
                 ),
+                "lyric_markers": dict(
+                    getattr(adapter, "lyric_markers", {}) or {}
+                ),
                 "tempo": events[0].tempo if events else 120.0,
                 "beats_per_measure": float(
                     getattr(adapter, "beats_per_measure", 4.0)
@@ -1008,19 +1121,15 @@ def _register_routes(app: FastAPI) -> None:
         meta: dict[str, Any] | None = None
         if base["fingered"] and filepath.suffix.lower() == ".gp":
             meta = _read_fingering_meta(filepath)
-            if meta is not None:
-                has_saved_fingering = True
-                fingering_is_current = _fingering_meta_is_current(meta, filepath)
-                fingering_algo_version = meta.get("algo_version")
 
         audit: dict[str, Any] = {}
-        if base["fingered"] and fingering_is_current:
-            # Happy path: serve pre-computed fingerings + audit from sidecar.
-            # Per-track (bug #3): a multi-guitar song caches one entry per track
-            # under data["tracks"][str(track_id)]. Prefer the exact track entry;
-            # else serve the top-level "primary" (the most-recently-saved track,
-            # recorded in meta["track_id"], OR a legacy single-track sidecar with
-            # no track_id); else this track simply has not been fingered yet.
+        fingering_validation = _fingering_validation_summary(None, has_fingerings=False)
+        fingering_validation_scope = "displayed"
+        serialized_results: list[dict[str, Any]] = []
+        if base["fingered"] and meta is not None:
+            # Inspect the selected track even when the header is old or the
+            # source changed. Its version determines the warning; freshness
+            # independently determines whether its saved results can be served.
             import json as _json
             data_path = _fingering_data_path(filepath)
             try:
@@ -1029,24 +1138,46 @@ def _register_routes(app: FastAPI) -> None:
                 tkey = str(track_id) if track_id is not None else None
                 primary_tid = meta.get("track_id") if meta else None
                 if tkey is not None and tkey in tracks:
-                    serialized_results = tracks[tkey].get("results", [])
-                    audit = tracks[tkey].get("audit") or {}
+                    entry = tracks[tkey]
                 elif primary_tid == track_id or (
                     # Sidecar written before per-track support (primary_tid=None)
                     # is only served for the default single-track case (no
                     # explicit track requested, or track 0/None).
                     primary_tid is None and (track_id is None or track_id == 0)
                 ):
-                    serialized_results = data.get("results", [])
-                    audit = data.get("audit") or {}
+                    entry = data
                 else:
                     # Another track was fingered, not this one.
-                    serialized_results = []
+                    entry = None
+                if isinstance(entry, dict):
+                    saved_results = entry.get("results")
+                    has_saved_fingering = isinstance(saved_results, list) and bool(saved_results)
+                    if isinstance(saved_results, list) and saved_results:
+                        fingering_validation = _saved_fingering_validation(
+                            saved_results, entry.get("audit"), entry.get("validation"),
+                            base["events"] if _fingering_source_is_unchanged(meta, filepath)
+                            else None,
+                        )
+                        fingering_validation_scope = "saved"
+                        version = entry.get("algo_version", meta.get("algo_version"))
+                        fingering_algo_version = version if isinstance(version, str) else None
+                        fingering_is_current = (
+                            fingering_algo_version == FINGERING_ALGO_VERSION
+                            and _fingering_source_is_unchanged(meta, filepath)
+                        )
+                        if fingering_is_current:
+                            fingering_validation_scope = "displayed"
+                            serialized_results = saved_results
+                            audit = entry.get("audit") or {}
+                else:
                     has_saved_fingering = False
+                    fingering_is_current = False
             except Exception:
                 serialized_results = []
                 has_saved_fingering = False
                 fingering_is_current = False
+                fingering_algo_version = None
+        if base["fingered"] and fingering_is_current:
             stats: dict[str, Any] = {
                 "parsed": len(base["events"]),
                 "fingered": len(serialized_results),
@@ -1062,11 +1193,26 @@ def _register_routes(app: FastAPI) -> None:
                 if filepath.suffix.lower() == ".gp"
                 else {}
             )
+            # An annotation on another track is not a saved fingering for this
+            # selection. GPIF note identifiers are shared across the score.
+            embedded = {
+                event.source_note_id: embedded[event.source_note_id]
+                for event in base["events"] if event.source_note_id in embedded
+            }
             if embedded:
                 emb_results = _embedded_results_from_events(
                     base["events"], embedded,
                 )
                 serialized_results = [_serialize_result(r) for r in emb_results]
+                from fretwise.biomechanics import validate_fingering_results
+
+                displayed_validation = _fingering_validation_summary(
+                    validate_fingering_results(emb_results),
+                )
+                if (displayed_validation["fingering_validity"] == "invalid"
+                        or fingering_validation["fingering_validity"] != "invalid"):
+                    fingering_validation = displayed_validation
+                    fingering_validation_scope = "displayed"
                 has_saved_fingering = True
                 fingering_is_current = False
                 if fingering_algo_version is None:
@@ -1126,25 +1272,64 @@ def _register_routes(app: FastAPI) -> None:
             render_error = str(exc)
 
         auto_title, auto_artist = _infer_title_artist(filepath)
+        key_signature_fifths = int(getattr(base["adapter"], "key_signature_fifths", 0) or 0)
+        key_signature_name = key_signature_display_name(key_signature_fifths)
 
         serialized_results = _annotate_serialized_review_status(
             serialized_results, audit,
         )
         build_performance(serialized_results, default_tempo=base["tempo"])
 
+        score_rev = source_revision(filepath)
+        fingering_rev = fingering_revision(serialized_results)
+        hand_performance = None
+        hand_error = None
+        if base["fingered"] and serialized_results:
+            try:
+                instrument = None
+                if hasattr(base["adapter"], "list_all_tracks"):
+                    tracks = base["adapter"].list_all_tracks(filepath)
+                    selected = next((t for t in tracks if t[0] == track_id), None)
+                    if selected is None and track_id is None:
+                        selected = next((t for t in tracks if t[3] == KIND_GUITAR), None)
+                    if selected and selected[2]:
+                        instrument = {"capoFret": getattr(base["adapter"], "capo_frets", {}).get(
+                            selected[0], getattr(base["adapter"], "capo_fret", 0)), "strings": [
+                            {"number": i + 1, "openPitchMidi": pitch}
+                            for i, pitch in enumerate(reversed(selected[2]))
+                        ]}
+                hand_performance = build_saved_hand_performance(
+                    base["events"], serialized_results,
+                    {"scoreId": filename, "trackId": str(track_id or 0),
+                     "scoreRevision": score_rev, "fingeringRevision": fingering_rev},
+                    instrument,
+                )
+            except (ValueError, TypeError, KeyError, IndexError) as exc:
+                import logging
+                logging.getLogger(__name__).warning("Hand performance unavailable: %s", exc)
+                hand_error = str(exc)
+
         payload: dict[str, Any] = {
             "title": auto_title,
             "artist": auto_artist,
+            "key_signature_fifths": key_signature_fifths,
+            "key_signature_name": key_signature_name,
             "track_name": base["track_name"],
             "midi_program": base["midi_program"],
             "kind": base["kind"],
             # fingered: True = guitar track that should show tablature + finger UI.
-            # has_saved_fingering: True = a sidecar exists and was loaded.
+            # has_saved_fingering: selected track has saved or embedded decisions.
             # fingering_is_current: True = algo_version matches + source unchanged.
             "fingered": base["fingered"],
             "has_saved_fingering": has_saved_fingering,
             "fingering_is_current": fingering_is_current,
             "fingering_algo_version": fingering_algo_version,
+            "fingering_current_algo_version": FINGERING_ALGO_VERSION,
+            "fingering_is_outdated": _fingering_version_is_older(
+                fingering_algo_version, FINGERING_ALGO_VERSION,
+            ),
+            **fingering_validation,
+            "fingering_validation_scope": fingering_validation_scope,
             "mode": "performance",
             "representation_mode": render_mode.value,
             "tempo": base["tempo"],
@@ -1161,17 +1346,71 @@ def _register_routes(app: FastAPI) -> None:
             "results": serialized_results,
             "audit": audit,
             "render_error": render_error,
+            "score_revision": score_rev,
+            "fingering_revision": fingering_rev,
+            "hand_performance": hand_performance,
+            "hand_performance_error": hand_error,
         }
         _solve_cache_put(cache_key, payload)
         return payload
 
+    @app.get("/api/v2/hand-profiles/{profile_id}/revisions/{revision}")
+    def hand_profile_v2(profile_id: str, revision: str) -> dict[str, Any]:
+        """Describe only the immutable hand profile delivered with this release."""
+        if (profile_id, revision) != ("adult-reference-left", "1"):
+            raise HTTPException(404, "Unknown hand profile revision")
+        asset_dir = _STATIC_DIR / "models" / "hand-reference"
+        manifest = json.loads((asset_dir / "manifest.json").read_text(encoding="utf-8"))
+        return {**HandProfile().model_dump(mode="json"), "asset": manifest,
+                "assetUrl": "/static/models/hand-reference/source.glb",
+                "licenseUrl": "/static/models/hand-reference/LICENSE.txt"}
+
+    @app.get("/api/v2/instrument-profiles/{profile_id}/revisions/{revision}")
+    def instrument_profile_v2(profile_id: str, revision: str) -> dict[str, Any]:
+        """Return the shipped reference guitar geometry; score tuning may override it."""
+        if (profile_id, revision) != ("six-string-648", "1"):
+            raise HTTPException(404, "Unknown instrument profile revision")
+        return InstrumentProfile().model_dump(mode="json")
+
+    @app.post("/api/v2/hand-performance")
+    def hand_performance_v2(body: HandPerformanceRequest) -> dict[str, Any]:
+        """Return saved decisions under the same access controls as /api/solve."""
+        if (body.handProfileId, body.handProfileRevision) != ("adult-reference-left", "1"):
+            raise HTTPException(404, "Unknown hand profile revision")
+        if (body.instrumentProfileId, body.instrumentProfileRevision) != ("six-string-648", "1"):
+            raise HTTPException(404, "Unknown instrument profile revision")
+        try:
+            track = int(body.trackId)
+        except ValueError as exc:
+            raise HTTPException(422, "trackId must identify an existing numeric track") from exc
+        payload = solve_file(body.scoreId, track_id=track,
+                             representation_mode="tablature", same_finger_motion_penalty=True,
+                             infer_implicit_legato=True, svg_width=None)
+        if (source_revision(_resolve_file(app, body.scoreId)) != body.scoreRevision
+                or payload["score_revision"] != body.scoreRevision
+                or payload["fingering_revision"] != body.fingeringRevision):
+            raise HTTPException(409, "Score or fingering revision changed; reload the track")
+        performance = payload.get("hand_performance")
+        if performance is None:
+            raise HTTPException(422, payload.get("hand_performance_error")
+                                or "This track has no complete saved fingering")
+        if body.range is not None and body.range != performance["range"]:
+            raise HTTPException(422, "Only the complete score range is supported")
+        if not isinstance(performance, dict):
+            raise HTTPException(500, "Stored hand performance has invalid shape")
+        return performance
+
     @app.get("/api/export/pdf/{filename}")
-    async def export_pdf(
+    def export_pdf(
         filename: str,
         track_id: int | None = Query(None),
         representation_mode: str = Query("standard_tablature"),
     ) -> Response:
-        """Render and download a PDF using the notation-core engine."""
+        """Render and download a PDF using the notation-core engine.
+
+        Sync def so the pipeline runs in the thread pool: as a coroutine it
+        blocked every other request until the PDF was ready.
+        """
         filepath = _resolve_file(app, filename)
         view_mode = _parse_representation_mode(representation_mode)
 
@@ -1269,7 +1508,7 @@ def _register_routes(app: FastAPI) -> None:
 
         # Refuse to start a second batch on top of a running one — two pools
         # would contend for CPU and double-write the same _fingered.gp outputs.
-        if app.state._batch_running:  # type: ignore[attr-defined]
+        if app.state._batch_running:
             raise HTTPException(409, "A refresh batch is already running")
 
         fixtures_dir: Path = storage.local_root
@@ -1307,7 +1546,11 @@ def _register_routes(app: FastAPI) -> None:
         for f in sources:
             if not force:
                 meta = _read_fingering_meta(f)
-                if meta is not None and _fingering_meta_is_current(meta, f):
+                if (
+                    meta is not None
+                    and _fingering_meta_is_current(meta, f)
+                    and _fingering_sidecar_tracks_are_current(meta, f)
+                ):
                     pre_skipped.append(f)
                     continue
             to_process.append(f)
@@ -1562,18 +1805,43 @@ def _register_routes(app: FastAPI) -> None:
             },
         )
 
-    @app.post("/api/save/gp/{filename}")
+    @app.post("/api/save/gp/{filename}", response_model=None)
     def save_gp(
         filename: str,
         track_id: int | None = Query(None),
+        stream: bool = Query(False),
+    ) -> dict[str, object] | StreamingResponse:
+        """Recompute and save one track, optionally streaming keepalive events."""
+        storage = _current_storage(app)
+        if stream is True:
+            return _stream_fingering_save(lambda: _save_gp_impl(filename, track_id, storage))
+        return _save_gp_impl(filename, track_id, storage)
+
+    def _save_gp_impl(
+        filename: str, track_id: int | None, storage: StorageBackend,
     ) -> dict[str, object]:
-        """Compute LH fingerings and write ``{stem}_fingered.gp`` into the storage backend.
+        """Serialize writes to one actual score, including disconnected streams."""
+        filepath = _resolve_file(app, filename, storage=storage)
+        key = os.path.normcase(str(filepath.resolve()))
+        with _SAVE_FILES_LOCK:
+            if key in _SAVE_FILES:
+                raise HTTPException(409, "Un recalcul est déjà en cours pour cette partition.")
+            _SAVE_FILES.add(key)
+        try:
+            return _save_gp_to_storage(filepath, track_id, storage)
+        finally:
+            with _SAVE_FILES_LOCK:
+                _SAVE_FILES.discard(key)
+
+    def _save_gp_to_storage(
+        filepath: Path, track_id: int | None, storage: StorageBackend,
+    ) -> dict[str, object]:
+        """Compute LH fingerings and update the original score and its sidecar.
 
         Identical pipeline to the GP export but the result is saved server-side
         instead of returned as a download.  Works with both local and cloud
         storage backends (uses ``storage.write_bytes``).
         """
-        filepath = _resolve_file(app, filename)
         if filepath.suffix.lower() != ".gp":
             raise HTTPException(
                 400, "Save GP only supports Guitar Pro 7/8 (.gp) files",
@@ -1599,7 +1867,6 @@ def _register_routes(app: FastAPI) -> None:
         mapping = fingerings_by_source_id(payload.results)
         merged_mapping = _merged_gp_fingering_mapping(filepath, mapping)
         out_name = filepath.name
-        storage: StorageBackend = _current_storage(app)
         # Write the fingerings back into the original file (in place) — no
         # "_fingered" suffix, no duplicate. write_gp_with_fingerings has already
         # read the source fully into memory, so overwriting it here is safe and
@@ -1621,6 +1888,19 @@ def _register_routes(app: FastAPI) -> None:
         except StorageError as exc:
             raise HTTPException(502, f"Storage error: {exc}")
 
+        if gp_embed_error is None and storage.local_root is None:
+            # A cloud write updates the remote object, not its parse cache.
+            # Refresh before recording source_mtime or the next GET would
+            # immediately invalidate the newly saved sidecar.
+            try:
+                filepath = storage.ensure_local(out_name)
+            except (StorageError, OSError) as exc:
+                _solve_cache_clear()
+                raise HTTPException(
+                    502, "GP saved, but refreshing its local source failed; "
+                    "the fingering sidecar was not updated.",
+                ) from exc
+
         # Compute the audit on the freshly-computed results — it flags the
         # impossible passages (biomechanical FATAL → verdict "bad") FIRST — and
         # persist it in the sidecar so /api/solve serves a real audit banner
@@ -1633,11 +1913,13 @@ def _register_routes(app: FastAPI) -> None:
             payload.results,
             audit=audit,
             track_id=track_id,
+            validation=_fingering_validation_summary(payload.biomechanical_report),
         )
         _solve_cache_clear()
 
         return {
             "saved": out_name,
+            **_fingering_validation_summary(payload.biomechanical_report),
             "annotated_notes": len(merged_mapping),
             "track_annotated_notes": len(mapping),
             "unexportable_notes": _count_unexportable_gp_fingerings(payload.results),
@@ -1652,8 +1934,8 @@ def _register_routes(app: FastAPI) -> None:
             "gp_embed_skipped": gp_embed_error is not None,
             "gp_embed_error": gp_embed_error,
             # False when the sidecar could not be written (disk full, read-only
-            # path, etc.).  The GP file itself may still be saved, but /api/solve
-            # will re-run Viterbi on next open instead of using the cache.
+            # path, etc.). The GP file itself may still be saved, but /api/solve
+            # cannot certify current saved decisions without their sidecar.
             "sidecar_saved": sidecar_ok,
         }
 
@@ -2174,7 +2456,7 @@ def _register_routes(app: FastAPI) -> None:
         cfg = _settings.load()
         # Always reflect the runtime-active directory (may differ from config.json
         # when the server was launched with --dir).
-        cfg["partitions_dir"] = str(app.state.fixtures_dir)  # type: ignore[attr-defined]
+        cfg["partitions_dir"] = str(app.state.fixtures_dir)
         return JSONResponse(cfg)
 
     @app.post("/api/settings")
@@ -2191,6 +2473,16 @@ def _register_routes(app: FastAPI) -> None:
             body = await request.json()
         except Exception:
             raise HTTPException(400, "Invalid JSON body")
+
+        locked_keys = set(body) & set(_settings.environment_overrides())
+        if locked_keys:
+            raise HTTPException(
+                409,
+                {
+                    "code": "setting_managed_by_environment",
+                    "settings": sorted(locked_keys),
+                },
+            )
 
         if "partitions_dir" in body:
             p = Path(body["partitions_dir"])
@@ -2331,6 +2623,36 @@ def _register_routes(app: FastAPI) -> None:
         })
         return JSONResponse({"updated": updated, "added": added, "total": total})
 
+    @app.get("/api/favorites")
+    async def list_favorites() -> JSONResponse:
+        """Return the current user's favorite partitions (filenames)."""
+        favorites = _load_favorites(app)
+        return JSONResponse({"favorites": sorted(favorites)})
+
+    @app.post("/api/favorites/{filename}")
+    async def add_favorite(filename: str) -> JSONResponse:
+        """Mark *filename* as a favorite."""
+        try:
+            safe_name = safe_score_name(filename)
+        except StorageValidationError as exc:
+            raise HTTPException(400, str(exc))
+        favorites = _load_favorites(app)
+        favorites.add(safe_name)
+        _save_favorites(app, favorites)
+        return JSONResponse({"favorites": sorted(favorites)})
+
+    @app.delete("/api/favorites/{filename}")
+    async def remove_favorite(filename: str) -> JSONResponse:
+        """Unmark *filename* as a favorite (no-op if it wasn't one)."""
+        try:
+            safe_name = safe_score_name(filename)
+        except StorageValidationError as exc:
+            raise HTTPException(400, str(exc))
+        favorites = _load_favorites(app)
+        favorites.discard(safe_name)
+        _save_favorites(app, favorites)
+        return JSONResponse({"favorites": sorted(favorites)})
+
     # -- Fingering review & continuous improvement ----------------------------
 
     @app.get("/api/review/{filename}")
@@ -2420,6 +2742,31 @@ def _register_routes(app: FastAPI) -> None:
                 seen_strings[e.string_hint] = e.pitch - e.fret_hint
         for s, open_pitch in seen_strings.items():
             tuning[s - 1] = open_pitch
+        score_rev = source_revision(filepath)
+        serialized_alternatives: list[dict[str, Any]] = []
+        for alt in alts:
+            serialized = _serialize_alternative(alt)
+            try:
+                serialized["hand_performance"] = _build_review_hand_performance(
+                    payload.results,
+                    alt.fingerings,
+                    filename=filename,
+                    track_id=track_id,
+                    measure_index=measure_index,
+                    score_revision_value=score_rev,
+                    tuning=tuning,
+                )
+                serialized["hand_performance_error"] = None
+            except (ValueError, TypeError, KeyError, IndexError) as exc:
+                logging.getLogger(__name__).warning(
+                    "Review hand performance unavailable for %s/%s: %s",
+                    filename,
+                    alt.variant_id,
+                    exc,
+                )
+                serialized["hand_performance"] = None
+                serialized["hand_performance_error"] = str(exc)
+            serialized_alternatives.append(serialized)
         return {
             "filename": filename,
             "measure_index": measure_index,
@@ -2427,7 +2774,7 @@ def _register_routes(app: FastAPI) -> None:
             "incomplete": len(alts) < requested,
             "tempo": events[0].tempo if events else 120.0,
             "tuning": tuning,
-            "alternatives": [_serialize_alternative(a) for a in alts],
+            "alternatives": serialized_alternatives,
         }
 
     @app.post("/api/review/{filename}/choice")
@@ -2469,8 +2816,12 @@ def _register_routes(app: FastAPI) -> None:
         features_rejected: dict[str, float] = {}
         song_hash = ""
         try:
-            _, events = _load_adapter_and_events(filepath, track_id=track_id)
-            results, _ = _run_legacy_pipeline(events, rule_preferences=RulePreferences())
+            _, events = await run_in_threadpool(
+                _load_adapter_and_events, filepath, track_id=track_id,
+            )
+            results, _ = await run_in_threadpool(
+                _run_legacy_pipeline, events, rule_preferences=RulePreferences(),
+            )
             if chosen and isinstance(chosen[0], dict) and "note_id" in chosen[0]:
                 features_chosen = _features_for(results, int(chosen[0]["note_id"]))
             if rejected and isinstance(rejected[0], dict) and "note_id" in rejected[0]:
@@ -2506,6 +2857,115 @@ def _register_routes(app: FastAPI) -> None:
         _solve_cache_clear()  # next solve picks up the new lock/bias
         return JSONResponse({"saved": True, "stem": filepath.stem})
 
+    # ── Training module (scales/chords warm-up — reuses the M3 pattern libraries) ──
+
+    @app.get("/api/training/scales")
+    async def training_scales() -> JSONResponse:
+        names = sorted(_list_scales())
+        return JSONResponse(
+            [{"name": n, "label": n.replace("_", " ").title()} for n in names]
+        )
+
+    @app.get("/api/training/scale/{name}")
+    async def training_scale_boxes(name: str, root: str = Query("E")) -> JSONResponse:
+        boxes = _scale_boxes_for_root(name, root)
+        if boxes is None:
+            raise HTTPException(404, f"Unknown scale or root: {name} / {root}")
+        return JSONResponse({"name": name, "root": root.upper(), "boxes": boxes})
+
+    @app.get("/api/training/chord/{name}")
+    async def training_chord(name: str) -> JSONResponse:
+        voicings = _all_chord_voicings(name)
+        if not voicings:
+            raise HTTPException(404, f"Unknown chord: {name}")
+        return JSONResponse({
+            "name": name,
+            "voicings": [_serialize_chord_diagram(v) for v in voicings],
+        })
+
+    # ── Écoute du jeu (notation en mode guidé — voir docs/ecoute.md) ──────
+
+    @app.websocket("/ws/listen")
+    async def listen_socket(websocket: WebSocket) -> None:
+        """Notation du jeu en direct.
+
+        WebSocket et non requête/réponse parce que le retour doit arriver
+        pendant qu'on joue : un verdict rendu en fin de morceau n'aide personne
+        à corriger la mesure suivante.
+
+        Protocole — client → serveur :
+          ``{"type": "start", "notes": [...], "hop_sec": …, "tolerance_sec": …}``
+          ``{"type": "frames", "frames": [[t, hz, conf, rms, voiced], …]}``
+          ``{"type": "stop"}``
+        serveur → client : ``ready``, ``verdicts``, ``score``, ``error``.
+
+        Les dates des trames sont des positions dans le morceau, latence déjà
+        compensée : le client est le seul à connaître son horloge de capture,
+        sa position de playback et la latence calibrée de son périphérique.
+        """
+        await websocket.accept()
+        session: ListeningSession | None = None
+        try:
+            while True:
+                message = await websocket.receive_json()
+                kind = message.get("type") if isinstance(message, dict) else None
+
+                if kind == "start":
+                    try:
+                        notes = parse_notes(message.get("notes"))
+                        session = ListeningSession.from_notes(
+                            notes,
+                            hop_sec=float(message.get("hop_sec") or DEFAULT_HOP_SEC),
+                            tolerance_sec=float(
+                                message.get("tolerance_sec") or TOLERANCE_SEC
+                            ),
+                        )
+                    except (SessionError, TypeError, ValueError) as exc:
+                        await websocket.send_json({"type": "error", "message": str(exc)})
+                        continue
+                    await websocket.send_json(
+                        {"type": "ready", "events": len(session.events)}
+                    )
+
+                elif kind == "frames":
+                    if session is None:
+                        await websocket.send_json(
+                            {"type": "error", "message": "session non démarrée"}
+                        )
+                        continue
+                    try:
+                        frames = parse_frames(message.get("frames"))
+                    except SessionError as exc:
+                        await websocket.send_json({"type": "error", "message": str(exc)})
+                        continue
+                    verdicts = session.feed(frames)
+                    if verdicts:
+                        await websocket.send_json({
+                            "type": "verdicts",
+                            "verdicts": [verdict_to_dict(v) for v in verdicts],
+                        })
+
+                elif kind == "stop":
+                    if session is None:
+                        await websocket.send_json(
+                            {"type": "error", "message": "session non démarrée"}
+                        )
+                        continue
+                    remaining, score = session.finish()
+                    await websocket.send_json({
+                        "type": "score",
+                        "verdicts": [verdict_to_dict(v) for v in remaining],
+                        "score": score_to_dict(score),
+                    })
+                    session = None
+
+                elif kind == "close":
+                    break
+        except WebSocketDisconnect:
+            # Onglet fermé ou réseau coupé en pleine prise : rien à sauver, la
+            # session vit entièrement dans ce gestionnaire.
+            return
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -2529,6 +2989,21 @@ def _require_admin(app: FastAPI) -> None:
         raise HTTPException(403, "Admin privileges required")
 
 
+def _require_runtime_capability(app: FastAPI, capability: RuntimeCapability) -> None:
+    """Reject workstation-only operations in the server runtime profile."""
+    capabilities: RuntimeCapabilities = app.state.runtime_capabilities
+    if getattr(capabilities, capability):
+        return
+    raise HTTPException(
+        status_code=503,
+        detail={
+            "code": "feature_disabled",
+            "capability": capability,
+            "runtime_profile": capabilities.profile,
+        },
+    )
+
+
 def _current_storage(app: FastAPI) -> StorageBackend:
     """Return the storage backend serving the current request.
 
@@ -2538,7 +3013,7 @@ def _current_storage(app: FastAPI) -> StorageBackend:
     other users, and never the on-server local backend.
     """
     if not getattr(app.state, "multiuser", False):
-        return app.state.storage
+        return cast(StorageBackend, app.state.storage)
     user = current_request_user()
     if user is None:
         raise HTTPException(401, "Authentication required")
@@ -2617,6 +3092,82 @@ def _serialize_alternative(alt: Any) -> dict[str, Any]:
     }
 
 
+def _build_review_hand_performance(
+    results: list[FingeringResult],
+    alternative: list[dict[str, object]],
+    *,
+    filename: str,
+    track_id: int | None,
+    measure_index: int,
+    score_revision_value: str,
+    tuning: list[int],
+) -> dict[str, Any]:
+    """Build v2 hand data for one review alternative without re-optimizing it.
+
+    Review previews intentionally contain only the selected measure. Their score
+    time starts at zero so the standalone iframe can loop immediately. The
+    alternative's exact decisions replace the matching final-result rows before
+    the shared HandPerformance builder validates source occurrences and emits the
+    canonical contract.
+    """
+    def required_int(value: object) -> int:
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            return int(value)
+        raise ValueError("Review alternative integer field has invalid type")
+
+    alternative_by_id = {required_int(row["note_id"]): row for row in alternative}
+    selected = [
+        result for result in results
+        if result.note_event.measure_index == measure_index
+    ]
+    selected_ids = {result.note_id for result in selected}
+    if not selected or set(alternative_by_id) != selected_ids:
+        raise ValueError("Review alternative does not cover the complete measure")
+
+    onset_origin = min(result.note_event.onset for result in selected)
+    shifted_events: list[NoteEvent] = []
+    rows: list[dict[str, Any]] = []
+    for result in selected:
+        shifted_event = replace(
+            result.note_event,
+            onset=result.note_event.onset - onset_origin,
+        )
+        shifted_events.append(shifted_event)
+        row = _serialize_result(result)
+        row["onset"] = shifted_event.onset
+        decision = alternative_by_id[result.note_id]
+        row.update({
+            "string": required_int(decision["string"]),
+            "fret": required_int(decision["fret"]),
+            "finger": str(decision["finger"]),
+            "hand_position": required_int(decision["hand_position"]),
+            # Holds from the current solution may be invalid for another variant.
+            # The canonical builder derives note lifetimes from the shifted events.
+            "planted_fingers": {},
+        })
+        rows.append(row)
+
+    tempo = shifted_events[0].tempo if shifted_events else 120.0
+    build_performance(rows, default_tempo=tempo)
+    revision = fingering_revision(rows)
+    context = {
+        "scoreId": f"{filename}#review-{measure_index}",
+        "trackId": str(track_id or 0),
+        "scoreRevision": score_revision_value,
+        "fingeringRevision": revision,
+    }
+    instrument = {
+        "capoFret": 0,
+        "strings": [
+            {"number": number, "openPitchMidi": pitch}
+            for number, pitch in enumerate(reversed(tuning), start=1)
+        ],
+    }
+    return build_saved_hand_performance(shifted_events, rows, context, instrument)
+
+
 def _features_for(results: list[FingeringResult], note_id: int) -> dict[str, float]:
     """Best-effort transition features for ``note_id`` (retrain-ready, may be empty).
 
@@ -2670,6 +3221,62 @@ def _load_catalog(app: FastAPI) -> dict[str, dict[str, Any]]:
         except (StorageNotFoundError, HTTPException, StorageError, UnicodeError):
             pass  # fall through to the configured local index_path
     return load_index(_settings.load().get("index_path", ""))
+
+
+def _load_favorites(app: FastAPI) -> set[str]:
+    """Load the favorite-partitions list from the current request's storage.
+
+    Best-effort: missing file or a storage hiccup both read as "no favorites"
+    rather than surfacing an error on every library listing.
+    """
+    try:
+        storage = _current_storage(app)
+        data = storage.read_bytes(FAVORITES_NAME)
+        names = _json.loads(data.decode("utf-8"))
+        return {str(name) for name in names} if isinstance(names, list) else set()
+    except (StorageNotFoundError, HTTPException, StorageError, UnicodeError, ValueError):
+        return set()
+
+
+def _save_favorites(app: FastAPI, favorites: set[str]) -> None:
+    """Persist the favorite-partitions list to the current request's storage."""
+    storage = _current_storage(app)
+    payload = _json.dumps(sorted(favorites)).encode("utf-8")
+    try:
+        storage.write_bytes(FAVORITES_NAME, payload)
+    except StorageError as exc:
+        raise HTTPException(502, f"Storage error: {exc}")
+
+
+def _load_songs_metadata_index(
+    app: FastAPI, filenames: list[str]
+) -> dict[str, dict[str, Any]]:
+    """Load+reconcile ``songs_metadata.json`` against the given filenames.
+
+    Mirrors ``_load_catalog``'s multiuser/local split: multi-user mode reads the
+    catalog from the logged-in user's own storage, falling back to the local
+    partitions directory (single-user mode, or a user with no catalog yet).
+    Recomputed fresh on every call — the library can change while the server
+    runs, so a stale reconciliation would drift from reality.
+    """
+    entries: list[dict[str, Any]] = []
+    if getattr(app.state, "multiuser", False):
+        try:
+            storage = _current_storage(app)
+            data = storage.read_bytes(_songs_metadata.CATALOG_FILENAME)
+            entries = _songs_metadata.load_songs_metadata_from_text(data.decode("utf-8-sig"))
+        except (StorageNotFoundError, HTTPException, StorageError, UnicodeError):
+            entries = []
+    if not entries:
+        local_root = _current_storage(app).local_root
+        if local_root is not None:
+            entries = _songs_metadata.load_songs_metadata(
+                local_root / _songs_metadata.CATALOG_FILENAME
+            )
+    if not entries:
+        return {}
+    index, _missing, _new_files = _songs_metadata.reconcile_songs_metadata(entries, filenames)
+    return index
 
 
 def _rig_bank_json_path(app: FastAPI) -> Path:
@@ -2749,19 +3356,20 @@ def _gears_resolve_path(filename: str) -> Path | None:
     return candidate
 
 
-def _gears_raw_doc_for(filename: str) -> dict | None:
+def _gears_raw_doc_for(filename: str) -> dict[str, Any] | None:
     """Load the raw JSON gears document for a score filename, or None if absent."""
 
     candidate = _gears_resolve_path(filename)
     if candidate is None:
         return None
     try:
-        return _json.loads(candidate.read_text(encoding="utf-8"))
+        document = _json.loads(candidate.read_text(encoding="utf-8"))
+        return document if isinstance(document, dict) else None
     except (OSError, _json.JSONDecodeError):
         return None
 
 
-def _gears_view_for(filename: str) -> dict | None:
+def _gears_view_for(filename: str) -> dict[str, Any] | None:
     """Load the new-format gears sheet for a score filename, or None if absent."""
 
     doc = _gears_raw_doc_for(filename)
@@ -2891,7 +3499,9 @@ def _target_rig_modules_from_view(view: Mapping[str, object] | None) -> tuple[Ri
     return tuple(modules)
 
 
-def _resolve_file(app: FastAPI, filename: str) -> Path:
+def _resolve_file(
+    app: FastAPI, filename: str, *, storage: StorageBackend | None = None,
+) -> Path:
     """Resolve a filename to a readable local score path via the storage backend.
 
     Guards (all enforced by the storage layer):
@@ -2902,7 +3512,7 @@ def _resolve_file(app: FastAPI, filename: str) -> Path:
          cached path is returned, so parsers (which need a real file) work
          transparently. For the local backend the real path is returned.
     """
-    storage: StorageBackend = _current_storage(app)
+    storage = storage if storage is not None else _current_storage(app)
     try:
         safe_name = safe_score_name(filename)
     except StorageValidationError as exc:
@@ -3128,17 +3738,74 @@ def _parse_representation_mode(value: str | None) -> RepresentationMode:
     raise HTTPException(400, f"Unknown representation_mode: {value!r}")
 
 
-_CHORD_FINGER_CLASSIFIER: object | None = None
+_CHORD_FINGER_CLASSIFIER: ChordFingerClassifier | None = None
 _CHORD_FINGER_CLASSIFIER_LOADED: bool = False
-_PLAYER_COST_MODEL: object | None = None
+_PLAYER_COST_MODEL: PlayerCostModel | None = None
 _PLAYER_COST_MODEL_LOADED: bool = False
 _PHRASE_WINDOW_FINGERER: object | None = None
 _PHRASE_WINDOW_FINGERER_LOADED: bool = False
+_ModelT = TypeVar("_ModelT")
 
 # Current fingering algorithm version — bump this when the pipeline changes
 # significantly enough that existing saved fingerings should be recalculated.
 # "2.1" = preserve source-tab notes with no valid generated state as red review items.
-FINGERING_ALGO_VERSION = "2.1"
+FINGERING_ALGO_VERSION = "2.4"
+
+_SAVE_HEARTBEAT_SECONDS = 10.0
+_SAVE_TASKS: set[asyncio.Task[dict[str, object]]] = set()
+_SAVE_FILES: set[str] = set()
+_SAVE_FILES_LOCK = threading.Lock()
+
+
+def _stream_fingering_save(operation: Callable[[], dict[str, object]]) -> StreamingResponse:
+    """Run one save with request context and keep the connection active until completion.
+
+    Disconnecting stops only the stream. The existing worker continues once;
+    its strong reference and completion callback are released when it finishes.
+    """
+    context = copy_context()
+
+    def completed(task: asyncio.Task[dict[str, object]]) -> None:
+        _SAVE_TASKS.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logging.getLogger(__name__).warning(
+                "Fingering save worker failed (%s)", type(error).__name__,
+            )
+
+    async def events() -> AsyncIterator[str]:
+        task = asyncio.create_task(asyncio.to_thread(operation), context=context)
+        _SAVE_TASKS.add(task)
+        task.add_done_callback(completed)
+        yield _json.dumps({"type": "started"}) + "\n"
+        while True:
+            # asyncio.wait never cancels the worker on timeout or disconnect.
+            done, _ = await asyncio.wait({task}, timeout=_SAVE_HEARTBEAT_SECONDS)
+            if not done:
+                yield _json.dumps({"type": "heartbeat"}) + "\n"
+                continue
+            try:
+                result = task.result()
+            except HTTPException as exc:
+                message = str(exc.detail) if exc.status_code < 500 else (
+                    "Le calcul ou l’enregistrement a échoué. Vérifiez la partition "
+                    "avant de relancer le recalcul."
+                )
+                yield _json.dumps({
+                    "type": "error", "error": message, "status": exc.status_code,
+                }) + "\n"
+            except Exception:  # noqa: BLE001 - worker callback logs a sanitized failure
+                yield _json.dumps({
+                    "type": "error", "error": "Le calcul ou l’enregistrement a échoué. "
+                    "Vérifiez la partition avant de relancer le recalcul.", "status": 500,
+                }) + "\n"
+            else:
+                yield _json.dumps({"type": "result", "result": result}) + "\n"
+            return
+
+    return StreamingResponse(
+        events(), media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"},
+    )
 
 # In-memory LRU cache for /api/solve responses. Keyed by (file, mtime, params)
 # so it auto-invalidates when the source file is edited. Bounded entry count
@@ -3151,7 +3818,7 @@ from collections import OrderedDict as _OrderedDict  # noqa: E402
 # popitem race raises "OrderedDict mutated during iteration" or KeyError.
 _CACHE_LOCK = threading.Lock()
 
-_SOLVE_CACHE: _OrderedDict[tuple, dict[str, Any]] = _OrderedDict()
+_SOLVE_CACHE: _OrderedDict[tuple[Any, ...], dict[str, Any]] = _OrderedDict()
 # 128 entries ≈ 64–128 MB max (4 modes × ~32 tracks). Bumped from 32 so that
 # the background prefetch (frontend fires N × M solves on file open) doesn't
 # evict its own freshly-stored entries.
@@ -3164,7 +3831,7 @@ _SOLVE_CACHE_MAX = int(_fw_config().web.solve_cache_max_entries)
 # view (= same legacy results, different SVG) becomes a 100ms operation
 # instead of a 2s one. The per-mode _SOLVE_CACHE stays on top to keep
 # repeat-click hits at ~50ms (no SVG re-build, no JSON re-serialise).
-_LEGACY_CACHE: _OrderedDict[tuple, dict[str, Any]] = _OrderedDict()
+_LEGACY_CACHE: _OrderedDict[tuple[Any, ...], dict[str, Any]] = _OrderedDict()
 _LEGACY_CACHE_MAX = int(_fw_config().web.legacy_cache_max_entries)
 
 
@@ -3175,7 +3842,7 @@ def _solve_cache_key(
     same_finger_motion_penalty: bool,
     infer_implicit_legato: bool,
     svg_width: int | None = None,
-) -> tuple:
+) -> tuple[Any, ...]:
     try:
         mtime = filepath.stat().st_mtime_ns
     except OSError:
@@ -3186,10 +3853,16 @@ def _solve_cache_key(
         sidecar_mtime = _fingering_meta_path(filepath).stat().st_mtime_ns
     except OSError:
         sidecar_mtime = 0
+    try:
+        decisions_stat = _fingering_data_path(filepath).stat()
+        decisions_revision = (decisions_stat.st_mtime_ns, decisions_stat.st_size)
+    except OSError:
+        decisions_revision = (0, 0)
     return (
         str(filepath),
         mtime,
         sidecar_mtime,
+        decisions_revision,
         track_id,
         representation_mode,
         bool(same_finger_motion_penalty),
@@ -3198,7 +3871,7 @@ def _solve_cache_key(
     )
 
 
-def _solve_cache_get(key: tuple) -> dict[str, Any] | None:
+def _solve_cache_get(key: tuple[Any, ...]) -> dict[str, Any] | None:
     with _CACHE_LOCK:
         payload = _SOLVE_CACHE.get(key)
         if payload is None:
@@ -3207,7 +3880,7 @@ def _solve_cache_get(key: tuple) -> dict[str, Any] | None:
         return payload
 
 
-def _solve_cache_put(key: tuple, payload: dict[str, Any]) -> None:
+def _solve_cache_put(key: tuple[Any, ...], payload: dict[str, Any]) -> None:
     with _CACHE_LOCK:
         _SOLVE_CACHE[key] = payload
         _SOLVE_CACHE.move_to_end(key)
@@ -3225,7 +3898,7 @@ def _solve_cache_clear() -> None:
 def _legacy_cache_key(
     filepath: Path,
     track_id: int | None,
-) -> tuple:
+) -> tuple[Any, ...]:
     """Cache key for the parse-only (adapter + events + metadata) layer.
 
     Prefs (same_finger_motion_penalty, infer_implicit_legato) are omitted here
@@ -3239,7 +3912,7 @@ def _legacy_cache_key(
     return (str(filepath), mtime, track_id)
 
 
-def _legacy_cache_get(key: tuple) -> dict[str, Any] | None:
+def _legacy_cache_get(key: tuple[Any, ...]) -> dict[str, Any] | None:
     with _CACHE_LOCK:
         entry = _LEGACY_CACHE.get(key)
         if entry is None:
@@ -3248,7 +3921,7 @@ def _legacy_cache_get(key: tuple) -> dict[str, Any] | None:
         return entry
 
 
-def _legacy_cache_put(key: tuple, entry: dict[str, Any]) -> None:
+def _legacy_cache_put(key: tuple[Any, ...], entry: dict[str, Any]) -> None:
     with _CACHE_LOCK:
         _LEGACY_CACHE[key] = entry
         _LEGACY_CACHE.move_to_end(key)
@@ -3256,7 +3929,25 @@ def _legacy_cache_put(key: tuple, entry: dict[str, Any]) -> None:
             _LEGACY_CACHE.popitem(last=False)
 
 
-def _get_chord_finger_classifier() -> object | None:
+# Requests run in the thread pool, so two of them can ask for a model that is
+# still loading. Without this lock the second one would see "loaded, None" and
+# silently compute fingerings without the model.
+_MODEL_LOAD_LOCK = threading.RLock()
+
+
+def _one_loader_at_a_time(load: Callable[[], _ModelT]) -> Callable[[], _ModelT]:
+    """Serialize a lazy model loader so callers wait for a load in progress."""
+
+    @functools.wraps(load)
+    def locked() -> _ModelT:
+        with _MODEL_LOAD_LOCK:
+            return load()
+
+    return locked
+
+
+@_one_loader_at_a_time
+def _get_chord_finger_classifier() -> ChordFingerClassifier | None:
     """Lazy-load the optional ChordFingerClassifier (Phase 2 ONNX model).
 
     Loaded once per process; returns None when the model file or
@@ -3267,8 +3958,7 @@ def _get_chord_finger_classifier() -> object | None:
     if _CHORD_FINGER_CLASSIFIER_LOADED:
         return _CHORD_FINGER_CLASSIFIER
     _CHORD_FINGER_CLASSIFIER_LOADED = True
-    from pathlib import Path
-    model_dir = Path(__file__).resolve().parents[3] / "data" / "models"
+    model_dir = resolve_model_dir()
     model_path = model_dir / "finger_classifier.onnx"
     spec_path = model_dir / "finger_classifier_spec.json"
     if not model_path.exists():
@@ -3284,7 +3974,8 @@ def _get_chord_finger_classifier() -> object | None:
     return _CHORD_FINGER_CLASSIFIER
 
 
-def _get_player_cost_model() -> object | None:
+@_one_loader_at_a_time
+def _get_player_cost_model() -> PlayerCostModel | None:
     """Lazy-load the optional PlayerCostModel (Phase 3 ONNX transition cost).
 
     Same defensive pattern as ``_get_chord_finger_classifier``. Only takes
@@ -3295,8 +3986,7 @@ def _get_player_cost_model() -> object | None:
     if _PLAYER_COST_MODEL_LOADED:
         return _PLAYER_COST_MODEL
     _PLAYER_COST_MODEL_LOADED = True
-    from pathlib import Path
-    model_dir = Path(__file__).resolve().parents[3] / "data" / "models"
+    model_dir = resolve_model_dir()
     model_path = model_dir / "transition_cost_v3.onnx"
     spec_path = model_dir / "transition_cost_v3_spec.json"
     if not model_path.exists():
@@ -3312,6 +4002,7 @@ def _get_player_cost_model() -> object | None:
     return _PLAYER_COST_MODEL
 
 
+@_one_loader_at_a_time
 def _get_phrase_window_fingerer() -> object | None:
     """Lazy-load the production phrase_window_v2 melodic fingerer (GDS-026 #63).
 
@@ -3323,8 +4014,7 @@ def _get_phrase_window_fingerer() -> object | None:
     if _PHRASE_WINDOW_FINGERER_LOADED:
         return _PHRASE_WINDOW_FINGERER
     _PHRASE_WINDOW_FINGERER_LOADED = True
-    from pathlib import Path
-    model_dir = Path(__file__).resolve().parents[3] / "data" / "models"
+    model_dir = resolve_model_dir()
     manifest_path = model_dir / "phrase_window_fingering_v2_manifest.json"
     if not manifest_path.exists():
         return None
@@ -3336,6 +4026,19 @@ def _get_phrase_window_fingerer() -> object | None:
     except (ImportError, FileNotFoundError, AssertionError, KeyError):
         _PHRASE_WINDOW_FINGERER = None
     return _PHRASE_WINDOW_FINGERER
+
+
+def _warm_required_model_bundle() -> None:
+    """Load every production predictor once and keep its CPU sessions resident."""
+    missing: list[str] = []
+    if _get_chord_finger_classifier() is None:
+        missing.append("finger_classifier")
+    if _get_player_cost_model() is None:
+        missing.append("transition_cost_v3")
+    if _get_phrase_window_fingerer() is None:
+        missing.append("phrase_window_v2")
+    if missing:
+        raise ModelBundleError("Unable to load required CPU models: " + ", ".join(missing))
 
 
 def _biased_generator_and_cost(
@@ -3352,7 +4055,7 @@ def _biased_generator_and_cost(
     weights = CostWeights.performance()
     base_pcm = _get_player_cost_model() if weights.gamma > 0 else None
     generator: StateGenerator = StateGenerator()
-    player_cost_model: object | None = base_pcm
+    player_cost_model: PlayerCostModel | None = base_pcm
     if feedback:
         from fretwise.ml import FixedPlayerCost
         from fretwise.review import ConstrainedStateGenerator, FeedbackBiasedPlayerCost
@@ -3417,6 +4120,88 @@ def _guard_summary(payload: PipelineResult) -> dict[str, Any]:
         "fatal_measures": fatal_measures[:20],
         "fatal_measure_count": len(fatal_measures),
     }
+
+
+def _fingering_validation_summary(
+    report: BiomechanicalReport | None, *, has_fingerings: bool = True,
+) -> dict[str, Any]:
+    """Distinguish physical validity from persistence and algorithm freshness."""
+    if report is None:
+        return {
+            "fingering_validity": "unknown" if has_fingerings else "unavailable",
+            "biomechanical_fatal": None, "fatal_measures": [], "fatal_measure_count": 0,
+        }
+    measures = sorted({
+        violation.measure_index for violation in report.violations
+        if str(violation.severity) == "fatal" and violation.measure_index is not None
+    })
+    return {
+        "fingering_validity": "invalid" if report.fatal_count else "valid",
+        "biomechanical_fatal": report.fatal_count,
+        "fatal_measures": measures[:20], "fatal_measure_count": len(measures),
+    }
+
+
+def _saved_fingering_validation(
+    rows: list[dict[str, Any]], audit: object, validation: object,
+    events: list[NoteEvent] | None,
+) -> dict[str, Any]:
+    """Read the saved guard, or validate legacy decisions without optimizing.
+
+    Legacy rows are matched to source occurrences, never only to reusable GP
+    note IDs. Ambiguous/missing occurrences leave validation unknown.
+    """
+    from collections import defaultdict, deque
+
+    from fretwise.biomechanics import validate_fingering_results
+
+    if isinstance(validation, dict):
+        count = validation.get("biomechanical_fatal")
+        if type(count) is int and count >= 0:
+            return {
+                "fingering_validity": "invalid" if count else "valid",
+                "biomechanical_fatal": count,
+                "fatal_measures": validation.get("fatal_measures", []),
+                "fatal_measure_count": validation.get("fatal_measure_count", 0),
+            }
+    report = audit.get("biomechanical_report") if isinstance(audit, dict) else None
+    violations = report.get("violations") if isinstance(report, dict) else None
+    if isinstance(violations, list):
+        fatal = [v for v in violations if isinstance(v, dict) and v.get("severity") == "fatal"]
+        measures = sorted({v["measure_index"] for v in fatal
+                           if type(v.get("measure_index")) is int})
+        return {
+            "fingering_validity": "invalid" if fatal else "valid",
+            "biomechanical_fatal": len(fatal), "fatal_measures": measures[:20],
+            "fatal_measure_count": len(measures),
+        }
+    if events is not None:
+        try:
+            occurrences: dict[tuple[object, ...], deque[NoteEvent]] = defaultdict(deque)
+            for event in events:
+                key = (event.source_note_id, event.onset, event.duration, event.pitch,
+                       event.voice_hint, event.measure_index)
+                occurrences[key].append(event)
+            results = []
+            for row in rows:
+                key = (row.get("source_note_id"), row["onset"], row["duration"], row["pitch"],
+                       row.get("voice_hint"), row.get("measure_index"))
+                event = occurrences[key].popleft()
+                results.append(FingeringResult(
+                    note_id=int(row["note_id"]), note_event=event,
+                    state=FingeringState(
+                        string_num=int(row["string"]), fret=int(row["fret"]),
+                        finger=Finger(row["finger"]), hand_position=int(row["hand_position"]),
+                    ), cost=float(row.get("cost", 0)),
+                    let_ring_end=(float(row["let_ring_end"])
+                                  if row.get("let_ring_end") is not None else None),
+                ))
+            return _fingering_validation_summary(validate_fingering_results(results))
+        except (KeyError, IndexError, TypeError, ValueError):
+            logging.getLogger("fretwise.web").warning(
+                "Saved fingering occurrences could not be validated against the source",
+            )
+    return _fingering_validation_summary(None)
 
 
 def _safe_audit(
@@ -3489,7 +4274,11 @@ def _annotate_serialized_review_status(
     annotated: list[dict[str, Any]] = []
     for row in rows:
         try:
-            note_id = int(row.get("note_id"))  # type: ignore[union-attr]
+            raw_note_id = row.get("note_id")
+            if not isinstance(raw_note_id, (int, str)):
+                annotated.append(row)
+                continue
+            note_id = int(raw_note_id)
         except (AttributeError, TypeError, ValueError):
             annotated.append(row)
             continue
@@ -3574,7 +4363,7 @@ def _process_single_gp(path_str: str) -> dict[str, Any]:
         t0 = _time.monotonic()
         total_annotated = 0
         total_fatal = 0
-        merged_mapping: dict = {}
+        merged_mapping: dict[str, Any] = {}
         sidecar_ok = True
 
         for track_id, _track_name in guitar_tracks:
@@ -3606,7 +4395,10 @@ def _process_single_gp(path_str: str) -> dict[str, Any]:
 
             section_markers = dict(getattr(adapter, "section_markers", {}) or {})
             audit = _safe_audit(events, results, section_markers)
-            if not _write_fingering_sidecar(p, results, audit=audit, track_id=track_id):
+            if not _write_fingering_sidecar(
+                p, results, audit=audit, track_id=track_id,
+                validation=_fingering_validation_summary(payload.biomechanical_report),
+            ):
                 sidecar_ok = False
 
         if not total_annotated:
@@ -3747,6 +4539,7 @@ def _run_core_pipeline_for_events(
     source_beats_per_measure = float(getattr(adapter, "beats_per_measure", 4.0) or 4.0)
     section_markers: dict[int, str] = dict(getattr(adapter, "section_markers", {}) or {})
     chord_markers: dict[str, str] = dict(getattr(adapter, "chord_markers", {}) or {})
+    lyric_markers: dict[str, str] = dict(getattr(adapter, "lyric_markers", {}) or {})
     chord_diagrams: list[ChordDiagram] = list(getattr(adapter, "chord_diagrams", []) or [])
     raw_score = legacy_parse_to_raw_score(
         filepath,
@@ -3759,6 +4552,7 @@ def _run_core_pipeline_for_events(
         has_anacrusis=bool(getattr(adapter, "has_anacrusis", False)),
         section_markers=section_markers,
         chord_markers=chord_markers,
+        lyric_markers=lyric_markers,
         chord_diagrams=chord_diagrams,
         measure_time_signatures=dict(getattr(adapter, "measure_time_signatures", {}) or {}),
     )
@@ -3806,12 +4600,31 @@ def _extract_measure_regions(
             y0_sys, y1_sys = sys_y_bounds[si] if si < len(sys_y_bounds) else (0.0, 100.0)
             for stf_layout in sys_layout.staves[:1]:
                 for ml in stf_layout.measure_layouts:
+                    # Per-onset note columns for the sub-measure playhead. `beat` is
+                    # the measure-relative onset in quarter-beats (same unit as the
+                    # web player's `_measureSecPerBeat`), `x` the absolute page x of
+                    # that column. The frontend interpolates the playhead x between
+                    # consecutive columns so it glides note-to-note instead of
+                    # jumping per measure. Deduped by onset (chords share a column).
+                    columns: list[dict[str, float]] = []
+                    events = getattr(ml, "event_layouts", None) or []
+                    if events:
+                        m_start = min(ev.onset for ev in events)
+                        seen: set[float] = set()
+                        for ev in sorted(events, key=lambda e: e.onset):
+                            beat = round(float(ev.onset) - m_start, 6)
+                            if beat in seen:
+                                continue
+                            seen.add(beat)
+                            columns.append({"beat": beat, "x": float(ev.x)})
                     regions.append({
                         "measure_idx": measure_idx,
                         "x": ml.x,
                         "y0": y0_sys,
                         "y1": y1_sys,
                         "width": ml.width,
+                        "beats": float(getattr(ml, "beats_per_measure", 4) or 4),
+                        "columns": columns,
                     })
                     measure_idx += 1
         return regions
@@ -3848,8 +4661,13 @@ def _serialize_result(r: FingeringResult) -> dict[str, Any]:
         },
         # Notation fields
         "let_ring": ne.let_ring,
+        "let_ring_end": r.let_ring_end,
+        "is_tie_dest": ne.is_tie_dest,
         "bend_value": ne.bend_value,
         "bend_type": ne.bend_type,
+        "bend_points": [list(point) for point in ne.bend_points],
+        "technique_to_source_note_id": getattr(ne, "technique_to_source_note_id", None),
+        "source_finger": ne.source_finger.value if ne.source_finger is not None else None,
         "slide_type": ne.slide_type,
         "vibrato_wide": ne.vibrato_wide,
         "harmonic_type": ne.harmonic_type,
@@ -4027,7 +4845,10 @@ def _current_sidecar_fingering_mapping(filepath: Path) -> dict[str, str]:
     out = _serialized_fingerings_by_source_id(data.get("results"))
     tracks = data.get("tracks") if isinstance(data.get("tracks"), dict) else {}
     for entry in tracks.values():
-        if isinstance(entry, dict):
+        if (
+            isinstance(entry, dict)
+            and entry.get("algo_version", meta.get("algo_version")) == FINGERING_ALGO_VERSION
+        ):
             out.update(_serialized_fingerings_by_source_id(entry.get("results")))
     return out
 
@@ -4072,7 +4893,8 @@ def _read_fingering_meta(filepath: Path) -> dict[str, Any] | None:
     if not p.exists():
         return None
     try:
-        return _json.loads(p.read_text(encoding="utf-8"))
+        meta = _json.loads(p.read_text(encoding="utf-8"))
+        return meta if isinstance(meta, dict) else None
     except Exception:  # noqa: BLE001
         return None
 
@@ -4081,13 +4903,59 @@ def _fingering_meta_is_current(meta: dict[str, Any], filepath: Path) -> bool:
     """True when the sidecar version matches the current algo and the source file is unchanged."""
     if meta.get("algo_version") != FINGERING_ALGO_VERSION:
         return False
+    return _fingering_source_is_unchanged(meta, filepath)
+
+
+def _fingering_source_is_unchanged(meta: dict[str, Any], filepath: Path) -> bool:
+    """Check source freshness independently of the selected track's algorithm."""
     try:
         stored = meta.get("source_mtime")
-        if stored is not None and abs(float(stored) - filepath.stat().st_mtime) > 1.0:
-            return False
-    except OSError:
+        if stored is not None:
+            timestamp = float(stored)
+            if not isfinite(timestamp) or abs(timestamp - filepath.stat().st_mtime) > 1.0:
+                return False
+    except (OSError, TypeError, ValueError, OverflowError):
         return False
     return True
+
+
+def _fingering_version_is_older(saved: str | None, current: str) -> bool:
+    """Compare dotted numeric versions; unknown or embedded provenance is not old."""
+    if saved is None or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", saved):
+        return False
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", current):
+        return False
+    try:
+        previous = tuple(int(part) for part in saved.split("."))
+        active = tuple(int(part) for part in current.split("."))
+    except ValueError:
+        return False
+    width = max(len(previous), len(active))
+    return previous + (0,) * (width - len(previous)) < active + (0,) * (width - len(active))
+
+
+def _fingering_sidecar_tracks_are_current(meta: dict[str, Any], filepath: Path) -> bool:
+    """Check every retained track before skipping a file in an explicit batch."""
+    import json as _json
+
+    try:
+        data = _json.loads(_fingering_data_path(filepath).read_text(encoding="utf-8"))
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("results"), list)
+            or not data["results"]
+        ):
+            return False
+        tracks = data.get("tracks", {})
+        return isinstance(tracks, dict) and all(
+            isinstance(entry, dict)
+            and entry.get("algo_version", meta.get("algo_version")) == FINGERING_ALGO_VERSION
+            and isinstance(entry.get("results"), list)
+            and bool(entry["results"])
+            for entry in tracks.values()
+        )
+    except (OSError, ValueError):
+        return False
 
 
 def _write_fingering_sidecar(
@@ -4095,6 +4963,7 @@ def _write_fingering_sidecar(
     results: list[FingeringResult],
     audit: dict[str, Any] | None = None,
     track_id: int | None = None,
+    validation: dict[str, Any] | None = None,
 ) -> bool:
     """Write both sidecar files next to *filepath* (best-effort, never raises).
 
@@ -4112,12 +4981,14 @@ def _write_fingering_sidecar(
     most recently saved track (the "primary"), and ``meta["track_id"]`` records
     which track that is — both for backward compatibility with old single-track
     sidecars and so /api/solve can serve the primary without a tracks lookup.
-    Existing tracks are preserved on each save (read-merge-write).
+    Existing tracks and their original algorithm versions are preserved on each
+    save (read-merge-write). Only the newly computed track gains this version.
     """
     import datetime
     import json as _json
     try:
         serialized = [_serialize_result(r) for r in results]
+        previous_meta = _read_fingering_meta(filepath) or {}
         source_mtime = filepath.stat().st_mtime
         meta = {
             "algo_version": FINGERING_ALGO_VERSION,
@@ -4126,30 +4997,55 @@ def _write_fingering_sidecar(
             "source_mtime": source_mtime,
             "track_id": track_id,
         }
-        _fingering_meta_path(filepath).write_text(
-            _json.dumps(meta, ensure_ascii=False), encoding="utf-8"
-        )
         # Merge into any existing data sidecar so OTHER tracks survive this save.
         existing: dict[str, Any] = {}
         try:
-            existing = _json.loads(
+            loaded_existing: object = _json.loads(
                 _fingering_data_path(filepath).read_text(encoding="utf-8")
             )
+            if isinstance(loaded_existing, dict):
+                existing.update(
+                    {str(key): value for key, value in loaded_existing.items()}
+                )
         except Exception:  # noqa: BLE001
             existing = {}
-        tracks: dict[str, Any] = (
-            existing.get("tracks") if isinstance(existing.get("tracks"), dict) else {}
-        )
-        entry: dict[str, Any] = {"results": serialized}
+        tracks_value = existing.get("tracks")
+        tracks: dict[str, Any] = tracks_value if isinstance(tracks_value, dict) else {}
+        # A legacy primary can predate the tracks map. Preserve it when its
+        # explicit track identity is known before replacing the primary mirror.
+        previous_track_id = previous_meta.get("track_id")
+        if previous_track_id is not None and "results" in existing:
+            previous_entry = {"results": existing["results"]}
+            if "audit" in existing:
+                previous_entry["audit"] = existing["audit"]
+            if "validation" in existing:
+                previous_entry["validation"] = existing["validation"]
+            tracks.setdefault(str(previous_track_id), previous_entry)
+        for retained in tracks.values():
+            if isinstance(retained, dict):
+                # None deliberately records unknown provenance when the old
+                # header is missing; never upgrade an unversioned old entry.
+                retained.setdefault("algo_version", previous_meta.get("algo_version"))
+        entry: dict[str, Any] = {
+            "results": serialized, "algo_version": FINGERING_ALGO_VERSION,
+        }
         if audit is not None:
             entry["audit"] = audit
+        if validation is not None:
+            entry["validation"] = validation
         if track_id is not None:
             tracks[str(track_id)] = entry
         data: dict[str, Any] = {"results": serialized, "tracks": tracks}
         if audit is not None:
             data["audit"] = audit
+        if validation is not None:
+            data["validation"] = validation
         _fingering_data_path(filepath).write_text(
             _json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+        # Publish the new header only after its results were written.
+        _fingering_meta_path(filepath).write_text(
+            _json.dumps(meta, ensure_ascii=False), encoding="utf-8"
         )
     except Exception:  # noqa: BLE001
         return False

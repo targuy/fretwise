@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from fretwise.ml import LearnedPhraseWindowFingerer
+    from fretwise.ml import (
+        ChordFingerClassifier,
+        LearnedPhraseWindowFingerer,
+        PlayerCostModel,
+    )
 
 import click
 
@@ -37,7 +41,8 @@ from fretwise.export import (
 )
 from fretwise.export.gp_writer import fingerings_by_source_id, write_gp_with_fingerings
 from fretwise.generator import StateGenerator
-from fretwise.models import Finger, FingeringResult, FingeringState
+from fretwise.model_bundle import resolve_model_dir
+from fretwise.models import Finger, FingeringResult, FingeringState, NoteEvent
 from fretwise.optimizer import ViterbiOptimizer
 from fretwise.parser import get_adapter
 from fretwise.parser.base import ParseError, UnsupportedFormatError
@@ -47,17 +52,18 @@ from fretwise.pdf_conformance import (
     legacy_shadow_pdf_conformance_report,
 )
 from fretwise.pipeline import PipelineResult, run_pipeline_with_guard_report
+from fretwise.rig_research.cli import rig_dossier
+from fretwise.rig_research.workbench_cli import rig_workbench
 from fretwise.scoring import CostFunction, CostWeights
 
 
-def _load_chord_finger_classifier() -> object | None:
+def _load_chord_finger_classifier() -> ChordFingerClassifier | None:
     """Load the optional ChordFingerClassifier (Phase 2 ONNX model) if present.
 
     Returns None silently when the model file or onnxruntime are not available,
     so the CLI keeps working with the rule-based pipeline.
     """
-    from pathlib import Path
-    model_dir = Path(__file__).resolve().parents[2] / "data" / "models"
+    model_dir = resolve_model_dir()
     model_path = model_dir / "finger_classifier.onnx"
     spec_path = model_dir / "finger_classifier_spec.json"
     if not model_path.exists():
@@ -73,8 +79,8 @@ def _load_chord_finger_classifier() -> object | None:
 
 
 def _print_audit_summary(
-    events: list,
-    results: list,
+    events: list[NoteEvent],
+    results: list[FingeringResult],
     adapter: object,
     player_cost_model: object | None,
 ) -> None:
@@ -115,15 +121,14 @@ def _print_audit_summary(
         )
 
 
-def _load_player_cost_model() -> object | None:
+def _load_player_cost_model() -> PlayerCostModel | None:
     """Load the optional PlayerCostModel (Phase 3 ONNX transition cost).
 
     Same defensive pattern as ``_load_chord_finger_classifier``. Only
     contributes when the active CostWeights preset has ``gamma > 0``
     (performance / learning modes).
     """
-    from pathlib import Path
-    model_dir = Path(__file__).resolve().parents[2] / "data" / "models"
+    model_dir = resolve_model_dir()
     model_path = model_dir / "transition_cost_v3.onnx"
     spec_path = model_dir / "transition_cost_v3_spec.json"
     if not model_path.exists():
@@ -147,8 +152,7 @@ def _load_phrase_window_fingerer() -> LearnedPhraseWindowFingerer | None:
     silently when the bundle or onnxruntime are unavailable — the pipeline
     then stays rule-only.
     """
-    from pathlib import Path
-    model_dir = Path(__file__).resolve().parents[2] / "data" / "models"
+    model_dir = resolve_model_dir()
     manifest_path = model_dir / "phrase_window_fingering_v2_manifest.json"
     if not manifest_path.exists():
         return None
@@ -623,10 +627,10 @@ def solve(
                 representation_mode=resolved_representation_mode,
             )
             render_scene_to_pdf_file(core_result.render_scene, output)
-            report = core_pdf_conformance_report(len(core_result.conformance_issues))
-            if report.issue_count > 0 and not quiet:
+            core_report = core_pdf_conformance_report(len(core_result.conformance_issues))
+            if core_report.issue_count > 0 and not quiet:
                 click.echo(
-                    f"Core PDF conformance issues: {report.issue_count}",
+                    f"Core PDF conformance issues: {core_report.issue_count}",
                     err=True,
                 )
         else:
@@ -649,18 +653,18 @@ def solve(
                 events,
                 representation_mode=resolved_representation_mode,
             )
-            report = legacy_shadow_pdf_conformance_report(
+            shadow_report = legacy_shadow_pdf_conformance_report(
                 shadow_issues,
                 shadow_failed=shadow_failed,
             )
-            if report.shadow_failed and not quiet:
+            if shadow_report.shadow_failed and not quiet:
                 click.echo(
                     "Legacy PDF shadow core conformance unavailable.",
                     err=True,
                 )
-            elif report.issue_count > 0 and not quiet:
+            elif shadow_report.issue_count > 0 and not quiet:
                 click.echo(
-                    f"Legacy PDF shadow core conformance issues: {report.issue_count}",
+                    f"Legacy PDF shadow core conformance issues: {shadow_report.issue_count}",
                     err=True,
                 )
         if not quiet:
@@ -1059,7 +1063,7 @@ def web(port: int, fixtures_dir: str, host: str) -> None:
       fretwise web --dir ./partitions --port 8080
     """
     try:
-        import uvicorn  # type: ignore[import-untyped]
+        import uvicorn
     except ImportError:
         click.echo("Error: uvicorn is required.  pip install uvicorn[standard]", err=True)
         raise SystemExit(1)
@@ -1100,7 +1104,7 @@ def gui(port: int, fixtures_dir: str, host: str) -> None:
       fretwise gui --port 9090 --dir ./partitions
     """
     try:
-        import uvicorn  # type: ignore[import-untyped]
+        import uvicorn
     except ImportError:
         click.echo("Error: uvicorn is required.  pip install uvicorn[standard]", err=True)
         raise SystemExit(1)
@@ -1185,7 +1189,7 @@ def _web_allowed_hosts(host: str) -> list[str] | None:
         return None  # create_app applies the loopback-only default / env var
     if host == "0.0.0.0":  # noqa: S104 - user explicitly opted into all interfaces
         click.echo(
-            "Warning: binding to 0.0.0.0 exposes the unauthenticated API on all "
+            "Warning: binding to 0.0.0.0 exposes the web service on all "
             "interfaces. Set FRETWISE_ALLOWED_HOSTS to the hostname(s) clients "
             "use (or '*' to disable the Host-header guard).",
             err=True,
@@ -1255,6 +1259,7 @@ def _run_core_pipeline_for_events(
         has_anacrusis=bool(getattr(adapter, "has_anacrusis", False)),
         section_markers=dict(getattr(adapter, "section_markers", {}) or {}),
         chord_markers=dict(getattr(adapter, "chord_markers", {}) or {}),
+        lyric_markers=dict(getattr(adapter, "lyric_markers", {}) or {}),
         chord_diagrams=list(getattr(adapter, "chord_diagrams", []) or []),
         measure_time_signatures=dict(getattr(adapter, "measure_time_signatures", {}) or {}),
     )
@@ -1332,6 +1337,11 @@ def _results_to_json(results: list[FingeringResult]) -> str:
 
 def _print_json(results: list[FingeringResult]) -> None:
     click.echo(_results_to_json(results))
+
+
+main.add_command(rig_dossier)
+
+main.add_command(rig_workbench)
 
 
 if __name__ == "__main__":

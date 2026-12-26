@@ -9,6 +9,8 @@ import hashlib
 import re
 from pathlib import Path
 
+from fretwise.dataset.types import JSONRecord
+
 _STANDARD_TUNING_MIDI = [40, 45, 50, 55, 59, 64]
 _STANDARD_TUNING_SPN = ["E2", "A2", "D3", "G3", "B3", "E4"]
 
@@ -18,7 +20,9 @@ def _midi_to_spn(midi: int) -> str:
     return f"{names[midi % 12]}{midi // 12 - 1}"
 
 
-def _try_hex_channel_assignment(note_events: list[dict]) -> tuple[bool, dict[int, int]]:
+def _try_hex_channel_assignment(
+    note_events: list[JSONRecord],
+) -> tuple[bool, dict[int, int]]:
     channels_used = sorted({n["channel"] for n in note_events})
     if not (4 <= len(channels_used) <= 6):
         return False, {}
@@ -54,7 +58,7 @@ def _assign_string_fret(pitch: int, tuning_midi: list[int]) -> tuple[int | None,
     return string_num, fret
 
 
-def parse(path: Path) -> dict:
+def parse(path: Path) -> JSONRecord:
     """Parse a MIDI file."""
     try:
         import mido
@@ -68,7 +72,7 @@ def parse(path: Path) -> dict:
     ticks_per_beat = mid.ticks_per_beat or 480
 
     tempo_bpm = 120.0
-    tracks_out: list[dict] = []
+    tracks_out: list[JSONRecord] = []
 
     for track_idx, track in enumerate(mid.tracks):
         track_name = ""
@@ -101,8 +105,8 @@ def parse(path: Path) -> dict:
             tuning_spn = list(_STANDARD_TUNING_SPN)
 
         abs_tick = 0
-        active_notes: dict[tuple[int, int], dict] = {}
-        note_events: list[dict] = []
+        active_notes: dict[tuple[int, int], JSONRecord] = {}
+        note_events: list[JSONRecord] = []
         for msg in track:
             abs_tick += msg.time
             if msg.type == "note_on" and msg.velocity > 0:
@@ -133,7 +137,7 @@ def parse(path: Path) -> dict:
 
         note_events.sort(key=lambda n: (n["start_tick"], n["pitch"]))
 
-        events_out: list[dict] = []
+        events_out: list[JSONRecord] = []
         i = 0
         SIMULTANEOUS_TOLERANCE = ticks_per_beat // 16
         while i < len(note_events):
@@ -145,7 +149,7 @@ def parse(path: Path) -> dict:
                 j += 1
             i = j
 
-            notes_out: list[dict] = []
+            notes_out: list[JSONRecord] = []
             for n in group:
                 if is_hex:
                     string_num = chan_to_string.get(n["channel"])

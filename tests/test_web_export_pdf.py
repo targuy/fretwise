@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -392,12 +391,10 @@ def test_export_pdf_uses_legacy_engine_and_shadows_core_conformance(
     )
 
     endpoint = _route_endpoint(app, "/api/export/pdf/{filename}")
-    response = asyncio.run(
-        endpoint(
-            filename="song.gp",
-            track_id=None,
-            representation_mode="tab+rhythm",
-        )
+    response = endpoint(
+        filename="song.gp",
+        track_id=None,
+        representation_mode="tab+rhythm",
     )
     assert response.status_code == 200
     assert response.headers["x-fretwise-pdf-engine"] == "legacy"

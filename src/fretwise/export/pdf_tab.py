@@ -390,7 +390,6 @@ def _draw_system(
     Args:
         sys_y: y-coordinate of string 1 (high e) in ReportLab coords.
     """
-    strings_x1 = _PAGE_W - _MARGIN
     x_right = _STRINGS_X0 + sum(measure_widths)
 
     # ── TAB label + string names on the left
@@ -542,7 +541,10 @@ def _draw_measure(
                 max_w = (x0 + measure_w) - (cx - 2) - 3.0
                 display_chord = chord
                 if chord_w > max_w:
-                    while c.stringWidth(display_chord + "\u2026", "Helvetica-Bold", 6.5) > max_w and len(display_chord) > 1:
+                    while (
+                        c.stringWidth(display_chord + "\u2026", "Helvetica-Bold", 6.5) > max_w
+                        and len(display_chord) > 1
+                    ):
                         display_chord = display_chord[:-1]
                     display_chord += "\u2026"
                     chord_w = c.stringWidth(display_chord, "Helvetica-Bold", 6.5)
@@ -1416,8 +1418,12 @@ def _draw_rhythm_legend(c: rl_canvas.Canvas, top_y: float) -> float:
     bottom_y = NOTATIONS_Y - 24
     c.setFont("Helvetica-Oblique", 6.0)
     c.setFillColor(_COL_GREY)
-    c.drawString(_MARGIN, bottom_y,
-                 "\u03a3=X.XX en rouge au-dessus d'une mesure = anomalie rythmique du fichier source (quantification GP)")
+    c.drawString(
+        _MARGIN,
+        bottom_y,
+        "\u03a3=X.XX en rouge au-dessus d'une mesure = anomalie rythmique du fichier source "
+        "(quantification GP)",
+    )
     c.setFillColor(_COL_BLACK)
 
     return bottom_y - 8
@@ -1560,7 +1566,13 @@ def _draw_note(
     articulation = getattr(ne, "articulation", None)
     vibrato_wide = getattr(ne, "vibrato_wide", False)
     if articulation in (Articulation.VIBRATO, Articulation.WIDE_VIBRATO) or vibrato_wide:
-        _draw_vibrato(c, x, y, oval_w, wide=vibrato_wide or articulation == Articulation.WIDE_VIBRATO)
+        _draw_vibrato(
+            c,
+            x,
+            y,
+            oval_w,
+            wide=vibrato_wide or articulation == Articulation.WIDE_VIBRATO,
+        )
 
 
 def _draw_harmonic_note(

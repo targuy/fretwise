@@ -7,10 +7,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from fretwise.dataset.types import JSONRecord
+
 TICKS_PER_BEAT = 480
 
 
-def _tokenize_event(event: dict, prev_abs_beat: float) -> tuple[list[str], float]:
+def _tokenize_event(event: JSONRecord, prev_abs_beat: float) -> tuple[list[str], float]:
     tokens: list[str] = []
     gap_ticks = int(round((event["abs_beat"] - prev_abs_beat) * TICKS_PER_BEAT))
     if gap_ticks > 0:
@@ -45,7 +47,7 @@ def _tokenize_event(event: dict, prev_abs_beat: float) -> tuple[list[str], float
     return tokens, new_prev
 
 
-def tokenize(record: dict) -> list[str]:
+def tokenize(record: JSONRecord) -> list[str]:
     """Tokenize one unified record into a flat list of tokens."""
     tokens: list[str] = ["song_start"]
     md = record.get("metadata", {}) or {}
@@ -84,7 +86,7 @@ def tokenize(record: dict) -> list[str]:
     return tokens
 
 
-def export(records: Iterable[dict], output_path: Path) -> int:
+def export(records: Iterable[JSONRecord], output_path: Path) -> int:
     """Write tokenized records to a text file. Returns number of songs."""
     count = 0
     with open(output_path, "w", encoding="utf-8") as f:

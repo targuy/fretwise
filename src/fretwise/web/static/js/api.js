@@ -47,6 +47,12 @@ export async function fetchRig(filename) {
   }
 }
 
+export async function fetchRuntime() {
+  const res = await fetch('/api/runtime', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load runtime capabilities');
+  return await res.json();
+}
+
 export async function fetchRigBank() {
   const res = await fetch('/api/rig-bank', { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to load GP-180 rig bank');
@@ -215,7 +221,19 @@ export async function fetchSolve(filename, trackId, representationMode, preferen
     `&infer_implicit_legato=${inferImplicitLegato ? 'true' : 'false'}`;
   if (trackId !== null && trackId !== undefined) url += `&track_id=${trackId}`;
   if (svgWidth) url += `&svg_width=${svgWidth}`;
-  const res = await fetch(url);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60_000);
+  let res;
+  try {
+    res = await fetch(url, { signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('Le serveur met trop de temps à répondre. Réessayez d’ouvrir la piste.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Unknown error' }));
     throw new Error(err.detail || 'Solve failed');
@@ -240,15 +258,62 @@ export async function fetchExportGp(filename, trackId) {
   return { blob, filename: m ? m[1] : 'fingered.gp', annotatedNotes };
 }
 
-export async function fetchSaveGp(filename, trackId) {
+export async function fetchSaveGp(filename, trackId, { stream = false } = {}) {
   let url = `/api/save/gp/${encodeURIComponent(filename)}`;
   if (trackId !== null && trackId !== undefined) url += `?track_id=${trackId}`;
+  if (stream) url += `${url.includes('?') ? '&' : '?'}stream=true`;
   const res = await fetch(url, { method: 'POST' });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Sauvegarde GP échouée' }));
     throw new Error(err.detail || 'Sauvegarde GP échouée');
   }
-  return res.json();
+  if (!stream) return res.json();
+  if (!res.body) throw new Error('Réponse de sauvegarde interrompue. Vérifiez puis réessayez.');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let ended = false;
+  function parseLine(line) {
+    if (!line.trim()) return null;
+    let event;
+    try { event = JSON.parse(line); } catch {
+      throw new Error('Réponse de sauvegarde invalide. Vérifiez puis réessayez.');
+    }
+    if (event?.type === 'error') {
+      throw new Error(event.error || 'Le recalcul ou l’enregistrement a échoué.');
+    }
+    if (event?.type === 'result' && event.result && typeof event.result === 'object'
+        && !Array.isArray(event.result)) return event.result;
+    if (event?.type !== 'started' && event?.type !== 'heartbeat') {
+      throw new Error('Réponse de sauvegarde invalide. Vérifiez puis réessayez.');
+    }
+    return null;
+  }
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      ended = done;
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline);
+        buffer = buffer.slice(newline + 1);
+        const result = parseLine(line);
+        if (result) return result;
+      }
+      if (buffer.length > 1024 * 1024) {
+        throw new Error('Réponse de sauvegarde invalide. Vérifiez puis réessayez.');
+      }
+      if (done) {
+        const result = parseLine(buffer);
+        if (result) return result;
+        throw new Error('Réponse de sauvegarde interrompue. Vérifiez puis réessayez.');
+      }
+    }
+  } finally {
+    if (!ended) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
 
 export async function cleanupLibrary() {
@@ -363,6 +428,24 @@ export async function fetchSongInfo(filename) {
 export async function fetchGmInstruments() {
   const res = await fetch('/api/soundfont/instruments');
   if (!res.ok) throw new Error('Failed to fetch GM instruments');
+  return res.json();
+}
+
+export async function fetchFavorites() {
+  const res = await fetch('/api/favorites', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to fetch favorites');
+  return res.json();
+}
+
+export async function addFavorite(filename) {
+  const res = await fetch(`/api/favorites/${encodeURIComponent(filename)}`, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to add favorite');
+  return res.json();
+}
+
+export async function removeFavorite(filename) {
+  const res = await fetch(`/api/favorites/${encodeURIComponent(filename)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to remove favorite');
   return res.json();
 }
 
@@ -537,6 +620,45 @@ export async function postReviewChoice(filename, trackId, body) {
     throw new Error(err.detail || 'Save failed');
   }
   return res.json();
+}
+
+// ── Training module (scale/chord warm-up) ───────────────────────────────────
+
+// These responses are cheap to compute and are derived from library data that
+// changes with the code, so they are left on normal revalidation. Forcing the
+// cache would pin a browser to whatever shapes it saw first, across deploys.
+
+/** List of {name, label} for every scale in the pattern library. */
+export async function fetchTrainingScales() {
+  const res = await fetch('/api/training/scales');
+  if (!res.ok) throw new Error('Failed to load scales');
+  return res.json();
+}
+
+/** Box positions for `scaleName` transposed to `root` (e.g. "E", "Bb"). */
+export async function fetchTrainingScaleBoxes(scaleName, root) {
+  const url = `/api/training/scale/${encodeURIComponent(scaleName)}?root=${encodeURIComponent(root)}`;
+  const res = await fetch(url);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Scale lookup failed' }));
+    throw new Error(err.detail || 'Scale lookup failed');
+  }
+  return res.json();
+}
+
+/**
+ * Every known playable voicing for a chord name (e.g. "C#m7"), lowest fret
+ * first — the curated open shape (if any) followed by movable barre
+ * alternates elsewhere on the neck.
+ */
+export async function fetchTrainingChord(chordName) {
+  const res = await fetch(`/api/training/chord/${encodeURIComponent(chordName)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Chord lookup failed' }));
+    throw new Error(err.detail || 'Chord lookup failed');
+  }
+  const data = await res.json();
+  return data.voicings || [];
 }
 
 export async function activateSoundfont(name) {

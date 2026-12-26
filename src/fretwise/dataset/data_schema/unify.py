@@ -9,13 +9,15 @@ import datetime as dt
 import logging
 from collections.abc import Iterable, Iterator
 
+from fretwise.dataset.types import JSONRecord
+
 log = logging.getLogger(__name__)
 
 VALID_LH_FINGERS = {"open", "thumb", "index", "middle", "ring", "pinky", "barre", None}
 VALID_RH_FINGERS = {"p", "i", "m", "a", "c", "pick", None}
 
 
-def _ensure_metadata(record: dict, *, ingest_ts: str) -> None:
+def _ensure_metadata(record: JSONRecord, *, ingest_ts: str) -> None:
     md = record.setdefault("metadata", {})
     md.setdefault("title", record.get("metadata", {}).get("title") or "untitled")
     md.setdefault("artist", None)
@@ -32,7 +34,7 @@ def _ensure_metadata(record: dict, *, ingest_ts: str) -> None:
     md["ingest_timestamp"] = ingest_ts
 
 
-def _validate_note(note: dict) -> None:
+def _validate_note(note: JSONRecord) -> None:
     if note.get("left_hand_finger") not in VALID_LH_FINGERS:
         note["left_hand_finger"] = None
     if note.get("right_hand_finger") not in VALID_RH_FINGERS:
@@ -41,7 +43,7 @@ def _validate_note(note: dict) -> None:
         note["techniques"] = []
 
 
-def _validate_track(track: dict) -> None:
+def _validate_track(track: JSONRecord) -> None:
     track.setdefault("name", f"Track {track.get('track_id', 0)}")
     track.setdefault("instrument", "guitar")
     track.setdefault("midi_program", None)
@@ -66,7 +68,7 @@ def _validate_track(track: dict) -> None:
     track["events"].sort(key=lambda e: e.get("abs_beat", 0.0))
 
 
-def unify(record: dict, *, ingest_ts: str | None = None) -> dict:
+def unify(record: JSONRecord, *, ingest_ts: str | None = None) -> JSONRecord:
     """Apply defaults, validate, sort. Mutates and returns the record."""
     ts = ingest_ts or dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"
     _ensure_metadata(record, ingest_ts=ts)
@@ -75,7 +77,9 @@ def unify(record: dict, *, ingest_ts: str | None = None) -> dict:
     return record
 
 
-def unify_many(records: Iterable[dict], *, ingest_ts: str | None = None) -> Iterator[dict]:
+def unify_many(
+    records: Iterable[JSONRecord], *, ingest_ts: str | None = None
+) -> Iterator[JSONRecord]:
     ts = ingest_ts or dt.datetime.utcnow().isoformat(timespec="seconds") + "Z"
     for rec in records:
         if rec is None:
@@ -87,7 +91,7 @@ def unify_many(records: Iterable[dict], *, ingest_ts: str | None = None) -> Iter
             yield unify(rec, ingest_ts=ts)
 
 
-def stats(records: Iterable[dict]) -> dict:
+def stats(records: Iterable[JSONRecord]) -> JSONRecord:
     """Quick summary of a collection of unified records."""
     n_songs = 0
     n_tracks = 0

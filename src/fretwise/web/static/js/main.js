@@ -5,20 +5,29 @@
  * Orchestra: renderer + playback + toolbar
  */
 
-import { activateRigProfile, activateSoundfont, cleanupLibrary, connectStorage, deleteSoundfont, disconnectStorage, downloadFile, fetchExportGp, fetchExportMusicXml, fetchExportMusicXmlAll, fetchExportPdf, fetchFiles, fetchGearVerificationPrompt, fetchGmInstruments, fetchLlmPrompt, fetchMe, fetchNotes, fetchSettings, fetchSongInfo, fetchSolve, fetchSongListDownload, fetchSoundfonts, fetchStorage, fetchTracks, fetchSaveGp, fetchRig, fetchRigBank, fetchRigMidiOutputs, recommendRigProfile, saveGearSheet, saveRigBinding, saveRigProfile, importSongMetadata, saveSettings, uploadFile, uploadSoundfont } from './api.js';
+import { activateRigProfile, activateSoundfont, addFavorite, cleanupLibrary, connectStorage, deleteSoundfont, disconnectStorage, downloadFile, fetchExportGp, fetchExportMusicXml, fetchExportMusicXmlAll, fetchExportPdf, fetchFiles, fetchGmInstruments, fetchLlmPrompt, fetchMe, fetchNotes, fetchSettings, fetchSongInfo, fetchSolve, fetchSongListDownload, fetchSoundfonts, fetchStorage, fetchTracks, fetchSaveGp, fetchRig, fetchRigBank, fetchRigMidiOutputs, fetchRuntime, recommendRigProfile, removeFavorite, saveRigBinding, saveRigProfile, importSongMetadata, saveSettings, uploadFile, uploadSoundfont } from './api.js';
 import { getMaskedMeasures, renderAuditBanner, resetAuditBanner, statusBanner } from './audit.js';
 import { TabRenderer, buildLegendHTML } from './renderer.js';
 import { SlopeRenderer } from './slope-renderer.js';
+import { RainRenderer } from './rain-renderer.js';
 import { PlaybackEngine } from './playback.js';
+import { HAND_PROTOCOL_VERSION } from './hand_transport.js';
 import { SvgCursorDriver } from './svg-playback.js';
 import { task as notifyTask, toast as notifyToast } from './notify.js';
 import { MODES, MODE_LABELS, DEFAULT_MODE, isGuitarKind, trackKindLabel } from './modeConfig.js';
-import { applyLeatherIcons } from './icons.js';
 import { initReview, resetReview } from './review.js';
+import { chordDiagramSVG } from './fretboard-diagram.js';
+import { initHeadrush } from './headrush.js';
+import { initRigStudio, rigToolsDisabled } from './rig-studio.js';
+import { initTraining } from './training.js';
+import { initTuner, setTunerActive } from './tuner.js';
+import { initListening, resetListening, toggleListening } from './listening.js';
+import { chooseMidiOutput, connectedMidiOutputs, requestWebMidiAccess, sendMidiMessages, supportsWebMidi } from './web-midi.js';
 
 // ── State ───────────────────────────────────────────────────────────
 
 let currentFile = null;
+let _selectFileToken = 0;
 let currentTrackId = null;
 let _reviewTrackName = null;
 let currentTracks = [];   // all tracks for the current file
@@ -43,9 +52,40 @@ let _slopeDensity = (() => {
     return Number.isFinite(v) && v >= _SLOPE_DENSITY_MIN && v <= _SLOPE_DENSITY_MAX ? v : 24;
   } catch (_) { return 24; }
 })();
+let _rainRenderer = null;
+// Rain density: how many beats of upcoming notes span the fall zone. The
+// range sits far below Slope's (one straight screen of fall height vs a
+// folded path) — must match rain-renderer.js's MIN/MAX_DENSITY_BEATS.
+const _RAIN_DENSITY_KEY = 'fretwise.rainDensity';
+const _RAIN_DENSITY_MIN = 8;
+const _RAIN_DENSITY_MAX = 24;
+const _RAIN_DENSITY_DEFAULT = 12;
+let _rainDensity = (() => {
+  try {
+    const v = Number(localStorage.getItem(_RAIN_DENSITY_KEY));
+    return Number.isFinite(v) && v >= _RAIN_DENSITY_MIN && v <= _RAIN_DENSITY_MAX
+      ? v : _RAIN_DENSITY_DEFAULT;
+  } catch (_) { return _RAIN_DENSITY_DEFAULT; }
+})();
 const _slopeDensityCtrl = document.getElementById('slope-density-ctrl');
 const _rngSlopeDensity = document.getElementById('rng-slope-density');
 if (_rngSlopeDensity) _rngSlopeDensity.value = String(_slopeDensity);
+
+/* The density slider is shared between Slope and Rain: retarget its bounds
+   and value to whichever of the two views is active so the same control
+   drives either renderer without the ranges bleeding into each other. */
+function _configureDensitySlider(mode) {
+  if (!_rngSlopeDensity) return;
+  if (mode === MODES.RAIN) {
+    _rngSlopeDensity.min = String(_RAIN_DENSITY_MIN);
+    _rngSlopeDensity.max = String(_RAIN_DENSITY_MAX);
+    _rngSlopeDensity.value = String(_rainDensity);
+  } else {
+    _rngSlopeDensity.min = String(_SLOPE_DENSITY_MIN);
+    _rngSlopeDensity.max = String(_SLOPE_DENSITY_MAX);
+    _rngSlopeDensity.value = String(_slopeDensity);
+  }
+}
 let playback = null;
 let _svgDriver = null;  // SvgCursorDriver instance for standard/standard+tab views
 let loopASet = false;  // has A marker been set
@@ -53,10 +93,20 @@ let soundOn = false;   // tracks mute state across track changes
 const _notesCache = new Map(); // key: `${file}#${trackId}` → /api/notes response
 const _RIG_MIDI_OUTPUT_SESSION_KEY = 'fretwise.rigMidiOutput';
 let _lastRigMidiOutput = _readSessionValue(_RIG_MIDI_OUTPUT_SESSION_KEY);
+let _runtimeCapabilities = null;
+
+// Installed application: RigStudio owns rigs, AI setup and devices. Their markup
+// goes away before anything wires it, so no hidden control can call a route this
+// edition does not serve.
+if (rigToolsDisabled()) {
+  for (const element of document.querySelectorAll('.rig-tools-only')) element.remove();
+}
+let _browserMidiAccess = null;
 // Client-side solve cache: key `${file}#${trackId}#${mode}#${prefsKey}` →
 // /api/solve response. Avoids re-hitting the network (and re-deserialising a
 // large payload) when the user flips back to a track/mode already viewed.
 const _solveCache = new Map();
+let _solveCacheRevision = 0;
 // key: primaryTrackId → Set<secondaryTrackId> — tracks explicitly muted by the user
 const _mutedSecondaryTracks = new Map();
 // Files discovered (via solve) to have chord diagrams embedded — used for the
@@ -71,6 +121,7 @@ const _ZOOM_BASE = {
   [MODES.TABLATURE]:          -5,   // Tab    :  -5 %
   [MODES.TABLATURE_RHYTHM]:   -5,   // Tab+Rhythm : same as Tab
   [MODES.SLOPE]:               0,   // Slope  : full-canvas perspective view
+  [MODES.RAIN]:                0,   // Rain   : full-canvas falling-notes view
   [MODES.HAND_3D]:             0,   // 3D     : dedicated hand/guitar view
 };
 // User slider offset relative to each view's baseline (-50 to +50).
@@ -94,7 +145,7 @@ function _solveCacheKey(file, trackId, mode, prefs, svgWidth) {
 function _svgRenderWidth(mode) {
   // Canvas-only modes: no SVG is generated, width is irrelevant.
   if (mode === MODES.TABLATURE || mode === MODES.TABLATURE_RHYTHM
-      || mode === MODES.SLOPE || mode === MODES.HAND_3D) return undefined;
+      || mode === MODES.SLOPE || mode === MODES.RAIN || mode === MODES.HAND_3D) return undefined;
   const base = _ZOOM_BASE[mode] ?? 0;          // fallback 0 if unknown mode
   const factor = 1 + ((base + (_viewZoom[mode] ?? 0)) / 100);
   const w = Math.round((window.innerWidth - 48) / factor / 50) * 50;
@@ -102,9 +153,10 @@ function _svgRenderWidth(mode) {
   return Number.isFinite(w) && w >= 400 ? w : undefined;
 }
 
-/** Slope and 3D are frontend-only views; the backend payload is the tablature solve. */
+/** Slope, Rain and 3D are frontend-only views; the backend payload is the tablature solve. */
 function _backendRepresentationMode(mode) {
-  return (mode === MODES.SLOPE || mode === MODES.HAND_3D) ? MODES.TABLATURE : mode;
+  return (mode === MODES.SLOPE || mode === MODES.RAIN || mode === MODES.HAND_3D)
+    ? MODES.TABLATURE : mode;
 }
 
 /**
@@ -116,8 +168,9 @@ function _backendRepresentationMode(mode) {
 async function _cachedSolve(file, trackId, mode, prefs, svgWidth) {
   const key = _solveCacheKey(file, trackId, mode, prefs, svgWidth);
   if (_solveCache.has(key)) return _solveCache.get(key);
+  const revision = _solveCacheRevision;
   const data = await fetchSolve(file, trackId, mode, prefs, svgWidth);
-  _solveCache.set(key, data);
+  if (revision === _solveCacheRevision) _solveCache.set(key, data);
   return data;
 }
 
@@ -242,11 +295,29 @@ const settingsPage  = $('#settings-page');
 const trackGrid     = $('#track-list');
 const tabCanvas     = $('#tab-canvas');
 const slopeCanvas   = $('#slope-canvas');
+const rainCanvas    = $('#rain-canvas');
 const hand3dViewFrame = $('#hand3d-view-frame');
 const cursorCanvas  = $('#cursor-canvas');
 const coreSvgView   = $('#core-svg-view');
 const legendContent = $('#legend-content');
 const toolbar       = $('#toolbar');
+
+// The score reserves toolbar space with padding, but an absolute iframe spans
+// that padding too. Give the 3D renderer the actually visible viewport height.
+function resizeHand3dViewport() {
+  if (!hand3dViewFrame || hand3dViewFrame.style.display === 'none') return;
+  const parent = hand3dViewFrame.parentElement;
+  const top = hand3dViewFrame.getBoundingClientRect().top;
+  const parentBottom = parent.getBoundingClientRect().top + parent.clientTop + parent.clientHeight;
+  const toolbarRect = toolbar?.getBoundingClientRect();
+  const bottom = Math.min(window.innerHeight, parentBottom,
+    toolbarRect?.height ? toolbarRect.top : window.innerHeight);
+  hand3dViewFrame.style.height = `${Math.max(0, bottom - top)}px`;
+}
+const hand3dViewportObserver = new ResizeObserver(resizeHand3dViewport);
+if (hand3dViewFrame?.parentElement) hand3dViewportObserver.observe(hand3dViewFrame.parentElement);
+if (toolbar) hand3dViewportObserver.observe(toolbar);
+window.addEventListener('resize', resizeHand3dViewport);
 
 // Toolbar controls
 const btnPlay       = $('#btn-play');
@@ -275,6 +346,7 @@ const rngZoom       = $('#rng-zoom');
 const zoomLabel     = $('#zoom-label');
 const songTitle     = $('#song-title');
 const songArtist    = $('#song-artist');
+const songKey       = $('#song-key');
 const trackBadge    = $('#meta-instrument');
 const metaMode      = $('#meta-mode');
 const metaViewMode  = $('#meta-view-mode');
@@ -316,6 +388,7 @@ function _setTempoText(baseTempo) {
 // Header extras
 const headerMeta       = $('#header-meta');
 const headerMetaTitle  = $('#header-meta-title');
+const headerFavBtn     = $('#header-fav-btn');
 const headerMetaTrack  = $('#header-meta-track');
 const headerMetaTempo  = $('#header-meta-tempo');
 const btnHeaderBack    = $('#btn-header-back');
@@ -323,6 +396,41 @@ const btnHeaderPdf     = $('#btn-header-pdf');
 const btnHeaderGp      = $('#btn-header-gp');
 const btnHeaderSave    = $('#btn-header-save');
 const btnHeaderMusicXml = $('#btn-header-musicxml');
+
+function _updateHeaderFavButton() {
+  if (!headerFavBtn) return;
+  const isFav = !!_allFiles.find(f => f.name === currentFile)?.favorite;
+  headerFavBtn.classList.toggle('is-fav', isFav);
+  headerFavBtn.title = isFav ? 'Retirer des favoris' : 'Ajouter aux favoris';
+  headerFavBtn.setAttribute('aria-pressed', String(isFav));
+}
+
+if (headerFavBtn) {
+  headerFavBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!currentFile) return;
+    const f = _allFiles.find(x => x.name === currentFile);
+    const wasFavorite = !!f?.favorite;
+    if (f) f.favorite = !wasFavorite;
+    _updateHeaderFavButton();
+    try {
+      if (!wasFavorite) await addFavorite(currentFile);
+      else await removeFavorite(currentFile);
+      // Keep the library row (if rendered) in sync so returning to it doesn't
+      // show a stale star.
+      const rowBtn = document.querySelector(
+        `.lib-row[data-file="${CSS.escape(currentFile)}"] .lib-btn-fav`);
+      if (rowBtn) {
+        rowBtn.classList.toggle('is-fav', !wasFavorite);
+        rowBtn.title = wasFavorite ? 'Ajouter aux favoris' : 'Retirer des favoris';
+      }
+    } catch (err) {
+      console.error('toggle favorite error:', err);
+      if (f) f.favorite = wasFavorite;
+      _updateHeaderFavButton();
+    }
+  });
+}
 
 // Header
 const btnLegend     = $('#btn-legend');
@@ -340,11 +448,21 @@ let _lastHandVizSeekPostMs = 0;
 function showPage(page) {
   const isViewer = page === 'viewer';
   const isSettings = page === 'settings';
+  const isTraining = page === 'training';
+  const isTuner = page === 'tuner';
   fileSelector.style.display  = page === 'files'    ? '' : 'none';
   trackSelector.style.display = page === 'tracks'   ? '' : 'none';
   tabViewer.style.display     = isViewer ? '' : 'none';
   toolbar.style.display       = isViewer ? '' : 'none';
   if (settingsPage)     settingsPage.style.display     = isSettings ? '' : 'none';
+  const trainingPage = $('#training-page');
+  if (trainingPage)     trainingPage.style.display      = isTraining ? '' : 'none';
+  const tunerPage = $('#tuner-page');
+  if (tunerPage)        tunerPage.style.display         = isTuner ? '' : 'none';
+  // Le module d'écoute libère l'entrée audio dès qu'on quitte la page : une
+  // interface tenue ouverte reste indisponible pour le DAW ou l'accordeur
+  // physique, et l'onglet garde son témoin micro allumé.
+  setTunerActive(isTuner);
   if (headerMeta)       headerMeta.style.display       = isViewer ? '' : 'none';
   if (btnHeaderBack)    btnHeaderBack.style.display    = isViewer ? '' : 'none';
   if (btnDownloadGp)    btnDownloadGp.style.display    = isViewer ? '' : 'none';
@@ -354,9 +472,13 @@ function showPage(page) {
   if (typeof _updateTrackTabsChevrons === 'function') {
     requestAnimationFrame(_updateTrackTabsChevrons);
   }
-  // Update settings nav: "Back to song" only active when a track is loaded
+  // "Back to song" nav is only active when a track is loaded — settings and
+  // training pages both offer it, same rule.
+  const hasActiveSong = currentTrackId != null && currentFile != null;
   const setBackViewer = $('#set-back-viewer');
-  if (setBackViewer) setBackViewer.disabled = !(currentTrackId != null && currentFile != null);
+  if (setBackViewer) setBackViewer.disabled = !hasActiveSong;
+  const trBackViewer = $('#tr-back-viewer');
+  if (trBackViewer) trBackViewer.disabled = !hasActiveSong;
   // Ensure the old bottom bar class doesn't shift bottom elements
   document.body.classList.remove('has-multitrack-bar');
 }
@@ -369,6 +491,15 @@ let _libSort = { col: 'title', dir: 1 };
 let _libSearch = '';
 let _libGenreFilter = '';
 let _libFormatFilter = '';
+const LIB_FILTER_COLUMNS = {
+  artist: 'Artist',
+  genre: 'Genre',
+  type_guitare: 'Guitar',
+  difficulte: 'Difficulty',
+  format: 'Format',
+};
+let _libColumnFilters = new Map(Object.keys(LIB_FILTER_COLUMNS).map(col => [col, new Set()]));
+let _libFavOnly = false;
 // Multi-select state for batch fingering calculation
 let _selectedFiles = new Set();
 // Pagination: rows per page adapts to viewport height at load time.
@@ -406,10 +537,17 @@ async function loadFiles() {
 function _populateLibFilters() {
   const genres = new Set();
   const formats = new Set();
+  const valuesByColumn = new Map(Object.keys(LIB_FILTER_COLUMNS).map(col => [col, new Set()]));
   for (const f of _allFiles) {
     if (f.meta?.genre) genres.add(f.meta.genre);
     if (f.format) formats.add(f.format);
+    for (const col of Object.keys(LIB_FILTER_COLUMNS)) {
+      const value = _libFieldValue(f, col);
+      if (value) valuesByColumn.get(col)?.add(value);
+    }
   }
+  _pruneLibColumnFilters();
+  _syncLibFilterSelects();
   const genreSel = $('#lib-genre-filter');
   if (genreSel) {
     genreSel.innerHTML = '<option value="">All genres</option>';
@@ -418,6 +556,7 @@ function _populateLibFilters() {
       o.value = g; o.textContent = g;
       genreSel.appendChild(o);
     });
+    genreSel.value = _libGenreFilter;
   }
   const fmtSel = $('#lib-format-filter');
   if (fmtSel) {
@@ -427,7 +566,123 @@ function _populateLibFilters() {
       o.value = f; o.textContent = f;
       fmtSel.appendChild(o);
     });
+    fmtSel.value = _libFormatFilter;
   }
+  const addSel = $('#lib-filter-add');
+  if (addSel) {
+    addSel.innerHTML = '<option value="">Ajouter filtre…</option>';
+    for (const [col, label] of Object.entries(LIB_FILTER_COLUMNS)) {
+      const values = [...(valuesByColumn.get(col) || [])].sort();
+      if (!values.length) continue;
+      const group = document.createElement('optgroup');
+      group.label = label;
+      for (const value of values) {
+        const o = document.createElement('option');
+        o.value = `${col}\t${value}`;
+        o.textContent = value;
+        group.appendChild(o);
+      }
+      addSel.appendChild(group);
+    }
+  }
+  _renderLibActiveFilters();
+}
+
+function _libFieldValue(file, col) {
+  if (col === 'format') return file.format || '';
+  return file.meta?.[col] || '';
+}
+
+function _libHasColumnFilters() {
+  for (const values of _libColumnFilters.values()) {
+    if (values.size > 0) return true;
+  }
+  return false;
+}
+
+function _libFiltersActive() {
+  return Boolean(_libSearch || _libHasColumnFilters());
+}
+
+function _isLibColumnFilterActive(col, value) {
+  return Boolean(value && _libColumnFilters.get(col)?.has(value));
+}
+
+function _toggleLibColumnFilter(col, value) {
+  if (!LIB_FILTER_COLUMNS[col] || !value) return;
+  const values = _libColumnFilters.get(col);
+  if (!values) return;
+  if (values.has(value)) values.delete(value);
+  else values.add(value);
+  _syncLibFilterSelects();
+  _libPage = 0;
+  _renderLibTable();
+}
+
+function _clearLibFilters() {
+  _libSearch = '';
+  for (const values of _libColumnFilters.values()) values.clear();
+  _syncLibFilterSelects();
+  const search = $('#lib-search');
+  const addSel = $('#lib-filter-add');
+  if (search) search.value = '';
+  if (addSel) addSel.value = '';
+  _libPage = 0;
+  _renderLibTable();
+}
+
+function _syncLibFilterSelects() {
+  const genreValues = _libColumnFilters.get('genre');
+  const formatValues = _libColumnFilters.get('format');
+  _libGenreFilter = genreValues?.size === 1 ? [...genreValues][0] : '';
+  _libFormatFilter = formatValues?.size === 1 ? [...formatValues][0] : '';
+  const genreSel = $('#lib-genre-filter');
+  const fmtSel = $('#lib-format-filter');
+  if (genreSel) genreSel.value = _libGenreFilter;
+  if (fmtSel) fmtSel.value = _libFormatFilter;
+}
+
+function _pruneLibColumnFilters() {
+  const available = new Map(Object.keys(LIB_FILTER_COLUMNS).map(col => [col, new Set()]));
+  for (const f of _allFiles) {
+    for (const col of Object.keys(LIB_FILTER_COLUMNS)) {
+      const value = _libFieldValue(f, col);
+      if (value) available.get(col)?.add(value);
+    }
+  }
+  for (const [col, values] of _libColumnFilters.entries()) {
+    for (const value of [...values]) {
+      if (!available.get(col)?.has(value)) values.delete(value);
+    }
+  }
+}
+
+function _renderLibActiveFilters() {
+  const wrap = $('#lib-active-filters');
+  const reset = $('#lib-filter-reset');
+  if (!wrap) return;
+  const chips = [];
+  for (const [col, label] of Object.entries(LIB_FILTER_COLUMNS)) {
+    const values = _libColumnFilters.get(col);
+    if (!values) continue;
+    for (const value of [...values].sort()) {
+      chips.push(`
+        <button type="button" class="lib-filter-chip" data-filter-col="${_esc(col)}" data-filter-value="${_esc(value)}" title="Retirer ${_esc(label)}: ${_esc(value)}">
+          <span>${_esc(label)}</span>
+          <strong>${_esc(value)}</strong>
+          <em aria-hidden="true">×</em>
+        </button>
+      `);
+    }
+  }
+  wrap.innerHTML = chips.join('');
+  wrap.style.display = chips.length ? 'flex' : 'none';
+  if (reset) reset.style.display = _libFiltersActive() ? '' : 'none';
+  wrap.querySelectorAll('.lib-filter-chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      _toggleLibColumnFilter(btn.dataset.filterCol || '', btn.dataset.filterValue || '');
+    });
+  });
 }
 
 // Choose the empty-state message. Distinguishes "no search match" (the library
@@ -435,8 +690,7 @@ function _populateLibFilters() {
 // the latter distinguishes a not-yet-connected cloud backend from an empty
 // cloud folder vs the single-user local-directory case.
 function _emptyLibraryMessage() {
-  const filtersActive = _libSearch || _libGenreFilter || _libFormatFilter;
-  if (_allFiles.length > 0 && filtersActive) {
+  if (_allFiles.length > 0 && _libFiltersActive()) {
     return 'No scores match your search or filters.';
   }
   const s = _storageStatus;
@@ -461,8 +715,10 @@ function _renderLibTable() {
     const genre = (f.meta?.genre || '').toLowerCase();
     const q = _libSearch.toLowerCase();
     if (q && !title.includes(q) && !artist.includes(q) && !genre.includes(q) && !(f.name || '').toLowerCase().includes(q)) return false;
-    if (_libGenreFilter && (f.meta?.genre || '') !== _libGenreFilter) return false;
-    if (_libFormatFilter && (f.format || '') !== _libFormatFilter) return false;
+    if (_libFavOnly && !f.favorite) return false;
+    for (const [col, values] of _libColumnFilters.entries()) {
+      if (values.size > 0 && !values.has(_libFieldValue(f, col))) return false;
+    }
     return true;
   });
 
@@ -472,7 +728,8 @@ function _renderLibTable() {
       case 'title':  av = a.meta?.title || a.stem || ''; bv = b.meta?.title || b.stem || ''; break;
       case 'artist': av = a.meta?.artist || ''; bv = b.meta?.artist || ''; break;
       case 'genre':  av = a.meta?.genre || ''; bv = b.meta?.genre || ''; break;
-      case 'year':   av = parseInt(a.meta?.year) || 0; bv = parseInt(b.meta?.year) || 0; break;
+      case 'type_guitare': av = a.meta?.type_guitare || ''; bv = b.meta?.type_guitare || ''; break;
+      case 'difficulte':   av = a.meta?.difficulte || ''; bv = b.meta?.difficulte || ''; break;
       case 'format': av = a.format || ''; bv = b.format || ''; break;
       default:       av = ''; bv = '';
     }
@@ -490,6 +747,7 @@ function _renderLibTable() {
     _libRows = [];
     _renderAzBar([]);
     _renderPager(0);
+    _renderLibActiveFilters();
     return;
   }
   if (empty) empty.style.display = 'none';
@@ -513,20 +771,16 @@ function _renderLibTable() {
     const title = f.meta?.title || f.stem || f.name;
     const artist = f.meta?.artist || '—';
     const genre = f.meta?.genre || '—';
-    const year = f.meta?.year || '—';
+    const typeGuitare = f.meta?.type_guitare || '—';
+    const difficulte = f.meta?.difficulte || '—';
     const format = f.format || '?';
+    const artistFilterClass = _isLibColumnFilterActive('artist', f.meta?.artist || '') ? ' is-filtered' : '';
+    const genreFilterClass = _isLibColumnFilterActive('genre', f.meta?.genre || '') ? ' is-filtered' : '';
+    const guitarFilterClass = _isLibColumnFilterActive('type_guitare', f.meta?.type_guitare || '') ? ' is-filtered' : '';
+    const difficultyFilterClass = _isLibColumnFilterActive('difficulte', f.meta?.difficulte || '') ? ' is-filtered' : '';
+    const formatFilterClass = _isLibColumnFilterActive('format', f.format || '') ? ' is-filtered' : '';
 
-    const isGpFile = f.name.endsWith('.gp');
-    const hasFingering = isGpFile && f.has_fingering;
-    const isCurrent = hasFingering && f.fingering_is_current;
     const isChecked = _selectedFiles.has(f.name);
-    // Distinctive hand icon marks partitions that carry saved fingerings:
-    // green = up to date, amber (with ⚠) = made by an older algorithm version.
-    const handIcon = '<svg class="lib-finger-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M18 11V6a2 2 0 00-4 0v5"/><path d="M14 10V4a2 2 0 00-4 0v6"/><path d="M10 10.5V6a2 2 0 00-4 0v8"/><path d="M6 14v1a6 6 0 0012 0v-2"/></svg>';
-    const fingerBadge = !isGpFile || !hasFingering ? '' :
-      isCurrent
-        ? `<span class="lib-finger-mark is-ok" title="Doigtés enregistrés, à jour (algo v${FINGERING_ALGO_VERSION || '?'})" aria-label="Doigtés à jour">${handIcon}</span>`
-        : `<span class="lib-finger-mark is-old" title="Doigtés enregistrés avec une version antérieure de l'algorithme — recalculer recommandé" aria-label="Doigtés obsolètes">${handIcon}<span class="lib-finger-warn">⚠</span></span>`;
     // Chord diagram badge — shown when a previous solve revealed embedded chords
     const chordIcon = '<svg class="lib-chord-ic" width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg"><line x1="3" y1="1" x2="3" y2="12" stroke="currentColor" stroke-width="1.2"/><line x1="6.5" y1="1" x2="6.5" y2="12" stroke="currentColor" stroke-width="1.2"/><line x1="10" y1="1" x2="10" y2="12" stroke="currentColor" stroke-width="1.2"/><line x1="1" y1="3.5" x2="12" y2="3.5" stroke="currentColor" stroke-width="1.2"/><line x1="1" y1="7" x2="12" y2="7" stroke="currentColor" stroke-width="1.2"/><line x1="1" y1="10.5" x2="12" y2="10.5" stroke="currentColor" stroke-width="1.2"/><circle cx="3" cy="7" r="1.6" fill="currentColor"/><circle cx="6.5" cy="3.5" r="1.6" fill="currentColor"/><circle cx="10" cy="10.5" r="1.6" fill="currentColor"/></svg>';
     const chordBadge = _chordFilesSet.has(f.name)
@@ -535,17 +789,40 @@ function _renderLibTable() {
 
     tr.innerHTML = `
       <td class="lib-cell-check"><input type="checkbox" class="lib-row-check" data-file="${_esc(f.name)}" ${isChecked ? 'checked' : ''} aria-label="Sélectionner ${_esc(title)}"></td>
-      <td class="lib-cell-title"><span class="lib-title-text">${_esc(title)}</span>${fingerBadge}${chordBadge}</td>
-      <td class="lib-cell-artist">${_esc(artist)}</td>
-      <td class="lib-cell-genre"><span class="lib-badge lib-badge-genre">${_esc(genre)}</span></td>
-      <td class="lib-cell-year">${_esc(String(year))}</td>
-      <td class="lib-cell-format"><span class="lib-badge lib-badge-fmt">${_esc(format)}</span></td>
+      <td class="lib-cell-title"><span class="lib-title-text">${_esc(title)}</span>${chordBadge}</td>
+      <td class="lib-cell-artist lib-filter-cell${artistFilterClass}" data-filter-col="artist" data-filter-value="${_esc(f.meta?.artist || '')}" title="Filtrer: ${_esc(artist)}">${_esc(artist)}</td>
+      <td class="lib-cell-genre lib-filter-cell${genreFilterClass}" data-filter-col="genre" data-filter-value="${_esc(f.meta?.genre || '')}" title="Filtrer: ${_esc(genre)}"><span class="lib-badge lib-badge-genre">${_esc(genre)}</span></td>
+      <td class="lib-cell-guitare lib-filter-cell${guitarFilterClass}" data-filter-col="type_guitare" data-filter-value="${_esc(f.meta?.type_guitare || '')}" title="Filtrer: ${_esc(typeGuitare)}">${_esc(typeGuitare)}</td>
+      <td class="lib-cell-difficulte lib-filter-cell${difficultyFilterClass}" data-filter-col="difficulte" data-filter-value="${_esc(f.meta?.difficulte || '')}" title="Filtrer: ${_esc(difficulte)}">${_esc(difficulte)}</td>
+      <td class="lib-cell-format lib-filter-cell${formatFilterClass}" data-filter-col="format" data-filter-value="${_esc(f.format || '')}" title="Filtrer: ${_esc(format)}"><span class="lib-badge lib-badge-fmt">${_esc(format)}</span></td>
       <td class="lib-cell-actions">
+        <button class="lib-btn-fav${f.favorite ? ' is-fav' : ''}" title="${f.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris'}" data-file="${_esc(f.name)}">★</button>
         <button class="lib-btn-info" title="Song info" data-file="${_esc(f.name)}">ℹ</button>
-        <button class="lib-btn-rig" title="Profil GP-180" data-file="${_esc(f.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="8" width="20" height="10" rx="2"/><path d="M6 8V6a2 2 0 012-2h8a2 2 0 012 2v2"/><circle cx="8" cy="13" r="1.5" fill="currentColor"/><circle cx="13" cy="13" r="1.5" fill="currentColor"/><circle cx="18" cy="13" r="1.5" fill="currentColor"/></svg></button>
+        <button class="lib-btn-rig" title="Rig Studio — créer ou rechercher un rig" data-file="${_esc(f.name)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="8" width="20" height="10" rx="2"/><path d="M6 8V6a2 2 0 012-2h8a2 2 0 012 2v2"/><circle cx="8" cy="13" r="1.5" fill="currentColor"/><circle cx="13" cy="13" r="1.5" fill="currentColor"/><circle cx="18" cy="13" r="1.5" fill="currentColor"/></svg></button>
         <button class="lib-btn-dl" title="Download ${_esc(f.name)}" data-file="${_esc(f.name)}">⬇</button>
       </td>
     `;
+
+    const _favBtn = tr.querySelector('.lib-btn-fav');
+    if (_favBtn) {
+      _favBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const wasFavorite = !!f.favorite;
+        f.favorite = !wasFavorite;
+        _favBtn.classList.toggle('is-fav', f.favorite);
+        _favBtn.title = f.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris';
+        try {
+          if (f.favorite) await addFavorite(f.name);
+          else await removeFavorite(f.name);
+          if (_libFavOnly && !f.favorite) _renderLibTable();
+        } catch (err) {
+          console.error('toggle favorite error:', err);
+          f.favorite = wasFavorite;
+          _favBtn.classList.toggle('is-fav', f.favorite);
+          _favBtn.title = f.favorite ? 'Retirer des favoris' : 'Ajouter aux favoris';
+        }
+      });
+    }
 
     const _rigBtn = tr.querySelector('.lib-btn-rig');
     if (_rigBtn) {
@@ -567,6 +844,13 @@ function _renderLibTable() {
     });
 
     tr.querySelector('.lib-cell-title').addEventListener('click', () => selectFile(f.name));
+
+    tr.querySelectorAll('.lib-filter-cell').forEach(cell => {
+      cell.addEventListener('click', (e) => {
+        e.stopPropagation();
+        _toggleLibColumnFilter(cell.dataset.filterCol || '', cell.dataset.filterValue || '');
+      });
+    });
 
     tr.querySelector('.lib-btn-info').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -599,6 +883,7 @@ function _renderLibTable() {
 
   _renderAzBar(rows);
   _renderPager(pageCount);
+  _renderLibActiveFilters();
   // After layout settles, push the sticky strip height down to CSS so the
   // table's sticky <thead> stacks under it without overlap.
   requestAnimationFrame(_updateStickyOffsets);
@@ -644,7 +929,7 @@ function _renderPager(pageCount) {
 // ── Library multi-select + batch fingering calculation ───────────────────────
 
 // Algo version must match FINGERING_ALGO_VERSION in app.py (bumped on pipeline changes).
-const FINGERING_ALGO_VERSION = '2.1';
+const FINGERING_ALGO_VERSION = '2.3';
 
 function _updateSelectionBar() {
   const bar = $('#lib-selection-bar');
@@ -740,7 +1025,7 @@ async function _calcFingeringsForSelected() {
   }
   if (btn) btn.disabled = false;
   _clearSelection();
-  // Reload the file list so fingering badges update.
+  // Reload the file list after batch saves so catalog/storage state is fresh.
   await loadFiles();
 }
 
@@ -937,8 +1222,16 @@ async function _showSongInfo(f) {
 // ── Track selector ──────────────────────────────────────────────────
 
 async function selectFile(filename) {
+  const fileToken = ++_selectFileToken;
+  ++_selectTrackToken;
+  _resetStaleFingeringWarning(true);
+  _updateFingeringValidity(null);
+  playback?.detachRenderer();
+  _synthTask?.close();
+  _synthTask = null;
   currentFile = filename;
   _notesCache.clear();
+  ++_solveCacheRevision;
   _solveCache.clear();
   _mutedSecondaryTracks.clear();
   resetReview();
@@ -949,6 +1242,7 @@ async function selectFile(filename) {
 
   try {
     const tracks = await fetchTracks(filename);
+    if (fileToken !== _selectFileToken) return;
     currentTracks = tracks;
     if (!tracks.length) {
       // Stay on file selector and surface the error
@@ -961,63 +1255,10 @@ async function selectFile(filename) {
     // first track when the song has no guitar at all.
     const firstGuitar = tracks.find((t) => isGuitarKind(t.kind)) || tracks[0];
     await selectTrack(firstGuitar.id, firstGuitar.name);
-    // Warm the server-side solve cache for every track × representation
-    // mode while the user is reading the first one. Runs entirely in the
-    // background; failures are silent (next interactive solve will retry).
-    _prefetchAllTrackModes(filename, tracks);
   } catch (err) {
+    if (fileToken !== _selectFileToken) return;
     const libEmpty = $('#lib-empty');
     if (libEmpty) { libEmpty.style.display = ''; libEmpty.textContent = `Error loading "${sanitize(filename)}": ${sanitize(err.message)}`; }
-  }
-}
-
-const _PREFETCH_MODES = [
-  MODES.STANDARD_TABLATURE,
-  MODES.TABLATURE,
-  MODES.STANDARD,
-  MODES.TABLATURE_RHYTHM,
-];
-let _prefetchAbortToken = 0;
-
-/**
- * Fire-and-forget solve requests for every (track × mode) combination so the
- * server-side LRU cache is warm by the time the user clicks anything. The
- * primary (foreground) solve has already been issued by selectTrack; we
- * deliberately re-issue the same call here so it short-circuits on the
- * server-side cache without doing any work.
- *
- * A token guards against stale prefetches when the user opens a new file
- * before the previous prefetch fan-out has finished.
- */
-function _prefetchAllTrackModes(filename, tracks) {
-  const myToken = ++_prefetchAbortToken;
-  const prefs = getRulePreferences();
-  // Order: every mode for the CURRENT track first, then every mode for the
-  // other tracks. The first batch covers the most likely next click (mode
-  // change on the visible track); subsequent batches warm the rest in the
-  // background. No artificial throttle — browsers cap concurrent HTTP/1.1
-  // requests per origin (~6), which acts as natural backpressure and lets
-  // the foreground response come back first.
-  const orderedTracks = [...tracks].sort((a, b) => {
-    if (a.id === currentTrackId) return -1;
-    if (b.id === currentTrackId) return 1;
-    return 0;
-  });
-  for (const t of orderedTracks) {
-    // Non-guitar tracks only ever render in staff view, so warm just that
-    // mode. Missing/unknown kind is treated as guitar (warm every mode).
-    const modes = isGuitarKind(t.kind) ? _PREFETCH_MODES : [MODES.STANDARD];
-    for (const mode of modes) {
-      if (myToken !== _prefetchAbortToken) return;
-      const svgW = _svgRenderWidth(mode);
-      const key = _solveCacheKey(filename, t.id, mode, prefs, svgW);
-      if (_solveCache.has(key)) continue;  // already warm — skip the round-trip
-      // Warm BOTH the server LRU and our client-side object cache so the next
-      // interactive switch to this (track, mode) renders without any network.
-      fetchSolve(filename, t.id, mode, prefs, svgW)
-        .then((data) => { _solveCache.set(key, data); })
-        .catch(() => { /* silent — interactive solve will retry */ });
-    }
   }
 }
 
@@ -1033,9 +1274,13 @@ function populateTrackSwitcher(_trackId) {
 let _selectTrackToken = 0;
 let _solveInFlight = false;        // a selectTrack() solve is currently running
 let _autoPlayAfterSolve = false;   // play was requested before fingerings existed
+let _playStartPending = false;     // Play requested while instrument prepares
 
 async function selectTrack(trackId, trackName) {
   const myToken = ++_selectTrackToken;
+  _handVizLoadState = 'loading';
+  _resetStaleFingeringWarning();
+  _updateFingeringValidity(null);
   _solveInFlight = true;
   currentTrackId = trackId;
   _reviewTrackName = trackName;  // remembered so the review panel can re-solve
@@ -1052,12 +1297,16 @@ async function selectTrack(trackId, trackName) {
       _syncViewSegPills();
     }
   }
+  // Freeze selected view before clearing/rebuilding renderer. This prevents
+  // a 2D canvas flash when recalculating from the 3D hand view.
+  _prepareRepresentationLoading(getSelectedRepresentationMode());
+  _postHandVizData();
   _applyTrackKindLock();
   // Capture playback position BEFORE pausing/recreating so we can restore
   // it on the new track. Without this, switching tracks always restarts
   // from measure 0 — confirmed annoying by the PO.
   let restorePos = null;
-  if (playback) {
+  if (playback?.renderer) {
     const wasPlaying = playback.isPlaying;
     if (wasPlaying) {
       playback.pause();
@@ -1083,6 +1332,7 @@ async function selectTrack(trackId, trackName) {
   if (trackBadge) trackBadge.textContent = trackName || `Track ${trackId}`;
   if (metaMode) metaMode.textContent = 'PERFORMANCE';
   if (headerMetaTitle) headerMetaTitle.textContent = cleanTitle;
+  _updateHeaderFavButton();
   if (headerMetaTrack) headerMetaTrack.textContent = trackName || `Track ${trackId}`;
 
   tabCanvas.width = 100;
@@ -1126,6 +1376,7 @@ async function selectTrack(trackId, trackName) {
       _applyTrackKindLock();
     }
     initRenderer(viewData);
+    _showStaleFingeringWarning(viewData);
     // Record chord-diagram availability for this file and update the library badge.
     if (viewData?.chord_diagrams?.length && currentFile && !_chordFilesSet.has(currentFile)) {
       _chordFilesSet.add(currentFile);
@@ -1143,6 +1394,10 @@ async function selectTrack(trackId, trackName) {
       }
     }
     renderAuditBanner(viewData?.audit, {
+      fingeringValidity: viewData.fingering_validation_scope === 'saved'
+        ? 'unknown' : viewData.fingering_validity,
+      biomechanicalFatal: viewData.fingering_validation_scope === 'saved'
+        ? null : viewData.biomechanical_fatal,
       onMaskedMeasuresChange: () => _syncCoreSvgFingering(),
     });
     _gateReviewButton(viewData?.audit);
@@ -1176,9 +1431,7 @@ async function selectTrack(trackId, trackName) {
         playback.onTimeChange(playback.getCurrentTimeSec());
       }
       if (restorePos.wasPlaying) {
-        playback.play();
-        updatePlayButton(true);
-        startCursorLoop();
+        void _startPlaybackAfterInstrumentReady();
       }
       // Focus the restored measure so opening a tab lands on where you were
       // (or the start), not at the top — and tracks the playhead if it's moving.
@@ -1189,14 +1442,13 @@ async function selectTrack(trackId, trackName) {
     if (_autoPlayAfterSolve && playback) {
       _autoPlayAfterSolve = false;
       if (playback.totalMeasures > 0 && !playback.isPlaying) {
-        _setFollowPlayhead(true);
-        playback.play();
-        updatePlayButton(true);
-        startCursorLoop();
+        void _startPlaybackAfterInstrumentReady();
       }
     }
   } catch (err) {
     if (myToken !== _selectTrackToken) return;
+    _handVizLoadState = 'load-failed';
+    _postHandVizData();
     _autoPlayAfterSolve = false;
     ctx.clearRect(0, 0, tabCanvas.width, tabCanvas.height);
     ctx.fillStyle = '#ff5555';
@@ -1207,6 +1459,7 @@ async function selectTrack(trackId, trackName) {
     // in flight.
     if (myToken === _selectTrackToken) {
       _solveInFlight = false;
+      _refreshStaleFingeringControls();
       _setSongLoading(false);
       _setTabsBusy(false);
     }
@@ -1287,28 +1540,14 @@ async function exportGP() {
 }
 
 async function saveGP() {
-  if (!currentFile) return;
-  if (!currentFile.toLowerCase().endsWith('.gp')) {
-    _setPdfExportStatus(
-      'Sauvegarde GP réservée aux fichiers GP 7/8 (.gp)', 'warn',
-    );
-    return;
-  }
+  if (!currentFile || _insertRunning || _bgComputeRunning || _solveInFlight) return;
   if (btnHeaderSave) {
     btnHeaderSave.disabled = true;
     btnHeaderSave.setAttribute('aria-label', 'Sauvegarde…');
   }
-  _setPdfExportStatus('Sauvegarde des doigtés…', 'neutral');
-  const _t = notifyTask('Sauvegarde des doigtés…');
   try {
-    const { saved, annotated_notes } = await fetchSaveGp(currentFile, currentTrackId);
-    _t.done(`Doigtés sauvegardés (${annotated_notes} notes)`);
-    _setPdfExportStatus(
-      `Doigtés sauvegardés → ${saved} (${annotated_notes} notes)`, 'ok',
-    );
-  } catch (err) {
-    _t.error(err.message || 'Sauvegarde GP échouée');
-    _setPdfExportStatus(err.message || 'Sauvegarde GP échouée', 'error');
+    // Saving recomputes: refresh the displayed notes, audit and validity together.
+    await _insertFingerings({ background: false, stream: true });
   } finally {
     if (btnHeaderSave) {
       btnHeaderSave.disabled = false;
@@ -1549,6 +1788,7 @@ function _applyTrackKindLock() {
         btn.title = 'Standard + Tab (default)';
       } else if (btn.dataset.mode === MODES.TABLATURE) btn.title = 'Tablature only';
       else if (btn.dataset.mode === MODES.SLOPE) btn.title = 'Perspective playback lane';
+      else if (btn.dataset.mode === MODES.RAIN) btn.title = 'Falling notes on fretboard';
       else if (btn.dataset.mode === MODES.HAND_3D) btn.title = '3D fretting hand';
     }
   });
@@ -1579,25 +1819,52 @@ function applyRepresentationModeView(data) {
   }
 
   const showSlope = representationMode === MODES.SLOPE;
+  const showRain = representationMode === MODES.RAIN;
   const showHand3d = representationMode === MODES.HAND_3D;
   const showCore = representationMode !== MODES.TABLATURE
     && representationMode !== MODES.SLOPE
+    && representationMode !== MODES.RAIN
     && representationMode !== MODES.HAND_3D;
+  const showTab = !(showCore || showSlope || showRain || showHand3d);
   if (tabCanvas) {
     // display:none (not just visibility:hidden) in every non-Tablature mode —
     // the canvas can be 40000+ px tall (one row per measure). Left display:block
     // while merely invisible, it still occupies #tab-container's layout box and
     // gives it its OWN scrollbar alongside #core-svg-view's, producing two
     // vertical scrollbars for one view (Staff/Mixed double-scrollbar bug).
-    tabCanvas.style.display = (showCore || showSlope || showHand3d) ? 'none' : 'block';
+    tabCanvas.style.display = showTab ? 'block' : 'none';
   }
-  if (cursorCanvas) cursorCanvas.style.display = (showCore || showSlope || showHand3d) ? 'none' : 'block';
+  if (showTab && renderer) {
+    // The TAB canvas was just switched from display:none to block. Its layout
+    // (system widths from #tab-container's clientWidth, and the click/scroll
+    // geometry that reads it) was computed while the canvas was hidden — on the
+    // very first TAB entry that width/height can still be settling, so the first
+    // click mapped to the wrong measure and the first play scrolled to a
+    // half-hidden line until a reflow corrected it. Rebuild + render on the next
+    // frame, once the browser has laid the now-visible canvas out, so the first
+    // interaction already uses final geometry. Also reset the follow-scroll
+    // anchor and park the view at the top.
+    const container = tabCanvas.parentElement;
+    if (container) container.scrollTop = 0;
+    if (playback) playback._lastScrollSystemTop = -1;
+    requestAnimationFrame(() => {
+      if (tabCanvas.style.display === 'none') return;   // user switched away already
+      renderer._buildSystems();
+      renderer.render();
+    });
+  }
+  if (cursorCanvas) cursorCanvas.style.display = (showCore || showSlope || showRain || showHand3d) ? 'none' : 'block';
   if (slopeCanvas) slopeCanvas.style.display = showSlope ? 'block' : 'none';
+  if (rainCanvas) rainCanvas.style.display = showRain ? 'block' : 'none';
   if (hand3dViewFrame) hand3dViewFrame.style.display = showHand3d ? 'block' : 'none';
+  if (showHand3d) resizeHand3dViewport();
   if (!showHand3d) _releaseHand3dViewFrame();
-  // The density control only makes sense in Slope view.
-  if (_slopeDensityCtrl) _slopeDensityCtrl.style.display = showSlope ? '' : 'none';
+  // The density control only makes sense in the Slope and Rain views; its
+  // bounds/value are retargeted to whichever of the two is active.
+  if (_slopeDensityCtrl) _slopeDensityCtrl.style.display = (showSlope || showRain) ? '' : 'none';
+  if (showSlope || showRain) _configureDensitySlider(representationMode);
   _slopeRenderer?.setVisible(showSlope);
+  _rainRenderer?.setVisible(showRain);
   if (showHand3d) {
     const frameReady = _ensureHand3dViewFrame();
     if (frameReady) {
@@ -1617,6 +1884,32 @@ function applyRepresentationModeView(data) {
       _syncCoreSvgAnnotations();
       _syncCoreSvgHandOverlay();
     }
+  }
+}
+
+/**
+ * Keep selected representation stable while a new solve is loading.
+ *
+ * ``selectTrack`` can be called by a fingering recalculation while the user
+ * is already looking at the hand view. The renderer used to clear/repaint
+ * the tablature canvas before ``applyRepresentationModeView`` ran, making
+ * the 2D view flash (and sometimes remain visible) over the 3D iframe.
+ * Hide stale renderers before the async solve starts; normal view application
+ * below will populate fresh renderer once data arrives.
+ */
+function _prepareRepresentationLoading(mode) {
+  const showHand3d = mode === MODES.HAND_3D;
+  if (tabCanvas) tabCanvas.style.display = 'none';
+  if (cursorCanvas) cursorCanvas.style.display = 'none';
+  if (coreSvgView) coreSvgView.style.display = 'none';
+  if (slopeCanvas) slopeCanvas.style.display = 'none';
+  if (rainCanvas) rainCanvas.style.display = 'none';
+  if (hand3dViewFrame) hand3dViewFrame.style.display = showHand3d ? 'block' : 'none';
+  if (showHand3d) {
+    resizeHand3dViewport();
+    _ensureHand3dViewFrame();
+  } else {
+    _releaseHand3dViewFrame();
   }
 }
 
@@ -1810,7 +2103,7 @@ function _syncCoreSvgAnnotations() {
         const t = mk('text');
         t.setAttribute('x', x.toFixed(2));
         t.setAttribute('y', (baseY + 14).toFixed(2));
-        t.setAttribute('font-family', '"Fraunces", Georgia, serif');
+        t.setAttribute('font-family', 'Georgia, serif');
         t.setAttribute('font-size', '8');
         t.setAttribute('font-style', 'italic');
         t.setAttribute('font-weight', '700');
@@ -2208,6 +2501,7 @@ function exportPDFLegacyCanvas() {
 }
 
 function initRenderer(data) {
+  _handVizLoadState = null;
   // Reset loop state
   loopASet = false;
   if (btnLoopA)     btnLoopA.classList.remove('active');
@@ -2216,7 +2510,16 @@ function initRenderer(data) {
 
   // Update title/artist from API response
   if (data.title) { songTitle.textContent = data.title; if (headerMetaTitle) headerMetaTitle.textContent = data.title; }
+  _updateHeaderFavButton();
   if (data.artist) { songArtist.textContent = data.artist; if (headerMetaTrack) headerMetaTrack.textContent = data.artist; }
+  if (songKey) {
+    if (data.key_signature_name) {
+      songKey.textContent = data.key_signature_name;
+      songKey.style.display = '';
+    } else {
+      songKey.style.display = 'none';
+    }
+  }
   _setTempoText(data.tempo || 120);
   if (metaMode) metaMode.textContent = 'PERFORMANCE';
 
@@ -2225,6 +2528,9 @@ function initRenderer(data) {
   _slopeRenderer = slopeCanvas ? new SlopeRenderer(slopeCanvas, data) : null;
   // Re-apply the user's persisted Slope density to the new renderer.
   _slopeRenderer?.setDensity(_slopeDensity);
+  _rainRenderer?.destroy();
+  _rainRenderer = rainCanvas ? new RainRenderer(rainCanvas, data) : null;
+  _rainRenderer?.setDensity(_rainDensity);
   // Non-guitar tracks carry no fingering: never draw finger annotations and
   // keep the (hidden) fingering toggle inactive. Defensive — the solve
   // response also exposes `fingered:false` for these tracks.
@@ -2233,8 +2539,10 @@ function initRenderer(data) {
   }
   // Update "Insérer les doigtés" button appearance based on sidecar status.
   _updateInsertFingeringsBtn(data);
+  _updateFingeringValidity(data);
   renderer.render();
   _slopeRenderer?.setVisible((data.__client_view_mode || getSelectedRepresentationMode()) === MODES.SLOPE);
+  _rainRenderer?.setVisible((data.__client_view_mode || getSelectedRepresentationMode()) === MODES.RAIN);
   // Notify the floating hand-viz panel that fresh fingering data is ready.
   window.dispatchEvent(new CustomEvent('fretwise:renderer-ready'));
   // Audio is always enabled; the multi-track bar handles per-track muting
@@ -2295,6 +2603,7 @@ function initRenderer(data) {
     playback = new PlaybackEngine(renderer, engineOpts);
   }
   _slopeRenderer?.bindPlayback(playback);
+  _rainRenderer?.bindPlayback(playback);
   // Set GM MIDI program (SpessaSynth) and infer MusyngKite instrument (fallback)
   playback.setMidiProgram(data.midi_program ?? -1);
   playback.setInstrument(data.track_name || '');
@@ -2309,6 +2618,7 @@ function initRenderer(data) {
   playback.onTimeChange = (sec) => {
     if (tcCurrent) tcCurrent.textContent = _fmtTime(sec);
     _slopeRenderer?.setPlaybackTime(sec, playback);
+    _rainRenderer?.setPlaybackTime(sec, playback);
     if (getSelectedRepresentationMode() === MODES.HAND_3D) _postHandVizTime();
   };
   // Surface soundfont loading so a big bank (StrixGuitarPack 186 MB, East_West
@@ -2332,31 +2642,27 @@ function initRenderer(data) {
       _synthTask.message(`Chargement de l'instrument… ${loadedMB} / ${totalMB} Mo`);
     }
   };
+  playback.onSynthPhase = (phase) => {
+    if (!_synthTask) return;
+    if (phase === 'parsing') {
+      _synthTask.message("Préparation de l'instrument…");
+    } else if (phase === 'fallback') {
+      _synthTask.message("Chargement de l'instrument de repli…");
+    }
+  };
   // Advisory when the active soundfont is not a full General MIDI bank: non-guitar
   // tracks can't map and everything collapses onto one timbre. Surface it once so
   // the user knows to switch banks (Réglages) rather than blaming the tab.
   playback.onSoundfontWarning = (message) => {
     try { notifyTask('Soundfont').error(message); } catch (_) { /* notices optional */ }
   };
-  // Enable audio immediately (muting is handled per-track in the multi-track bar)
-  playback.enableAudio();
+  // Audio starts on the first explicit user gesture (Play, keyboard, or the
+  // gesture-unlock handler). Do not download/parse a multi-MB soundfont while
+  // merely opening a song: that made initial rendering look stuck and could
+  // trigger the fallback before the user ever requested audio.
+  if (playback._synthLoading) playback.onSynthStatusChange('loading');
 
-  // Safari/iOS: enableAudio() above creates the AudioContext in a 'suspended'
-  // state because page load is not a user gesture, and the browser only resumes
-  // it from within one. The splash screen now consumes the very first click, so
-  // resume the context on the first user gesture anywhere — the splash dismiss
-  // click bubbles to this capture-phase listener, unlocking sound before any
-  // playback. Self-removing: later play handlers already re-resume as a backup.
-  {
-    const _unlockAudio = () => {
-      playback.resumeAudioContext();
-      if (!playback.audioEnabled) playback.enableAudio();
-      ['pointerdown', 'touchend', 'keydown'].forEach((evt) =>
-        window.removeEventListener(evt, _unlockAudio, { capture: true }));
-    };
-    ['pointerdown', 'touchend', 'keydown'].forEach((evt) =>
-      window.addEventListener(evt, _unlockAudio, { capture: true }));
-  }
+  // The engine owns one gesture-unlock listener set for this whole page session.
 
   // Wire position scrubber
   playback.onPositionChange = (frac) => {
@@ -2399,6 +2705,7 @@ function initRenderer(data) {
   _svgDriver = null;
   const _svgMode = data.__client_view_mode || data.representation_mode || getSelectedRepresentationMode();
   if (_svgMode !== MODES.TABLATURE && _svgMode !== MODES.SLOPE
+      && _svgMode !== MODES.RAIN
       && _svgMode !== MODES.HAND_3D && data.measure_regions?.length && coreSvgView) {
     _svgDriver = new SvgCursorDriver(coreSvgView, data);
     _svgDriver.init();
@@ -2438,21 +2745,25 @@ function initRenderer(data) {
     };
   } else {
     if (coreSvgView) coreSvgView.onclick = null;
-    // Canvas (Tab) view scrolls #tab-container. Slope owns its own full-canvas
-    // animation and should not run the legacy tab cursor overlay.
-    playback.usesSvgCursor = _svgMode === MODES.SLOPE || _svgMode === MODES.HAND_3D;
+    // Canvas (Tab) view scrolls #tab-container. Slope and Rain own their own
+    // full-canvas animation and should not run the legacy tab cursor overlay.
+    playback.usesSvgCursor = _svgMode === MODES.SLOPE || _svgMode === MODES.RAIN
+      || _svgMode === MODES.HAND_3D;
   }
 
   // Speed
   if (selSpeed) {
     selSpeed.value = '100';
     _slopeRenderer?.setSpeed(1.0);
+    _rainRenderer?.setSpeed(1.0);
     _setTempoText(playback?.tempo || data.tempo || 120);
     selSpeed.onchange = () => {
       const s = parseInt(selSpeed.value, 10) / 100;
       playback.setSpeed(s);
       _slopeRenderer?.setSpeed(s);
       _slopeRenderer?.render();
+      _rainRenderer?.setSpeed(s);
+      _rainRenderer?.render();
       _setTempoText(playback.tempo);
     };
   }
@@ -2464,6 +2775,7 @@ function initRenderer(data) {
       if (playback) playback.tempo = bpm;
       if (renderer) { renderer.tempo = bpm; renderer.render(); }
       if (_slopeRenderer) { _slopeRenderer.tempo = bpm; _slopeRenderer.render(); }
+      if (_rainRenderer) { _rainRenderer.tempo = bpm; _rainRenderer.render(); }
       _setTempoText(bpm);
     };
     bpmInput.onkeydown = (e) => { if (e.key === 'Enter') bpmInput.onchange(); };
@@ -2863,7 +3175,13 @@ function _rebuildMultiTrackBar(primaryTrackId) {
 }
 
 async function _toggleSecondaryTrack(trackId, trackName, btn) {
-  if (!playback) return;
+  if (!playback || !renderer) return;
+  const engine = playback;
+  const score = renderer;
+  const file = currentFile;
+  const primaryTrack = currentTrackId;
+  const current = () => engine === playback && score === renderer
+    && file === currentFile && primaryTrack === currentTrackId;
   const isMuted = !playback._secondaryChannels.some(c => c.trackId === trackId);
   const iconSpan = btn.querySelector('.mt-icon');
   if (!isMuted) {
@@ -2883,17 +3201,20 @@ async function _toggleSecondaryTrack(trackId, trackName, btn) {
     let notesData = _notesCache.get(cacheKey);
     if (!notesData) {
       notesData = await fetchNotes(
-        currentFile,
+        file,
         trackId,
         getRulePreferences(),
       );
+      if (!current()) return;
       _notesCache.set(cacheKey, notesData);
     }
+    if (!current()) return;
     playback.addSecondaryChannel(trackId, trackName, notesData.results, notesData.beats_per_measure, notesData.midi_program, notesData.kind);
     _mutedSecondaryTracks.get(currentTrackId)?.delete(trackId);
     btn.className = 'mt-track-btn mt-active';
     if (iconSpan) { iconSpan.textContent = '🔈'; iconSpan.title = `Muter ${sanitize(trackName)}`; }
   } catch (err) {
+    if (!current()) return;
     console.error('[FretWise] secondary track load failed:', err);
     if (iconSpan) iconSpan.textContent = '❌';
     setTimeout(() => { if (iconSpan) { iconSpan.textContent = '🔇'; iconSpan.title = `Activer ${sanitize(trackName)}`; } }, 2000);
@@ -2904,8 +3225,11 @@ async function _toggleSecondaryTrack(trackId, trackName, btn) {
 
 /** Activate all secondary tracks that are not explicitly muted for this primary track. */
 async function _restoreSecondaryTracks(primaryTrackId) {
+  const score = renderer;
+  const file = currentFile;
   const muted = _mutedSecondaryTracks.get(primaryTrackId) ?? new Set();
   for (const t of currentTracks) {
+    if (score !== renderer || file !== currentFile || primaryTrackId !== currentTrackId) return;
     if (t.id === primaryTrackId) continue;
     if (muted.has(t.id)) continue;
     const btn = _multiTrackBar?.querySelector(`[data-track-id="${t.id}"]`);
@@ -2919,12 +3243,7 @@ function updatePlayButton(playing) {
   if (btnPlay) {
     btnPlay.title = playing ? 'Pause' : 'Play';
     btnPlay.classList.toggle('is-playing', playing);
-    // When the leather knob icon has been applied (icons.js inserts a child
-    // span), setting textContent would wipe it — so only write the ▶/⏸ glyph
-    // in the un-iconified fallback.
-    if (!btnPlay.classList.contains('fw-iconified')) {
-      btnPlay.textContent = playing ? '⏸' : '▶';
-    }
+    btnPlay.textContent = playing ? '⏸' : '▶';
   }
 }
 
@@ -2958,6 +3277,9 @@ if (btnFollow) {
     // SVG (Staff / Mixed): the driver scrolls #core-svg-view. The canvas
     // geometry below does not apply (and #tab-container is no longer scrolled).
     if (playback.usesSvgCursor && _svgDriver) {
+      // Force a recenter on the current system: highlight() only scrolls on a
+      // system change, so clear the anchor first to make it re-scroll now.
+      _svgDriver._lastSystemKey = null;
       _svgDriver.highlight(
         renderer.cursorMeasure || 0, playback.loopStart, playback.loopEnd,
       );
@@ -3010,6 +3332,26 @@ function _ensureSolvedThenPlay() {
   return true;
 }
 
+/** Start transport only after the requested instrument has finished loading. */
+async function _startPlaybackAfterInstrumentReady() {
+  const engine = playback;
+  if (!engine?.renderer || engine.isPlaying || _playStartPending) return;
+  _playStartPending = true;
+  if (btnPlay) btnPlay.disabled = true;
+  try {
+    const ready = await engine.prepareAudioForPlayback();
+    // A track switch may have replaced this engine during the async load.
+    if (engine !== playback || !engine.renderer || engine.isPlaying || !ready) return;
+    _setFollowPlayhead(true);
+    engine.play();
+    updatePlayButton(true);
+    startCursorLoop();
+  } finally {
+    if (engine === playback && btnPlay) btnPlay.disabled = false;
+    _playStartPending = false;
+  }
+}
+
 /**
  * Bring a measure into view and highlight it — used when opening a tab so the
  * user lands on the measure they were at (or the playhead if it's moving),
@@ -3041,21 +3383,20 @@ function _setChordsOpen(open) {
 
 if (btnPlay) {
   btnPlay.addEventListener('click', () => {
-    if (!playback) return;
-    // Autoplay policy: the AudioContext was created (and possibly resumed)
-    // outside a gesture during render, so it may still be suspended. This
-    // click IS a user gesture, so resume here to guarantee sound on first
-    // play (B1.3). enableAudio() also (re)kicks the synth load if needed.
-    playback.resumeAudioContext();
-    if (!playback.audioEnabled) playback.enableAudio();
-    if (_ensureSolvedThenPlay()) return;  // nothing solved yet → compute first
-    if (!playback.isPlaying) {
-      _setFollowPlayhead(true);  // resume following when starting play
+    if (!playback?.renderer) return;
+    if (playback.isPlaying) {
+      playback.pause();
+      updatePlayButton(false);
+      stopCursorLoop();
+      return;
     }
-    playback.toggle();
-    updatePlayButton(playback.isPlaying);
-    if (playback.isPlaying) startCursorLoop();
-    else stopCursorLoop();
+    if (_ensureSolvedThenPlay()) {
+      // Keep AudioContext creation inside this click even though the solve can
+      // finish later. The subsequent auto-play waits for this same load.
+      playback.enableAudio();
+      return;
+    }
+    void _startPlaybackAfterInstrumentReady();
   });
 }
 
@@ -3165,23 +3506,44 @@ if (btnMetronome) {
   });
 }
 
-if (btnBackViewer) {
-  btnBackViewer.addEventListener('click', () => {
-    if (playback) playback.stop();
-    renderer = null;
-    playback = null;
-    loadFiles();
-  });
+/** Leave whatever song/track is loaded and return to the library list. */
+function _backToLibrary() {
+  ++_selectFileToken;
+  ++_selectTrackToken;
+  _resetStaleFingeringWarning(true);
+  _updateFingeringValidity(null);
+  _autoPlayAfterSolve = false;
+  _solveInFlight = false;
+  _setSongLoading(false);
+  _setTabsBusy(false);
+  playback?.detachRenderer();
+  _synthTask?.close();
+  _synthTask = null;
+  renderer = null;
+  // Without this, "back to song" nav (settings/training) stayed enabled
+  // after leaving the viewer — it would flip the page to 'viewer' with no
+  // renderer left to draw anything.
+  currentFile = null;
+  currentTrackId = null;
+  loadFiles();
 }
 
-if (btnHeaderBack) {
-  btnHeaderBack.addEventListener('click', () => {
-    if (playback) playback.stop();
-    renderer = null;
-    playback = null;
-    loadFiles();
-  });
-}
+if (btnBackViewer) btnBackViewer.addEventListener('click', _backToLibrary);
+if (btnHeaderBack) btnHeaderBack.addEventListener('click', _backToLibrary);
+
+// Persistent Home button — visible on every page (unlike btnHeaderBack, which
+// only shows in the viewer), so there is always a one-click way back to the
+// library regardless of how deep the user navigated (settings, training…).
+const btnHome = $('#btn-home');
+if (btnHome) btnHome.addEventListener('click', _backToLibrary);
+
+// A cached page keeps its engine; a document being discarded releases it completely.
+window.addEventListener('pagehide', (event) => {
+  if (event.persisted) return;
+  const engine = playback;
+  playback = null;
+  engine?.destroy();
+});
 
 if (btnHeaderGp) {
   btnHeaderGp.addEventListener('click', exportGP);
@@ -3221,11 +3583,18 @@ function _updateInsertFingeringsBtn(data) {
   const hasSaved = data?.has_saved_fingering;
   const isCurrent = data?.fingering_is_current;
   btnInsertFingerings.classList.toggle('is-needed', !hasSaved);
-  btnInsertFingerings.classList.toggle('is-outdated', hasSaved && !isCurrent);
-  if (!hasSaved) {
+  const invalid = data?.fingering_validity === 'invalid' || data?.biomechanical_fatal > 0;
+  btnInsertFingerings.classList.toggle('is-outdated', invalid || (hasSaved && !isCurrent));
+  if (invalid) {
+    btnInsertFingerings.title = 'Doigtés non validés — contraintes biomécaniques à corriger';
+  } else if (!hasSaved) {
     btnInsertFingerings.title = 'Aucun doigté enregistré — cliquer pour calculer et sauvegarder';
-  } else if (!isCurrent) {
+  } else if (data.fingering_is_outdated === true) {
     btnInsertFingerings.title = `Doigtés créés avec une version antérieure de l'algorithme (${data.fingering_algo_version || '?'}) — cliquer pour recalculer`;
+  } else if (!isCurrent) {
+    btnInsertFingerings.title = 'Doigtés enregistrés à vérifier — cliquer pour recalculer';
+  } else if (data.fingering_validity === 'unknown') {
+    btnInsertFingerings.title = 'Doigtés enregistrés — validation biomécanique non disponible';
   } else {
     btnInsertFingerings.title = 'Doigtés à jour — cliquer pour recalculer';
   }
@@ -3252,12 +3621,115 @@ function _gateReviewButton(audit) {
   }
 }
 
+// ── Saved fingering version warning ──────────────────────────────────────────
+// Dismissals live only for this file opening; they never change the score.
+const _staleFingeringDismissed = new Set();
+let _staleFingeringContext = null;
 let _insertRunning = false;
 
-async function _insertFingerings() {
-  if (_insertRunning) return;
+function _resetStaleFingeringWarning(newOpening = false) {
+  _staleFingeringContext = null;
+  const banner = document.getElementById('stale-fingering-warning');
+  if (banner) banner.hidden = true;
+  if (newOpening) _staleFingeringDismissed.clear();
+}
+
+function _updateFingeringValidity(data) {
+  const banner = document.getElementById('fingering-validity-warning');
+  if (!banner) return;
+  const invalid = data?.fingering_validity === 'invalid' || data?.biomechanical_fatal > 0;
+  const unknown = data?.fingering_validity === 'unknown';
+  banner.hidden = !invalid && !unknown;
+  if (banner.hidden) return;
+  banner.classList.toggle('is-invalid', invalid);
+  const saved = data.fingering_validation_scope === 'saved';
+  document.getElementById('fingering-validity-title').textContent = invalid
+    ? `${saved ? 'Doigtés enregistrés (ancienne version)' : 'Doigtés'} non validés`
+    : 'Validation des doigtés non disponible';
+  const measures = Array.isArray(data.fatal_measures) ? data.fatal_measures : [];
+  const count = Number.isInteger(data.biomechanical_fatal) ? data.biomechanical_fatal : null;
+  document.getElementById('fingering-validity-message').textContent = invalid
+    ? (count === 1 ? '1 contrainte biomécanique non respectée'
+      : `${count == null ? 'Des' : count} contraintes biomécaniques non respectées`)
+      + (measures.length ? ` (mesures ${measures.join(', ')}${data.fatal_measure_count > measures.length ? ', …' : ''})` : '')
+      + '. Ces doigtés restent à corriger. La partition reste consultable.'
+    : 'Les doigtés enregistrés ne disposent pas d’une validation biomécanique exploitable.'
+      + ' Recalculez-les pour les vérifier. La partition reste consultable.';
+}
+
+function _sameFingeringContext(context) {
+  return context && context.file === currentFile && context.trackId === currentTrackId
+    && context.fileToken === _selectFileToken && context.trackToken === _selectTrackToken;
+}
+
+function _refreshStaleFingeringControls() {
+  const context = _staleFingeringContext;
+  if (!context) return;
+  const save = document.getElementById('stale-fingering-recalculate');
+  const later = document.getElementById('stale-fingering-later');
+  const banner = document.getElementById('stale-fingering-warning');
+  if (save) {
+    save.disabled = _insertRunning || _bgComputeRunning || _solveInFlight || !context.canSave;
+    save.textContent = context.busy ? 'Recalcul et enregistrement…' : 'Recalculer et enregistrer';
+  }
+  if (later) later.disabled = !!context.busy;
+  if (banner) banner.setAttribute('aria-busy', context.busy ? 'true' : 'false');
+  const status = document.getElementById('stale-fingering-status');
+  const waiting = 'Un calcul est déjà en cours. Attendez sa fin pour recalculer cette piste.';
+  if (context.canSave && !context.busy && (_insertRunning || _bgComputeRunning)) {
+    if (status) status.textContent = waiting;
+  } else if (status?.textContent === waiting) {
+    status.textContent = '';
+  }
+}
+
+function _showStaleFingeringWarning(data) {
+  _resetStaleFingeringWarning();
+  if (!data?.has_saved_fingering || data.fingering_is_outdated !== true
+      || currentFile == null || currentTrackId == null
+      || _staleFingeringDismissed.has(currentTrackId)) return;
+  const banner = document.getElementById('stale-fingering-warning');
+  if (!banner) return;
+  const context = {
+    file: currentFile, trackId: currentTrackId, trackName: _reviewTrackName,
+    fileToken: _selectFileToken, trackToken: _selectTrackToken,
+    canSave: currentFile.toLowerCase().endsWith('.gp'), busy: false,
+  };
+  _staleFingeringContext = context;
+  document.getElementById('stale-fingering-message').textContent =
+    `Les doigtés de « ${context.trackName || `Piste ${context.trackId}`} » ont été calculés`
+    + ` avec le moteur ${data.fingering_algo_version}. Version actuelle : ${data.fingering_current_algo_version}.`
+    + ' Recalculer remplacera les doigtés enregistrés de cette piste.';
+  document.getElementById('stale-fingering-status').textContent = context.canSave ? ''
+    : 'L’enregistrement sur place est disponible uniquement pour les fichiers Guitar Pro 7/8 (.gp).';
+  banner.hidden = false;
+  _refreshStaleFingeringControls();
+}
+
+function _dismissStaleFingeringWarning() {
+  const context = _staleFingeringContext;
+  if (!_sameFingeringContext(context) || context.busy) return;
+  _staleFingeringDismissed.add(context.trackId);
+  _resetStaleFingeringWarning();
+}
+
+async function _recalculateStaleFingerings() {
+  const context = _staleFingeringContext;
+  if (!_sameFingeringContext(context) || !context.canSave
+      || _insertRunning || _bgComputeRunning || _solveInFlight) return;
+  return _insertFingerings({ background: false, stream: true, context });
+}
+
+document.getElementById('stale-fingering-later')
+  ?.addEventListener('click', _dismissStaleFingeringWarning);
+document.getElementById('stale-fingering-recalculate')
+  ?.addEventListener('click', _recalculateStaleFingerings);
+
+async function _insertFingerings({ background = true, stream = false, context = null } = {}) {
+  if (_insertRunning || _bgComputeRunning || _solveInFlight) return;
   if (currentTrackId == null || currentFile == null) return;
-  if (!currentFile.endsWith('.gp')) {
+  if (context && !_sameFingeringContext(context)) return;
+  if (!currentFile.toLowerCase().endsWith('.gp')) {
     _setPdfExportStatus('Insertion de doigtés uniquement disponible pour les fichiers .gp', 'warn');
     return;
   }
@@ -3269,28 +3741,57 @@ async function _insertFingerings() {
   }
   const file = currentFile;
   const primaryTrack = currentTrackId;
+  const target = context || {
+    file, trackId: primaryTrack, trackName: _reviewTrackName,
+    fileToken: _selectFileToken, trackToken: _selectTrackToken,
+  };
+  if (context) {
+    context.busy = true;
+    document.getElementById('stale-fingering-status').textContent =
+      'Recalcul des doigtés et enregistrement en cours…';
+  }
+  _refreshStaleFingeringControls();
+  _setPdfExportStatus('Recalcul des doigtés et enregistrement…', 'neutral');
   try {
-    await fetchSaveGp(file, primaryTrack);
+    const result = await fetchSaveGp(file, primaryTrack, { stream });
+    if (!result.sidecar_saved) {
+      throw new Error('L’enregistrement des doigtés est incomplet. Vous pouvez réessayer.');
+    }
+    ++_solveCacheRevision;
     // Invalidate client-side solve cache so the reload reads the fresh sidecar.
     const prefix = `${file}#${primaryTrack}#`;
     for (const key of Array.from(_solveCache.keys())) {
       if (key.startsWith(prefix)) _solveCache.delete(key);
     }
-    // Reflect the new fingering in the in-memory library immediately so the
-    // list badge is up to date no matter how the user navigates back (bug #1).
-    const fEntry = _allFiles.find((f) => f.name === file);
-    if (fEntry) { fEntry.has_fingering = true; fEntry.fingering_is_current = true; }
-    await selectTrack(primaryTrack, _reviewTrackName);   // current tab shown ASAP
+    if (!_sameFingeringContext(target)) return;
+    _resetStaleFingeringWarning();
+    await selectTrack(primaryTrack, target.trackName);   // current tab shown ASAP
+    if (currentFile !== file || currentTrackId !== primaryTrack
+        || _selectFileToken !== target.fileToken) return;
+    const invalid = result.fingering_validity === 'invalid' || result.biomechanical_fatal > 0;
+    _setPdfExportStatus(invalid
+      ? `Doigtés enregistrés — ${result.biomechanical_fatal} contrainte${result.biomechanical_fatal === 1 ? '' : 's'} biomécanique${result.biomechanical_fatal === 1 ? '' : 's'} à corriger`
+      : result.gp_embed_skipped
+        ? 'Doigtés recalculés et enregistrés dans FretWise ; fichier Guitar Pro inchangé'
+        : 'Doigtés recalculés et enregistrés', invalid ? 'warn' : 'ok');
     // Bug #3: now compute the OTHER guitar tracks asynchronously in the
     // background, so the user reads the current tab while the rest fill in and
     // become instant to switch to. Sequential (one save at a time) to avoid
     // racing the per-track sidecar; non-blocking (no await here).
-    _computeOtherGuitarTracks(file, primaryTrack);
+    if (background) _computeOtherGuitarTracks(file, primaryTrack);
   } catch (err) {
     console.error('Insert fingerings failed:', err);
-    _setPdfExportStatus(`Erreur : ${err.message}`, 'warn');
+    if (_sameFingeringContext(target)) {
+      _setPdfExportStatus(`Erreur : ${err.message}`, 'warn');
+      if (context && context === _staleFingeringContext) {
+        document.getElementById('stale-fingering-status').textContent =
+          `Échec du recalcul ou de l’enregistrement : ${err.message}`;
+      }
+    }
   } finally {
     _insertRunning = false;
+    if (context) context.busy = false;
+    _refreshStaleFingeringControls();
     if (btnInsertFingerings) {
       btnInsertFingerings.disabled = false;
       btnInsertFingerings.classList.remove('is-busy');
@@ -3314,6 +3815,7 @@ async function _computeOtherGuitarTracks(file, primaryTrack) {
     .map((t) => t.id);
   if (!others.length) return;
   _bgComputeRunning = true;
+  _refreshStaleFingeringControls();
   let done = 0;
   try {
     for (const tid of others) {
@@ -3335,12 +3837,13 @@ async function _computeOtherGuitarTracks(file, primaryTrack) {
     }
   } finally {
     _bgComputeRunning = false;
+    _refreshStaleFingeringControls();
   }
 }
 
-if (btnInsertFingerings) btnInsertFingerings.addEventListener('click', _insertFingerings);
+if (btnInsertFingerings) btnInsertFingerings.addEventListener('click', () => _insertFingerings());
 
-// ── Rig GP-180 floating panel ──────────────────────────────────────────
+// ── Rig Studio and existing song sheets ──────────────────────────────────────────
 
 function _toggleRig() {
   if (!rigPanel) return;
@@ -3352,6 +3855,13 @@ function _toggleRig() {
     rigPanel.style.display = 'flex';
     if (btnRig) btnRig.classList.add('tb-btn-active');
     if (currentFile) _loadRig(currentFile);
+    else {
+      ++_rigLoadEpoch;
+      _lastRigFile = null;
+      rigStudio.setContext();
+      const legacy = document.getElementById('rig-legacy-sheet');
+      if (legacy) legacy.hidden = true;
+    }
   }
 }
 
@@ -3361,15 +3871,88 @@ let _lastRig = null;
 let _lastRigFile = null;
 let _rigBank = null;
 let _lastRigResolution = null;
+let _rigLoadEpoch = 0;
+const rigStudio = initRigStudio();
+document.getElementById('btn-rigstudio')?.addEventListener('click', () => {
+  if (rigPanel?.style.display === 'none') _toggleRig();
+});
 
 async function _loadRig(filename) {
   // The server returns the new-format gears sheet when one exists for this song,
-  // otherwise the legacy .md; a stub covers songs with neither.
+  // otherwise the legacy .md; a stub covers songs with neither. That lookup also
+  // resolves the song identity, which the HeadRush view needs too.
+  const epoch = ++_rigLoadEpoch;
+  _lastRigFile = filename;
+  _lastRig = null;
+  const legacy = document.getElementById('rig-legacy-sheet');
+  if (legacy) legacy.hidden = true;
+  const updateContext = data => rigStudio.setContext({
+    artist: data.artist || '', title: data.song || '', genre: data.genre || '',
+    description: data.guitare_originale && data.guitare_originale !== '—'
+      ? `Guitare de référence : ${data.guitare_originale}` : '',
+    origin: window.location.origin, filename, expectedRevision: 0,
+  });
+  updateContext(_fallbackRigView(filename));
+  if (rigStudio.standalone) return; // the library metadata is all RigStudio needs
   const data = await fetchRig(filename) || _fallbackRigView(filename);
+  if (epoch !== _rigLoadEpoch) return;
+  updateContext(data);
+  if (legacy) legacy.hidden = false;
   _lastRig = data;
   _lastRigFile = filename;
+  // Re-read the selected unit each time: it is a server setting and may have
+  // been changed from another tab or device since this page loaded.
+  try { await headrush.refreshDevices(); } catch { /* keep the last known unit */ }
+  if (epoch !== _rigLoadEpoch) return;
+  if (_headrushActive()) {
+    await _renderHeadrushRig(data, epoch);
+    return;
+  }
+  _showGp180Blocks(true);
   _renderRig(data);
-  await _loadRigBankControl(filename, data);
+  await _loadRigBankControl(filename, data, epoch);
+}
+
+// `headrush` is created further down; this runs from UI events long after, but
+// a try/catch keeps an early call from dying on the temporal dead zone.
+function _headrushActive() {
+  try { return !!headrush && headrush.isActive(); } catch { return false; }
+}
+
+// The GP-180 sheet and the HeadRush rig never share the panel: different
+// schema, different transport, different controls.
+function _showGp180Blocks(show) {
+  const view = document.getElementById('rig-headrush-view');
+  if (view) view.style.display = show ? 'none' : '';
+  for (const id of ['rig-meta', 'rig-chain']) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = show ? '' : 'none';
+  }
+  if (!show) {
+    // _renderRig / _loadRigBankControl set these again in GP-180 mode.
+    for (const id of ['rig-bank-control', 'rig-notes-wrap', 'rig-improvements-wrap']) {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    }
+  }
+}
+
+async function _renderHeadrushRig(data, epoch) {
+  const artist = data?.artist || '';
+  const song = data?.song || '';
+  window.__fretwiseSong = { artist, title: song };
+  _showGp180Blocks(false);
+  const title = document.getElementById('rig-panel-title');
+  if (title) title.textContent = 'Rig Studio';
+  const view = document.getElementById('rig-headrush-view');
+  if (view) view.innerHTML = '<p class="settings-hint">Chargement du rig…</p>';
+  const payload = await headrush.fetchRigView(artist, song);
+  if (epoch !== _rigLoadEpoch) return;
+  headrush.renderRigView(view, payload, {
+    onChanged: () => { if (_lastRigFile) _loadRig(_lastRigFile); },
+    emptyHint: 'Créez ou recherchez un rig dans Rig Studio avec les boutons ci-dessus.',
+  });
+
 }
 
 function _fallbackRigView(filename) {
@@ -3406,7 +3989,7 @@ function _parseArtistTitleFromFilename(filename) {
   return { artist: '', title: stem };
 }
 
-async function _loadRigBankControl(filename, rigData) {
+async function _loadRigBankControl(filename, rigData, epoch) {
   const wrap = document.getElementById('rig-bank-control');
   const select = document.getElementById('rig-profile-select');
   const outputSelect = document.getElementById('rig-midi-output-select');
@@ -3417,12 +4000,21 @@ async function _loadRigBankControl(filename, rigData) {
   if (outputSelect) outputSelect.innerHTML = '';
   _lastRigResolution = null;
   try {
-    _rigBank = await fetchRigBank();
+    const bank = await fetchRigBank();
+    if (epoch !== _rigLoadEpoch) return;
+    _rigBank = bank;
     const profiles = Array.isArray(_rigBank.profiles) ? _rigBank.profiles : [];
     if (!profiles.length) {
+      wrap.style.display = '';
+      // Still list the MIDI ports: an empty bank says nothing about the
+      // hardware, and showing the detected ports makes it obvious that the
+      // missing piece is the bank file and not the GP-180 connection.
+      // Loaded *before* the status is written because _loadRigMidiOutputs
+      // sets its own status when no port is found — and here the empty bank
+      // is the actual blocker, so its message must be the one left standing.
+      await _loadRigMidiOutputs();
       status.className = 'rig-bank-status';
       status.textContent = 'Aucun profil MIDI dans rig_bank.json.';
-      wrap.style.display = '';
       return;
     }
     const body = {
@@ -3433,6 +4025,7 @@ async function _loadRigBankControl(filename, rigData) {
       rig_modules: _activeRigModules(rigData),
     };
     const recommendation = await recommendRigProfile(body);
+    if (epoch !== _rigLoadEpoch) return;
     const orderedProfiles = _sortRigProfilesForRecommendation(profiles, recommendation, rigData);
     _renderRigProfileOptions(select, orderedProfiles);
     if (recommendation?.profile?.id) {
@@ -3527,8 +4120,52 @@ function _textTokens(value) {
 
 async function _loadRigMidiOutputs() {
   const outputSelect = document.getElementById('rig-midi-output-select');
+  const sendBtn = document.getElementById('rig-midi-send-btn');
   const status = document.getElementById('rig-bank-status');
   if (!outputSelect) return;
+  if (_runtimeCapabilities === null) {
+    try {
+      _runtimeCapabilities = await fetchRuntime();
+    } catch (_err) {
+      // Backward-compatible fallback for older servers without /api/runtime.
+      _runtimeCapabilities = { profile: 'desktop', midi_output: true };
+    }
+  }
+  if (_runtimeCapabilities.midi_output === false) {
+    outputSelect.innerHTML = '';
+    outputSelect.style.display = '';
+    if (sendBtn) {
+      sendBtn.style.display = '';
+      sendBtn.disabled = !supportsWebMidi();
+    }
+    if (!supportsWebMidi()) {
+      const unavailable = document.createElement('option');
+      unavailable.value = '';
+      unavailable.textContent = 'MIDI USB indisponible dans ce navigateur';
+      outputSelect.appendChild(unavailable);
+      if (status) {
+        status.textContent = 'Web MIDI indisponible dans ce navigateur ou ce système.';
+      }
+      return;
+    }
+    if (_browserMidiAccess) {
+      _renderBrowserMidiOutputs(outputSelect, _browserMidiAccess);
+    } else {
+      const authorize = document.createElement('option');
+      authorize.value = '';
+      authorize.textContent = 'MIDI USB du navigateur — autoriser';
+      outputSelect.appendChild(authorize);
+      if (status) {
+        status.textContent = 'Cliquer sur Activer MIDI pour autoriser les sorties USB de cet appareil.';
+      }
+    }
+    return;
+  }
+  outputSelect.style.display = '';
+  if (sendBtn) {
+    sendBtn.style.display = '';
+    sendBtn.disabled = false;
+  }
   outputSelect.innerHTML = '';
   const defaultOpt = document.createElement('option');
   defaultOpt.value = '';
@@ -3543,8 +4180,16 @@ async function _loadRigMidiOutputs() {
       opt.textContent = name;
       outputSelect.appendChild(opt);
     });
+    // Prefer the GP-180's own port. Leaving the combo on "Port par défaut"
+    // used to send the Program Change to whatever MIDI output the OS considers
+    // default — on Windows the built-in GS synth — which succeeds silently and
+    // reads as a working activation while the pedal never moves.
+    const gp180 = outputs.find((name) => /valeton|gp-?180/i.test(name));
     if (_lastRigMidiOutput && outputs.includes(_lastRigMidiOutput)) {
       outputSelect.value = _lastRigMidiOutput;
+    } else if (gp180) {
+      outputSelect.value = gp180;
+      _rememberRigMidiOutput(gp180);
     } else if (outputs.length === 1) {
       outputSelect.value = outputs[0];
       _rememberRigMidiOutput(outputs[0]);
@@ -3563,6 +4208,59 @@ async function _loadRigMidiOutputs() {
       status.textContent = `Ports MIDI indisponibles : ${err.message || err}`;
     }
   }
+}
+
+function _renderBrowserMidiOutputs(outputSelect, access) {
+  outputSelect.innerHTML = '';
+  const outputs = connectedMidiOutputs(access);
+  outputs.forEach((output) => {
+    const opt = document.createElement('option');
+    opt.value = output.id;
+    const manufacturer = String(output.manufacturer || '').trim();
+    const name = String(output.name || output.id).trim();
+    opt.textContent = manufacturer && !name.toLowerCase().includes(manufacturer.toLowerCase())
+      ? `${manufacturer} · ${name}`
+      : name;
+    outputSelect.appendChild(opt);
+  });
+  const selected = chooseMidiOutput(outputs, _lastRigMidiOutput);
+  if (selected) {
+    outputSelect.value = selected.id;
+    _rememberRigMidiOutput(selected.id);
+  }
+  if (!outputs.length) {
+    const missing = document.createElement('option');
+    missing.value = '';
+    missing.textContent = 'Aucune sortie MIDI USB détectée';
+    outputSelect.appendChild(missing);
+  }
+  return outputs;
+}
+
+async function _requestBrowserMidiOutput(outputSelect) {
+  if (!supportsWebMidi()) {
+    throw new Error('Web MIDI indisponible dans ce navigateur ou ce système.');
+  }
+  if (!_browserMidiAccess) {
+    _browserMidiAccess = await requestWebMidiAccess();
+    _browserMidiAccess.onstatechange = () => {
+      _renderBrowserMidiOutputs(outputSelect, _browserMidiAccess);
+    };
+  }
+  const outputs = _renderBrowserMidiOutputs(outputSelect, _browserMidiAccess);
+  if (!outputs.length) {
+    throw new Error('Aucune sortie MIDI. Brancher le périphérique USB puis réessayer.');
+  }
+  const selected = _browserMidiAccess.outputs.get(outputSelect.value);
+  if (selected) return selected;
+  if (outputs.length === 1) return outputs[0];
+  throw new Error('Choisir une sortie MIDI USB, puis cliquer de nouveau sur Activer MIDI.');
+}
+
+async function _sendBrowserMidiMessages(outputSelect, messages) {
+  const output = await _requestBrowserMidiOutput(outputSelect);
+  await sendMidiMessages(output, messages);
+  _rememberRigMidiOutput(output.id);
 }
 
 function _readSessionValue(key) {
@@ -3626,6 +4324,13 @@ async function _activateSelectedRigProfile() {
   if (!select || !select.value) return;
   _rememberRigMidiOutput(outputSelect?.value || '');
   try {
+    if (_runtimeCapabilities?.midi_output === false) {
+      const payload = await activateRigProfile({ profile_id: select.value, dry_run: true });
+      await _sendBrowserMidiMessages(outputSelect, payload.midi || []);
+      _lastRigResolution = payload;
+      _renderRigBankStatus(payload, true);
+      return;
+    }
     const payload = await activateRigProfile({
       profile_id: select.value,
       port_name: outputSelect?.value || null,
@@ -3642,18 +4347,10 @@ async function _activateSelectedRigProfile() {
 }
 
 function _renderRig(data) {
-  const gearVerifyBtn = document.getElementById('rig-verify-ai-btn');
-  if (gearVerifyBtn) {
-    const hasGearSheet = data?.is_gears === true;
-    gearVerifyBtn.dataset.mode = hasGearSheet ? 'verify' : 'create';
-    gearVerifyBtn.textContent = hasGearSheet ? '✨ Vérifier avec IA' : "✨ Créer avec l'IA";
-    gearVerifyBtn.title = hasGearSheet
-      ? 'Vérifier et corriger cette fiche avec une IA…'
-      : 'Créer une fiche avec une IA…';
-  }
-  const generated = data.is_generated === true;
+  // The HeadRush panel needs the song identity and this is where it is known.
+  window.__fretwiseSong = { artist: data.artist || '', title: data.song || '' };
   const title = document.getElementById('rig-panel-title');
-  if (title) title.textContent = `Rig GP-180${generated ? ' (IA)' : ''} — ${data.artist || '?'} · ${data.song || '?'}`;
+  if (title) title.textContent = 'Rig Studio';
 
   const meta = document.getElementById('rig-meta');
   if (meta) {
@@ -3820,119 +4517,22 @@ if (btnRig) btnRig.addEventListener('click', _toggleRig);
   }
 }
 
-// ── Gear AI-verification floating panel ─────────────────────────────────
-{
-  const gearVerifyBtn = document.getElementById('rig-verify-ai-btn');
-  const gearVerifyPanel = document.getElementById('gear-verify-panel');
-  const gearVerifyClose = document.getElementById('gear-verify-close');
-  const gearVerifyPromptEl = document.getElementById('gear-verify-prompt');
-  const gearVerifyTitleEl = document.getElementById('gear-verify-title');
-  const gearVerifyHintEl = document.getElementById('gear-verify-hint');
-  const gearVerifyModelEl = document.getElementById('gear-verify-model');
-  const gearVerifyPasteEl = document.getElementById('gear-verify-paste');
-  const gearVerifyStatusEl = document.getElementById('gear-verify-status');
-  const gearVerifyCopyBtn = document.getElementById('gear-verify-copy-btn');
-  const gearVerifySaveBtn = document.getElementById('gear-verify-save-btn');
-  let gearVerifyCreateMode = false;
-
-  function _setGearVerifyStatus(msg, isError = false) {
-    if (!gearVerifyStatusEl) return;
-    gearVerifyStatusEl.textContent = msg || '';
-    gearVerifyStatusEl.classList.toggle('gear-verify-status-error', !!isError);
-  }
-
-  if (gearVerifyBtn) gearVerifyBtn.addEventListener('click', async () => {
-    if (!gearVerifyPanel || !_lastRigFile) return;
-    gearVerifyCreateMode = gearVerifyBtn.dataset.mode === 'create';
-    gearVerifyPanel.dataset.mode = gearVerifyCreateMode ? 'create' : 'verify';
-    if (gearVerifyTitleEl) {
-      gearVerifyTitleEl.textContent = gearVerifyCreateMode ? 'Créer avec une IA' : 'Vérifier avec une IA';
-    }
-    if (gearVerifyHintEl) {
-      gearVerifyHintEl.textContent = gearVerifyCreateMode
-        ? "Copiez le prompt dans un LLM connecté, collez sa réponse JSON, puis créez la fiche."
-        : "Copiez le prompt dans un LLM connecté, collez sa réponse JSON, puis mettez la fiche à jour.";
-    }
-    if (gearVerifyModelEl) {
-      gearVerifyModelEl.textContent = 'Modèle conseillé : GPT-5.6 Sol · raisonnement élevé · recherche Web activée.';
-    }
-    if (gearVerifySaveBtn) {
-      gearVerifySaveBtn.textContent = gearVerifyCreateMode ? 'Créer et enregistrer' : 'Valider et enregistrer';
-    }
-    gearVerifyPanel.style.display = 'flex';
-    if (gearVerifyPasteEl) gearVerifyPasteEl.value = '';
-    _setGearVerifyStatus('');
-    if (gearVerifyPromptEl) gearVerifyPromptEl.value = 'Chargement du prompt…';
-    try {
-      const prompt = await fetchGearVerificationPrompt(_lastRigFile);
-      if (gearVerifyPromptEl) gearVerifyPromptEl.value = prompt;
-    } catch (e) {
-      if (gearVerifyPromptEl) gearVerifyPromptEl.value = '';
-      _setGearVerifyStatus(e.message || 'Échec du chargement du prompt', true);
-    }
-  });
-
-  if (gearVerifyClose) gearVerifyClose.addEventListener('click', () => {
-    if (gearVerifyPanel) gearVerifyPanel.style.display = 'none';
-  });
-
-  if (gearVerifyCopyBtn) gearVerifyCopyBtn.addEventListener('click', async () => {
-    if (!gearVerifyPromptEl) return;
-    try {
-      await navigator.clipboard.writeText(gearVerifyPromptEl.value);
-      _setGearVerifyStatus('Prompt copié dans le presse-papiers.');
-    } catch (_e) {
-      gearVerifyPromptEl.select();
-      document.execCommand('copy');
-      _setGearVerifyStatus('Prompt copié dans le presse-papiers.');
-    }
-  });
-
-  if (gearVerifySaveBtn) gearVerifySaveBtn.addEventListener('click', async () => {
-    if (!_lastRigFile || !gearVerifyPasteEl) return;
-    let gear;
-    try {
-      gear = JSON.parse(gearVerifyPasteEl.value);
-    } catch (_e) {
-      _setGearVerifyStatus('JSON invalide — vérifiez le collage.', true);
-      return;
-    }
-    _setGearVerifyStatus('Enregistrement…');
-    try {
-      const result = await saveGearSheet(_lastRigFile, gear);
-      _lastRig = result.view;
-      _renderRig(result.view);
-      const warn = (result.warnings || []).length ? ` (${result.warnings.length} avertissement(s))` : '';
-      _setGearVerifyStatus(`${gearVerifyCreateMode ? 'Fiche créée' : 'Fiche mise à jour'}${warn}.`);
-      if (gearVerifyPanel) setTimeout(() => { gearVerifyPanel.style.display = 'none'; }, 1200);
-    } catch (e) {
-      _setGearVerifyStatus(e.message || "Échec de l'enregistrement", true);
-    }
-  });
-
-  // Drag support (same pattern as the rig panel).
-  const gearVerifyDrag = document.getElementById('gear-verify-drag');
-  if (gearVerifyDrag && gearVerifyPanel) {
-    let _gearVerifyDrag = null;
-    gearVerifyDrag.addEventListener('mousedown', (e) => {
-      if (e.target.closest('.floating-panel-btn')) return;
-      const rect = gearVerifyPanel.getBoundingClientRect();
-      _gearVerifyDrag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
-      e.preventDefault();
-    });
-    window.addEventListener('mousemove', (e) => {
-      if (!_gearVerifyDrag) return;
-      const rect = gearVerifyPanel.getBoundingClientRect();
-      const x = Math.max(12 - rect.width, Math.min(window.innerWidth - 48, e.clientX - _gearVerifyDrag.dx));
-      const y = Math.max(4, Math.min(window.innerHeight - 48, e.clientY - _gearVerifyDrag.dy));
-      gearVerifyPanel.style.left = x + 'px';
-      gearVerifyPanel.style.top = y + 'px';
-      gearVerifyPanel.style.right = 'auto';
-      gearVerifyPanel.style.bottom = 'auto';
-    });
-    window.addEventListener('mouseup', () => { _gearVerifyDrag = null; });
-  }
-}
+// ── HeadRush Core panel ─────────────────────────────────────────────────
+// Owns its own DOM; main.js only tells it which song is open and lets the
+// compatibility view use the Core when it is the selected unit. The two workflows are not interchangeable (different schema, different
+// transport), so they never share a panel.
+const headrush = initHeadrush({
+  getSong: () => {
+    const meta = window.__fretwiseSong || {};
+    return { artist: meta.artist || '', title: meta.title || '' };
+  },
+  // A rig just validated, or the other unit selected: redraw the open panel so
+  // it shows what is now true instead of the previous view.
+  onSaved: () => { if (_lastRigFile && rigPanel?.style.display !== 'none') _loadRig(_lastRigFile); },
+  onDeviceChange: () => {
+    if (_lastRigFile && rigPanel?.style.display !== 'none') _loadRig(_lastRigFile);
+  },
+});
 
 
 if (btnHeaderPdf) {
@@ -4016,9 +4616,22 @@ document.querySelectorAll('#view-seg .view-seg-btn').forEach(btn => {
   });
 });
 
-// Density slider: how many beats of upcoming notes the Slope view shows.
+// Density slider: how many beats of upcoming notes the Slope / Rain view
+// shows. Shared control — _configureDensitySlider retargets its bounds to the
+// active view, and this handler routes the value to the matching renderer.
 if (_rngSlopeDensity) {
   _rngSlopeDensity.addEventListener('input', () => {
+    if (getSelectedRepresentationMode() === MODES.RAIN) {
+      const beats = Math.max(
+        _RAIN_DENSITY_MIN,
+        Math.min(_RAIN_DENSITY_MAX, parseFloat(_rngSlopeDensity.value) || _RAIN_DENSITY_DEFAULT),
+      );
+      _rainDensity = beats;
+      try { localStorage.setItem(_RAIN_DENSITY_KEY, String(beats)); } catch (_) { /* private mode */ }
+      _rainRenderer?.setDensity(beats);
+      _rainRenderer?.render();
+      return;
+    }
     const beats = Math.max(
       _SLOPE_DENSITY_MIN,
       Math.min(_SLOPE_DENSITY_MAX, parseFloat(_rngSlopeDensity.value) || 24),
@@ -4072,30 +4685,28 @@ function _emptyHandVizPayload(reason) {
 }
 
 function _buildHandVizPayload() {
+  if (_handVizLoadState) return _emptyHandVizPayload(_handVizLoadState);
   if (!renderer || !renderer.data || !Array.isArray(renderer.data.results)) {
     return _emptyHandVizPayload('no-track');
   }
   const results = renderer.data.results;
   if (results.length === 0) return _emptyHandVizPayload('empty-track');
-  // Staff-only / vocal tracks carry note results but no fretted fingering
-  // (every result is an open string or has no finger / non-positive fret).
-  // Treat that as "no fingering" so the hand panel degrades gracefully.
-  const hasFretted = results.some((r) => {
-    const finger = String(r.finger || 'open');
-    const fret = Number.parseInt(r.fret, 10);
-    return finger !== 'open' && !finger.endsWith('OPEN')
-      && Number.isFinite(fret) && fret > 0;
-  });
-  if (!hasFretted || renderer.data.fingered === false) {
+  // Track metadata distinguishes staff-only parts from playable guitar parts.
+  // A guitar passage made entirely of open strings still needs its 3D payload.
+  if (!_isCurrentTrackGuitar() || renderer.data.fingered === false) {
     return _emptyHandVizPayload('staff-only');
   }
   const tempo = renderer.data.tempo || 120;
   const frames = [];
-  // Time base = parent's playback clock (t=0 at measure 0 beat 0), so
-  // onset_sec is onset_beats * 60 / tempo — no "first-note" offset.
+  // Nominal score time uses the same integrated tempo timeline as audio.
+  const scoreSec = (beat) => playback?.songSecForOnsetBeats
+    ? (playback._nominalSecondsAtBeat(beat)
+      ?? playback.songSecForOnsetBeats(beat) * playback.speed) : beat * 60 / tempo;
   for (const r of results) {
-    const onsetSec = (r.onset || 0) * 60 / tempo;
-    const durSec = Math.max(0.08, (r.duration || 0.25) * 60 / tempo);
+    const onsetBeat = Number(r.onset) || 0;
+    const durationBeat = Number(r.perf?.dur_beats ?? r.duration) || 0;
+    const onsetSec = scoreSec(onsetBeat);
+    const durSec = Math.max(0, scoreSec(onsetBeat + durationBeat) - onsetSec);
     // `r.finger` comes from Python as "Finger.INDEX" — normalise to bare word.
     let finger = String(r.finger || 'open');
     if (finger.startsWith('Finger.')) finger = finger.slice(7).toLowerCase();
@@ -4110,6 +4721,10 @@ function _buildHandVizPayload() {
       pitch: r.pitch,
       voice: r.voice_hint || 0,
       planted: r.planted_fingers || {},
+      // A dead note is still an occurrence on a string.  Keep its source
+      // state for the iframe lookahead instead of degrading it to an open
+      // note or an empty string slot.
+      muted: Boolean(r.muted),
     });
   }
   // ── Real fretboard geometry threaded from the source ──────────────────
@@ -4144,8 +4759,8 @@ function _buildHandVizPayload() {
       tempo,
       synced: true,                     // iframe MUST use external clock
       max_seconds: frames.length
-        ? frames[frames.length - 1].onset_sec + 4
-        : 10,
+        ? Math.max(...frames.map(f => f.onset_sec + f.duration_sec))
+        : 0,
     },
     fretboard: {
       num_frets: numFrets,
@@ -4155,6 +4770,7 @@ function _buildHandVizPayload() {
       num_strings: tuning.length,
     },
     frames,
+    handPerformance: renderer.data.hand_performance || null,
   };
 }
 
@@ -4165,12 +4781,22 @@ function _midiToNoteName(midi) {
   return NAMES[((midi % 12) + 12) % 12] + octave;
 }
 
+const _handSessionId = globalThis.crypto?.randomUUID?.()
+  || `hand-${performance.timeOrigin}-${Math.random().toString(36).slice(2)}`;
+let _handSequence = 0;
+let _handPlanId = 'empty';
+let _handVizLoadState = null;
+
 function _postHandVizData() {
   const payload = _buildHandVizPayload();
   if (!payload) return;
-  const message = { type: 'fretwise-hand-data', payload };
+  const hp = payload.handPerformance;
+  _handPlanId = hp ? `${hp.scoreId}:${hp.trackId}:${hp.scoreRevision}:${hp.fingeringRevision}`
+    : `${currentFile || 'empty'}:${currentTrackId}:${++_handSequence}`;
+  const message = { type: 'fretwise:load', protocolVersion: HAND_PROTOCOL_VERSION,
+    sessionId: _handSessionId, planId: _handPlanId, sequence: ++_handSequence, payload };
   if (_isHand3dViewVisible() && _ensureHand3dViewFrame() && hand3dViewFrame.contentWindow) {
-    hand3dViewFrame.contentWindow.postMessage(message, '*');
+    hand3dViewFrame.contentWindow.postMessage(message, window.location.origin);
   }
   // After reinstalling data, also push current time so the iframe starts
   // at the right place instead of t=0.
@@ -4187,18 +4813,25 @@ function _postHandVizTime(force = false) {
   }
   _lastHandVizSeekPostMs = now;
   const message = {
-    type: 'fretwise-hand-seek',
-    t: playback.getCurrentTimeSec(),
-    playing: !!playback.isPlaying,
+    type: 'fretwise:transport', protocolVersion: HAND_PROTOCOL_VERSION,
+    sessionId: _handSessionId, planId: _handPlanId, sequence: ++_handSequence,
+    nominalScoreSec: playback.getNominalTimeSec(),
+    status: playback.isPlaying ? 'playing' : 'paused',
+    rate: playback.speed,
+    anchorEpochMs: performance.timeOrigin + performance.now(),
+    discontinuityId: playback.discontinuityId || 0,
   };
   if (hand3dViewFrame.contentWindow) {
-    hand3dViewFrame.contentWindow.postMessage(message, '*');
+    hand3dViewFrame.contentWindow.postMessage(message, window.location.origin);
   }
 }
 
 // Repush whenever the iframe signals it is ready.
 window.addEventListener('message', (ev) => {
-  if (ev && ev.data && ev.data.type === 'fretwise-hand-ready') _postHandVizData();
+  if (ev.origin !== window.location.origin || ev.source !== hand3dViewFrame?.contentWindow) return;
+  if (ev.data?.type === 'fretwise:ready' && ev.data.protocolVersion === HAND_PROTOCOL_VERSION) {
+    _postHandVizData();
+  }
 });
 
 // Repush whenever the track changes or the pipeline re-runs. We hook into
@@ -4370,12 +5003,11 @@ if (metaImportInput) {
 // Browsers create the AudioContext in a "suspended" state and refuse to
 // resume() it outside a user gesture. We enable audio during render (no
 // gesture), so without this the very first playback is silent (B1.3). A
-// one-shot capture-phase listener on the first real user interaction resumes
+// session-wide capture-phase listener on a real user interaction resumes
 // the context (and re-kicks the synth load if it failed before any gesture).
 function _unlockAudioOnFirstGesture() {
-  if (playback) {
+  if (playback?.renderer) {
     playback.resumeAudioContext();
-    if (!playback.audioEnabled) playback.enableAudio();
   }
 }
 ['pointerdown', 'keydown', 'touchstart'].forEach((evt) => {
@@ -4387,18 +5019,21 @@ function _unlockAudioOnFirstGesture() {
 // ── Keyboard shortcuts ──────────────────────────────────────────────
 
 document.addEventListener('keydown', (e) => {
-  if (!playback) return;
+  if (!playback?.renderer) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
 
   switch (e.key) {
     case ' ':
       e.preventDefault();
-      playback.resumeAudioContext();
-      if (!playback.audioEnabled) playback.enableAudio();
-      if (_ensureSolvedThenPlay()) break;  // nothing solved yet → compute first
-      playback.toggle();
-      updatePlayButton(playback.isPlaying);
-      if (playback.isPlaying) startCursorLoop();
+      if (playback.isPlaying) {
+        playback.pause();
+        updatePlayButton(false);
+        stopCursorLoop();
+      } else if (_ensureSolvedThenPlay()) {
+        playback.enableAudio();
+      } else {
+        void _startPlaybackAfterInstrumentReady();
+      }
       break;
     case 'ArrowLeft':
       e.preventDefault();
@@ -4458,7 +5093,7 @@ function _onZoomInput() {
   if (zoomLabel) zoomLabel.textContent = _zoomLabelText(pct);
   _applyZoomForMode(mode);
   if (mode !== MODES.TABLATURE && mode !== MODES.TABLATURE_RHYTHM
-      && mode !== MODES.SLOPE && mode !== MODES.HAND_3D) {
+      && mode !== MODES.SLOPE && mode !== MODES.RAIN && mode !== MODES.HAND_3D) {
     // Force SVG re-fetch with the new (zoom-adjusted) page width.
     _lastSvgWidth[mode] = null;
     _refreshSvgView();
@@ -4549,133 +5184,6 @@ function sanitize(str) {
   return el.innerHTML;
 }
 
-// ── Chord diagram SVG renderer ──────────────────────────────────────
-
-function _toRoman(n) {
-  const pairs = [[10,'X'],[9,'IX'],[8,'VIII'],[7,'VII'],[6,'VI'],
-                 [5,'V'],[4,'IV'],[3,'III'],[2,'II'],[1,'I']];
-  let r = '';
-  for (const [v, s] of pairs) while (n >= v) { r += s; n -= v; }
-  return r;
-}
-
-/**
- * Returns an inline SVG string for a chord diagram.
- * @param {object} cd  Chord diagram data (name, frets, fingers, base_fret, string_count)
- * @param {number} sc  Scale factor (1 = strip size, ~1.9 = popup size)
- */
-function chordDiagramSVG(cd, sc = 1) {
-  const nStr  = cd.string_count || 6;
-  const nFret = 5;
-  const S     = Math.round(13 * sc);
-  const F     = Math.round(13 * sc);
-  const ML    = Math.round(8  * sc);
-  const dotR  = Math.round(5  * sc);
-  const boxW  = (nStr - 1) * S;
-  const boxH  = nFret * F;
-  const gridY = Math.round(30 * sc);
-  const hasPos = cd.base_fret > 1;
-  const svgW  = ML + boxW + ML + (hasPos ? Math.round(22 * sc) : 0);
-  const svgH  = gridY + boxH + Math.round(8 * sc);
-  const fSz   = Math.max(6, Math.round(7  * sc));   // finger-number font
-  const nameSz= Math.max(9, Math.round(13 * sc));   // chord-name font
-
-  const strX = i => ML + (nStr - 1 - i) * S;
-
-  // Finger color mapped to program CSS variables (--f1…--f4)
-  const dotFill  = (f) => (f >= 1 && f <= 4) ? `var(--f${f})` : '#444';
-  const dotText  = '#111'; // all finger colors are light → dark text readable
-
-  let p = `<svg width="${svgW}" height="${svgH}" xmlns="http://www.w3.org/2000/svg" style="display:block">`;
-
-  // Chord name
-  p += `<text x="${ML + boxW / 2}" y="${Math.round(14 * sc)}"
-    font-family="Arial,sans-serif" font-weight="bold" font-size="${nameSz}"
-    text-anchor="middle" fill="#222">${sanitize(cd.name)}</text>`;
-
-  // Nut bar or fret label
-  if (!hasPos) {
-    p += `<rect x="${ML}" y="${gridY - Math.round(3 * sc)}" width="${boxW}" height="${Math.round(3.5 * sc)}"
-      fill="#333" rx="0.5"/>`;
-  } else {
-    const posSz = Math.max(7, Math.round(9 * sc));
-    p += `<text x="${ML + boxW + 5}" y="${gridY + F / 2 + Math.round(4 * sc)}"
-      font-family="Arial,sans-serif" font-size="${posSz}" fill="#555">${_toRoman(cd.base_fret)}fr</text>`;
-  }
-
-  // Grid: string lines
-  for (let i = 0; i < nStr; i++) {
-    const x = strX(i);
-    p += `<line x1="${x}" y1="${gridY}" x2="${x}" y2="${gridY + boxH}" stroke="#bbb" stroke-width="0.8"/>`;
-  }
-
-  // Grid: fret lines
-  for (let f = 0; f <= nFret; f++) {
-    const y = gridY + f * F;
-    p += `<line x1="${ML}" y1="${y}" x2="${ML + boxW}" y2="${y}" stroke="#bbb" stroke-width="0.8"/>`;
-  }
-
-  // Muted (×) and open (○) markers above grid
-  const markY = Math.round(26 * sc);
-  const openCY = Math.round(21 * sc);
-  const openR  = Math.round(3.5 * sc);
-  const markSz = Math.max(7, Math.round(9 * sc));
-  for (let i = 0; i < nStr; i++) {
-    const x = strX(i);
-    const fv = cd.frets[i];
-    if (fv === -1) {
-      p += `<text x="${x}" y="${markY}" font-family="Arial,sans-serif"
-        font-size="${markSz}" font-weight="bold" text-anchor="middle" fill="#555">x</text>`;
-    } else if (fv === 0) {
-      p += `<circle cx="${x}" cy="${openCY}" r="${openR}" fill="none" stroke="#555" stroke-width="1.2"/>`;
-    }
-  }
-
-  // Barre detection: ≥2 strings at the lowest fretted fret
-  const frettedNotes = cd.frets.map((fv, i) => ({ i, fv })).filter(n => n.fv > 0);
-  const barreSet = new Set();
-  if (frettedNotes.length >= 2) {
-    const minFret = Math.min(...frettedNotes.map(n => n.fv));
-    const barreSt = frettedNotes.filter(n => n.fv === minFret);
-    if (barreSt.length >= 2) {
-      const row = minFret - Math.max(cd.base_fret, 1);
-      if (row >= 0 && row < nFret) {
-        const cy  = gridY + row * F + F / 2;
-        const xs  = barreSt.map(n => strX(n.i));
-        const bx0 = Math.min(...xs), bx1 = Math.max(...xs);
-        const bf  = cd.fingers?.[barreSt[0].i] || 0;
-        p += `<rect x="${bx0 - dotR}" y="${cy - dotR}"
-          width="${bx1 - bx0 + 2 * dotR}" height="${2 * dotR}"
-          rx="${dotR}" fill="${dotFill(bf)}"/>`;
-        if (bf) p += `<text x="${(bx0 + bx1) / 2}" y="${cy + dotR * 0.42}"
-          font-family="Arial,sans-serif" font-size="${fSz}" font-weight="bold"
-          text-anchor="middle" fill="${dotText}">${bf}</text>`;
-        for (const n of barreSt) barreSet.add(n.i);
-      }
-    }
-  }
-
-  // Individual finger dots
-  for (let i = 0; i < nStr; i++) {
-    const fv = cd.frets[i];
-    if (fv <= 0 || barreSet.has(i)) continue;
-    const row = fv - Math.max(cd.base_fret, 1);
-    if (row < 0 || row >= nFret) continue;
-    const cx     = strX(i);
-    const cy     = gridY + row * F + F / 2;
-    const finger = cd.fingers?.[i] || 0;
-    p += `<circle cx="${cx}" cy="${cy}" r="${dotR}" fill="${dotFill(finger)}"/>`;
-    if (finger) {
-      p += `<text x="${cx}" y="${cy + dotR * 0.42}"
-        font-family="Arial,sans-serif" font-size="${fSz}" font-weight="bold"
-        text-anchor="middle" fill="${dotText}">${finger}</text>`;
-    }
-  }
-
-  p += '</svg>';
-  return p;
-}
-
 // ── Chord popup: show inline, close on outside click ──────────────
 
 let _chordDataMap = {};
@@ -4759,8 +5267,19 @@ function stopCursorLoop() {
 }
 
 function _tickSvgCursor() {
-  // The SVG cursor line was removed; the current-measure highlight is driven by
-  // playback.onMeasureChange (meter-aware timeline). Nothing to update per frame.
+  // Drive the gliding sub-measure playhead in the SVG views (Staff / Mixed).
+  // The current-measure highlight is still handled by playback.onMeasureChange;
+  // this adds note-to-note resolution by interpolating the playhead x from the
+  // elapsed beats inside the current measure.
+  if (!_svgDriver || !playback || !renderer) return;
+  if (!playback.usesSvgCursor) return;
+  if (!playback.isPlaying) { _svgDriver.hideLine(); return; }
+  const m = renderer.cursorMeasure || 0;
+  const curSec = playback.getCurrentTimeSec();
+  const startSec = playback._measureStartSec(m);
+  const spb = playback._measureSecPerBeat(m);
+  const localBeats = spb > 0 ? (curSec - startSec) / spb : 0;
+  _svgDriver.tickFine(m, Math.max(0, localBeats));
 }
 
 function _drawCursorOverlay() {
@@ -4781,44 +5300,42 @@ function _drawCursorOverlay() {
   }
 
   const ctx = cursorCanvas.getContext('2d');
-  ctx.clearRect(0, 0, cursorCanvas.width, cursorCanvas.height);
+  // Draw in CSS pixels (same coordinate space as the renderer's note columns):
+  // the backing store is device-pixel sized, so scale by dpr and clear/draw in
+  // CSS units.
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cssW = cursorCanvas.width / dpr;
+  const cssH = cursorCanvas.height / dpr;
+  ctx.clearRect(0, 0, cssW, cssH);
 
   if (!playback.isPlaying) return;
 
-  // The cursor LINE was removed; we only need the current measure's screen column
-  // to keep it in the reading zone (auto-scroll). Use the meter-aware measure-start
-  // onset so scrolling stays correct across meter changes.
-  const cursorOnset = playback._measureOnsetBeats(renderer.cursorMeasure || 0);
-  const col = renderer.getCursorX(cursorOnset);
+  // Continuous onset = measure-start onset + elapsed beats inside the measure,
+  // so the playhead glides note-to-note (sub-measure resolution) instead of
+  // snapping per measure. Meter-aware: uses this measure's own seconds-per-beat.
+  const m = renderer.cursorMeasure || 0;
+  const startSec = playback._measureStartSec(m);
+  const spb = playback._measureSecPerBeat(m);
+  const localBeats = spb > 0 ? (playback.getCurrentTimeSec() - startSec) / spb : 0;
+  const cursorOnset = playback._measureOnsetBeats(m) + Math.max(0, localBeats);
+  const col = renderer.getCursorLine(cursorOnset);
   if (!col) return;
 
-  // ── Auto-scroll: keep cursor in comfortable reading zone ──────────
-  // Fixed UI: header=50px top, toolbar=52px+scrubber=16px bottom
-  if (_followPlayhead) {
-    const TOP_GUTTER  = 70;   // header (50) + small buffer
-    const BOT_GUTTER  = 88;   // toolbar (52) + scrubber (16) + buffer
-    const canvasRect = tabCanvas.getBoundingClientRect();
-    const cursorViewportY = canvasRect.top + col.yTop;
-    const vh = window.innerHeight;
-    const usable = vh - TOP_GUTTER - BOT_GUTTER;
-    const triggerLow  = vh - BOT_GUTTER - 80;   // wider trigger zone near bottom
-    const triggerHigh = TOP_GUTTER + 40;          // wider trigger zone near top
-    const targetY     = TOP_GUTTER + usable * 0.45; // land at 45% of usable area (near center)
-    if (cursorViewportY > triggerLow || cursorViewportY < triggerHigh) {
-      _autoScrollTarget = window.scrollY + cursorViewportY - targetY;
-    }
-    if (_autoScrollTarget !== null) {
-      const delta = _autoScrollTarget - window.scrollY;
-      if (Math.abs(delta) < 0.5) {
-        _autoScrollTarget = null;
-      } else {
-        window.scrollTo(0, window.scrollY + delta * 0.12);
-      }
-    }
-  }
+  // NOTE: vertical auto-scroll is owned solely by playback._scrollCursorIntoView
+  // (which scrolls #tab-container, the real scroll box). The old window.scrollTo
+  // easing here targeted the page/body — which does NOT scroll in the tab view
+  // (#tab-viewer is height-capped, #tab-container handles overflow) — so it did
+  // nothing useful while fighting the container scroll and causing the jitter.
+  // Removed: this function now only draws the gliding playhead line.
   // ─────────────────────────────────────────────────────────────────
-  // No cursor line is drawn — the highlighted current measure is the only
-  // playback indicator. The cleared canvas above removes any stale line.
+  // Gliding vertical playhead — the sub-measure indicator that lets the eye
+  // track the exact note being played while reading ahead in the same system.
+  ctx.strokeStyle = 'rgba(224, 49, 49, 0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(col.x, col.yTop);
+  ctx.lineTo(col.x, col.yBottom);
+  ctx.stroke();
 }
 
 // ── Library table: sort and filter events ──────────────────────────
@@ -4836,11 +5353,51 @@ document.querySelectorAll('#lib-table th.sortable').forEach(th => {
 const libSearch = $('#lib-search');
 if (libSearch) libSearch.addEventListener('input', () => { _libSearch = libSearch.value; _libPage = 0; _renderLibTable(); });
 
+const libFavFilter = $('#lib-fav-filter');
+if (libFavFilter) libFavFilter.addEventListener('click', () => {
+  _libFavOnly = !_libFavOnly;
+  libFavFilter.classList.toggle('is-active', _libFavOnly);
+  libFavFilter.setAttribute('aria-pressed', String(_libFavOnly));
+  _libPage = 0;
+  _renderLibTable();
+});
+
 const libGenreFilter = $('#lib-genre-filter');
-if (libGenreFilter) libGenreFilter.addEventListener('change', () => { _libGenreFilter = libGenreFilter.value; _libPage = 0; _renderLibTable(); });
+if (libGenreFilter) libGenreFilter.addEventListener('change', () => {
+  _libGenreFilter = libGenreFilter.value;
+  const values = _libColumnFilters.get('genre');
+  if (values) {
+    values.clear();
+    if (_libGenreFilter) values.add(_libGenreFilter);
+  }
+  _libPage = 0;
+  _renderLibTable();
+});
 
 const libFormatFilter = $('#lib-format-filter');
-if (libFormatFilter) libFormatFilter.addEventListener('change', () => { _libFormatFilter = libFormatFilter.value; _libPage = 0; _renderLibTable(); });
+if (libFormatFilter) libFormatFilter.addEventListener('change', () => {
+  _libFormatFilter = libFormatFilter.value;
+  const values = _libColumnFilters.get('format');
+  if (values) {
+    values.clear();
+    if (_libFormatFilter) values.add(_libFormatFilter);
+  }
+  _libPage = 0;
+  _renderLibTable();
+});
+
+const libFilterAdd = $('#lib-filter-add');
+if (libFilterAdd) libFilterAdd.addEventListener('change', () => {
+  const raw = libFilterAdd.value || '';
+  const sep = raw.indexOf('\t');
+  if (sep > 0) {
+    _toggleLibColumnFilter(raw.slice(0, sep), raw.slice(sep + 1));
+  }
+  libFilterAdd.value = '';
+});
+
+const libFilterReset = $('#lib-filter-reset');
+if (libFilterReset) libFilterReset.addEventListener('click', _clearLibFilters);
 
 const songInfoClose = $('#song-info-close');
 if (songInfoClose) songInfoClose.addEventListener('click', () => $('#song-info-panel')?.classList.remove('open'));
@@ -4938,6 +5495,21 @@ if (btnSettings) {
     showPage('settings');
     initSettingsPage();
   });
+}
+
+const btnTraining = $('#btn-training');
+if (btnTraining) {
+  btnTraining.addEventListener('click', () => showPage('training'));
+}
+
+const btnTuner = $('#btn-tuner');
+if (btnTuner) {
+  btnTuner.addEventListener('click', () => showPage('tuner'));
+}
+
+const btnListen = $('#btn-listen');
+if (btnListen) {
+  btnListen.addEventListener('click', () => toggleListening());
 }
 
 // ── Settings page navigation ────────────────────────────────────────
@@ -5300,6 +5872,7 @@ async function _loadSoundfontsPanel() {
         const name = e.currentTarget.dataset.sf;
         try {
           await activateSoundfont(name);
+          playback?.reloadSoundfont().catch(err => console.error('[FretWise] Soundfont reload:', err));
           await _loadSoundfontsPanel();
         } catch (err) { console.error(err); }
       });
@@ -5308,6 +5881,9 @@ async function _loadSoundfontsPanel() {
         if (!confirm(`Delete soundfont "${name}"? This cannot be undone.`)) return;
         try {
           await deleteSoundfont(name);
+          if (sf.active) {
+            playback?.reloadSoundfont().catch(err => console.error('[FretWise] Soundfont reload:', err));
+          }
           await _loadSoundfontsPanel();
         } catch (err) { console.error(err); alert('Delete failed: ' + err.message); }
       });
@@ -5387,10 +5963,6 @@ if (setRigBindingSave) setRigBindingSave.addEventListener('click', _saveRigBindi
 // ── Boot ────────────────────────────────────────────────────────────
 
 loadFiles();
-// Swap built-in button glyphs for the metallic knob icon set. Async + best
-// effort; the static header/toolbar buttons already exist (this module is
-// deferred), so a single pass covers them.
-applyLeatherIcons();
 
 // Fingering-review panel (continuous improvement). Reads live app state via
 // getters; `reload` clears the client solve cache and re-runs the current
@@ -5413,5 +5985,36 @@ initReview({
     if (renderer && typeof renderer.scrollToMeasure === 'function') {
       renderer.scrollToMeasure(zeroBased);
     }
+  },
+});
+
+// Training module (scales/chords warm-up) — builds its own page DOM on init,
+// same pattern as initReview() above.
+initTraining({
+  goBackToFiles: () => loadFiles(),
+  goBackToViewer: () => showPage('viewer'),
+  hasActiveSong: () => currentTrackId != null && currentFile != null,
+});
+
+// Accordeur — même schéma. getTuning() lui donne l'accordage réel de la piste
+// ouverte (drop D, 7 cordes…), pour qu'il vise les cordes du morceau et pas un
+// EADGBE supposé.
+// Écoute du jeu — la notation en direct a besoin de la partition affichée
+// (notes attendues) et du PlaybackEngine (carte de tempo + position courante).
+initListening({
+  getRenderer: () => renderer,
+  getPlayback: () => playback,
+  goToSongSec: (sec) => {
+    if (playback) playback.goToMeasure(playback.measureForSongSec(sec));
+  },
+});
+
+initTuner({
+  goBackToFiles: () => loadFiles(),
+  goBackToViewer: () => showPage('viewer'),
+  hasActiveSong: () => currentTrackId != null && currentFile != null,
+  getTuning: () => {
+    const track = (currentTracks || []).find((t) => t.id === currentTrackId);
+    return track && Array.isArray(track.tuning) && track.tuning.length ? track.tuning : null;
   },
 });

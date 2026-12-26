@@ -346,3 +346,32 @@ def test_costfunction_model_exception_does_not_break_viterbi() -> None:
         index=1,
     )
     assert isinstance(cost, float) and cost >= 0.0
+
+
+def test_transition_cost_repeated_transition_runs_model_once_with_same_cost(
+    learned_cost, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The memo must save inference without changing the value by a single bit."""
+    import math
+
+    from fretwise.ml import PlayerContext
+
+    transition = (2, 5, 1, 3, 7)
+    expected = learned_cost._predict_probs(*transition)
+    calls: list[tuple[int, ...]] = []
+    predict = learned_cost._predict_probs
+
+    def counted(*args: int) -> list[float]:
+        calls.append(args)
+        return predict(*args)
+
+    monkeypatch.setattr(learned_cost, "_probs_by_transition", {})
+    monkeypatch.setattr(learned_cost, "_predict_probs", counted)
+
+    for finger, index in (("index", 1), ("ring", 3), ("index", 1)):
+        cost = learned_cost.transition_cost(
+            3, 5, "index", 4, 7, finger, 5,
+            PlayerContext(onset=0.0, duration=1.0, tempo=120.0),
+        )
+        assert cost == -math.log(max(expected[index], 1e-9))
+    assert calls == [transition]

@@ -16,7 +16,10 @@ Notes
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Iterator
+from fractions import Fraction
 from pathlib import Path
+from typing import Protocol, cast
 
 from fretwise.models import Articulation, Dynamic, NoteEvent
 from fretwise.parser.base import BaseParser, ParseError, UnsupportedFormatError
@@ -26,11 +29,113 @@ logger = logging.getLogger(__name__)
 _SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({".xml", ".mxl", ".musicxml"})
 
 
-def _safe_import_music21() -> object:
+class _Converter(Protocol):
+    def parse(self, path: str) -> _Score: ...
+
+
+class _M21Module(Protocol):
+    converter: _Converter
+    expressions: _Expressions
+    stream: _Stream
+    articulations: _Articulations
+    tempo: _Tempo
+    note: _NoteModule
+    chord: _ChordModule
+
+
+class _Expressions(Protocol):
+    RehearsalMark: type[object]
+    Trill: type[object]
+    Mordent: type[object]
+
+
+class _Stream(Protocol):
+    Measure: type[object]
+
+
+class _Articulations(Protocol):
+    Staccato: type[object]
+    Accent: type[object]
+    StrongAccent: type[object]
+
+
+class _Tempo(Protocol):
+    MetronomeMark: type[object]
+
+
+class _NoteModule(Protocol):
+    Rest: type[object]
+    Note: type[object]
+
+
+class _ChordModule(Protocol):
+    Chord: type[object]
+
+
+class _Score(Protocol):
+    parts: Iterable[_Part]
+
+
+class _Part(Protocol):
+    partName: str | None
+    id: str
+
+    def getInstruments(self, returnDefault: bool = ...) -> list[object]: ...
+    def recurse(self) -> Iterable[object]: ...
+    def flatten(self) -> _FlatPart: ...
+
+
+class _FlatPart(Protocol):
+    notesAndRests: Iterable[object]
+
+    def getElementsByClass(self, cls: type[object]) -> Iterable[_TempoMark]: ...
+
+
+class _TempoMark(Protocol):
+    offset: float | Fraction
+
+    def getQuarterBPM(self) -> float | None: ...
+
+
+class _Pitch(Protocol):
+    midi: int
+
+
+class _M21Note(Protocol):
+    pitch: _Pitch
+    offset: float | Fraction
+    quarterLength: float | Fraction
+    tie: object | None
+    articulations: list[object]
+    expressions: list[object]
+    volume: object
+
+    def getContextByClass(self, cls: type[object]) -> _TempoMark | None: ...
+
+
+class _Chord(Protocol):
+    offset: float | Fraction
+    quarterLength: float | Fraction
+
+    def __iter__(self) -> Iterator[_M21Note]: ...
+
+
+class _Measure(Protocol):
+    number: int
+
+
+class _RehearsalMark(Protocol):
+    content: str
+
+    def getContextByClass(self, cls: type[object]) -> _Measure | None: ...
+
+
+def _safe_import_music21() -> _M21Module:
     """Import music21, raising ParseError if not installed."""
     try:
-        import music21  # type: ignore[import-untyped]
-        return music21
+        import music21
+
+        return cast(_M21Module, music21)
     except ImportError as exc:
         raise ParseError(
             "music21 is required for MusicXML parsing. "
@@ -82,7 +187,7 @@ class MusicXmlAdapter(BaseParser):
         m21 = _safe_import_music21()
 
         try:
-            score = m21.converter.parse(str(path))  # type: ignore[union-attr]
+            score = m21.converter.parse(str(path))
         except Exception as exc:
             raise ParseError(f"Failed to parse '{path}': {exc}") from exc
 
@@ -105,7 +210,7 @@ class MusicXmlAdapter(BaseParser):
 _GUITAR_MIDI_PROGRAMS: frozenset[int] = frozenset(range(24, 32))
 
 
-def _part_name(part: object) -> str:
+def _part_name(part: _Part) -> str:
     """Extract a human-readable name from a music21 Part."""
     name = getattr(part, "partName", None) or ""
     if not name:
@@ -113,7 +218,7 @@ def _part_name(part: object) -> str:
     return str(name).strip()
 
 
-def _find_guitar_part(score: object) -> object | None:
+def _find_guitar_part(score: _Score) -> _Part | None:
     """Select the best guitar-sounding part from a music21 Score.
 
     Priority:
@@ -121,9 +226,8 @@ def _find_guitar_part(score: object) -> object | None:
     2. Part whose name contains 'guitar' or 'guit' (case-insensitive).
     3. First Part (fallback).
     """
-    import music21  # type: ignore[import-untyped]
 
-    parts = list(score.parts)  # type: ignore[union-attr]
+    parts = list(score.parts)
     if not parts:
         return None
 
@@ -149,16 +253,17 @@ def _find_guitar_part(score: object) -> object | None:
     return parts[0]
 
 
-def _extract_rehearsal_marks(part: object) -> dict[int, str]:
+def _extract_rehearsal_marks(part: _Part) -> dict[int, str]:
     """Extract rehearsal marks as {1-based measure number → label}."""
-    import music21  # type: ignore[import-untyped]
+    music21 = _safe_import_music21()
 
     markers: dict[int, str] = {}
-    for el in part.recurse():  # type: ignore[union-attr]
+    for el in part.recurse():
         if isinstance(el, music21.expressions.RehearsalMark):
-            measure = el.getContextByClass(music21.stream.Measure)
+            mark = cast(_RehearsalMark, el)
+            measure = mark.getContextByClass(music21.stream.Measure)
             if measure is not None:
-                label = str(getattr(el, "content", "") or "").strip()
+                label = str(mark.content or "").strip()
                 if label:
                     markers[int(measure.number)] = label
     return markers
@@ -181,9 +286,9 @@ def _m21_dynamic_to_dynamic(m21_velocity: int | None) -> Dynamic:
     return Dynamic.FF
 
 
-def _m21_articulation_to_articulation(note: object) -> Articulation:
+def _m21_articulation_to_articulation(note: _M21Note) -> Articulation:
     """Map music21 articulations to a single Articulation value."""
-    import music21  # type: ignore[import-untyped]
+    music21 = _safe_import_music21()
 
     arts = getattr(note, "articulations", [])
     for art in arts:
@@ -201,38 +306,58 @@ def _m21_articulation_to_articulation(note: object) -> Articulation:
     return Articulation.NORMAL
 
 
-def _extract_note_events(part: object) -> list[NoteEvent]:
+def _extract_note_events(part: _Part) -> list[NoteEvent]:
     """Walk a music21 Part and collect NoteEvents.
 
     Processes both single notes and chords.  Tied notes (continuation)
     are skipped to avoid duplicating sustained notes.
     """
-    import music21  # type: ignore[import-untyped]
+    music21 = _safe_import_music21()
 
     events: list[NoteEvent] = []
     current_tempo: float = 120.0  # default
+    flat_part = part.flatten()
+    tempo_changes: dict[float, float] = {0.0: current_tempo}
+    for mark in flat_part.getElementsByClass(music21.tempo.MetronomeMark):
+        bpm = mark.getQuarterBPM()
+        if bpm is not None:
+            tempo_changes[float(mark.offset)] = float(bpm)
+    tempo_points = tuple(sorted(tempo_changes.items()))
 
-    for el in part.flatten().notesAndRests:  # type: ignore[union-attr]
+    for el in flat_part.notesAndRests:
         # Track tempo changes
-        tempos = el.getContextByClass(music21.tempo.MetronomeMark)
+        element = cast(_M21Note, el)
+        tempos = element.getContextByClass(music21.tempo.MetronomeMark)
         if tempos is not None:
-            current_tempo = float(tempos.number)
+            quarter_bpm = tempos.getQuarterBPM()
+            if quarter_bpm is not None:
+                current_tempo = float(quarter_bpm)
 
         if isinstance(el, music21.note.Rest):
             continue
 
         if isinstance(el, music21.chord.Chord):
-            for n in el:
-                _append_note(events, n, el.offset, el.quarterLength, current_tempo)
+            chord = cast(_Chord, el)
+            for note in chord:
+                _append_note(
+                    events,
+                    note,
+                    float(chord.offset),
+                    float(chord.quarterLength),
+                    current_tempo,
+                )
         elif isinstance(el, music21.note.Note):
-            _append_note(events, el, el.offset, el.quarterLength, current_tempo)
+            note = cast(_M21Note, el)
+            _append_note(events, note, float(note.offset), float(note.quarterLength), current_tempo)
 
+    for event in events:
+        event.tempo_points = tempo_points
     return sorted(events, key=lambda e: e.onset)
 
 
 def _append_note(
     events: list[NoteEvent],
-    note: object,
+    note: _M21Note,
     offset: float,
     duration: float,
     tempo: float,
@@ -241,14 +366,14 @@ def _append_note(
 
     Skips tied continuation notes (tie type 'stop' without 'start').
     """
-    import music21  # type: ignore[import-untyped]
+    music21 = _safe_import_music21()
 
     # Skip tied continuation notes
     tie = getattr(note, "tie", None)
     if tie is not None and tie.type == "stop":
         return
 
-    pitch_midi: int = int(note.pitch.midi)  # type: ignore[union-attr]
+    pitch_midi: int = int(note.pitch.midi)
     art = _m21_articulation_to_articulation(note)
     vel: int | None = getattr(getattr(note, "volume", None), "velocity", None)
     dynamic = _m21_dynamic_to_dynamic(vel)

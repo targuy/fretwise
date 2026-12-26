@@ -4,14 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FretWise</title>
-<!-- Fonts -->
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Caveat:wght@500;600&display=swap" rel="stylesheet" />
-<!-- Genre theme fonts -->
-<link href="https://fonts.googleapis.com/css2?family=Pacifico&family=Quicksand:wght@400;500;600;700&family=Bebas+Neue&family=Anton&family=Oswald:wght@400;500;600;700&family=UnifrakturCook:wght@700&family=Metal+Mania&family=Italianno&family=Playfair+Display:ital,wght@0,400;0,600;0,700;1,400&family=Permanent+Marker&family=Bowlby+One&family=Righteous&family=Bungee&family=Bungee+Shade&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Allura&family=Rye&family=Smokum&family=Audiowide&family=Orbitron:wght@400;500;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="/static/css/style.css">
-<link rel="stylesheet" href="/static/css/leather-icons.css">
 <!-- Self-host SpessaSynth. The vendored spessasynth.esm.js is a jsDelivr "+esm"
      bundle that imports its core from "/npm/spessasynth_core@3.27.8/+esm" — a path
      that 404s when self-hosted (no /npm route, no import-map), so the synth used to
@@ -25,11 +18,11 @@
 <body>
 
 <!-- ═══════════════ SPLASH SCREEN ═══════════════ -->
-<!-- Branded intro; the "TAP TO START" button is part of the artwork, so the
-     whole overlay is clickable.  Dismissed on click / Enter / Space, then
-     removed.  Inline (non-module) so it works on first paint even before
-     main.js loads, and survives a main.js error. -->
-<div id="splash-screen" role="button" tabindex="0" aria-label="Tap to start FretWise">
+<!-- Branded intro, shared with Rig Studio. Closes by itself once the page is
+     loaded (1.5 s minimum), sooner on click / Enter / Space.  Inline (non-module)
+     so it works on first paint even before main.js loads, and survives a main.js
+     error.  The installed application shows its own window: `?splash=off`. -->
+<div id="splash-screen" role="button" tabindex="0" aria-label="FretWise">
   <div id="splash-loader">
     <div class="splash-spinner"></div>
     <span id="splash-load-count">Chargement…</span>
@@ -40,27 +33,10 @@
     var splash = document.getElementById('splash-screen');
     if (!splash) return;
 
-    // Native artwork size. Show at native resolution when it fits comfortably;
-    // clamp to 2/3 of the window when the window is too small, and grow to 4/5
-    // of the window when the window is much larger. Aspect ratio preserved.
-    var NW = 1024, NH = 572;
-    function fitFrac(frac) {
-      return Math.min((frac * window.innerWidth) / NW, (frac * window.innerHeight) / NH);
+    if (new URLSearchParams(location.search).get('splash') === 'off') {
+      splash.remove();
+      return;
     }
-    function sizeSplash() {
-      var scale;
-      if (fitFrac(2 / 3) < 1) {
-        scale = fitFrac(2 / 3);          // window too small → cap at 2/3
-      } else if (fitFrac(4 / 5) > 1) {
-        scale = fitFrac(4 / 5);          // window too large → grow to 4/5
-      } else {
-        scale = 1;                       // native resolution
-      }
-      splash.style.setProperty('--splash-w', (NW * scale) + 'px');
-      splash.style.setProperty('--splash-h', (NH * scale) + 'px');
-    }
-    sizeSplash();
-    window.addEventListener('resize', sizeSplash);
 
     var done = false;
     function dismiss() {
@@ -77,6 +53,10 @@
         e.preventDefault();
         dismiss();
       }
+    });
+    var shownAt = Date.now();
+    window.addEventListener('load', function () {
+      setTimeout(dismiss, Math.max(0, 1500 - (Date.now() - shownAt)));
     });
   })();
 </script>
@@ -135,16 +115,15 @@
 
   <!-- Icon buttons -->
   <div class="header-right">
-    <!-- Theme picker trigger (wired at Step 5) -->
-    <button class="ic-btn" id="btn-theme-picker" title="Change theme" aria-label="Theme picker">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="9"/>
-        <circle cx="9"  cy="10" r="1.5" fill="currentColor" stroke="none"/>
-        <circle cx="15" cy="10" r="1.5" fill="currentColor" stroke="none"/>
-        <circle cx="12" cy="15" r="1.5" fill="currentColor" stroke="none"/>
-        <circle cx="7.5" cy="14" r="1.2" fill="var(--f1)" stroke="none"/>
-        <circle cx="16.5" cy="14" r="1.2" fill="var(--f3)" stroke="none"/>
-        <circle cx="12" cy="7"  r="1.2" fill="var(--f2)" stroke="none"/>
+    <button class="ic-btn" id="btn-rigstudio" title="Rig Studio — créer et rechercher des rigs" aria-label="Rig Studio">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="7" width="20" height="13" rx="2"/><path d="M7 7V4h10v3"/><circle cx="7" cy="13" r="1.5"/><circle cx="12" cy="13" r="1.5"/><circle cx="17" cy="13" r="1.5"/></svg>
+    </button>
+    <!-- Home — always visible (unlike btn-header-back, viewer-only), so
+         there's a one-click way back to the library from any page. -->
+    <button class="ic-btn ic-btn-home" id="btn-home" title="Accueil — liste des morceaux" aria-label="Accueil, liste des morceaux">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 11.5 12 4l9 7.5"/>
+        <path d="M5.5 9.5V19a1 1 0 0 0 1 1H9a1 1 0 0 0 1-1v-4.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1V19a1 1 0 0 0 1 1h2.5a1 1 0 0 0 1-1V9.5"/>
       </svg>
     </button>
     <!-- PDF export (delegates to existing toolbar button) -->
@@ -199,6 +178,19 @@
         <path d="M21 12H9"/>
       </svg>
     </button>
+    <!-- Tuner (écoute l'entrée audio : carte son, interface USB, webcam) -->
+    <button class="ic-btn" id="btn-tuner" title="Accordeur" aria-label="Accordeur">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 3v8a4 4 0 008 0V3"/>
+        <path d="M12 15v6"/>
+      </svg>
+    </button>
+    <!-- Training (scale/chord warm-up module) -->
+    <button class="ic-btn" id="btn-training" title="Entraînement — gammes et accords" aria-label="Entraînement">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 7v10M4 9v6M18 7v10M20 9v6M9 12h6"/>
+      </svg>
+    </button>
     <!-- Settings -->
     <button class="ic-btn" id="btn-settings" title="Settings" aria-label="Settings">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
@@ -220,12 +212,17 @@
     <div class="lib-header">
       <div class="lib-search-bar">
         <input id="lib-search" type="search" placeholder="Search by title, artist, genre…" autocomplete="off" />
+        <button id="lib-fav-filter" class="lib-fav-filter" type="button" title="Afficher uniquement les favoris" aria-pressed="false">★ Favoris</button>
         <select id="lib-genre-filter">
           <option value="">All genres</option>
         </select>
         <select id="lib-format-filter">
           <option value="">All formats</option>
         </select>
+        <select id="lib-filter-add" title="Ajouter un filtre">
+          <option value="">Ajouter filtre…</option>
+        </select>
+        <button id="lib-filter-reset" class="lib-filter-reset" type="button" title="Réinitialiser les filtres" style="display:none">Réinitialiser</button>
         <div class="lib-meta-wrap">
           <button type="button" id="lib-meta-btn" class="lib-meta-btn"
                   title="Enrich your catalog with your own LLM: Export list → run the prompt in your LLM → import the JSON"
@@ -238,6 +235,7 @@
       <span id="lib-meta-status" class="lib-meta-status" aria-live="polite"></span>
       <input type="file" id="lib-meta-import-input" accept=".json,application/json" style="display:none">
     </div>
+    <div class="lib-active-filters" id="lib-active-filters" aria-live="polite"></div>
     <div class="lib-az-bar" id="lib-az-bar" role="navigation" aria-label="Alphabetical index"></div>
     <!-- Selection bar — appears at the top of the list when ≥1 file is checked -->
     <div id="lib-selection-bar" class="lib-selection-bar" style="display:none" aria-live="polite">
@@ -258,7 +256,8 @@
           <th data-col="title" class="sortable">Title <span class="sort-arrow"></span></th>
           <th data-col="artist" class="sortable">Artist <span class="sort-arrow"></span></th>
           <th data-col="genre" class="sortable">Genre <span class="sort-arrow"></span></th>
-          <th data-col="year" class="sortable">Year <span class="sort-arrow"></span></th>
+          <th data-col="type_guitare" class="sortable">Guitar <span class="sort-arrow"></span></th>
+          <th data-col="difficulte" class="sortable">Difficulty <span class="sort-arrow"></span></th>
           <th data-col="format" class="sortable">Format <span class="sort-arrow"></span></th>
           <th class="col-actions">Actions</th>
         </tr>
@@ -300,8 +299,12 @@
       <span>Accords</span>
     </button>
     <div class="tab-header-center">
-      <h1 id="song-title"></h1>
+      <div class="song-title-row">
+        <h1 id="song-title"></h1>
+        <button id="header-fav-btn" class="header-fav-btn" type="button" title="Ajouter aux favoris" aria-pressed="false">★</button>
+      </div>
       <div id="song-artist"></div>
+      <div id="song-key" class="song-key" style="display:none"></div>
     </div>
   </div>
 
@@ -310,6 +313,27 @@
     <span class="song-loading-spinner" aria-hidden="true"></span>
     <span class="song-loading-text">Chargement du morceau…</span>
   </div>
+
+  <section id="stale-fingering-warning" class="stale-fingering-warning" hidden
+           aria-labelledby="stale-fingering-title">
+    <div class="stale-fingering-copy">
+      <strong id="stale-fingering-title">Doigtés calculés avec une ancienne version</strong>
+      <p id="stale-fingering-message"></p>
+      <p id="stale-fingering-status" role="status" aria-live="polite"></p>
+    </div>
+    <div class="stale-fingering-actions">
+      <button id="stale-fingering-recalculate" type="button" class="tx-btn">Recalculer et enregistrer</button>
+      <button id="stale-fingering-later" type="button" class="tx-btn">Plus tard</button>
+    </div>
+  </section>
+
+  <section id="fingering-validity-warning" class="stale-fingering-warning" hidden
+           aria-labelledby="fingering-validity-title" role="status">
+    <div class="stale-fingering-copy">
+      <strong id="fingering-validity-title"></strong>
+      <p id="fingering-validity-message"></p>
+    </div>
+  </section>
 
   <!-- Audit banner / status bar — always visible, messages appear here -->
   <div id="audit-banner" class="audit-banner">
@@ -347,6 +371,7 @@
     <div id="core-svg-view" style="display:none; position:absolute; inset:0; overflow:auto; z-index:2;"></div>
     <iframe id="hand3d-view-frame" data-src="/static/hand_viz.html?view=3d" title="3D hand view" style="display:none"></iframe>
     <canvas id="slope-canvas" style="display:none"></canvas>
+    <canvas id="rain-canvas" style="display:none"></canvas>
     <canvas id="tab-canvas"></canvas>
     <canvas id="cursor-canvas"></canvas>
   </div>
@@ -388,7 +413,7 @@
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M18 11V6a2 2 0 00-4 0v5"/><path d="M14 10V4a2 2 0 00-4 0v6"/><path d="M10 10.5V6a2 2 0 00-4 0v8"/><path d="M6 14v1a6 6 0 0012 0v-2"/></svg>
       <span class="btn-insert-label">Doigtés</span>
     </button>
-    <button id="btn-rig" class="tx-btn" title="Voir le rig GP-180 de ce morceau" style="display:none">
+    <button id="btn-rig" class="tx-btn" title="Rig Studio — créer ou rechercher un rig pour ce morceau" aria-label="Rig Studio pour ce morceau" style="display:none">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2" y="8" width="20" height="10" rx="2"/><path d="M6 8V6a2 2 0 012-2h8a2 2 0 012 2v2"/><circle cx="8" cy="13" r="1.5" fill="currentColor"/><circle cx="13" cy="13" r="1.5" fill="currentColor"/><circle cx="18" cy="13" r="1.5" fill="currentColor"/></svg>
     </button>
     <span id="pdf-export-status" class="tb-status" aria-live="polite"></span>
@@ -417,6 +442,14 @@
     <button class="tx-btn" id="btn-metronome" title="Metronome">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3h8l3 18H5z"/><path d="M12 8l5 11"/></svg>
     </button>
+    <!-- Écouter mon jeu : capte la guitare et note la prise (voir docs/ecoute.md) -->
+    <button class="tx-btn" id="btn-listen" title="Écouter mon jeu et le noter">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 12a9 9 0 0118 0"/>
+        <path d="M3 12v3a2 2 0 002 2h1v-5H5a2 2 0 00-2 2z"/>
+        <path d="M21 12v3a2 2 0 01-2 2h-1v-5h1a2 2 0 012 2z"/>
+      </svg>
+    </button>
     <button class="tx-btn" id="btn-follow" title="Following playhead (click to explore freely)" aria-pressed="true">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/><path d="M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>
     </button>
@@ -435,6 +468,7 @@
       <button class="view-seg-btn view-seg-active" data-mode="standard_tablature" title="Standard + Tab (default)">Mixed</button>
       <button class="view-seg-btn" data-mode="tablature" title="Tablature only">Tab</button>
       <button class="view-seg-btn" data-mode="slope" title="Perspective playback lane">Slope</button>
+      <button class="view-seg-btn" data-mode="rain" title="Falling notes on fretboard">Rain</button>
       <button class="view-seg-btn" data-mode="hand_3d" title="3D fretting hand">3D</button>
     </div>
     <!-- Density control — how many beats of upcoming notes are visible at
@@ -457,6 +491,7 @@
       <option value="tablature_rhythm">Tab + Rhythm</option>
       <option value="tablature">Tab</option>
       <option value="slope">Slope</option>
+      <option value="rain">Rain</option>
       <option value="hand_3d">3D</option>
     </select>
     <!-- Hidden PDF + back (functionality via header buttons) -->
@@ -470,16 +505,70 @@
 
 </footer>
 
-<!-- ═══════════════ RIG GP-180 FLOATING PANEL ═══════════════ -->
+<!-- ═══════════════ RIG STUDIO ═══════════════ -->
 <div id="rig-panel" class="floating-panel" style="display:none;width:760px">
   <div class="floating-panel-header" id="rig-drag">
-    <span class="floating-panel-title" id="rig-panel-title">Rig GP-180</span>
+    <span class="floating-panel-title" id="rig-panel-title">Rig Studio</span>
     <div class="floating-panel-actions">
-      <button class="floating-panel-btn" id="rig-verify-ai-btn" title="Vérifier ces données avec une IA…">✨ Vérifier avec IA</button>
       <button class="floating-panel-btn" id="rig-close" title="Fermer">×</button>
     </div>
   </div>
   <div id="rig-body" class="rig-body">
+    <section class="rigstudio-launch" aria-label="Rig Studio">
+      <p class="rigstudio-eyebrow">Votre atelier de son</p>
+      <h2 id="rigstudio-song">Tous vos rigs</h2>
+      <p>Conception IA, chaîne d’effets éditable, variantes par appareil, NAM / IR,
+        recherche TONE3000 et exports : retrouvez vos outils dans Rig Studio.</p>
+      <label for="rigstudio-description">Son recherché <span>(optionnel)</span></label>
+      <textarea id="rigstudio-description" maxlength="1600" rows="3" placeholder="Version studio ou live, rythmique ou solo, guitare, micros, type de son…"></textarea>
+      <div class="rigstudio-actions">
+        <a class="tx-btn rigstudio-primary" data-rigstudio-action="create" href="rigstudio://fretwise/create">Créer dans Rig Studio ↗</a>
+        <a class="tx-btn" data-rigstudio-action="search" href="rigstudio://fretwise/search">Rechercher dans Rig Studio ↗</a>
+        <a class="tx-btn" data-rigstudio-action="library" href="rigstudio://fretwise/library">Mes rigs ↗</a>
+      </div>
+      <p id="rigstudio-status" class="rigstudio-status" role="status" aria-live="polite"></p>
+      <section class="rigstudio-pairing rig-tools-only" aria-labelledby="rigstudio-pairing-title">
+        <h3 id="rigstudio-pairing-title">Associer Rig Studio à ce compte</h3>
+        <p class="settings-hint">Créez un code à usage unique, puis saisissez-le dans Rig Studio sur cet ordinateur. Après association, le rig choisi pourra revenir sur ce morceau.</p>
+        <div class="rigstudio-actions">
+          <button id="rigstudio-pair" class="tx-btn" type="button">Créer un code d’association</button>
+        </div>
+        <p id="rigstudio-pair-status" class="rigstudio-status" role="status" aria-live="polite"></p>
+        <div id="rigstudio-pair-code-wrap" hidden>
+          <label for="rigstudio-pair-code">Code à saisir dans Rig Studio</label>
+          <div class="rigstudio-actions">
+            <code id="rigstudio-pair-code"></code>
+            <button id="rigstudio-copy-pair-code" class="tx-btn" type="button">Copier le code</button>
+          </div>
+          <p id="rigstudio-pair-expiry" class="settings-hint"></p>
+        </div>
+        <div class="rigstudio-association" aria-live="polite">
+          <strong>Association du morceau</strong>
+          <p id="rigstudio-association-status" class="settings-hint">Chargement…</p>
+        </div>
+        <div class="rigstudio-devices">
+          <strong>Appareils associés</strong>
+          <p id="rigstudio-devices-status" class="settings-hint">Chargement…</p>
+          <ul id="rigstudio-devices-list"></ul>
+        </div>
+      </section>
+      <details class="rigstudio-help">
+        <summary>Rig Studio ne s’ouvre pas ?</summary>
+        <p class="rig-tools-only">Installez Rig Studio 0.4.41 ou une version ultérieure sur cet ordinateur,
+          puis autorisez son ouverture dans le navigateur. FretWise peut être hébergé
+          sur le NAS : Rig Studio s’ouvre sur votre poste. Sur mobile, utilisez un
+          ordinateur équipé de Rig Studio.</p>
+        <p class="standalone-only">Rig Studio s’installe séparément sur cet ordinateur.
+          Une fois installé, il s’ouvre directement avec l’artiste et le titre du morceau.</p>
+        <button id="rigstudio-copy" type="button" class="tx-btn">Copier le contexte du morceau</button>
+        <p>Avec une version plus ancienne, ouvrez Rig Studio et collez le contexte dans la description du son.</p>
+      </details>
+    </section>
+    <details id="rig-legacy-sheet" class="rigstudio-legacy rig-tools-only" hidden>
+      <summary>Fiche existante du morceau et commandes de compatibilité</summary>
+    <!-- Filled by headrush.js when the HeadRush Core is the selected unit; the
+         GP-180 blocks below are hidden then, never shown side by side. -->
+    <div id="rig-headrush-view" class="rig-headrush-view" style="display:none"></div>
     <div id="rig-bank-control" class="rig-bank-control" style="display:none">
       <div class="rig-bank-row">
         <label class="rig-bank-label" for="rig-profile-select">Profil GP-180</label>
@@ -511,40 +600,49 @@
         <div id="rig-improvements" class="rig-improvements"></div>
       </details>
     </div>
+    </details>
   </div>
 </div>
 
-<!-- ═══════════════ GEAR AI-VERIFICATION FLOATING PANEL ═══════════════ -->
-<div id="gear-verify-panel" class="floating-panel" style="display:none;width:640px">
-  <div class="floating-panel-header" id="gear-verify-drag">
-    <span class="floating-panel-title" id="gear-verify-title">Vérifier avec une IA</span>
+<!-- ═══════════════ HEADRUSH CORE FLOATING PANEL ═══════════════ -->
+<div id="headrush-panel" hidden class="floating-panel rig-tools-only" style="display:none;width:720px">
+  <div class="floating-panel-header" id="headrush-drag">
+    <span class="floating-panel-title" id="headrush-title">HeadRush Core</span>
     <div class="floating-panel-actions">
-      <button class="floating-panel-btn" id="gear-verify-close" title="Fermer">×</button>
+      <button class="floating-panel-btn" id="headrush-close" title="Fermer">×</button>
     </div>
   </div>
   <div class="rig-body">
-    <p class="gear-verify-hint" id="gear-verify-hint">
-      1. Copiez le prompt ci-dessous et collez-le dans un LLM connecté (ChatGPT, Claude, Perplexity…).
-      2. Collez sa réponse JSON dans la seconde zone. 3. Enregistrez pour remplacer la fiche actuelle.
-    </p>
-    <p class="gear-verify-hint" id="gear-verify-model">
-      Modèle conseillé : GPT-5.6 Sol · raisonnement élevé · recherche Web activée.
-    </p>
+    <p id="headrush-mode-hint" class="gear-verify-hint"></p>
+    <p><a href="/headrush-research" target="_blank" rel="noopener">Dossier musical et preuves</a></p>
     <div class="gear-verify-field">
       <div class="gear-verify-field-row">
-        <label for="gear-verify-prompt">Prompt à copier</label>
-        <button id="gear-verify-copy-btn" class="tx-btn" type="button">Copier</button>
+        <label for="headrush-guidance">Son recherché (optionnel)</label>
+        <button id="headrush-regen-btn" data-hr-manual class="tx-btn" type="button">Actualiser le prompt</button>
       </div>
-      <textarea id="gear-verify-prompt" class="gear-verify-textarea" readonly rows="8"></textarea>
+      <input id="headrush-guidance" class="settings-input" type="text"
+             maxlength="8000" placeholder="Version studio/live, partie rythmique/solo, guitare et micros, casque/FRFR/ampli…">
     </div>
-    <div class="gear-verify-field">
-      <label for="gear-verify-paste">Réponse JSON de l'IA</label>
-      <textarea id="gear-verify-paste" class="gear-verify-textarea" rows="10" placeholder="Collez ici le JSON renvoyé par le LLM…"></textarea>
+    <div class="gear-verify-field" data-hr-manual>
+      <div class="gear-verify-field-row">
+        <label for="headrush-prompt">Prompt à copier</label>
+        <button id="headrush-copy-btn" class="tx-btn" type="button">Copier</button>
+      </div>
+      <textarea id="headrush-prompt" class="gear-verify-textarea" readonly rows="7"></textarea>
+    </div>
+    <div class="gear-verify-field" data-hr-manual>
+      <label for="headrush-paste">Réponse JSON du LLM</label>
+      <textarea id="headrush-paste" class="gear-verify-textarea" rows="9"
+                placeholder="Collez ici le JSON renvoyé par le LLM…"></textarea>
     </div>
     <div class="gear-verify-actions">
-      <button id="gear-verify-save-btn" class="tx-btn" type="button">Valider et enregistrer</button>
-      <span id="gear-verify-status" class="gear-verify-status"></span>
+      <button id="headrush-validate-btn" data-hr-manual class="tx-btn" type="button">Valider et enregistrer</button>
+      <button id="headrush-generate-btn" class="tx-btn" type="button" hidden>Générer le rig</button>
+      <button id="headrush-download-btn" class="tx-btn" type="button"
+              style="display:none">Télécharger le rig</button>
+      <span id="headrush-status" class="gear-verify-status" role="status" aria-live="polite"></span>
     </div>
+    <div id="headrush-result" class="headrush-result"></div>
   </div>
 </div>
 
@@ -556,6 +654,45 @@
       <button id="set-back-files" class="tx-btn settings-nav-btn">⌂ Liste des morceaux</button>
     </nav>
     <h2 class="settings-title">Settings</h2>
+    <section id="settings-gear-section" class="settings-section rig-tools-only">
+      <h3>Pédalier</h3>
+      <div class="settings-field">
+        <label for="set-gear-device">Appareil piloté</label>
+        <select id="set-gear-device" class="settings-input">
+          <option value="valeton_gp180">Valeton GP-180</option>
+          <option value="headrush_core">HeadRush Core</option>
+        </select>
+        <p class="settings-hint">
+          Les deux ne sont pas interchangeables : le GP-180 s'active par Program Change
+          MIDI depuis ce poste, le HeadRush Core n'a aucune entrée MIDI côté PC et se
+          pilote en HTTP. Ce choix évite d'afficher des commandes inopérantes.
+        </p>
+        <p id="set-headrush-state" class="settings-hint"></p>
+      </div>
+      <div class="settings-field" id="settings-headrush-fields">
+        <label for="set-headrush-host">Adresse du HeadRush Core</label>
+        <div class="settings-action-row">
+          <input id="set-headrush-host" class="settings-input" type="text" placeholder="192.168.1.34" autocomplete="off" spellcheck="false">
+          <button id="set-headrush-host-save" class="tx-btn" type="button">Enregistrer</button>
+          <button id="set-headrush-test" class="tx-btn" type="button">Tester la connexion</button>
+        </div>
+        <label class="settings-check">
+          <input id="set-headrush-write" type="checkbox">
+          Autoriser l’écriture sur l’appareil (création et mise à jour de rigs)
+        </label>
+        <p class="settings-hint">
+          L’API du Core n’a pas d’authentification : l’écriture passe par ce serveur,
+          réservée aux administrateurs, et ne touche que les rigs nommés « #FW - … ».
+          Une création part d’un rig vide « #FW - SCRATCH » à créer une fois à la main.
+        </p>
+        <p id="set-headrush-conn" class="settings-hint"></p>
+      </div>
+    </section>
+    <section class="settings-section">
+      <h3>Rig Studio</h3>
+      <p class="settings-hint">Création, recherche, IA et matériel se configurent dans Rig Studio.</p>
+      <a class="tx-btn" data-rigstudio-action="library" href="rigstudio://fretwise/library">Ouvrir Rig Studio ↗</a>
+    </section>
     <section id="settings-cloud-section" class="settings-section" style="display:none">
       <h3>Cloud Storage</h3>
       <div class="settings-field">
@@ -588,7 +725,7 @@
         <p class="settings-hint">Offline, tab-separated catalog. Header row + columns: filename, title, artist, album, genre, year, notes. Catalog values override names parsed from filenames. See data/songs.tsv.example.</p>
       </div>
     </section>
-    <section class="settings-section">
+    <section class="settings-section rig-tools-only">
       <h3>GP-180 Rig Profiles</h3>
       <div class="settings-field">
         <label for="set-rig-profile-select">Profile</label>
@@ -679,7 +816,7 @@
   <div class="overlay-content legend-overlay-content">
     <button class="overlay-close" id="legend-close">&times;</button>
     <h2 style="margin-bottom:4px">Guide — Notation de tablature guitare</h2>
-    <p style="font-size:12px;color:#666;margin:0 0 16px">Guide lecteur FretWise. Cette page partage les mêmes noms de symboles que le PDF et les mêmes interprétations de base pour la tablature et le rythme.</p>
+    <p style="font-size:12px;color:var(--fg-2);margin:0 0 16px">Guide lecteur FretWise. Cette page partage les mêmes noms de symboles que le PDF et les mêmes interprétations de base pour la tablature et le rythme.</p>
     <div id="legend-content" class="legend-body"></div>
   </div>
 </div>

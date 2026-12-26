@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Sequence
+from typing import Any
 
 V4_FEATURE_NAMES = [
     # Per-state features (prev)
@@ -83,6 +84,9 @@ V4_FEATURE_NAMES = [
 
 FINGER_OFFSET = {1: 0, 2: 1, 3: 2, 4: 3}
 
+# Dataset rows combine several external schemas; preserve that JSON boundary.
+_DatasetRecord = dict[str, Any]
+
 
 def _string_group(string: int) -> int:
     return 0 if string <= 2 else 1
@@ -109,11 +113,11 @@ def _seconds_per_beat(tempo_bpm: float) -> float:
 
 
 def build_v4_features(
-    prev: dict,
-    curr: dict,
+    prev: _DatasetRecord,
+    curr: _DatasetRecord,
     *,
     tempo_bpm: float = 120.0,
-    history: Sequence[dict] | None = None,
+    history: Sequence[_DatasetRecord] | None = None,
 ) -> dict[str, float]:
     """Build the 50-feature vector for the transition (prev -> curr).
 
@@ -239,12 +243,12 @@ class RollingHistory:
     """Maintain a rolling buffer of recent notes for v4 feature extraction."""
 
     def __init__(self, max_len: int = 8) -> None:
-        self._buf: deque[dict] = deque(maxlen=max_len)
+        self._buf: deque[_DatasetRecord] = deque(maxlen=max_len)
 
-    def push(self, note: dict) -> None:
+    def push(self, note: _DatasetRecord) -> None:
         self._buf.append(note)
 
-    def as_list(self) -> list[dict]:
+    def as_list(self) -> list[_DatasetRecord]:
         return list(self._buf)
 
 

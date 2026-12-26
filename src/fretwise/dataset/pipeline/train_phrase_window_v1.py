@@ -17,6 +17,8 @@ trying to teach is "pinky is an extension, not an anchor".
 """
 
 import json
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -33,7 +35,7 @@ PHASE4_DIR = PROCESSED_DIR / "phase4"
 FINGER_NAMES = {0: "open", 1: "index", 2: "middle", 3: "ring", 4: "pinky"}
 
 
-def load_data():
+def load_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[str]]:
     X = np.load(PHASE4_DIR / "X_phrase_window.npy")
     y_fingers = np.load(PHASE4_DIR / "y_fingers.npy")
     y_anchor = np.load(PHASE4_DIR / "y_anchor.npy")
@@ -43,7 +45,10 @@ def load_data():
     return X, y_fingers, y_anchor, sources, feature_names
 
 
-def train_slot_classifier(X_train, y_train, X_val, y_val, feature_names, num_rounds=400):
+def train_slot_classifier(
+    X_train: np.ndarray, y_train: np.ndarray, X_val: np.ndarray, y_val: np.ndarray,
+    feature_names: list[str], num_rounds: int = 400,
+) -> tuple[Any, np.ndarray, np.ndarray]:
     # XGBoost ONNX export requires feature names in f%d format.
     f_names = [f"f{i}" for i in range(len(feature_names))]
     dtrain = xgb.DMatrix(X_train, label=y_train, feature_names=f_names)
@@ -73,7 +78,10 @@ def train_slot_classifier(X_train, y_train, X_val, y_val, feature_names, num_rou
     return model, probs, preds
 
 
-def train_anchor_head(X_train, y_train, X_val, y_val, feature_names, num_rounds=300):
+def train_anchor_head(
+    X_train: np.ndarray, y_train: np.ndarray, X_val: np.ndarray, y_val: np.ndarray,
+    feature_names: list[str], num_rounds: int = 300,
+) -> tuple[Any, np.ndarray]:
     f_names = [f"f{i}" for i in range(len(feature_names))]
     dtrain = xgb.DMatrix(X_train, label=y_train, feature_names=f_names)
     dval = xgb.DMatrix(X_val, label=y_val, feature_names=f_names)
@@ -100,8 +108,10 @@ def train_anchor_head(X_train, y_train, X_val, y_val, feature_names, num_rounds=
     return model, probs
 
 
-def compute_per_slot_metrics(y_true, y_pred, y_probs):
-    metrics = {}
+def compute_per_slot_metrics(
+    y_true: np.ndarray, y_pred: np.ndarray, y_probs: list[np.ndarray]
+) -> dict[str, dict[str, float | int | None]]:
+    metrics: dict[str, dict[str, float | int | None]] = {}
     for slot in range(WINDOW_SIZE):
         slot_true = y_true[:, slot]
         slot_pred = y_pred[:, slot]
@@ -127,7 +137,7 @@ def compute_per_slot_metrics(y_true, y_pred, y_probs):
     return metrics
 
 
-def compute_window_metrics(y_true, y_pred):
+def compute_window_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
     exact_match = (y_true == y_pred).all(axis=1)
     return {
         "exact_window_match_rate": float(exact_match.mean()),
@@ -135,7 +145,7 @@ def compute_window_metrics(y_true, y_pred):
     }
 
 
-def compute_pinky_overuse(y_true, y_pred):
+def compute_pinky_overuse(y_true: np.ndarray, y_pred: np.ndarray) -> float:
     """Across all slots: how often does the model predict pinky when truth was not pinky?"""
     flat_true = y_true.ravel()
     flat_pred = y_pred.ravel()
@@ -144,7 +154,9 @@ def compute_pinky_overuse(y_true, y_pred):
     )
 
 
-def export_onnx(models, feature_names, out_path, out_dir):
+def export_onnx(
+    models: dict[str, Any], feature_names: list[str], out_path: Path, out_dir: Path
+) -> None:
     """Export each head as a separate ONNX file plus a small bundle manifest.
 
     Merging multiple XGBoost ONNX graphs into one file is fragile (each graph
@@ -158,7 +170,7 @@ def export_onnx(models, feature_names, out_path, out_dir):
     n_features = len(feature_names)
     initial_types = [("input", FloatTensorType([None, n_features]))]
 
-    manifest = {
+    manifest: dict[str, Any] = {
         "bundle_name": "phrase_window_fingering_v1",
         "feature_count": n_features,
         "heads": {},
@@ -178,7 +190,7 @@ def export_onnx(models, feature_names, out_path, out_dir):
         json.dump(manifest, f, indent=2)
 
 
-def main():
+def main() -> None:
     X, y_fingers, y_anchor, sources, feature_names = load_data()
     n_rows, n_feats = X.shape
     print(f"Loaded {n_rows:,} rows x {n_feats} features")
@@ -196,7 +208,7 @@ def main():
 
     models = {}
     all_probs = []
-    all_preds = np.zeros_like(y_val_f)
+    all_preds: np.ndarray = np.zeros_like(y_val_f)
 
     for slot in range(WINDOW_SIZE):
         print(f"\n--- Training slot {slot} finger classifier ---")

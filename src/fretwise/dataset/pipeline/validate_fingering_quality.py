@@ -10,20 +10,21 @@ Checks for:
 
 import json
 from collections import Counter, defaultdict
+from typing import Any, cast
 
 from fretwise.dataset.config import PROCESSED_DIR
 
 FINGER_NAMES = {1: "INDEX", 2: "MIDDLE", 3: "RING", 4: "PINKY"}
 
 
-def load_dataset():
+def load_dataset() -> list[dict[str, Any]]:
     with open(PROCESSED_DIR / "chord_dataset.json", encoding="utf-8") as f:
-        return json.load(f)
+        return cast(list[dict[str, Any]], json.load(f))
 
 
-def check_physical_validity(chord: dict) -> list[str]:
+def check_physical_validity(chord: dict[str, Any]) -> list[str]:
     """Check if a fingering is physically possible."""
-    issues = []
+    issues: list[str] = []
     strings = chord["strings"]
     fingers = chord["fingers"]
 
@@ -68,7 +69,7 @@ def check_physical_validity(chord: dict) -> list[str]:
     return issues
 
 
-def check_missing_fingers(chord: dict) -> int:
+def check_missing_fingers(chord: dict[str, Any]) -> int:
     """Count fretted notes without finger assignment."""
     strings = chord["strings"]
     fingers = chord["fingers"]
@@ -80,14 +81,16 @@ def check_missing_fingers(chord: dict) -> int:
     return missing
 
 
-def find_cross_source_disagreements(chords: list[dict]) -> list[dict]:
+def find_cross_source_disagreements(
+    chords: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Find same-name chords with different fingerings across sources."""
     by_shape = defaultdict(list)
     for chord in chords:
         key = (chord["name"], tuple(chord["strings"]))
         by_shape[key].append(chord)
 
-    disagreements = []
+    disagreements: list[dict[str, Any]] = []
     for key, group in by_shape.items():
         if len(group) < 2:
             continue
@@ -110,7 +113,7 @@ def find_cross_source_disagreements(chords: list[dict]) -> list[dict]:
     return disagreements
 
 
-def main():
+def main() -> None:
     chords = load_dataset()
     print(f"Dataset: {len(chords)} chords")
     print()
@@ -127,8 +130,8 @@ def main():
     print("PHYSICAL VALIDITY CHECK")
     print("=" * 60)
 
-    issues_by_type = defaultdict(int)
-    issues_by_source = defaultdict(int)
+    issues_by_type: Counter[str] = Counter()
+    issues_by_source: Counter[str] = Counter()
     chords_with_issues = 0
 
     for chord in chords:
@@ -156,7 +159,7 @@ def main():
     print("MISSING FINGER ASSIGNMENTS")
     print("=" * 60)
 
-    missing_by_source = defaultdict(int)
+    missing_by_source: Counter[str] = Counter()
     total_missing = 0
     for chord in chords:
         m = check_missing_fingers(chord)
@@ -189,9 +192,9 @@ def main():
 
     for source in sorted(sources.keys()):
         total = sources[source]
-        issues = issues_by_source.get(source, 0)
+        issue_count = issues_by_source.get(source, 0)
         missing = missing_by_source.get(source, 0)
-        quality_pct = (1 - issues / total) * 100
+        quality_pct = (1 - issue_count / total) * 100
         print(f"\n  {source} ({total} chords):")
         print(f"    Physical validity: {quality_pct:.1f}%")
         print(f"    Missing fingers:   {missing}")

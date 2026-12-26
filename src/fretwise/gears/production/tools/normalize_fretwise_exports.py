@@ -6,7 +6,7 @@ from fretwise.gears.production.fretwise_export import attach_fretwise_export
 from fretwise.gears.production.paths import default_production_root
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Attach stable Fretwise export objects to SongsGear JSON files."
     )
@@ -23,7 +23,7 @@ def main(argv=None):
     input_dir = Path(args.input_dir)
     paths = sorted(input_dir.glob(args.pattern))
     counts = {"seen": 0, "updated": 0, "failed": 0}
-    failures = []
+    failures: list[dict[str, str]] = []
 
     for path in paths:
         counts["seen"] += 1

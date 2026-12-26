@@ -16,7 +16,9 @@ Notes
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Protocol, cast
 
 from fretwise.models import Articulation, Dynamic, NoteEvent
 from fretwise.parser.base import BaseParser, ParseError, UnsupportedFormatError
@@ -33,11 +35,44 @@ _GUITAR_PITCH_MIN: int = 28
 _GUITAR_PITCH_MAX: int = 96
 
 
-def _safe_import_pretty_midi() -> object:
+class _MidiNote(Protocol):
+    """Attributes consumed from a note returned by pretty_midi."""
+
+    pitch: int
+    start: float
+    end: float
+    velocity: int
+
+
+class _Instrument(Protocol):
+    """Attributes consumed from a pretty_midi instrument."""
+
+    is_drum: bool
+    program: int
+    name: str
+    notes: list[_MidiNote]
+
+
+class _Midi(Protocol):
+    """Methods consumed from a pretty_midi file."""
+
+    instruments: list[_Instrument]
+
+    def get_tempo_changes(self) -> tuple[Iterable[float], Iterable[float]]: ...
+
+
+class _PrettyMidiModule(Protocol):
+    """Optional pretty_midi module interface used by this adapter."""
+
+    PrettyMIDI: Callable[[str], _Midi]
+
+
+def _safe_import_pretty_midi() -> _PrettyMidiModule:
     """Import pretty_midi, raising ParseError if not installed."""
     try:
-        import pretty_midi  # type: ignore[import-untyped]
-        return pretty_midi
+        import pretty_midi
+
+        return cast(_PrettyMidiModule, pretty_midi)
     except ImportError as exc:
         raise ParseError(
             "pretty_midi is required for MIDI parsing. "
@@ -89,7 +124,7 @@ class MidiAdapter(BaseParser):
         pm = _safe_import_pretty_midi()
 
         try:
-            midi = pm.PrettyMIDI(str(path))  # type: ignore[union-attr]
+            midi = pm.PrettyMIDI(str(path))
         except Exception as exc:
             raise ParseError(f"Failed to parse '{path}': {exc}") from exc
 
@@ -110,7 +145,7 @@ class MidiAdapter(BaseParser):
 # ---------------------------------------------------------------------------
 
 
-def _find_guitar_instrument(midi: object) -> object | None:
+def _find_guitar_instrument(midi: _Midi) -> _Instrument | None:
     """Select the best guitar-sounding instrument from a PrettyMIDI object.
 
     Priority:
@@ -119,27 +154,25 @@ def _find_guitar_instrument(midi: object) -> object | None:
     3. First non-drum instrument with notes in guitar range.
     4. First non-drum instrument (fallback).
     """
-    instruments = getattr(midi, "instruments", [])
-    non_drum = [i for i in instruments if not getattr(i, "is_drum", False)]
+    non_drum = [instrument for instrument in midi.instruments if not instrument.is_drum]
 
     if not non_drum:
         return None
 
     # Strategy 1: MIDI program
     for inst in non_drum:
-        prog = getattr(inst, "program", -1)
-        if prog in _GUITAR_PROGRAMS:
+        if inst.program in _GUITAR_PROGRAMS:
             return inst
 
     # Strategy 2: name matching
     for inst in non_drum:
-        name = (getattr(inst, "name", "") or "").lower()
+        name = inst.name.lower()
         if "guitar" in name or "guit" in name:
             return inst
 
     # Strategy 3: pitch range heuristic
     for inst in non_drum:
-        notes = getattr(inst, "notes", [])
+        notes = inst.notes
         if notes:
             pitches = [n.pitch for n in notes]
             if min(pitches) >= _GUITAR_PITCH_MIN and max(pitches) <= _GUITAR_PITCH_MAX:
@@ -149,7 +182,7 @@ def _find_guitar_instrument(midi: object) -> object | None:
     logger.debug(
         "No guitar instrument found by program, name, or range — "
         "falling back to first non-drum instrument '%s'.",
-        getattr(non_drum[0], "name", "?"),
+        non_drum[0].name,
     )
     return non_drum[0]
 
@@ -169,29 +202,33 @@ def _velocity_to_dynamic(velocity: int) -> Dynamic:
     return Dynamic.FF
 
 
-def _extract_note_events(midi: object, instrument: object) -> list[NoteEvent]:
+def _extract_note_events(midi: _Midi, instrument: _Instrument) -> list[NoteEvent]:
     """Convert pretty_midi notes to NoteEvents with beat-based timing.
 
     Uses ``midi.time_to_tick`` and tempo information to convert absolute
     seconds to beat positions.
     """
-    import pretty_midi  # type: ignore[import-untyped]
 
     events: list[NoteEvent] = []
-    tempo_changes = midi.get_tempo_changes()  # type: ignore[union-attr]
-    tempo_times: list[float] = list(tempo_changes[0])
-    tempo_values: list[float] = list(tempo_changes[1])
+    tempo_changes = midi.get_tempo_changes()
+    tempo_times = [float(value) for value in tempo_changes[0]]
+    tempo_values = [float(value) for value in tempo_changes[1]]
 
     # Default tempo if none found
     if not tempo_values:
         tempo_values = [120.0]
         tempo_times = [0.0]
 
-    for note in instrument.notes:  # type: ignore[union-attr]
+    tempo_points = tuple(
+        (_seconds_to_beats(time, tempo_times, tempo_values), float(bpm))
+        for time, bpm in zip(tempo_times, tempo_values)
+    )
+
+    for note in instrument.notes:
         # Convert seconds → beats
         onset_beats = _seconds_to_beats(note.start, tempo_times, tempo_values)
         end_beats = _seconds_to_beats(note.end, tempo_times, tempo_values)
-        duration_beats = max(end_beats - onset_beats, 0.0625)  # min 1/64 note
+        duration_beats = end_beats - onset_beats
 
         # Current tempo at note onset
         tempo = _tempo_at_time(note.start, tempo_times, tempo_values)
@@ -202,6 +239,7 @@ def _extract_note_events(midi: object, instrument: object) -> list[NoteEvent]:
                 onset=round(onset_beats, 6),
                 duration=round(duration_beats, 6),
                 tempo=tempo,
+                tempo_points=tempo_points,
                 articulation=Articulation.NORMAL,
                 dynamic=_velocity_to_dynamic(note.velocity),
             )

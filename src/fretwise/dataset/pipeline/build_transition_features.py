@@ -7,6 +7,7 @@ Target: predict finger_curr given (note_prev, note_curr, finger_prev, context).
 """
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -15,7 +16,7 @@ from fretwise.dataset.config import PROCESSED_DIR
 STANDARD_TUNING = [40, 45, 50, 55, 59, 64]  # E2 A2 D3 G3 B3 E4 (low to high)
 
 
-def note_features(note: dict, prefix: str) -> dict:
+def note_features(note: dict[str, Any], prefix: str) -> dict[str, int]:
     """Extract features for a single note."""
     midi = note.get("midi") or 0
     string = note.get("string") or 0
@@ -33,12 +34,14 @@ def note_features(note: dict, prefix: str) -> dict:
     }
 
 
-def transition_features(prev: dict, curr: dict) -> dict:
+def transition_features(
+    prev: dict[str, Any], curr: dict[str, Any]
+) -> dict[str, int | str]:
     """Compute features for a (prev, curr) note transition."""
     pf = note_features(prev, "prev")
     cf = note_features(curr, "curr")
 
-    features = {**pf, **cf}
+    features: dict[str, int | str] = {**pf, **cf}
 
     # Interval features
     prev_midi = prev.get("midi") or 0
@@ -78,9 +81,9 @@ def transition_features(prev: dict, curr: dict) -> dict:
     return features
 
 
-def extract_transitions(pieces: list[dict]) -> list[dict]:
+def extract_transitions(pieces: list[dict[str, Any]]) -> list[dict[str, int | str]]:
     """Extract all valid transition pairs from sequential data."""
-    transitions = []
+    transitions: list[dict[str, int | str]] = []
 
     for piece in pieces:
         seq = piece["sequence"]
@@ -107,7 +110,7 @@ def extract_transitions(pieces: list[dict]) -> list[dict]:
     return transitions
 
 
-def main():
+def main() -> None:
     input_path = PROCESSED_DIR / "sequential_fingering_training.json"
     print(f"Loading {input_path}...")
     with open(input_path, encoding="utf-8") as f:
@@ -180,7 +183,7 @@ def main():
     print(f"\nFeatures ({len(feature_cols)}):")
     for i, name in enumerate(feature_cols):
         vals = X[:, i]
-        print(f"  {name}: min={vals.min():.1f}, max={vals.max():.1f}, "
+        print(f"  {name}: min={np.min(vals):.1f}, max={np.max(vals):.1f}, "
               f"mean={vals.mean():.2f}, std={vals.std():.2f}")
 
 

@@ -3,6 +3,8 @@ import json
 import os
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from typing import cast
 
 from .models import confidence_needs_review, normalize_rig
 from .schema import parse_json_object, validate_rig
@@ -12,7 +14,48 @@ class LlmError(Exception):
     pass
 
 
-def build_prompt(song, skill_prompt, output_schema, allowed_catalog=""):
+JsonObject = dict[str, object]
+
+
+def _as_dict(value: object) -> JsonObject:
+    """Narrow an untrusted JSON object to string keys and object-valued entries."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: cast(object, item) for key, item in value.items() if isinstance(key, str)}
+
+
+def _parse_json_object(raw: str) -> JsonObject:
+    """Parse a JSON object and reject scalar/array responses at provider boundaries."""
+    parser = cast(Callable[[str], object], parse_json_object)
+    parsed = parser(raw)
+    if not isinstance(parsed, dict):
+        raise LlmError("LLM response must be a JSON object")
+    return _as_dict(parsed)
+
+
+def _text_parts(value: object) -> str:
+    """Join text blocks from a provider response, ignoring malformed entries."""
+    if not isinstance(value, list):
+        return ""
+    parts: list[str] = []
+    for raw_part in value:
+        part = _as_dict(raw_part)
+        text = part.get("text")
+        if part.get("type") == "text" and isinstance(text, str):
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def _response_text(value: object) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def build_prompt(
+    song: JsonObject,
+    skill_prompt: str,
+    output_schema: JsonObject,
+    allowed_catalog: str = "",
+) -> str:
     schema_text = json.dumps(output_schema, ensure_ascii=False, indent=2)
     song_text = json.dumps(song, ensure_ascii=False, indent=2)
     catalog_section = f"\n\n{allowed_catalog.strip()}\n" if allowed_catalog else ""
@@ -59,7 +102,13 @@ Return only valid JSON. Do not include markdown fences.
 """
 
 
-def build_stage_prompt(stage, request, reference, previous=None, allowed_catalog=""):
+def build_stage_prompt(
+    stage: str,
+    request: JsonObject,
+    reference: str,
+    previous: JsonObject | None = None,
+    allowed_catalog: str = "",
+) -> str:
     request_text = json.dumps(request, ensure_ascii=False, indent=2)
     previous = previous or {}
     previous_text = json.dumps(previous, ensure_ascii=False, indent=2)
@@ -73,12 +122,14 @@ def build_stage_prompt(stage, request, reference, previous=None, allowed_catalog
         "general": "Stage 1/3 - General Tone Research",
         "gp180": "Stage 2/3 - GP-180 Translation",
         "improvements": "Stage 3/3 - NAM / IR Improvements",
-    }[stage]
+    }.get(stage)
     stage_goal = {
         "general": "Find the ideal or generic target sound and best possible real-world gear. Do not think about GP-180 limitations in this step.",
         "gp180": "Translate the previous general result into a Valeton GP-180 best match. Use only exact model names from the GP-180 catalog.",
         "improvements": "Propose NAM, SnapTone, and IR upgrades only where they improve or replace weak GP-180 matches.",
-    }[stage]
+    }.get(stage)
+    if stage_title is None or stage_goal is None:
+        raise LlmError(f"Unknown stage: {stage}")
     previous_section = ""
     if previous:
         previous_section = f"""
@@ -115,11 +166,19 @@ Return only valid JSON for this stage. Do not include markdown fences or comment
 """
 
 
-def stage_schema(stage):
+def stage_schema(stage: str) -> JsonObject:
     return _stage_schema(stage)
 
 
-def generate_rig(provider, model, request, skill_prompt, output_schema, config, allowed_catalog=""):
+def generate_rig(
+    provider: str,
+    model: str,
+    request: JsonObject,
+    skill_prompt: str,
+    output_schema: JsonObject,
+    config: JsonObject,
+    allowed_catalog: str = "",
+) -> JsonObject:
     provider = provider.lower()
     prompt = build_prompt(request, skill_prompt, output_schema, allowed_catalog)
     if provider == "mock":
@@ -128,18 +187,27 @@ def generate_rig(provider, model, request, skill_prompt, output_schema, config, 
         rig, _raw_text = request_json(
             provider, prompt, model, config, output_schema, schema_name="song_tone_profile"
         )
-    return validate_rig(normalize_rig(rig))
+    validator = cast(Callable[[JsonObject], JsonObject], validate_rig)
+    return validator(normalize_rig(rig))
 
 
-def generate_profile(provider, model, song, skill_prompt, output_schema, config):
+def generate_profile(
+    provider: str,
+    model: str,
+    song: JsonObject,
+    skill_prompt: str,
+    output_schema: JsonObject,
+    config: JsonObject,
+) -> JsonObject:
     return generate_rig(provider, model, song, skill_prompt, output_schema, config)
 
 
-def _mock_rig(request):
-    artist = request.get("artist") or request.get("song", {}).get("artist") or "Unknown artist"
-    title = request.get("title") or request.get("song", {}).get("title") or "Unknown title"
-    album = request.get("album") or request.get("song", {}).get("album") or ""
-    year = _safe_int(request.get("year") or request.get("song", {}).get("year"))
+def _mock_rig(request: JsonObject) -> JsonObject:
+    song = _as_dict(request.get("song"))
+    artist = request.get("artist") or song.get("artist") or "Unknown artist"
+    title = request.get("title") or song.get("title") or "Unknown title"
+    album = request.get("album") or song.get("album") or ""
+    year = _safe_int(request.get("year") or song.get("year"))
     equipment = request.get("equipment") or request.get("targetEquipment") or "Valeton GP-180"
     guitar = request.get("guitar") or request.get("targetGuitar") or "Default electric guitar"
     output = request.get("output") or "FRFR / headphones"
@@ -380,7 +448,14 @@ def _mock_rig(request):
     }
 
 
-def _block(order, role, module, model, settings, purpose):
+def _block(
+    order: int,
+    role: str,
+    module: str,
+    model: str,
+    settings: JsonObject,
+    purpose: str,
+) -> JsonObject:
     return {
         "order": order,
         "role": role,
@@ -394,15 +469,15 @@ def _block(order, role, module, model, settings, purpose):
 
 
 def request_json(
-    provider,
-    prompt,
-    model,
-    config,
-    output_schema=None,
-    schema_name="llm_json",
-    ollama_options=None,
-    openai_options=None,
-):
+    provider: str,
+    prompt: str,
+    model: str,
+    config: JsonObject,
+    output_schema: JsonObject | None = None,
+    schema_name: str = "llm_json",
+    ollama_options: JsonObject | None = None,
+    openai_options: JsonObject | None = None,
+) -> tuple[JsonObject, str]:
     parsed, raw_text, _usage = request_json_with_usage(
         provider,
         prompt,
@@ -417,15 +492,15 @@ def request_json(
 
 
 def request_json_with_usage(
-    provider,
-    prompt,
-    model,
-    config,
-    output_schema=None,
-    schema_name="llm_json",
-    ollama_options=None,
-    openai_options=None,
-):
+    provider: str,
+    prompt: str,
+    model: str,
+    config: JsonObject,
+    output_schema: JsonObject | None = None,
+    schema_name: str = "llm_json",
+    ollama_options: JsonObject | None = None,
+    openai_options: JsonObject | None = None,
+) -> tuple[JsonObject, str, JsonObject]:
     provider = provider.lower()
     if provider == "ollama":
         raw_text, usage = _ollama_raw_with_usage(
@@ -445,17 +520,23 @@ def request_json_with_usage(
         usage = {}
     else:
         raise LlmError(f"Unknown provider: {provider}")
-    return parse_json_object(raw_text), raw_text, usage
+    return _parse_json_object(raw_text), raw_text, usage
 
 
-def request_claude_cached_json(system_prompt, user_prompt, model, config, max_tokens=None):
+def request_claude_cached_json(
+    system_prompt: str,
+    user_prompt: str,
+    model: str,
+    config: JsonObject,
+    max_tokens: int | None = None,
+) -> tuple[JsonObject, str, JsonObject]:
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         raise LlmError("ANTHROPIC_API_KEY is not set")
-    body = {
+    body: JsonObject = {
         "model": model,
-        "max_tokens": max_tokens or config["llm"].get("max_tokens", 900),
-        "temperature": config["llm"].get("temperature", 0.0),
+        "max_tokens": max_tokens or _as_dict(config.get("llm")).get("max_tokens", 900),
+        "temperature": _as_dict(config.get("llm")).get("temperature", 0.0),
         "system": [
             {
                 "type": "text",
@@ -475,24 +556,33 @@ def request_claude_cached_json(system_prompt, user_prompt, model, config, max_to
         "anthropic-version": "2023-06-01",
     }
     result = _post_json("https://api.anthropic.com/v1/messages", body, headers)
-    text = "\n".join(
-        part.get("text", "") for part in result.get("content", []) if part.get("type") == "text"
-    )
-    return parse_json_object(text), text, result.get("usage", {})
+    text = _text_parts(result.get("content"))
+    return _parse_json_object(text), text, _as_dict(result.get("usage"))
 
 
-def _ollama(prompt, model, config):
-    return parse_json_object(_ollama_raw(prompt, model, config))
+def _ollama(prompt: str, model: str, config: JsonObject) -> JsonObject:
+    return _parse_json_object(_ollama_raw(prompt, model, config))
 
 
-def _ollama_raw(prompt, model, config, ollama_options=None):
+def _ollama_raw(
+    prompt: str,
+    model: str,
+    config: JsonObject,
+    ollama_options: JsonObject | None = None,
+) -> str:
     raw_text, _usage = _ollama_raw_with_usage(prompt, model, config, ollama_options=ollama_options)
     return raw_text
 
 
-def _ollama_raw_with_usage(prompt, model, config, ollama_options=None):
-    url = config["llm"].get("ollama_url", "http://localhost:11434/api/generate")
-    options = {"temperature": config["llm"].get("temperature", 0.2)}
+def _ollama_raw_with_usage(
+    prompt: str,
+    model: str,
+    config: JsonObject,
+    ollama_options: JsonObject | None = None,
+) -> tuple[str, JsonObject]:
+    llm_config = _as_dict(config.get("llm"))
+    url = _response_text(llm_config.get("ollama_url")) or "http://localhost:11434/api/generate"
+    options: JsonObject = {"temperature": llm_config.get("temperature", 0.2)}
     if ollama_options:
         options.update(ollama_options)
     body = {
@@ -510,18 +600,26 @@ def _ollama_raw_with_usage(prompt, model, config, ollama_options=None):
         "prompt_eval_duration": result.get("prompt_eval_duration"),
         "eval_duration": result.get("eval_duration"),
     }
-    return result.get("response", ""), {
+    return _response_text(result.get("response")), {
         key: value for key, value in usage.items() if value is not None
     }
 
 
-def _openai(prompt, model, output_schema, config):
-    return parse_json_object(
+def _openai(
+    prompt: str, model: str, output_schema: JsonObject | None, config: JsonObject
+) -> JsonObject:
+    return _parse_json_object(
         _openai_raw(prompt, model, output_schema, config, schema_name="song_tone_profile")
     )
 
 
-def _openai_raw(prompt, model, output_schema, config, schema_name="llm_json"):
+def _openai_raw(
+    prompt: str,
+    model: str,
+    output_schema: JsonObject | None,
+    config: JsonObject,
+    schema_name: str = "llm_json",
+) -> str:
     text, _usage = _openai_raw_with_usage(
         prompt, model, output_schema, config, schema_name=schema_name
     )
@@ -529,13 +627,19 @@ def _openai_raw(prompt, model, output_schema, config, schema_name="llm_json"):
 
 
 def _openai_raw_with_usage(
-    prompt, model, output_schema, config, schema_name="llm_json", openai_options=None
-):
+    prompt: str,
+    model: str,
+    output_schema: JsonObject | None,
+    config: JsonObject,
+    schema_name: str = "llm_json",
+    openai_options: JsonObject | None = None,
+) -> tuple[str, JsonObject]:
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         raise LlmError("OPENAI_API_KEY is not set")
-    options = {**config.get("llm", {}).get("openai_options", {}), **(openai_options or {})}
-    body = {
+    llm_config = _as_dict(config.get("llm"))
+    options = {**_as_dict(llm_config.get("openai_options")), **(openai_options or {})}
+    body: JsonObject = {
         "model": model,
         "input": prompt,
     }
@@ -551,35 +655,46 @@ def _openai_raw_with_usage(
                 "type": "json_schema",
                 "name": schema_name,
                 "schema": output_schema,
-                "strict": bool(config["llm"].get("strict_json_schema", False)),
+                "strict": bool(llm_config.get("strict_json_schema", False)),
             }
         }
     if options.get("text_verbosity"):
-        body.setdefault("text", {})["verbosity"] = options["text_verbosity"]
+        text_options = _as_dict(body.get("text"))
+        text_options["verbosity"] = options["text_verbosity"]
+        body["text"] = text_options
     headers = {"Authorization": f"Bearer {api_key}"}
     result = _post_json("https://api.openai.com/v1/responses", body, headers)
-    if "output_text" in result:
-        return result["output_text"], result.get("usage", {})
-    chunks = []
-    for item in result.get("output", []):
-        for content in item.get("content", []):
-            if content.get("type") in ("output_text", "text"):
-                chunks.append(content.get("text", ""))
-    return "\n".join(chunks), result.get("usage", {})
+    output_text = result.get("output_text")
+    if isinstance(output_text, str):
+        return output_text, _as_dict(result.get("usage"))
+    chunks: list[str] = []
+    output_items = result.get("output")
+    if isinstance(output_items, list):
+        for raw_item in output_items:
+            item = _as_dict(raw_item)
+            content_items = item.get("content")
+            if not isinstance(content_items, list):
+                continue
+            for raw_content in content_items:
+                content = _as_dict(raw_content)
+                text = content.get("text")
+                if content.get("type") in ("output_text", "text") and isinstance(text, str):
+                    chunks.append(text)
+    return "\n".join(chunks), _as_dict(result.get("usage"))
 
 
-def _claude(prompt, model, config):
-    return parse_json_object(_claude_raw(prompt, model, config))
+def _claude(prompt: str, model: str, config: JsonObject) -> JsonObject:
+    return _parse_json_object(_claude_raw(prompt, model, config))
 
 
-def _claude_raw(prompt, model, config):
+def _claude_raw(prompt: str, model: str, config: JsonObject) -> str:
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
         raise LlmError("ANTHROPIC_API_KEY is not set")
     body = {
         "model": model,
-        "max_tokens": config["llm"].get("max_tokens", 2200),
-        "temperature": config["llm"].get("temperature", 0.2),
+        "max_tokens": _as_dict(config.get("llm")).get("max_tokens", 2200),
+        "temperature": _as_dict(config.get("llm")).get("temperature", 0.2),
         "messages": [{"role": "user", "content": prompt}],
     }
     headers = {
@@ -587,18 +702,19 @@ def _claude_raw(prompt, model, config):
         "anthropic-version": "2023-06-01",
     }
     result = _post_json("https://api.anthropic.com/v1/messages", body, headers)
-    return "\n".join(
-        part.get("text", "") for part in result.get("content", []) if part.get("type") == "text"
-    )
+    return _text_parts(result.get("content"))
 
 
-def _post_json(url, body, headers):
+def _post_json(url: str, body: JsonObject, headers: dict[str, str]) -> JsonObject:
     data = json.dumps(body).encode("utf-8")
     request_headers = {"Content-Type": "application/json", **headers}
     req = urllib.request.Request(url, data=data, headers=request_headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=300) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            response = json.loads(resp.read().decode("utf-8"))
+            if not isinstance(response, dict):
+                raise LlmError(f"Expected a JSON object from {url}")
+            return _as_dict(response)
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise LlmError(f"HTTP {exc.code} from {url}: {detail}") from exc
@@ -606,16 +722,18 @@ def _post_json(url, body, headers):
         raise LlmError(f"Could not reach {url}: {exc}") from exc
 
 
-def _safe_int(value):
+def _safe_int(value: object) -> int | None:
     try:
-        if value in (None, ""):
+        if value is None or value == "":
             return None
-        return int(value)
-    except ValueError:
+        if isinstance(value, (str, int, float)):
+            return int(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
-def _stage_schema(stage):
+def _stage_schema(stage: str) -> JsonObject:
     if stage == "general":
         return {
             "type": "object",

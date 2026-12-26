@@ -111,6 +111,116 @@ Variables d'environnement : `FRETWISE_DATASET_ROOT`, `FRETWISE_HANDOFF_DIR`.
 
 ---
 
+## Rig Studio (application Electron)
+
+| Script | Rôle |
+|---|---|
+| `rigstudio.ps1` | Lance Rig Studio depuis le dépôt en **recompilant seulement ce qui est périmé**. Le moteur HeadRush embarqué (`RigStudioApp/native-dist/headrush-worker/`) est celui qu'Electron exécute **même en dev**, donc une modification de `native/worker.py` ou de `src/fretwise` reste invisible tant qu'il n'est pas recompilé : c'est ce piège que le script ferme. La péremption se décide sur le contenu (sha256 de chaque source dans `build-manifest.json` + arbre `src/fretwise`), pas sur les dates. `-Force` recompile tout, `-SkipBuild` lance tel quel en signalant la péremption, `-NoLaunch` construit sans lancer, `-Installed` démarre Rig Studio installé |
+
+```powershell
+pixi run rigstudio                 # chemin normal
+pixi run rigstudio -- -Force       # tout recompiler
+```
+
+Rig Studio installé et la version du dépôt partagent `%APPDATA%\RigStudio` :
+table des rigs, connexion et journal d'incertitude sont les mêmes des deux côtés.
+
+---
+
+## Matériel — `device_*` (→ `fretwise.devices`)
+
+Pilotage des multi-effets physiques sur le réseau local. Conception, carte des
+objets de l'API et questions ouvertes : **`docs/headrush_core.md`**.
+
+| Script | Rôle |
+|---|---|
+| `device_probe.py` | Inventaire **lecture seule** du HeadRush Core : firmware, rig chargé, chaîne des 14 slots avec leur CC de bypass, réglages MIDI, compteur CPU, alertes de configuration. `--rigs` liste les rigs, `--json` sort la structure brute |
+| `device_catalog_dump.py` | Génère le catalogue complet de l'appareil (278 module types, blocs, paramètres avec bornes/unités/pas/énumérations) dans `data/devices/headrush-core/catalog/<AppVersion>.json` |
+| `device_push.py` | Applique un rig sur l'appareil. **Simule par défaut** : l'écriture exige les trois verrous — variable `FRETWISE_HEADRUSH_ALLOW_WRITE`, `--confirm`, et `--apply`. N'écrit que dans un rig nommé `#FW - …`, refuse si un dialogue de sauvegarde est ouvert ou si le firmware ne correspond pas au catalogue, relit chaque valeur écrite, et n'appelle `saveRig` qu'avec `--save` |
+| `device_prompt.py` | Émet le **prompt LLM** d'un rig pour une chanson, contraint par le catalogue réel de l'appareil (noms de blocs et libellés d'énumération exacts). `--ingest` valide la réponse collée et écrit un binding. **Aucun appel API** : le prompt va dans le LLM que tu as déjà ouvert |
+| `device_plan.py` | Construit **hors ligne** le plan d'écriture d'un rig depuis un document `fretwise.device.binding.v2` (v1 encore lu) : résout chaque module et chaque valeur contre le catalogue, place les slots, valide l'ordre, et émet la suite exacte d'appels. Ne touche pas l'appareil. Code de sortie 2 si le plan porte des erreurs. `--file-inventory` fournit l'inventaire `headrush.file-inventory.v1` de l'appareil, exigé dès qu'un bloc sélectionne une capture NAM, un clone ou une IR dans `files` ; même option sur `device_push.py`, `device_provision.py` et `device_prompt.py` |
+| `device_backup.py` | Sauvegarde **lecture seule** du rig chargé (chaîne, tous les paramètres de bloc, réglages rig, scènes) dans `data/devices/headrush-core/backups/<rigId>.json`. `--diff AVANT APRÈS` compare deux sauvegardes et sort en code 2 s'il y a des différences |
+| `headrush_studio.py` | **HeadRush Studio**, l'application autonome de conception et d'envoi des rigs : liste des rigs par morceau, prompt LLM + validation, vue slot par slot, création/mise à jour sur l'appareil (aperçu puis confirmation), liste des rigs du Core avec chargement pour écoute. Serveur local sur `127.0.0.1:8765`, ouvre le navigateur. Double-clic : `tools/headrush_studio.cmd` |
+| `device_images.py` | Récupère **en lecture seule** les images des blocs servies par le Core (`/files/Evil/Web/Blocks/img/…` : une par pédale, par modèle d'ampli, par baffle) dans le cache local `data/devices/headrush-core/images/` (non suivi par git, hors image Docker). Facultatif : les apps les récupèrent à la première demande ; le préchargement les rend disponibles appareil éteint |
+
+```powershell
+pixi run headrush-studio                      # HeadRush Studio, http://127.0.0.1:8765
+pixi run python scripts/device_probe.py
+pixi run python scripts/device_probe.py --rigs
+pixi run python scripts/device_catalog_dump.py
+pixi run python scripts/device_backup.py
+pixi run python scripts/device_backup.py --diff avant.json apres.json
+pixi run python scripts/device_plan.py data/devices/headrush-core/rigs/mon-morceau.json
+pixi run python scripts/device_push.py data/devices/headrush-core/rigs/mon-morceau.json
+
+# flux LLM copier-coller
+pixi run python scripts/device_prompt.py "AC/DC" "Highway To Hell" > prompt.md
+#   ... coller prompt.md dans son LLM, recuperer le JSON ...
+pixi run python scripts/device_prompt.py "AC/DC" "Highway To Hell" --ingest reponse.txt
+```
+
+**Choix de l'appareil** : le réglage `gear_device` (`~/.fretwise/config.json`, ou
+`FRETWISE_GEAR_DEVICE`) vaut `valeton_gp180` ou `headrush_core`. Les deux ne sont pas
+interchangeables — le GP-180 s'adresse en Program Change MIDI depuis le PC et ses fiches
+sont des `gear.v2` ; le Core n'a aucune entrée MIDI depuis le PC et se pilote en HTTP avec
+des `fretwise.device.binding.v1`. Le réglage évite d'afficher des commandes inopérantes.
+
+`device_backup.py` ne sauvegarde que le rig **chargé** : l'API n'expose que
+celui-là, et en charger un autre serait une écriture. C'est néanmoins la pièce
+qui compte en premier — c'est elle qui permettra de remettre en état un rig
+bac à sable avant que la phase d'écriture n'y touche.
+
+Variables d'environnement : `FRETWISE_CORE_HOST` (nom ou IP ; défaut
+`headrushcore.local`). **Préférer une IP littérale** : `*.local` est usurpable sur
+un réseau partagé.
+
+> **Ces deux scripts n'écrivent jamais sur l'appareil.** `CoreClient` n'expose
+> aucun PUT, et son appel de méthode est restreint à une liste blanche de lectures
+> pures (`PURE_METHODS`) — tenter `loadRig`, `saveRigAs` ou `setModuleTypeInternal`
+> lève `UnsafeMethodError` avant même d'ouvrir une connexion.
+
+---
+
+## TONE3000 — `tone3000_*` (→ `fretwise.tone3000`)
+
+Socle PC de l'intégration TONE3000 (captures NAM et IR). Étude de faisabilité,
+cadre légal et découpage : **`docs/tone3000.md`**. Ces scripts **ne touchent
+aucun appareil** : ils lient le compte, lisent l'API et rangent les fichiers
+demandés dans la bibliothèque locale.
+
+| Script | Rôle |
+|---|---|
+| `tone3000_link.py` | Lie le compte TONE3000 par **Device Authorization Grant** (RFC 8628) : affiche le code d'activation et l'URL, attend la validation, stocke le jeton hors git. `--status` n'affiche que l'état du jeton (aucun appel réseau), `--force` refait l'appairage |
+| `tone3000_list.py` | Affiche une **liste bornée** de tones (`trending`, `latest`, `favorited`, `downloaded`, `created`) avec `--page`, `--per-page`, `--format {nam,ir}`, `--json` |
+| `tone3000_download.py` | Télécharge les modèles d'un `tone_id` dans la bibliothèque locale (sidecar licence/créateur, déduplication par sha256 et par `model_id`). `--format`, `--size lite`, `--dry-run` |
+
+```powershell
+$env:FRETWISE_TONE3000_CLIENT_ID = "<cle publiable TONE3000>"
+pixi run python scripts/tone3000_link.py
+pixi run python scripts/tone3000_link.py --status
+pixi run python scripts/tone3000_list.py trending --format nam
+pixi run python scripts/tone3000_download.py 4242 --size lite --dry-run
+pixi run python scripts/tone3000_download.py 4242 --size lite
+```
+
+**Palier gratuit, et le code le fait respecter.** `GET /tones/search` (palier
+commercial) et `GET /tones/{id}/download` (partenaires) sont refusés
+*localement*, avant tout appel réseau — cf. `COMMERCIAL_TIER_PATHS` dans
+`fretwise/tone3000/client.py` et les tests `tests/test_tone3000_client.py`. La
+découverte plein catalogue passe donc par le sélecteur hébergé de TONE3000
+(`prompt=select_tone`, P2), pas par une barre de recherche interne. Le catalogue
+n'est jamais caché : seuls les fichiers explicitement demandés sont écrits, avec
+leur créateur et leur licence. Toute restitution doit porter la mention
+« Powered by TONE3000 ».
+
+Variables d'environnement : `FRETWISE_TONE3000_CLIENT_ID` (clé *publiable*,
+jamais committée), `FRETWISE_TONE3000_TOKEN_FILE` (défaut
+`~/.fretwise/tone3000_token.json`), `FRETWISE_TONE3000_DIR` (défaut : dossier
+`Tone3000` frère de `FRETWISE_PARTITIONS_ROOT`), `FRETWISE_TONE3000_BASE_URL`
+(base d'API, utile en test).
+
+---
+
 ## Utilitaires historiques (dev / QA / assets)
 
 | Groupe | Scripts | Rôle |
@@ -120,7 +230,7 @@ Variables d'environnement : `FRETWISE_DATASET_ROOT`, `FRETWISE_HANDOFF_DIR`.
 | Diagnostics notation | `check_tuplet_brackets.py`, `diag_tab_rhythm_tuplets.py`, `debug_beams.py` | Diagnostics de gravure |
 | Éval ML (golden set) | `eval_phrase_window_golden.py`, `eval_phrase_window_triplet.py`, `export_golden_to_jsonl.py`, `prototype_delta1.py`, `validate_delta1_on_real_errors.py`, `validate_feature_extraction.py`, `validate_phase2_active.py` | Évaluations historiques des modèles |
 | Drivers | `run_fingering.py`, `validate_concordance.py` | Benchmarks batch (antérieurs au CLI) |
-| Assets | `build_leather_icons.py`, `slice_wood.py`, `generate_hand_viz.py`, `bake_hand_scale.cjs`, `sf2_to_sf3.mjs`, `sf3_validate.mjs`, `docx_to_md.py` | Génération d'assets web/soundfonts/docs |
+| Assets | `build_leather_icons.py`, `slice_wood.py`, `generate_hand_viz.py`, `bake_hand_scale.cjs`, `sf2_to_sf3.mjs`, `sf3_validate.mjs`, `docx_to_md.py` | Génération d'assets web/soundfonts/docs (`build_leather_icons.py` et `slice_wood.py` : ancien habillage cuir/bois, plus utilisé par l'interface) |
 
 Voir aussi `tools/` pour l'outillage opérationnel lourd (batch de doigtés
 `finger_batch.py`, génération de rigs legacy, profils Loupedeck/GP-180) et

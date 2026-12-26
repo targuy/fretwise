@@ -18,8 +18,8 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
 
 from fretwise.models import FingeringResult
 

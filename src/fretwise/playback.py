@@ -29,6 +29,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from fretwise.sustain import required_tie_ends
+
 # GM velocity per dynamic marking (matches the player's _dynamicToVelocity).
 _DYNAMIC_VELOCITY: dict[str, int] = {
     "pp": 32, "p": 48, "mp": 64, "mf": 80, "f": 96, "ff": 112,
@@ -112,7 +114,7 @@ def _articulation_duration_beats(note: dict[str, Any]) -> float:
         dur *= 1.12
     if note.get("muted") or note.get("golpe"):
         dur *= 0.28
-    return max(0.01, dur)
+    return max(0.0, dur)
 
 
 def _let_ring_duration_beats(
@@ -169,6 +171,35 @@ def _bend_control_points(
     Returns just ``[(0, 0)]`` when the note is neither bent nor slid.
     """
     points: list[tuple[float, float]] = []
+
+    # Source curves take precedence over maximum-amplitude approximations.
+    # Importers sometimes preserve a partial curve (or duplicate control points).
+    # Playback must remain available when that optional expression data is malformed.
+    # Values are cents; the player uses semitones.
+    source_points = note.get("bend_points")
+    if source_points:
+        try:
+            source_curve = [(float(position), float(cents) / 100.0)
+                            for position, cents in source_points]
+        except (TypeError, ValueError):
+            source_curve = []
+
+        if (source_curve
+                and all(math.isfinite(position) and math.isfinite(value)
+                        for position, value in source_curve)
+                and all(0.0 <= position <= 1.0 for position, _ in source_curve)):
+            source_curve.sort(key=lambda point: point[0])
+            for position, value in source_curve:
+                if points and position == points[-1][0]:
+                    # A later point at the same instant supersedes the earlier one.
+                    points[-1] = (position, value)
+                else:
+                    points.append((position, value))
+            if points[0][0] > 0.0:
+                points.insert(0, (0.0, points[0][1]))
+            if points[-1][0] < 1.0:
+                points.append((1.0, points[-1][1]))
+            return points
 
     bend_value = note.get("bend_value")
     if isinstance(bend_value, (int, float)) and abs(float(bend_value)) > 0.001:
@@ -233,15 +264,18 @@ def _bend_curve_beats(
     to 0 appended just past the span so the wheel recenters for the next note on
     the channel. Returns None when the note carries no pitch expression.
     """
-    has_bend = isinstance(note.get("bend_value"), (int, float))
+    has_bend = bool(note.get("bend_points")) or isinstance(note.get("bend_value"), (int, float))
     has_slide = bool(note.get("slide_type")) or str(note.get("articulation")) == "slide"
-    has_vib = _has_vibrato(note)
+    has_vib = _has_vibrato(note) and (not note.get("bend_points")
+                                    or note.get("pitch_composition") == "additiveResidual")
     if not (has_bend or has_slide or has_vib):
         return None
 
     # Bend timing follows the *notated* duration, not any let-ring extension —
     # the gesture belongs to the written note, not the sustain tail.
-    span_beats = max(0.05, float(note.get("duration", 0.0) or 0.0))
+    span_beats = float(note.get("duration", 0.0) or 0.0)
+    if span_beats <= 0:
+        return None
     tempo = float(note.get("tempo") or 0.0) or default_tempo
     span_seconds = span_beats * 60.0 / max(1.0, tempo)
     n = int(round(span_seconds / _BEND_TARGET_DT))
@@ -256,8 +290,8 @@ def _bend_curve_beats(
     vib_start = min(0.35, 0.12 / span_seconds) if span_seconds > 0 else 0.0
 
     curve: list[list[float]] = []
-    for i in range(n + 1):
-        frac = i / n
+    fractions = sorted({i / n for i in range(n + 1)} | {point[0] for point in envelope})
+    for frac in fractions:
         semis = _interpolate(envelope, frac)
         if has_vib and frac >= vib_start:
             semis += math.sin((frac - vib_start) * span_seconds * vib_rate * math.tau) * vib_amp
@@ -308,6 +342,14 @@ def build_performance(
     for events in by_string.values():
         events.sort(key=lambda e: e[0])
 
+    required_ends = required_tie_ends([
+        (index, float(note.get("onset", 0.0) or 0.0),
+         float(note.get("duration", 0.0) or 0.0), int(note.get("voice_hint") or 0),
+         int(note.get("string") or 0), int(note.get("pitch") or 0),
+         bool(note.get("is_tie_dest")))
+        for index, note in enumerate(notes)
+    ])
+
     def _next_on_string(string: Any, onset: float) -> tuple[float, Any] | None:
         events = by_string.get(string)
         if not events:
@@ -317,7 +359,7 @@ def build_performance(
                 return ev
         return None
 
-    for note in notes:
+    for index, note in enumerate(notes):
         onset = float(note.get("onset", 0.0) or 0.0)
         string = note.get("string")
         nxt = _next_on_string(string, onset) if string is not None else None
@@ -327,6 +369,12 @@ def build_performance(
         articulated = _articulation_duration_beats(note)
         if note.get("let_ring"):
             dur_beats = _let_ring_duration_beats(note, next_onset, articulated, max_ring_beats)
+            release = note.get("let_ring_end")
+            if isinstance(release, (int, float)) and math.isfinite(release):
+                # The planner releases only the optional extension. A written
+                # note or tied chain remains mandatory even for stale data.
+                required = max(0.0, required_ends[index] - onset)
+                dur_beats = max(required, min(dur_beats, float(release) - onset))
         else:
             dur_beats = articulated
 
@@ -336,4 +384,25 @@ def build_performance(
             "attack": not _is_legato(note),
             "bend": _bend_curve_beats(note, next_pitch, default_tempo),
         }
+    linked_destinations: list[dict[str, Any]] = []
+    for note in notes:
+        destination_id = note.get("technique_to_source_note_id")
+        if destination_id is None:
+            continue
+        candidates = [candidate for candidate in notes
+                      if str(candidate.get("source_note_id")) == str(destination_id)
+                      and candidate.get("string") == note.get("string")
+                      and (candidate.get("voice_hint") or 0) == (note.get("voice_hint") or 0)
+                      and float(candidate.get("onset", 0)) > float(note.get("onset", 0))]
+        destination = min(candidates, key=lambda row: float(row.get("onset", 0)), default=None)
+        if destination is None:
+            continue
+        # GPIF marks the outgoing gesture on its origin. The origin is picked;
+        # the destination is excited by the fretting hand (or a legato slide).
+        note["perf"]["attack"] = not bool(note.get("is_tie_dest"))
+        kind = str(note.get("articulation"))
+        if kind in ("hammer_on", "pull_off") or note.get("slide_type") == "legato":
+            linked_destinations.append(destination)
+    for destination in linked_destinations:
+        destination["perf"]["attack"] = False
     return notes

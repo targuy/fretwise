@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 from fretwise.storage.base import (
     SUPPORTED_SCORE_EXTS,
@@ -22,6 +22,23 @@ from fretwise.storage.credentials import load_gdrive_service_account
 from fretwise.storage.remote import RemoteStorageBackend
 
 _SCOPES = ["https://www.googleapis.com/auth/drive"]
+
+
+class _ServiceAccountCredentialLoader(Protocol):
+    def __call__(self, filename: str, *, scopes: list[str]) -> object: ...
+
+
+class _OAuthCredentialFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        token: object,
+        refresh_token: object,
+        token_uri: object,
+        client_id: object,
+        client_secret: object,
+        scopes: object,
+    ) -> object: ...
 
 
 def _parse_rfc3339(value: str | None) -> float:
@@ -36,8 +53,8 @@ def _parse_rfc3339(value: str | None) -> float:
 def _build_service() -> Any:
     """Build a Drive v3 service, raising a clear error if deps/creds missing."""
     try:
-        from google.oauth2 import service_account  # type: ignore[import-untyped]
-        from googleapiclient.discovery import build  # type: ignore[import-untyped]
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise StorageBackendUnavailable(
             "Google Drive storage requires google-api-python-client and "
@@ -49,7 +66,11 @@ def _build_service() -> Any:
             "Google Drive storage requires GOOGLE_APPLICATION_CREDENTIALS "
             "(path to a service-account JSON key)."
         )
-    creds = service_account.Credentials.from_service_account_file(key_path, scopes=_SCOPES)
+    load_credentials = cast(
+        _ServiceAccountCredentialLoader,
+        service_account.Credentials.from_service_account_file,
+    )
+    creds = load_credentials(key_path, scopes=_SCOPES)
     return build("drive", "v3", credentials=creds, cache_discovery=False)
 
 
@@ -62,14 +83,15 @@ def service_from_oauth(token: dict[str, Any]) -> Any:
     ``client_id``, ``client_secret`` and optionally ``scopes``.
     """
     try:
-        from google.oauth2.credentials import Credentials  # type: ignore[import-untyped]
-        from googleapiclient.discovery import build  # type: ignore[import-untyped]
+        from google.oauth2.credentials import Credentials
+        from googleapiclient.discovery import build
     except ImportError as exc:  # pragma: no cover - depends on optional extra
         raise StorageBackendUnavailable(
             "Google Drive storage requires google-api-python-client and "
             "google-auth. Install with: pip install 'fretwise[cloud]'"
         ) from exc
-    creds = Credentials(
+    create_credentials = cast(_OAuthCredentialFactory, Credentials)
+    creds = create_credentials(
         token=token.get("token"),
         refresh_token=token.get("refresh_token"),
         token_uri=token.get("token_uri", "https://oauth2.googleapis.com/token"),
@@ -208,7 +230,7 @@ class GoogleDriveStorageBackend(RemoteStorageBackend):
         return bytes(self._service.files().get_media(fileId=file_id).execute())
 
     def write_bytes(self, name: str, data: bytes) -> None:
-        from googleapiclient.http import MediaInMemoryUpload  # type: ignore[import-untyped]
+        from googleapiclient.http import MediaInMemoryUpload
 
         safe = self._safe(name)
         media = MediaInMemoryUpload(data, resumable=False)
