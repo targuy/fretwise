@@ -1,7 +1,7 @@
 # HeadRush Core — faits du manuel v5.2.0, avec pages
 
 > Relevé du 21 octobre 2026 depuis le guide utilisateur officiel.
-> Source locale : `docs/HeadRush_Core_User_Guide_v5.2.0.pdf`, 12 468 324 octets,
+> Source locale, non versionnée : `docs/HeadRush_Core_User_Guide_v5.2.0.pdf`, 12 468 324 octets,
 > SHA256 `15ef7bcb8a5c60485c5fc63db6eb5db51536d748022cd2d6960225356fa0d206`,
 > `Last-Modified` 7 octobre 2026, téléchargé depuis
 > [cdn.inmusicbrands.com](https://cdn.inmusicbrands.com/Software/SGEE/52/HeadRush%20Core%20-%20User%20Guide%20-%20v5.2.0.pdf).

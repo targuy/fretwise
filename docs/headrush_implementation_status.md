@@ -2143,8 +2143,9 @@ capture et une IR du Core, sauvegarder, recharger et mesurer la CPU.
 ### Manuel v5.2.0 lu page par page — 21 octobre 2026
 
 Le musicien a fourni la [fiche Notion du manuel](https://app.notion.com/p/Manuel-headrush-3c6d399a325b81d68931ef179bd6a8df),
-qui pointe le guide officiel v5.2.0 et archive le 5.1.0. Le PDF est désormais
-versionné : `docs/HeadRush_Core_User_Guide_v5.2.0.pdf`, 12 468 324 octets,
+qui pointe le guide officiel v5.2.0 et archive le 5.1.0. Le PDF, document du
+constructeur, n'est pas versionné (copie locale ignorée par git :
+`docs/HeadRush_Core_User_Guide_v5.2.0.pdf`), 12 468 324 octets,
 SHA256 `15ef7bcb8a5c60485c5fc63db6eb5db51536d748022cd2d6960225356fa0d206`,
 81 pages. Les citations des spécifications deviennent vérifiables hors ligne.
 Relevé complet : [faits et pages](headrush_manual_5_2.md).
